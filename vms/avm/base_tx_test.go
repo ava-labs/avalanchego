@@ -14,6 +14,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/crypto"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
+	"github.com/ava-labs/avalanchego/vms/dilithium4"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 )
 
@@ -1387,6 +1388,166 @@ func TestBaseTxSemanticVerifyPendingUnauthorizedFx(t *testing.T) {
 
 	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
 		t.Fatalf("Unsupported feature extension should have failed verification")
+	}
+}
+
+func TestBaseTxSemanticVerifyPendingInvalidQSafeSignature(t *testing.T) {
+	genesisBytes := BuildGenesisTest(t)
+	ctx := NewContext(t)
+
+	issuer := make(chan common.Message, 1)
+
+	ctx.Lock.Lock()
+
+	vm := &VM{}
+	err := vm.Initialize(
+		ctx,
+		memdb.New(),
+		genesisBytes,
+		issuer,
+		[]*common.Fx{
+			{
+				ID: ids.NewID([32]byte{1}),
+				Fx: &secp256k1fx.Fx{},
+			},
+			{
+				ID: ids.Empty,
+				Fx: &dilithium4.Fx{},
+			},
+			{
+				ID: ids.Empty,
+				Fx: &FxTest{},
+			},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.batchTimeout = 0
+
+	err = vm.Bootstrapping()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = vm.Bootstrapped()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cr := codecRegistry{
+		Codec:         vm.codec,
+		index:         1,
+		typeToFxIndex: vm.typeToFxIndex,
+	}
+
+	cr.RegisterType(&avax.TestVerifiable{})
+
+	genesisTx := GetFirstTxFromGenesisTest(genesisBytes, t)
+
+	pendingTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
+		NetworkID:    networkID,
+		BlockchainID: chainID,
+		Ins: []*avax.TransferableInput{{
+			UTXOID: avax.UTXOID{
+				TxID:        genesisTx.ID(),
+				OutputIndex: 1,
+			},
+			Asset: avax.Asset{ID: genesisTx.ID()},
+			In: &secp256k1fx.TransferInput{
+				Amt: 50000,
+				Input: secp256k1fx.Input{
+					SigIndices: []uint32{
+						0,
+					},
+				},
+			},
+		}},
+		Outs: []*avax.TransferableOutput{{
+			Asset: avax.Asset{ID: genesisTx.ID()},
+			Out: &secp256k1fx.TransferOutput{
+				Amt: 50000,
+				OutputOwners: secp256k1fx.OutputOwners{
+					Locktime:  0,
+					Threshold: 1,
+					Addrs:     []ids.ShortID{keys[0].PublicKey().Address()},
+				},
+			},
+		}},
+	}}}
+
+	if err := pendingTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{keys[0]}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := pendingTx.SignDILITHIUM4(vm.codec, [][]*crypto.PrivateKeyDILITHIUM4{{pqc_keys[0]}}); err != nil {
+		t.Fatal(err)
+	}
+
+	txID, err := vm.IssueTx(pendingTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx.Lock.Unlock()
+
+	<-issuer
+
+	ctx.Lock.Lock()
+	defer func() {
+		vm.Shutdown()
+		ctx.Lock.Unlock()
+	}()
+
+	vm.PendingTxs()
+
+	tx := &Tx{
+		UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
+			NetworkID:    networkID,
+			BlockchainID: chainID,
+			Ins: []*avax.TransferableInput{{
+				UTXOID: avax.UTXOID{
+					TxID:        txID,
+					OutputIndex: 0,
+				},
+				Asset: avax.Asset{ID: genesisTx.ID()},
+				In: &secp256k1fx.TransferInput{
+					Amt: 50000,
+					Input: secp256k1fx.Input{
+						SigIndices: []uint32{
+							0,
+						},
+					},
+				},
+			}},
+		}},
+		Creds: []verify.Verifiable{
+			&secp256k1fx.Credential{
+				Sigs: [][crypto.SECP256K1RSigLen]byte{{}},
+			},
+			&dilithium4.Credential{
+				Sigs: [][crypto.DILITHIUM4SigLen]byte{{}},
+			},
+		},
+	}
+
+	if err := tx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{keys[0]}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := tx.SignDILITHIUM4(vm.codec, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	uTx := &UniqueTx{
+		TxState: &TxState{
+			Tx: tx,
+		},
+		vm:   vm,
+		txID: tx.ID(),
+	}
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
+		t.Fatalf("Invalid qsafe signature should have failed verification")
 	}
 }
 
