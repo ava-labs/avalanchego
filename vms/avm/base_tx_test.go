@@ -1521,23 +1521,16 @@ func TestBaseTxSemanticVerifyPendingInvalidQSafeSignature(t *testing.T) {
 				},
 			}},
 		}},
-		Creds: []verify.Verifiable{
-			&secp256k1fx.Credential{
-				Sigs: [][crypto.SECP256K1RSigLen]byte{{}},
-			},
-			&dilithium4.Credential{
-				Sigs: [][crypto.DILITHIUM4SigLen]byte{{}},
-			},
-		},
+		Creds: []verify.Verifiable{},
 	}
 
 	if err := tx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{keys[0]}}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := tx.SignDILITHIUM4(vm.codec, nil); err != nil {
-		t.Fatal(err)
-	}
+	tx.Creds = append(tx.Creds, &dilithium4.Credential{
+		Sigs: [][crypto.DILITHIUM4SigLen]byte{{}},
+	})
 
 	uTx := &UniqueTx{
 		TxState: &TxState{
