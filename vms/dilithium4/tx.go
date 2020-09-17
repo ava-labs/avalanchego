@@ -1,0 +1,15 @@
+// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// See the file LICENSE for licensing terms.
+
+package dilithium4
+
+// Tx that this Fx is supporting
+type Tx interface {
+	UnsignedBytes() []byte
+}
+
+// TestTx is a minimal implementation of a Tx
+type TestTx struct{ Bytes []byte }
+
+// UnsignedBytes returns Bytes
+func (tx *TestTx) UnsignedBytes() []byte { return tx.Bytes }
