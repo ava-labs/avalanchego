@@ -126,8 +126,8 @@ func (t *Tx) SignSECP256K1Fx(c codec.Codec, signers [][]*crypto.PrivateKeySECP25
 	return nil
 }
 
-// SignDILITHIUM4Fx ...
-func (t *Tx) SignDILITHIUM4Fx(c codec.Codec, signers [][]*crypto.PrivateKeyDILITHIUM4) error {
+// SignDILITHIUM4 ...
+func (t *Tx) SignDILITHIUM4(c codec.Codec, signers [][]*crypto.PrivateKeyDILITHIUM4) error {
 	unsignedBytes, err := c.Marshal(&t.UnsignedTx)
 	if err != nil {
 		return fmt.Errorf("problem creating transaction: %w", err)

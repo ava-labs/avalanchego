@@ -34,6 +34,7 @@ var chainID = ids.NewID([32]byte{5, 4, 3, 2, 1})
 var platformChainID = ids.Empty.Prefix(0)
 
 var keys []*crypto.PrivateKeySECP256K1R
+var pqc_keys []*crypto.PrivateKeyDILITHIUM4
 var asset = ids.NewID([32]byte{1, 2, 3})
 var username = "bobby"
 var password = "StrnasfqewiurPasswdn56d"
@@ -41,6 +42,7 @@ var password = "StrnasfqewiurPasswdn56d"
 func init() {
 	cb58 := formatting.CB58{}
 	factory := crypto.FactorySECP256K1R{}
+	pqc_factory := crypto.FactoryDILITHIUM4{}
 
 	for _, key := range []string{
 		"24jUJ9vZexUM6expyMcT48LBx27k1m7xpraoV62oSQAHdziao5",
@@ -50,6 +52,11 @@ func init() {
 		_ = cb58.FromString(key)
 		pk, _ := factory.ToPrivateKey(cb58.Bytes)
 		keys = append(keys, pk.(*crypto.PrivateKeySECP256K1R))
+	}
+
+	for i := 1; i <= 3; i++ {
+		pk, _ := pqc_factory.NewPrivateKey()
+		pqc_keys = append(pqc_keys, pk.(*crypto.PrivateKeyDILITHIUM4))
 	}
 }
 
