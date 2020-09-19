@@ -4,6 +4,8 @@
 package crypto
 
 import (
+	"crypto/rand"
+
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/hashing"
 	"github.com/cloudflare/circl/sign/dilithium"
@@ -17,7 +19,7 @@ type FactoryDILITHIUM4 struct{}
 
 // NewPrivateKey implements the Factory interface
 func (*FactoryDILITHIUM4) NewPrivateKey() (PrivateKey, error) {
-	_, sk, err := dilithium.Mode4.GenerateKey(nil)
+	_, sk, err := dilithium.Mode4.GenerateKey(rand.Reader)
 
 	return &PrivateKeyDILITHIUM4{sk: &sk}, err
 }
