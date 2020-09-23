@@ -8,7 +8,6 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/hashing"
-	"github.com/dhrubabasu/circl/sign/dilithium"
 	"github.com/dhrubabasu/circl/sign/dilithium/mode4"
 )
 
@@ -26,13 +25,15 @@ func (*FactoryDILITHIUM4) NewPrivateKey() (PrivateKey, error) {
 
 // ToPublicKey implements the Factory interface
 func (*FactoryDILITHIUM4) ToPublicKey(b []byte) (PublicKey, error) {
-	pk := dilithium.Mode4.PublicKeyFromBytes(b).(*mode4.PublicKey)
+	var pk *mode4.PublicKey
+	pk.UnmarshalBinary(b)
 	return &PublicKeyDILITHIUM4{pk: pk}, nil
 }
 
 // ToPrivateKey implements the Factory interface
 func (*FactoryDILITHIUM4) ToPrivateKey(b []byte) (PrivateKey, error) {
-	sk := dilithium.Mode4.PrivateKeyFromBytes(b).(*mode4.PrivateKey)
+	var sk *mode4.PrivateKey
+	sk.UnmarshalBinary(b)
 	return &PrivateKeyDILITHIUM4{sk: sk}, nil
 }
 
@@ -62,7 +63,7 @@ func (k *PublicKeyDILITHIUM4) Address() ids.ShortID {
 // Bytes implements the PublicKey interface
 func (k *PublicKeyDILITHIUM4) Bytes() []byte {
 	if k.bytes == nil {
-		k.bytes = (*k.pk).Bytes()
+		k.bytes = k.pk.Bytes()
 	}
 	return k.bytes
 }
@@ -77,7 +78,7 @@ type PrivateKeyDILITHIUM4 struct {
 // PublicKey implements the PrivateKey interface
 func (k *PrivateKeyDILITHIUM4) PublicKey() PublicKey {
 	if k.pk == nil {
-		k.pk = &PublicKeyDILITHIUM4{pk: (*k.sk).Public().(*mode4.PublicKey)}
+		k.pk = &PublicKeyDILITHIUM4{pk: k.sk.Public().(*mode4.PublicKey)}
 	}
 	return k.pk
 }
@@ -96,5 +97,5 @@ func (k *PrivateKeyDILITHIUM4) SignHash(hash []byte) ([]byte, error) {
 
 // Bytes implements the PrivateKey interface
 func (k *PrivateKeyDILITHIUM4) Bytes() []byte {
-	return (*k.sk).Bytes()
+	return k.sk.Bytes()
 }
