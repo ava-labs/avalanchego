@@ -4,6 +4,7 @@
 package crypto
 
 import (
+	"crypto"
 	"crypto/rand"
 
 	"github.com/ava-labs/avalanchego/ids"
@@ -90,9 +91,7 @@ func (k *PrivateKeyDILITHIUM4) Sign(msg []byte) ([]byte, error) {
 
 // SignHash implements the PrivateKey interface
 func (k *PrivateKeyDILITHIUM4) SignHash(hash []byte) ([]byte, error) {
-	sig := [mode4.SignatureSize]byte{}
-	mode4.SignTo(k.sk, hash, sig[:])
-	return sig[:], nil
+	return k.sk.Sign(rand.Reader, hash, crypto.Hash(0))
 }
 
 // Bytes implements the PrivateKey interface
