@@ -13,7 +13,7 @@ import (
 )
 
 // DILITHIUM4SigLen is the number of bytes in a dilithium_4 signature
-const DILITHIUM4SigLen int = 3366 // dilithium.Mode4.SignatureSize()
+const DILITHIUM4SigLen int = 3366 // mode4.SignatureSize
 
 // FactoryDILITHIUM4 ...
 type FactoryDILITHIUM4 struct{}
@@ -89,7 +89,7 @@ func (k *PrivateKeyDILITHIUM4) Sign(msg []byte) ([]byte, error) {
 
 // SignHash implements the PrivateKey interface
 func (k *PrivateKeyDILITHIUM4) SignHash(hash []byte) ([]byte, error) {
-	sig := [DILITHIUM4SigLen]byte{}
+	sig := [mode4.SignatureSize]byte{}
 	mode4.SignTo(k.sk, hash, sig[:])
 	return sig[:], nil
 }
