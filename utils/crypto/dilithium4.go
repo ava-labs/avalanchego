@@ -8,36 +8,37 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/hashing"
-	"github.com/cloudflare/circl/sign/dilithium"
+	"github.com/dhrubabasu/circl/sign/dilithium"
+	"github.com/dhrubabasu/circl/sign/dilithium/mode4"
 )
 
 // DILITHIUM4SigLen is the number of bytes in a dilithium_4 signature
-const DILITHIUM4SigLen int = 3366
+const DILITHIUM4SigLen int = 3366 // dilithium.Mode4.SignatureSize()
 
 // FactoryDILITHIUM4 ...
 type FactoryDILITHIUM4 struct{}
 
 // NewPrivateKey implements the Factory interface
 func (*FactoryDILITHIUM4) NewPrivateKey() (PrivateKey, error) {
-	_, sk, err := dilithium.Mode4.GenerateKey(rand.Reader)
-	return &PrivateKeyDILITHIUM4{sk: &sk}, err
+	_, sk, err := mode4.GenerateKey(rand.Reader)
+	return &PrivateKeyDILITHIUM4{sk: sk}, err
 }
 
 // ToPublicKey implements the Factory interface
 func (*FactoryDILITHIUM4) ToPublicKey(b []byte) (PublicKey, error) {
-	pk := dilithium.Mode4.PublicKeyFromBytes(b)
-	return &PublicKeyDILITHIUM4{pk: &pk}, nil
+	pk := dilithium.Mode4.PublicKeyFromBytes(b).(*mode4.PublicKey)
+	return &PublicKeyDILITHIUM4{pk: pk}, nil
 }
 
 // ToPrivateKey implements the Factory interface
 func (*FactoryDILITHIUM4) ToPrivateKey(b []byte) (PrivateKey, error) {
-	sk := dilithium.Mode4.PrivateKeyFromBytes(b)
-	return &PrivateKeyDILITHIUM4{sk: &sk}, nil
+	sk := dilithium.Mode4.PrivateKeyFromBytes(b).(*mode4.PrivateKey)
+	return &PrivateKeyDILITHIUM4{sk: sk}, nil
 }
 
 // PublicKeyDILITHIUM4 ...
 type PublicKeyDILITHIUM4 struct {
-	pk    *dilithium.PublicKey
+	pk    *mode4.PublicKey
 	addr  ids.ShortID
 	bytes []byte
 }
@@ -49,7 +50,7 @@ func (k *PublicKeyDILITHIUM4) Verify(msg, sig []byte) bool {
 
 // VerifyHash implements the PublicKey interface
 func (k *PublicKeyDILITHIUM4) VerifyHash(hash, sig []byte) bool {
-	return dilithium.Mode4.Verify(*k.pk, hash, sig)
+	return mode4.Verify(k.pk, hash, sig)
 }
 
 // Address implements the PublicKey interface
@@ -68,7 +69,7 @@ func (k *PublicKeyDILITHIUM4) Bytes() []byte {
 
 // PrivateKeyDILITHIUM4 ...
 type PrivateKeyDILITHIUM4 struct {
-	sk    *dilithium.PrivateKey
+	sk    *mode4.PrivateKey
 	pk    *PublicKeyDILITHIUM4
 	bytes []byte
 }
@@ -76,7 +77,7 @@ type PrivateKeyDILITHIUM4 struct {
 // PublicKey implements the PrivateKey interface
 func (k *PrivateKeyDILITHIUM4) PublicKey() PublicKey {
 	if k.pk == nil {
-		k.pk = &PublicKeyDILITHIUM4{pk: (*k.sk).Public().(*dilithium.PublicKey)}
+		k.pk = &PublicKeyDILITHIUM4{pk: (*k.sk).Public().(*mode4.PublicKey)}
 	}
 	return k.pk
 }
@@ -88,7 +89,9 @@ func (k *PrivateKeyDILITHIUM4) Sign(msg []byte) ([]byte, error) {
 
 // SignHash implements the PrivateKey interface
 func (k *PrivateKeyDILITHIUM4) SignHash(hash []byte) ([]byte, error) {
-	return dilithium.Mode4.Sign(*k.sk, hash), nil
+	sig := [DILITHIUM4SigLen]byte{}
+	mode4.SignTo(k.sk, hash, sig[:])
+	return sig[:], nil
 }
 
 // Bytes implements the PrivateKey interface
