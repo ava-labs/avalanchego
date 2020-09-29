@@ -9,7 +9,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/hashing"
-	"github.com/dhrubabasu/circl/sign/dilithium/mode4"
+	"github.com/cloudflare/circl/sign/dilithium/mode4"
 )
 
 // DILITHIUM4SigLen is the number of bytes in a dilithium_4 signature
