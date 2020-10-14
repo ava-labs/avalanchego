@@ -18,6 +18,9 @@ const (
 
 	// DILITHIUM4PKeyLen is the number of bytes in a dilithium_4 public key
 	DILITHIUM4PKeyLen int = 1760 // mode4.PublicKeySize
+
+	// DILITHIUM4SeedSize is the number of bytes in a dilithium_4 seed
+	DILITHIUM4SeedSize int = 32 // mode4.SeedSize
 )
 
 // FactoryDILITHIUM4 ...
@@ -41,6 +44,14 @@ func (*FactoryDILITHIUM4) ToPrivateKey(b []byte) (PrivateKey, error) {
 	var sk mode4.PrivateKey
 	err := sk.UnmarshalBinary(b)
 	return &PrivateKeyDILITHIUM4{sk: &sk}, err
+}
+
+// NewKeyFromSeed exposes mode4.NewKeyFromSeed
+func (*FactoryDILITHIUM4) NewKeyFromSeed(b []byte) (PublicKey, PrivateKey) {
+	var seed [DILITHIUM4SeedSize]byte
+	copy(seed[:], b)
+	pk, sk := mode4.NewKeyFromSeed(&seed)
+	return &PublicKeyDILITHIUM4{pk: pk}, &PrivateKeyDILITHIUM4{sk: sk}
 }
 
 // PublicKeyDILITHIUM4 ...
