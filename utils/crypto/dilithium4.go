@@ -84,7 +84,8 @@ type PrivateKeyDILITHIUM4 struct {
 // PublicKey implements the PrivateKey interface
 func (k *PrivateKeyDILITHIUM4) PublicKey() PublicKey {
 	if k.pk == nil {
-		k.pk = &PublicKeyDILITHIUM4{pk: k.sk.Public().(*mode4.PublicKey)}
+		f := FactoryDILITHIUM4{}
+		k.pk = f.ToPublicKey(k.sk.Public().(*mode4.PublicKey).Bytes())
 	}
 	return k.pk
 }
@@ -101,5 +102,8 @@ func (k *PrivateKeyDILITHIUM4) SignHash(hash []byte) ([]byte, error) {
 
 // Bytes implements the PrivateKey interface
 func (k *PrivateKeyDILITHIUM4) Bytes() []byte {
-	return k.sk.Bytes()
+	if k.bytes == nil {
+		k.bytes = k.sk.Bytes()
+	}
+	return k.bytes
 }
