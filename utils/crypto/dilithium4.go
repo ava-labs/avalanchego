@@ -12,8 +12,13 @@ import (
 	"github.com/cloudflare/circl/sign/dilithium/mode4"
 )
 
-// DILITHIUM4SigLen is the number of bytes in a dilithium_4 signature
-const DILITHIUM4SigLen int = 3366 // mode4.SignatureSize
+const (
+	// DILITHIUM4SigLen is the number of bytes in a dilithium_4 signature
+	DILITHIUM4SigLen int = 3366 // mode4.SignatureSize
+
+	// DILITHIUM4PKeyLen is the number of bytes in a dilithium_4 public key
+	DILITHIUM4PKeyLen int = 1760 // mode4.PublicKeySize
+)
 
 // FactoryDILITHIUM4 ...
 type FactoryDILITHIUM4 struct{}
