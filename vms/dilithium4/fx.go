@@ -148,11 +148,14 @@ func (fx *Fx) VerifyCredentials(tx Tx, in *Input, cred *Credential, out *OutputO
 		// Make sure each signature in the signature list is from
 		// an owner of the output being consumed
 		sig := cred.Sigs[i]
-		pk, err := fx.DILITHIUM4Factory.ToPublicKey(cred.PKey[i])
+		pk, err := fx.DILITHIUM4Factory.ToPublicKey(cred.PKey[i][:])
 		if err != nil {
 			return err
 		}
-		if !pk.Verify(txHash, sig) {
+		if !pk.Verify(txHash, sig[:]) {
+			return errWrongSigner
+		}
+		if expectedAddress := out.Addrs[index]; !expectedAddress.Equals(pk.Address()) {
 			return errWrongSigner
 		}
 	}
