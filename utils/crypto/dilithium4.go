@@ -61,9 +61,15 @@ func (k *PublicKeyDILITHIUM4) VerifyHash(hash, sig []byte) bool {
 }
 
 // Address implements the PublicKey interface
-// TODO: What is the correct way to return an error here? We don't want to use a qsafe address
 func (k *PublicKeyDILITHIUM4) Address() ids.ShortID {
-	return ids.ShortID{}
+	if k.addr.IsZero() {
+		addr, err := ids.ToShortID(hashing.PubkeyBytesToAddress(k.Bytes()))
+		if err != nil {
+			panic(err)
+		}
+		k.addr = addr
+	}
+	return k.addr
 }
 
 // Bytes implements the PublicKey interface
