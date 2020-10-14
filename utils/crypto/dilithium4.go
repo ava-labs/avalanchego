@@ -90,8 +90,7 @@ type PrivateKeyDILITHIUM4 struct {
 // PublicKey implements the PrivateKey interface
 func (k *PrivateKeyDILITHIUM4) PublicKey() PublicKey {
 	if k.pk == nil {
-		f := FactoryDILITHIUM4{}
-		k.pk, err := f.ToPublicKey(k.sk.Public().(*mode4.PublicKey).Bytes())
+		k.pk = &PublicKeyDILITHIUM4{pk: k.sk.Public().(*mode4.PublicKey)}
 	}
 	return k.pk
 }
