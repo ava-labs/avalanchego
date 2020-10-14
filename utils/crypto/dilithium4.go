@@ -32,15 +32,15 @@ func (*FactoryDILITHIUM4) NewPrivateKey() (PrivateKey, error) {
 // ToPublicKey implements the Factory interface
 func (*FactoryDILITHIUM4) ToPublicKey(b []byte) (PublicKey, error) {
 	var pk *mode4.PublicKey
-	pk.UnmarshalBinary(b)
-	return &PublicKeyDILITHIUM4{pk: pk}, nil
+	err := pk.UnmarshalBinary(b)
+	return &PublicKeyDILITHIUM4{pk: pk}, err
 }
 
 // ToPrivateKey implements the Factory interface
 func (*FactoryDILITHIUM4) ToPrivateKey(b []byte) (PrivateKey, error) {
 	var sk *mode4.PrivateKey
-	sk.UnmarshalBinary(b)
-	return &PrivateKeyDILITHIUM4{sk: sk}, nil
+	err := sk.UnmarshalBinary(b)
+	return &PrivateKeyDILITHIUM4{sk: sk}, err
 }
 
 // PublicKeyDILITHIUM4 ...
@@ -91,7 +91,7 @@ type PrivateKeyDILITHIUM4 struct {
 func (k *PrivateKeyDILITHIUM4) PublicKey() PublicKey {
 	if k.pk == nil {
 		f := FactoryDILITHIUM4{}
-		k.pk = f.ToPublicKey(k.sk.Public().(*mode4.PublicKey).Bytes())
+		k.pk, err := f.ToPublicKey(k.sk.Public().(*mode4.PublicKey).Bytes())
 	}
 	return k.pk
 }
