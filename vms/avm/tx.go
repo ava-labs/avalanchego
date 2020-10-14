@@ -15,7 +15,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/hashing"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
-	"github.com/ava-labs/avalanchego/vms/dilithium4"
+	"github.com/ava-labs/avalanchego/vms/dilithium4fx"
 	"github.com/ava-labs/avalanchego/vms/nftfx"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 )
@@ -126,8 +126,8 @@ func (t *Tx) SignSECP256K1Fx(c codec.Codec, signers [][]*crypto.PrivateKeySECP25
 	return nil
 }
 
-// SignDILITHIUM4 ...
-func (t *Tx) SignDILITHIUM4(c codec.Codec, signers [][]*crypto.PrivateKeyDILITHIUM4) error {
+// SignDILITHIUM4Fx ...
+func (t *Tx) SignDILITHIUM4Fx(c codec.Codec, signers [][]*crypto.PrivateKeyDILITHIUM4) error {
 	unsignedBytes, err := c.Marshal(&t.UnsignedTx)
 	if err != nil {
 		return fmt.Errorf("problem creating transaction: %w", err)
@@ -135,7 +135,7 @@ func (t *Tx) SignDILITHIUM4(c codec.Codec, signers [][]*crypto.PrivateKeyDILITHI
 
 	hash := hashing.ComputeHash256(unsignedBytes)
 	for _, keys := range signers {
-		cred := &dilithium4.Credential{
+		cred := &dilithium4fx.Credential{
 			Sigs: make([][crypto.DILITHIUM4SigLen]byte, len(keys)),
 			PKey: make([][crypto.DILITHIUM4PKeyLen]byte, len(keys)),
 		}

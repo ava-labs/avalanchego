@@ -14,7 +14,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/crypto"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
-	"github.com/ava-labs/avalanchego/vms/dilithium4"
+	"github.com/ava-labs/avalanchego/vms/dilithium4fx"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 )
 
@@ -200,9 +200,9 @@ func TestQSafeBaseTxSerialization(t *testing.T) {
 		BlockchainID: chainID,
 		Outs: []*avax.TransferableOutput{{
 			Asset: avax.Asset{ID: asset},
-			Out: &dilithium4.TransferOutput{
+			Out: &dilithium4fx.TransferOutput{
 				Amt: 12345,
-				OutputOwners: dilithium4.OutputOwners{
+				OutputOwners: dilithium4fx.OutputOwners{
 					Threshold: 1,
 					Addrs:     []ids.ShortID{qKeys[0].PublicKey().Address()},
 				},
@@ -219,9 +219,9 @@ func TestQSafeBaseTxSerialization(t *testing.T) {
 				OutputIndex: 1,
 			},
 			Asset: avax.Asset{ID: asset},
-			In: &dilithium4.TransferInput{
+			In: &dilithium4fx.TransferInput{
 				Amt: 54321,
-				Input: dilithium4.Input{
+				Input: dilithium4fx.Input{
 					SigIndices: []uint32{2},
 				},
 			},
@@ -230,7 +230,7 @@ func TestQSafeBaseTxSerialization(t *testing.T) {
 	}}}
 
 	c := setupCodec()
-	if err := tx.SignDILITHIUM4(c, nil); err != nil {
+	if err := tx.SignDILITHIUM4Fx(c, nil); err != nil {
 		t.Fatal(err)
 	}
 
