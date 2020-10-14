@@ -31,16 +31,16 @@ func (*FactoryDILITHIUM4) NewPrivateKey() (PrivateKey, error) {
 
 // ToPublicKey implements the Factory interface
 func (*FactoryDILITHIUM4) ToPublicKey(b []byte) (PublicKey, error) {
-	var pk *mode4.PublicKey
+	var pk mode4.PublicKey
 	err := pk.UnmarshalBinary(b)
-	return &PublicKeyDILITHIUM4{pk: pk}, err
+	return &PublicKeyDILITHIUM4{pk: &pk}, err
 }
 
 // ToPrivateKey implements the Factory interface
 func (*FactoryDILITHIUM4) ToPrivateKey(b []byte) (PrivateKey, error) {
-	var sk *mode4.PrivateKey
+	var sk mode4.PrivateKey
 	err := sk.UnmarshalBinary(b)
-	return &PrivateKeyDILITHIUM4{sk: sk}, err
+	return &PrivateKeyDILITHIUM4{sk: &sk}, err
 }
 
 // PublicKeyDILITHIUM4 ...

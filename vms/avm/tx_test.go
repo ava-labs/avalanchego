@@ -12,6 +12,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/units"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
+	"github.com/ava-labs/avalanchego/vms/dilithium4"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 )
 
@@ -39,6 +40,9 @@ func setupCodec() codec.Codec {
 	c.RegisterType(&secp256k1fx.TransferOutput{})
 	c.RegisterType(&secp256k1fx.MintOperation{})
 	c.RegisterType(&secp256k1fx.Credential{})
+	c.RegisterType(&dilithium4.TransferInput{})
+	c.RegisterType(&dilithium4.TransferOutput{})
+	c.RegisterType(&dilithium4.Credential{})
 	return c
 }
 
