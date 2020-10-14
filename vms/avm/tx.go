@@ -137,7 +137,7 @@ func (t *Tx) SignDILITHIUM4(c codec.Codec, signers [][]*crypto.PrivateKeyDILITHI
 	for _, keys := range signers {
 		cred := &dilithium4.Credential{
 			Sigs: make([][crypto.DILITHIUM4SigLen]byte, len(keys)),
-			PKey: make([][crypto.DILITHIUM4PKeyLen]byte, len(keys))
+			PKey: make([][crypto.DILITHIUM4PKeyLen]byte, len(keys)),
 		}
 		for i, key := range keys {
 			sig, err := key.SignHash(hash)
