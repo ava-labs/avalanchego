@@ -8,7 +8,7 @@ require (
 	github.com/ava-labs/coreth v0.2.15-rc.4 // indirect
 	github.com/ava-labs/go-ethereum v1.9.3
 	github.com/btcsuite/btcutil v1.0.2
-	github.com/cloudflare/circl v1.0.1-0.20201012170155-424bd0aadce2
+	github.com/cloudflare/circl v1.0.1-0.20201014173823-2cc7fe033cbd
 	github.com/decred/dcrd/dcrec/secp256k1/v3 v3.0.0-20200627015759-01fd2de07837
 	github.com/dgrijalva/jwt-go v3.2.0+incompatible
 	github.com/golang/protobuf v1.4.2

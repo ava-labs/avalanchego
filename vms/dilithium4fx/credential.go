@@ -15,8 +15,8 @@ var (
 
 // Credential ...
 type Credential struct {
-	Sigs [][crypto.DILITHIUM4SigLen]byte  `serialize:"true" json:"signatures"`
-	PKey [][crypto.DILITHIUM4PKeyLen]byte `serialize:"true" json:"pubkey"`
+	Sigs  [][crypto.DILITHIUM4SigLen]byte  `serialize:"true" json:"signatures"`
+	PKeys [][crypto.DILITHIUM4PKeyLen]byte `serialize:"true" json:"pubkeys"`
 }
 
 // Verify ...

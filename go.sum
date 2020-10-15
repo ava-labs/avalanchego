@@ -58,8 +58,8 @@ github.com/cespare/xxhash v1.1.0/go.mod h1:XrSqR1VqqWfGrhpAt58auRo0WTKS1nRRg3ghf
 github.com/cespare/xxhash/v2 v2.1.1 h1:6MnRN8NT7+YBpUIWxHtefFZOKTAPgGjpQSxqLNn0+qY=
 github.com/cespare/xxhash/v2 v2.1.1/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/client9/misspell v0.3.4/go.mod h1:qj6jICC3Q7zFZvVWo7KLAzC3yx5G7kyvSDkc90ppPyw=
-github.com/cloudflare/circl v1.0.1-0.20201012170155-424bd0aadce2 h1:pXOTfZR9M7pE6mqpqE0DPxj/JP6CWXANlCw7YV2u83M=
-github.com/cloudflare/circl v1.0.1-0.20201012170155-424bd0aadce2/go.mod h1:FZ5/wjBDJLl7mktshIwBpn5lNmsFNcNsbj1jLKeFYOw=
+github.com/cloudflare/circl v1.0.1-0.20201014173823-2cc7fe033cbd h1:oaWM1K7u0ur/9JdzAOKP0VmKGWAfkpeHy1353yB0pts=
+github.com/cloudflare/circl v1.0.1-0.20201014173823-2cc7fe033cbd/go.mod h1:FZ5/wjBDJLl7mktshIwBpn5lNmsFNcNsbj1jLKeFYOw=
 github.com/cncf/udpa/go v0.0.0-20191209042840-269d4d468f6f/go.mod h1:M8M6+tZqaGXZJjfX53e64911xZQV5JYwmTeXPW+k8Sc=
 github.com/creack/pty v1.1.7/go.mod h1:lj5s0c3V2DBrqTV7llrYr5NG6My20zk30Fl46Y7DoTY=
 github.com/davecgh/go-spew v0.0.0-20171005155431-ecdeabc65495/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=

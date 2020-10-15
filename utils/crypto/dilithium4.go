@@ -4,9 +4,6 @@
 package crypto
 
 import (
-	"crypto"
-	"crypto/rand"
-
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/hashing"
 	"github.com/cloudflare/circl/sign/dilithium/mode4"
@@ -28,7 +25,7 @@ type FactoryDILITHIUM4 struct{}
 
 // NewPrivateKey implements the Factory interface
 func (*FactoryDILITHIUM4) NewPrivateKey() (PrivateKey, error) {
-	_, sk, err := mode4.GenerateKey(rand.Reader)
+	_, sk, err := mode4.GenerateKey(nil)
 	return &PrivateKeyDILITHIUM4{sk: sk}, err
 }
 
@@ -113,7 +110,9 @@ func (k *PrivateKeyDILITHIUM4) Sign(msg []byte) ([]byte, error) {
 
 // SignHash implements the PrivateKey interface
 func (k *PrivateKeyDILITHIUM4) SignHash(hash []byte) ([]byte, error) {
-	return k.sk.Sign(rand.Reader, hash, crypto.Hash(0))
+	var sig [DILITHIUM4SigLen]byte
+	mode4.SignTo(k.sk, hash, sig[:])
+	return sig[:], nil
 }
 
 // Bytes implements the PrivateKey interface
