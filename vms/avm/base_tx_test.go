@@ -199,7 +199,7 @@ func TestQSafeBaseTxSerialization(t *testing.T) {
 		NetworkID:    networkID,
 		BlockchainID: chainID,
 		Outs: []*avax.TransferableOutput{{
-			Asset: avax.Asset{ID: asset},
+			Asset: avax.Asset{ID: assetID},
 			Out: &dilithium4fx.TransferOutput{
 				Amt: 12345,
 				OutputOwners: dilithium4fx.OutputOwners{
@@ -218,7 +218,7 @@ func TestQSafeBaseTxSerialization(t *testing.T) {
 				}),
 				OutputIndex: 1,
 			},
-			Asset: avax.Asset{ID: asset},
+			Asset: avax.Asset{ID: assetID},
 			In: &dilithium4fx.TransferInput{
 				Amt: 54321,
 				Input: dilithium4fx.Input{
