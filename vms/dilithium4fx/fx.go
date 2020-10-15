@@ -42,7 +42,7 @@ func (fx *Fx) Initialize(vmIntf interface{}) error {
 	}
 
 	log := fx.VM.Logger()
-	log.Debug("Initializing diltihium4 fx")
+	log.Debug("Initializing dilithium4 fx")
 
 	c := fx.VM.Codec()
 	errs := wrappers.Errs{}
@@ -152,7 +152,7 @@ func (fx *Fx) VerifyCredentials(tx Tx, in *Input, cred *Credential, out *OutputO
 		if err != nil {
 			return err
 		}
-		if !pk.Verify(txHash, sig[:]) {
+		if !pk.VerifyHash(txHash, sig[:]) {
 			return errWrongSigner
 		}
 		if expectedAddress := out.Addrs[index]; !expectedAddress.Equals(pk.Address()) {
