@@ -681,7 +681,11 @@ func init() {
 	cb58 := formatting.CB58{}
 	f := crypto.FactoryDILITHIUM4{}
 
-	cb58.FromString("owe88QHHh7q6j3FqgRvpLZetptJJkj84DVnfbQv5SBmQpmikb")
+	err := cb58.FromString("owe88QHHh7q6j3FqgRvpLZetptJJkj84DVnfbQv5SBmQpmikb")
+	if err != nil {
+		panic(err)
+	}
+
 	pk, sk := f.NewKeyFromSeed(cb58.Bytes)
 	copy(addr2Bytes[:], pk.Address().Bytes())
 	addr2 = pk.Address()
