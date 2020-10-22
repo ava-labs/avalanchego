@@ -13,10 +13,15 @@ var (
 	errNilCredential = errors.New("nil credential")
 )
 
+// CredTuple ...
+type CredTuple struct {
+	Sig    [crypto.DILITHIUM4SigLen]byte
+	PubKey [crypto.DILITHIUM4PKeyLen]byte
+}
+
 // Credential ...
 type Credential struct {
-	Sigs  [][crypto.DILITHIUM4SigLen]byte  `serialize:"true" json:"signatures"`
-	PKeys [][crypto.DILITHIUM4PKeyLen]byte `serialize:"true" json:"pubkeys"`
+	Sigs []CredTuple `serialize:"true" json:"signatures"`
 }
 
 // Verify ...

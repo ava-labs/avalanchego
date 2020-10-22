@@ -147,8 +147,8 @@ func (fx *Fx) VerifyCredentials(tx Tx, in *Input, cred *Credential, out *OutputO
 	for i, index := range in.SigIndices {
 		// Make sure each signature in the signature list is from
 		// an owner of the output being consumed
-		sig := cred.Sigs[i]
-		pk, err := fx.DILITHIUM4Factory.ToPublicKey(cred.PKeys[i][:])
+		sig := cred.Sigs[i].Sig
+		pk, err := fx.DILITHIUM4Factory.ToPublicKey(cred.Sigs[i].PubKey[:])
 		if err != nil {
 			return err
 		}

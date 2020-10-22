@@ -777,11 +777,11 @@ func TestFxVerifyTransfer(t *testing.T) {
 		},
 	}
 	cred := &Credential{
-		Sigs: [][crypto.DILITHIUM4SigLen]byte{
-			sigBytes,
-		},
-		PKeys: [][crypto.DILITHIUM4PKeyLen]byte{
-			keyBytes,
+		Sigs: []CredTuple{
+			CredTuple{
+				Sig:    sigBytes,
+				PubKey: keyBytes,
+			},
 		},
 	}
 
@@ -815,11 +815,11 @@ func TestFxVerifyTransferNilTx(t *testing.T) {
 		},
 	}
 	cred := &Credential{
-		Sigs: [][crypto.DILITHIUM4SigLen]byte{
-			sigBytes,
-		},
-		PKeys: [][crypto.DILITHIUM4PKeyLen]byte{
-			keyBytes,
+		Sigs: []CredTuple{
+			CredTuple{
+				Sig:    sigBytes,
+				PubKey: keyBytes,
+			},
 		},
 	}
 
@@ -846,11 +846,11 @@ func TestFxVerifyTransferNilOutput(t *testing.T) {
 		},
 	}
 	cred := &Credential{
-		Sigs: [][crypto.DILITHIUM4SigLen]byte{
-			sigBytes,
-		},
-		PKeys: [][crypto.DILITHIUM4PKeyLen]byte{
-			keyBytes,
+		Sigs: []CredTuple{
+			CredTuple{
+				Sig:    sigBytes,
+				PubKey: keyBytes,
+			},
 		},
 	}
 
@@ -881,11 +881,11 @@ func TestFxVerifyTransferNilInput(t *testing.T) {
 		},
 	}
 	cred := &Credential{
-		Sigs: [][crypto.DILITHIUM4SigLen]byte{
-			sigBytes,
-		},
-		PKeys: [][crypto.DILITHIUM4PKeyLen]byte{
-			keyBytes,
+		Sigs: []CredTuple{
+			CredTuple{
+				Sig:    sigBytes,
+				PubKey: keyBytes,
+			},
 		},
 	}
 
@@ -955,11 +955,11 @@ func TestFxVerifyTransferInvalidOutput(t *testing.T) {
 		},
 	}
 	cred := &Credential{
-		Sigs: [][crypto.DILITHIUM4SigLen]byte{
-			sigBytes,
-		},
-		PKeys: [][crypto.DILITHIUM4PKeyLen]byte{
-			keyBytes,
+		Sigs: []CredTuple{
+			CredTuple{
+				Sig:    sigBytes,
+				PubKey: keyBytes,
+			},
 		},
 	}
 
@@ -996,11 +996,11 @@ func TestFxVerifyTransferWrongAmounts(t *testing.T) {
 		},
 	}
 	cred := &Credential{
-		Sigs: [][crypto.DILITHIUM4SigLen]byte{
-			sigBytes,
-		},
-		PKeys: [][crypto.DILITHIUM4PKeyLen]byte{
-			keyBytes,
+		Sigs: []CredTuple{
+			CredTuple{
+				Sig:    sigBytes,
+				PubKey: keyBytes,
+			},
 		},
 	}
 
@@ -1037,11 +1037,11 @@ func TestFxVerifyTransferTimelocked(t *testing.T) {
 		},
 	}
 	cred := &Credential{
-		Sigs: [][crypto.DILITHIUM4SigLen]byte{
-			sigBytes,
-		},
-		PKeys: [][crypto.DILITHIUM4PKeyLen]byte{
-			keyBytes,
+		Sigs: []CredTuple{
+			CredTuple{
+				Sig:    sigBytes,
+				PubKey: keyBytes,
+			},
 		},
 	}
 
@@ -1078,13 +1078,11 @@ func TestFxVerifyTransferTooManySigners(t *testing.T) {
 		},
 	}
 	cred := &Credential{
-		Sigs: [][crypto.DILITHIUM4SigLen]byte{
-			sigBytes,
-			{},
-		},
-		PKeys: [][crypto.DILITHIUM4PKeyLen]byte{
-			keyBytes,
-			{},
+		Sigs: []CredTuple{
+			CredTuple{
+				Sig:    sigBytes,
+				PubKey: keyBytes,
+			},
 		},
 	}
 
@@ -1121,8 +1119,7 @@ func TestFxVerifyTransferTooFewSigners(t *testing.T) {
 		},
 	}
 	cred := &Credential{
-		Sigs:  [][crypto.DILITHIUM4SigLen]byte{},
-		PKeys: [][crypto.DILITHIUM4PKeyLen]byte{},
+		Sigs: []CredTuple{},
 	}
 
 	if err := fx.VerifyTransfer(tx, in, cred, out); err == nil {
@@ -1158,13 +1155,12 @@ func TestFxVerifyTransferMismatchedSigners(t *testing.T) {
 		},
 	}
 	cred := &Credential{
-		Sigs: [][crypto.DILITHIUM4SigLen]byte{
-			sigBytes,
-			{},
-		},
-		PKeys: [][crypto.DILITHIUM4PKeyLen]byte{
-			keyBytes,
-			{},
+		Sigs: []CredTuple{
+			CredTuple{
+				Sig:    sigBytes,
+				PubKey: keyBytes,
+			},
+			CredTuple{},
 		},
 	}
 
@@ -1204,11 +1200,8 @@ func TestFxVerifyTransferInvalidSignature(t *testing.T) {
 		},
 	}
 	cred := &Credential{
-		Sigs: [][crypto.DILITHIUM4SigLen]byte{
-			{},
-		},
-		PKeys: [][crypto.DILITHIUM4PKeyLen]byte{
-			{},
+		Sigs: []CredTuple{
+			CredTuple{},
 		},
 	}
 
@@ -1256,11 +1249,11 @@ func TestFxVerifyTransferWrongSigner(t *testing.T) {
 		},
 	}
 	cred := &Credential{
-		Sigs: [][crypto.DILITHIUM4SigLen]byte{
-			sigBytes,
-		},
-		PKeys: [][crypto.DILITHIUM4PKeyLen]byte{
-			keyBytes,
+		Sigs: []CredTuple{
+			CredTuple{
+				Sig:    sigBytes,
+				PubKey: keyBytes,
+			},
 		},
 	}
 
@@ -1304,8 +1297,7 @@ func TestVerifyPermission(t *testing.T) {
 			&testTx{bytes: txBytes},
 			&Input{SigIndices: []uint32{}},
 			&Credential{
-				Sigs:  [][crypto.DILITHIUM4SigLen]byte{},
-				PKeys: [][crypto.DILITHIUM4PKeyLen]byte{},
+				Sigs: []CredTuple{},
 			},
 			&OutputOwners{
 				Threshold: 0,
@@ -1318,8 +1310,7 @@ func TestVerifyPermission(t *testing.T) {
 			&testTx{bytes: txBytes},
 			&Input{SigIndices: []uint32{}},
 			&Credential{
-				Sigs:  [][crypto.DILITHIUM4SigLen]byte{},
-				PKeys: [][crypto.DILITHIUM4PKeyLen]byte{},
+				Sigs: []CredTuple{},
 			},
 			&OutputOwners{
 				Threshold: 0,
@@ -1332,8 +1323,12 @@ func TestVerifyPermission(t *testing.T) {
 			&testTx{bytes: txBytes},
 			&Input{SigIndices: []uint32{0}},
 			&Credential{
-				Sigs:  [][crypto.DILITHIUM4SigLen]byte{sigBytes},
-				PKeys: [][crypto.DILITHIUM4PKeyLen]byte{keyBytes},
+				Sigs: []CredTuple{
+					CredTuple{
+						Sig:    sigBytes,
+						PubKey: keyBytes,
+					},
+				},
 			},
 			&OutputOwners{
 				Threshold: 1,
@@ -1346,8 +1341,12 @@ func TestVerifyPermission(t *testing.T) {
 			&testTx{bytes: txBytes},
 			&Input{SigIndices: []uint32{0}},
 			&Credential{
-				Sigs:  [][crypto.DILITHIUM4SigLen]byte{sigBytes},
-				PKeys: [][crypto.DILITHIUM4PKeyLen]byte{keyBytes},
+				Sigs: []CredTuple{
+					CredTuple{
+						Sig:    sigBytes,
+						PubKey: keyBytes,
+					},
+				},
 			},
 			&OutputOwners{
 				Threshold: 0,
@@ -1360,8 +1359,7 @@ func TestVerifyPermission(t *testing.T) {
 			&testTx{bytes: txBytes},
 			&Input{SigIndices: []uint32{}},
 			&Credential{
-				Sigs:  [][crypto.DILITHIUM4SigLen]byte{},
-				PKeys: [][crypto.DILITHIUM4PKeyLen]byte{},
+				Sigs: []CredTuple{},
 			},
 			&OutputOwners{
 				Threshold: 1,
@@ -1374,8 +1372,12 @@ func TestVerifyPermission(t *testing.T) {
 			&testTx{bytes: txBytes},
 			&Input{SigIndices: []uint32{0}},
 			&Credential{
-				Sigs:  [][crypto.DILITHIUM4SigLen]byte{sigBytes},
-				PKeys: [][crypto.DILITHIUM4PKeyLen]byte{keyBytes},
+				Sigs: []CredTuple{
+					CredTuple{
+						Sig:    sigBytes,
+						PubKey: keyBytes,
+					},
+				},
 			},
 			&OutputOwners{
 				Threshold: 1,
@@ -1388,8 +1390,16 @@ func TestVerifyPermission(t *testing.T) {
 			&testTx{bytes: txBytes},
 			&Input{SigIndices: []uint32{0, 0}},
 			&Credential{
-				Sigs:  [][crypto.DILITHIUM4SigLen]byte{sigBytes, sigBytes},
-				PKeys: [][crypto.DILITHIUM4PKeyLen]byte{keyBytes, keyBytes},
+				Sigs: []CredTuple{
+					CredTuple{
+						Sig:    sigBytes,
+						PubKey: keyBytes,
+					},
+					CredTuple{
+						Sig:    sigBytes,
+						PubKey: keyBytes,
+					},
+				},
 			},
 			&OutputOwners{
 				Threshold: 2,
@@ -1402,8 +1412,16 @@ func TestVerifyPermission(t *testing.T) {
 			&testTx{bytes: txBytes},
 			&Input{SigIndices: []uint32{0, 1}},
 			&Credential{
-				Sigs:  [][crypto.DILITHIUM4SigLen]byte{sigBytes, sigBytes},
-				PKeys: [][crypto.DILITHIUM4PKeyLen]byte{keyBytes, keyBytes},
+				Sigs: []CredTuple{
+					CredTuple{
+						Sig:    sigBytes,
+						PubKey: keyBytes,
+					},
+					CredTuple{
+						Sig:    sigBytes,
+						PubKey: keyBytes,
+					},
+				},
 			},
 			&OutputOwners{
 				Threshold: 2,
@@ -1416,8 +1434,16 @@ func TestVerifyPermission(t *testing.T) {
 			&testTx{bytes: txBytes},
 			&Input{SigIndices: []uint32{0, 1}},
 			&Credential{
-				Sigs:  [][crypto.DILITHIUM4SigLen]byte{sigBytes, sig2Bytes},
-				PKeys: [][crypto.DILITHIUM4PKeyLen]byte{keyBytes, key2Bytes},
+				Sigs: []CredTuple{
+					CredTuple{
+						Sig:    sigBytes,
+						PubKey: keyBytes,
+					},
+					CredTuple{
+						Sig:    sig2Bytes,
+						PubKey: key2Bytes,
+					},
+				},
 			},
 			&OutputOwners{
 				Threshold: 2,
@@ -1430,8 +1456,16 @@ func TestVerifyPermission(t *testing.T) {
 			&testTx{bytes: txBytes},
 			&Input{SigIndices: []uint32{1, 0}},
 			&Credential{
-				Sigs:  [][crypto.DILITHIUM4SigLen]byte{sig2Bytes, sigBytes},
-				PKeys: [][crypto.DILITHIUM4PKeyLen]byte{key2Bytes, keyBytes},
+				Sigs: []CredTuple{
+					CredTuple{
+						Sig:    sig2Bytes,
+						PubKey: key2Bytes,
+					},
+					CredTuple{
+						Sig:    sigBytes,
+						PubKey: keyBytes,
+					},
+				},
 			},
 			&OutputOwners{
 				Threshold: 2,

@@ -141,16 +141,17 @@ func (t *Tx) SignDILITHIUM4Fx(c codec.Codec, signers [][]*crypto.PrivateKeyDILIT
 	hash := hashing.ComputeHash256(unsignedBytes)
 	for _, keys := range signers {
 		cred := &dilithium4fx.Credential{
-			Sigs:  make([][crypto.DILITHIUM4SigLen]byte, len(keys)),
-			PKeys: make([][crypto.DILITHIUM4PKeyLen]byte, len(keys)),
+			Sigs: make([]dilithium4fx.CredTuple, len(keys)),
 		}
 		for i, key := range keys {
 			sig, err := key.SignHash(hash)
 			if err != nil {
 				return fmt.Errorf("problem creating transaction: %w", err)
 			}
-			copy(cred.Sigs[i][:], sig)
-			copy(cred.PKeys[i][:], key.PublicKey().Bytes())
+			tuple := &dilithium4fx.CredTuple{}
+			copy(tuple.Sig[:], sig)
+			copy(tuple.PubKey[:], key.PublicKey().Bytes())
+			cred.Sigs[i] = *tuple
 		}
 		t.Creds = append(t.Creds, cred)
 	}
