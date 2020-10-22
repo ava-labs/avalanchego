@@ -778,7 +778,7 @@ func TestFxVerifyTransfer(t *testing.T) {
 	}
 	cred := &Credential{
 		Sigs: []CredTuple{
-			CredTuple{
+			{
 				Sig:    sigBytes,
 				PubKey: keyBytes,
 			},
@@ -816,7 +816,7 @@ func TestFxVerifyTransferNilTx(t *testing.T) {
 	}
 	cred := &Credential{
 		Sigs: []CredTuple{
-			CredTuple{
+			{
 				Sig:    sigBytes,
 				PubKey: keyBytes,
 			},
@@ -847,7 +847,7 @@ func TestFxVerifyTransferNilOutput(t *testing.T) {
 	}
 	cred := &Credential{
 		Sigs: []CredTuple{
-			CredTuple{
+			{
 				Sig:    sigBytes,
 				PubKey: keyBytes,
 			},
@@ -882,7 +882,7 @@ func TestFxVerifyTransferNilInput(t *testing.T) {
 	}
 	cred := &Credential{
 		Sigs: []CredTuple{
-			CredTuple{
+			{
 				Sig:    sigBytes,
 				PubKey: keyBytes,
 			},
@@ -956,7 +956,7 @@ func TestFxVerifyTransferInvalidOutput(t *testing.T) {
 	}
 	cred := &Credential{
 		Sigs: []CredTuple{
-			CredTuple{
+			{
 				Sig:    sigBytes,
 				PubKey: keyBytes,
 			},
@@ -997,7 +997,7 @@ func TestFxVerifyTransferWrongAmounts(t *testing.T) {
 	}
 	cred := &Credential{
 		Sigs: []CredTuple{
-			CredTuple{
+			{
 				Sig:    sigBytes,
 				PubKey: keyBytes,
 			},
@@ -1038,7 +1038,7 @@ func TestFxVerifyTransferTimelocked(t *testing.T) {
 	}
 	cred := &Credential{
 		Sigs: []CredTuple{
-			CredTuple{
+			{
 				Sig:    sigBytes,
 				PubKey: keyBytes,
 			},
@@ -1079,7 +1079,7 @@ func TestFxVerifyTransferTooManySigners(t *testing.T) {
 	}
 	cred := &Credential{
 		Sigs: []CredTuple{
-			CredTuple{
+			{
 				Sig:    sigBytes,
 				PubKey: keyBytes,
 			},
@@ -1156,11 +1156,11 @@ func TestFxVerifyTransferMismatchedSigners(t *testing.T) {
 	}
 	cred := &Credential{
 		Sigs: []CredTuple{
-			CredTuple{
+			{
 				Sig:    sigBytes,
 				PubKey: keyBytes,
 			},
-			CredTuple{},
+			{},
 		},
 	}
 
@@ -1201,7 +1201,7 @@ func TestFxVerifyTransferInvalidSignature(t *testing.T) {
 	}
 	cred := &Credential{
 		Sigs: []CredTuple{
-			CredTuple{},
+			{},
 		},
 	}
 
@@ -1250,7 +1250,7 @@ func TestFxVerifyTransferWrongSigner(t *testing.T) {
 	}
 	cred := &Credential{
 		Sigs: []CredTuple{
-			CredTuple{
+			{
 				Sig:    sigBytes,
 				PubKey: keyBytes,
 			},
@@ -1324,7 +1324,7 @@ func TestVerifyPermission(t *testing.T) {
 			&Input{SigIndices: []uint32{0}},
 			&Credential{
 				Sigs: []CredTuple{
-					CredTuple{
+					{
 						Sig:    sigBytes,
 						PubKey: keyBytes,
 					},
@@ -1342,7 +1342,7 @@ func TestVerifyPermission(t *testing.T) {
 			&Input{SigIndices: []uint32{0}},
 			&Credential{
 				Sigs: []CredTuple{
-					CredTuple{
+					{
 						Sig:    sigBytes,
 						PubKey: keyBytes,
 					},
@@ -1373,7 +1373,7 @@ func TestVerifyPermission(t *testing.T) {
 			&Input{SigIndices: []uint32{0}},
 			&Credential{
 				Sigs: []CredTuple{
-					CredTuple{
+					{
 						Sig:    sigBytes,
 						PubKey: keyBytes,
 					},
@@ -1391,11 +1391,11 @@ func TestVerifyPermission(t *testing.T) {
 			&Input{SigIndices: []uint32{0, 0}},
 			&Credential{
 				Sigs: []CredTuple{
-					CredTuple{
+					{
 						Sig:    sigBytes,
 						PubKey: keyBytes,
 					},
-					CredTuple{
+					{
 						Sig:    sigBytes,
 						PubKey: keyBytes,
 					},
@@ -1413,11 +1413,11 @@ func TestVerifyPermission(t *testing.T) {
 			&Input{SigIndices: []uint32{0, 1}},
 			&Credential{
 				Sigs: []CredTuple{
-					CredTuple{
+					{
 						Sig:    sigBytes,
 						PubKey: keyBytes,
 					},
-					CredTuple{
+					{
 						Sig:    sigBytes,
 						PubKey: keyBytes,
 					},
@@ -1435,11 +1435,11 @@ func TestVerifyPermission(t *testing.T) {
 			&Input{SigIndices: []uint32{0, 1}},
 			&Credential{
 				Sigs: []CredTuple{
-					CredTuple{
+					{
 						Sig:    sigBytes,
 						PubKey: keyBytes,
 					},
-					CredTuple{
+					{
 						Sig:    sig2Bytes,
 						PubKey: key2Bytes,
 					},
@@ -1457,11 +1457,11 @@ func TestVerifyPermission(t *testing.T) {
 			&Input{SigIndices: []uint32{1, 0}},
 			&Credential{
 				Sigs: []CredTuple{
-					CredTuple{
+					{
 						Sig:    sig2Bytes,
 						PubKey: key2Bytes,
 					},
-					CredTuple{
+					{
 						Sig:    sigBytes,
 						PubKey: keyBytes,
 					},
