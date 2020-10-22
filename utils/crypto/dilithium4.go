@@ -11,13 +11,13 @@ import (
 
 const (
 	// DILITHIUM4SigLen is the number of bytes in a dilithium_4 signature
-	DILITHIUM4SigLen = 3366 // mode4.SignatureSize
+	DILITHIUM4SigLen = mode4.SignatureSize // 3366
 
 	// DILITHIUM4PKeyLen is the number of bytes in a dilithium_4 public key
-	DILITHIUM4PKeyLen = 1760 // mode4.PublicKeySize
+	DILITHIUM4PKeyLen = mode4.PublicKeySize // 1760
 
 	// DILITHIUM4SeedSize is the number of bytes in a dilithium_4 seed
-	DILITHIUM4SeedSize = 32 // mode4.SeedSize
+	DILITHIUM4SeedSize = mode4.SeedSize // 32
 )
 
 // FactoryDILITHIUM4 ...
