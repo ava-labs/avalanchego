@@ -18,14 +18,15 @@ var (
 	errWrongUTXOType       = errors.New("wrong utxo type")
 	errWrongInputType      = errors.New("wrong input type")
 	errWrongCredentialType = errors.New("wrong credential type")
-	errWrongOwnerType      = errors.New("wrong owner type")
 
+	errWrongNumberOfUTXOs             = errors.New("wrong number of UTXOs for the operation")
 	errWrongAmounts                   = errors.New("input is consuming a different amount than expected")
 	errTimelocked                     = errors.New("output is time locked")
 	errTooManySigners                 = errors.New("input has more signers than expected")
 	errTooFewSigners                  = errors.New("input has less signers than expected")
 	errInputCredentialSignersMismatch = errors.New("input expected a different number of signers than provided in the credential")
 	errWrongSigner                    = errors.New("credential does not include expected signer")
+	errWrongOperationType             = errors.New("wrong operation type")
 )
 
 // Fx describes the dilithium4 feature extension
@@ -69,30 +70,6 @@ func (fx *Fx) Bootstrapping() error { return nil }
 
 // Bootstrapped ...
 func (fx *Fx) Bootstrapped() error { fx.bootstrapped = true; return nil }
-
-// VerifyPermission returns nil iff [credIntf] proves that [controlGroup] assents to [txIntf]
-func (fx *Fx) VerifyPermission(txIntf, inIntf, credIntf, ownerIntf interface{}) error {
-	tx, ok := txIntf.(Tx)
-	if !ok {
-		return errWrongTxType
-	}
-	in, ok := inIntf.(*Input)
-	if !ok {
-		return errWrongInputType
-	}
-	cred, ok := credIntf.(*Credential)
-	if !ok {
-		return errWrongCredentialType
-	}
-	owner, ok := ownerIntf.(*OutputOwners)
-	if !ok {
-		return errWrongOwnerType
-	}
-	if err := verify.All(in, cred, owner); err != nil {
-		return err
-	}
-	return fx.VerifyCredentials(tx, in, cred, owner)
-}
 
 // VerifyTransfer ...
 func (fx *Fx) VerifyTransfer(txIntf, inIntf, credIntf, utxoIntf interface{}) error {
@@ -163,18 +140,20 @@ func (fx *Fx) VerifyCredentials(tx Tx, in *Input, cred *Credential, out *OutputO
 	return nil
 }
 
-// CreateOutput creates a new output with the provided control group worth
-// the specified amount
-func (fx *Fx) CreateOutput(amount uint64, ownerIntf interface{}) (interface{}, error) {
-	owner, ok := ownerIntf.(*OutputOwners)
+// VerifyOperation ...
+func (fx *Fx) VerifyOperation(txIntf, opIntf, credIntf interface{}, utxosIntf []interface{}) error {
+	_, ok := txIntf.(Tx)
+	switch {
+	case !ok:
+		return errWrongTxType
+	case len(utxosIntf) != 1:
+		return errWrongNumberOfUTXOs
+	}
+
+	_, ok = credIntf.(*Credential)
 	if !ok {
-		return nil, errWrongOwnerType
+		return errWrongCredentialType
 	}
-	if err := owner.Verify(); err != nil {
-		return nil, err
-	}
-	return &TransferOutput{
-		Amt:          amount,
-		OutputOwners: *owner,
-	}, nil
+
+	return errWrongOperationType
 }

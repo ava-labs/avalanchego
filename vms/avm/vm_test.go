@@ -26,6 +26,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/wrappers"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
+	"github.com/ava-labs/avalanchego/vms/dilithium4fx"
 	"github.com/ava-labs/avalanchego/vms/nftfx"
 	"github.com/ava-labs/avalanchego/vms/propertyfx"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
@@ -270,6 +271,10 @@ func GenesisVM(t *testing.T) ([]byte, chan common.Message, *VM, *atomic.Memory) 
 			{
 				ID: nftfx.ID,
 				Fx: &nftfx.Fx{},
+			},
+			{
+				ID: dilithium4fx.ID,
+				Fx: &dilithium4fx.Fx{},
 			},
 		},
 	)
