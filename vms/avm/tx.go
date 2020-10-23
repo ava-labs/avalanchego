@@ -148,10 +148,8 @@ func (t *Tx) SignDILITHIUM4Fx(c codec.Codec, signers [][]*crypto.PrivateKeyDILIT
 			if err != nil {
 				return fmt.Errorf("problem creating transaction: %w", err)
 			}
-			tuple := &dilithium4fx.CredTuple{}
-			copy(tuple.Sig[:], sig)
-			copy(tuple.PubKey[:], key.PublicKey().Bytes())
-			cred.Sigs[i] = *tuple
+			copy(cred.Sigs[i].Sig[:], sig)
+			copy(cred.Sigs[i].PubKey[:], key.PublicKey().Bytes())
 		}
 		t.Creds = append(t.Creds, cred)
 	}
