@@ -19,7 +19,6 @@ var (
 	errWrongInputType      = errors.New("wrong input type")
 	errWrongCredentialType = errors.New("wrong credential type")
 
-	errWrongNumberOfUTXOs             = errors.New("wrong number of UTXOs for the operation")
 	errWrongAmounts                   = errors.New("input is consuming a different amount than expected")
 	errTimelocked                     = errors.New("output is time locked")
 	errTooManySigners                 = errors.New("input has more signers than expected")
@@ -142,18 +141,5 @@ func (fx *Fx) VerifyCredentials(tx Tx, in *Input, cred *Credential, out *OutputO
 
 // VerifyOperation ...
 func (fx *Fx) VerifyOperation(txIntf, opIntf, credIntf interface{}, utxosIntf []interface{}) error {
-	_, ok := txIntf.(Tx)
-	switch {
-	case !ok:
-		return errWrongTxType
-	case len(utxosIntf) != 1:
-		return errWrongNumberOfUTXOs
-	}
-
-	_, ok = credIntf.(*Credential)
-	if !ok {
-		return errWrongCredentialType
-	}
-
 	return errWrongOperationType
 }

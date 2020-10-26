@@ -15,8 +15,8 @@ var (
 
 // CredTuple ...
 type CredTuple struct {
-	Sig    [crypto.DILITHIUM4SigLen]byte
-	PubKey [crypto.DILITHIUM4PKeyLen]byte
+	PubKey [crypto.DILITHIUM4PKeyLen]byte `serialize:"true" json:"publickey"`
+	Sig    [crypto.DILITHIUM4SigLen]byte  `serialize:"true" json:"signature"`
 }
 
 // Credential ...
