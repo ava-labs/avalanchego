@@ -950,13 +950,11 @@ func TestInit(t *testing.T) {
 	f := crypto.FactoryDILITHIUM5{}
 
 	pk2, err := f.NewPrivateKey()
-
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	sig2, err := pk2.Sign(txBytes)
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -983,6 +981,7 @@ func TestInit(t *testing.T) {
 		t.Fatalf("signature or public key of addr2 is invalid")
 	}
 }
+
 func TestFxInitialize(t *testing.T) {
 	vm := TestVM{
 		Codec: linearcodec.NewDefault(),
