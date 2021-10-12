@@ -9,13 +9,11 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/database"
-	"github.com/ava-labs/avalanchego/database/versiondb"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/utils/constants"
+	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/utils/math"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
-
-	safemath "github.com/ava-labs/avalanchego/utils/math"
 )
 
 var (
@@ -45,19 +43,35 @@ type UnsignedRewardValidatorTx struct {
 	shouldPreferCommit bool
 }
 
-// SemanticVerify this transaction performs a valid state transition.
+func (tx *UnsignedRewardValidatorTx) InitCtx(*snow.Context) {}
+
+func (tx *UnsignedRewardValidatorTx) InputIDs() ids.Set {
+	return nil
+}
+
+func (tx *UnsignedRewardValidatorTx) SyntacticVerify(*snow.Context) error {
+	return nil
+}
+
+// Attempts to verify this transaction with the provided state.
+func (tx *UnsignedRewardValidatorTx) SemanticVerify(vm *VM, parentState MutableState, stx *Tx) error {
+	_, _, _, _, err := tx.Execute(vm, parentState, stx)
+	return err
+}
+
+// Execute this transaction.
 //
 // The current validating set must have at least one member.
 // The next validator to be removed must be the validator specified in this block.
 // The next validator to be removed must be have an end time equal to the current
 //   chain timestamp.
-func (tx *UnsignedRewardValidatorTx) SemanticVerify(
+func (tx *UnsignedRewardValidatorTx) Execute(
 	vm *VM,
-	db database.Database,
+	parentState MutableState,
 	stx *Tx,
 ) (
-	*versiondb.Database,
-	*versiondb.Database,
+	VersionedState,
+	VersionedState,
 	func() error,
 	func() error,
 	TxError,
@@ -65,63 +79,72 @@ func (tx *UnsignedRewardValidatorTx) SemanticVerify(
 	switch {
 	case tx == nil:
 		return nil, nil, nil, nil, tempError{errNilTx}
-	case tx.TxID.IsZero():
+	case tx.TxID == ids.Empty:
 		return nil, nil, nil, nil, tempError{errInvalidID}
 	case len(stx.Creds) != 0:
 		return nil, nil, nil, nil, permError{errWrongNumberOfCredentials}
 	}
 
-	stakerTx, err := vm.nextStakerStop(db, constants.PrimaryNetworkID)
-	if err != nil {
+	currentStakers := parentState.CurrentStakerChainState()
+	stakerTx, stakerReward, err := currentStakers.GetNextStaker()
+	if err == database.ErrNotFound {
 		return nil, nil, nil, nil, permError{
 			fmt.Errorf("failed to get next staker stop time: %w", err),
 		}
 	}
-	if stakerID := stakerTx.Tx.ID(); !stakerID.Equals(tx.TxID) {
-		return nil, nil, nil, nil, permError{fmt.Errorf("attempting to remove TxID: %s. Should be removing %s",
-			tx.TxID,
-			stakerID)}
+	if err != nil {
+		return nil, nil, nil, nil, tempError{err}
 	}
 
-	// Verify that the chain's timestamp is the validator's end time
-	currentTime, err := vm.getTimestamp(db)
-	if err != nil {
-		return nil, nil, nil, nil, tempError{
-			fmt.Errorf("failed to get timestamp: %w", err),
+	stakerID := stakerTx.ID()
+	if stakerID != tx.TxID {
+		return nil, nil, nil, nil, permError{
+			fmt.Errorf(
+				"attempting to remove TxID: %s. Should be removing %s",
+				tx.TxID,
+				stakerID,
+			),
 		}
 	}
 
-	staker, ok := stakerTx.Tx.UnsignedTx.(TimedTx)
+	// Verify that the chain's timestamp is the validator's end time
+	currentTime := parentState.GetTimestamp()
+	staker, ok := stakerTx.UnsignedTx.(TimedTx)
 	if !ok {
 		return nil, nil, nil, nil, permError{errWrongTxType}
 	}
 	if endTime := staker.EndTime(); !endTime.Equal(currentTime) {
-		return nil, nil, nil, nil, permError{fmt.Errorf("attempting to remove TxID: %s before their end time %s",
-			tx.TxID,
-			endTime)}
-	}
-
-	// If this tx's proposal is committed, remove the validator from the validator set
-	onCommitDB := versiondb.New(db)
-	if err := vm.removeStaker(onCommitDB, constants.PrimaryNetworkID, stakerTx); err != nil {
-		return nil, nil, nil, nil, tempError{
-			fmt.Errorf("failed to remove staker: %w", err),
+		return nil, nil, nil, nil, permError{
+			fmt.Errorf(
+				"attempting to remove TxID: %s before their end time %s",
+				tx.TxID,
+				endTime,
+			),
 		}
 	}
 
-	// If this tx's proposal is aborted, remove the validator from the validator set
-	onAbortDB := versiondb.New(db)
-	if err := vm.removeStaker(onAbortDB, constants.PrimaryNetworkID, stakerTx); err != nil {
-		return nil, nil, nil, nil, tempError{
-			fmt.Errorf("failed to remove staker: %w", err),
-		}
+	newlyCurrentStakers, err := currentStakers.DeleteNextStaker()
+	if err != nil {
+		return nil, nil, nil, nil, permError{err}
 	}
+
+	pendingStakers := parentState.PendingStakerChainState()
+	onCommitState := newVersionedState(parentState, newlyCurrentStakers, pendingStakers)
+	onAbortState := newVersionedState(parentState, newlyCurrentStakers, pendingStakers)
+
+	// If the reward is aborted, then the current supply should be decreased.
+	currentSupply := onAbortState.GetCurrentSupply()
+	newSupply, err := math.Sub64(currentSupply, stakerReward)
+	if err != nil {
+		return nil, nil, nil, nil, permError{err}
+	}
+	onAbortState.SetCurrentSupply(newSupply)
 
 	var (
 		nodeID    ids.ShortID
 		startTime time.Time
 	)
-	switch uStakerTx := stakerTx.Tx.UnsignedTx.(type) {
+	switch uStakerTx := stakerTx.UnsignedTx.(type) {
 	case *UnsignedAddValidatorTx:
 		// Refund the stake here
 		for i, out := range uStakerTx.Stake {
@@ -130,25 +153,16 @@ func (tx *UnsignedRewardValidatorTx) SemanticVerify(
 					TxID:        tx.TxID,
 					OutputIndex: uint32(len(uStakerTx.Outs) + i),
 				},
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				Out:   out.Output(),
 			}
-
-			if err := vm.putUTXO(onCommitDB, utxo); err != nil {
-				return nil, nil, nil, nil, tempError{
-					fmt.Errorf("failed to put UTXO: %w", err),
-				}
-			}
-			if err := vm.putUTXO(onAbortDB, utxo); err != nil {
-				return nil, nil, nil, nil, tempError{
-					fmt.Errorf("failed to put UTXO: %w", err),
-				}
-			}
+			onCommitState.AddUTXO(utxo)
+			onAbortState.AddUTXO(utxo)
 		}
 
 		// Provide the reward here
-		if stakerTx.Reward > 0 {
-			outIntf, err := vm.fx.CreateOutput(stakerTx.Reward, uStakerTx.RewardsOwner)
+		if stakerReward > 0 {
+			outIntf, err := vm.fx.CreateOutput(stakerReward, uStakerTx.RewardsOwner)
 			if err != nil {
 				return nil, nil, nil, nil, permError{
 					fmt.Errorf("failed to create output: %w", err),
@@ -158,52 +172,41 @@ func (tx *UnsignedRewardValidatorTx) SemanticVerify(
 			if !ok {
 				return nil, nil, nil, nil, permError{errInvalidState}
 			}
-			if err := vm.putUTXO(onCommitDB, &avax.UTXO{
+
+			utxo := &avax.UTXO{
 				UTXOID: avax.UTXOID{
 					TxID:        tx.TxID,
 					OutputIndex: uint32(len(uStakerTx.Outs) + len(uStakerTx.Stake)),
 				},
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				Out:   out,
-			}); err != nil {
-				return nil, nil, nil, nil, tempError{
-					fmt.Errorf("failed to create output: %w", err),
-				}
 			}
 
-			currentSupply, err := vm.getCurrentSupply(onAbortDB)
-			if err != nil {
-				return nil, nil, nil, nil, tempError{
-					fmt.Errorf("failed to get current supply: %w", err),
-				}
-			}
-			newSupply, err := safemath.Sub64(currentSupply, stakerTx.Reward)
-			if err != nil {
-				return nil, nil, nil, nil, permError{err}
-			}
-			if err := vm.putCurrentSupply(onAbortDB, newSupply); err != nil {
-				return nil, nil, nil, nil, tempError{
-					fmt.Errorf("failed to put current supply: %w", err),
-				}
-			}
+			onCommitState.AddUTXO(utxo)
+			onCommitState.AddRewardUTXO(tx.TxID, utxo)
 		}
 
 		// Handle reward preferences
 		nodeID = uStakerTx.Validator.ID()
 		startTime = uStakerTx.StartTime()
-		if err := vm.deleteUptime(onCommitDB, nodeID); err != nil {
-			return nil, nil, nil, nil, tempError{
-				fmt.Errorf("failed to put supply: %w", err),
-			}
-		}
-		if err := vm.deleteUptime(onAbortDB, nodeID); err != nil {
-			return nil, nil, nil, nil, tempError{
-				fmt.Errorf("failed to put supply: %w", err),
-			}
-		}
 	case *UnsignedAddDelegatorTx:
-		// We're removing a delegator
-		vdrTx, ok, err := vm.isValidator(db, constants.PrimaryNetworkID, uStakerTx.Validator.NodeID)
+		// Refund the stake here
+		for i, out := range uStakerTx.Stake {
+			utxo := &avax.UTXO{
+				UTXOID: avax.UTXOID{
+					TxID:        tx.TxID,
+					OutputIndex: uint32(len(uStakerTx.Outs) + i),
+				},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
+				Out:   out.Output(),
+			}
+			onCommitState.AddUTXO(utxo)
+			onAbortState.AddUTXO(utxo)
+		}
+
+		// We're removing a delegator, so we need to fetch the validator they
+		// are delgated to.
+		vdr, err := currentStakers.GetValidator(uStakerTx.Validator.NodeID)
 		if err != nil {
 			return nil, nil, nil, nil, tempError{
 				fmt.Errorf(
@@ -213,64 +216,17 @@ func (tx *UnsignedRewardValidatorTx) SemanticVerify(
 				),
 			}
 		}
-		if !ok {
-			return nil, nil, nil, nil, permError{
-				fmt.Errorf("couldn't find validator %s: %w", uStakerTx.Validator.NodeID, err)}
-		}
-		vdr, ok := vdrTx.(*UnsignedAddValidatorTx)
-		if !ok {
-			return nil, nil, nil, nil, permError{
-				fmt.Errorf("expected vdr to be *UnsignedAddValidatorTx but is %T", vdrTx)}
-		}
-
-		// Refund the stake here
-		for i, out := range uStakerTx.Stake {
-			utxo := &avax.UTXO{
-				UTXOID: avax.UTXOID{
-					TxID:        tx.TxID,
-					OutputIndex: uint32(len(uStakerTx.Outs) + i),
-				},
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
-				Out:   out.Output(),
-			}
-
-			if err := vm.putUTXO(onCommitDB, utxo); err != nil {
-				return nil, nil, nil, nil, tempError{
-					fmt.Errorf("failed to put UTXO: %w", err),
-				}
-			}
-			if err := vm.putUTXO(onAbortDB, utxo); err != nil {
-				return nil, nil, nil, nil, tempError{
-					fmt.Errorf("failed to put UTXO: %w", err),
-				}
-			}
-		}
-
-		currentSupply, err := vm.getCurrentSupply(onAbortDB)
-		if err != nil {
-			return nil, nil, nil, nil, tempError{
-				fmt.Errorf("failed to get supply: %w", err),
-			}
-		}
-		newSupply, err := safemath.Sub64(currentSupply, stakerTx.Reward)
-		if err != nil {
-			return nil, nil, nil, nil, permError{err}
-		}
-		if err := vm.putCurrentSupply(onAbortDB, newSupply); err != nil {
-			return nil, nil, nil, nil, tempError{
-				fmt.Errorf("failed to put supply: %w", err),
-			}
-		}
+		vdrTx := vdr.AddValidatorTx()
 
 		// Calculate split of reward between delegator/delegatee
 		// The delegator gives stake to the validatee
-		delegatorShares := PercentDenominator - uint64(vdr.Shares)                  // parentTx.Shares <= NumberOfShares so no underflow
-		delegatorReward := delegatorShares * (stakerTx.Reward / PercentDenominator) // delegatorShares <= NumberOfShares so no overflow
+		delegatorShares := PercentDenominator - uint64(vdrTx.Shares)             // parentTx.Shares <= PercentDenominator so no underflow
+		delegatorReward := delegatorShares * (stakerReward / PercentDenominator) // delegatorShares <= PercentDenominator so no overflow
 		// Delay rounding as long as possible for small numbers
-		if optimisticReward, err := safemath.Mul64(delegatorShares, stakerTx.Reward); err == nil {
+		if optimisticReward, err := math.Mul64(delegatorShares, stakerReward); err == nil {
 			delegatorReward = optimisticReward / PercentDenominator
 		}
-		delegateeReward := stakerTx.Reward - delegatorReward // delegatorReward <= reward so no underflow
+		delegateeReward := stakerReward - delegatorReward // delegatorReward <= reward so no underflow
 
 		offset := 0
 
@@ -286,25 +242,24 @@ func (tx *UnsignedRewardValidatorTx) SemanticVerify(
 			if !ok {
 				return nil, nil, nil, nil, permError{errInvalidState}
 			}
-			if err := vm.putUTXO(onCommitDB, &avax.UTXO{
+			utxo := &avax.UTXO{
 				UTXOID: avax.UTXOID{
 					TxID:        tx.TxID,
 					OutputIndex: uint32(len(uStakerTx.Outs) + len(uStakerTx.Stake)),
 				},
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				Out:   out,
-			}); err != nil {
-				return nil, nil, nil, nil, tempError{
-					fmt.Errorf("failed to put UTXO: %w", err),
-				}
 			}
+
+			onCommitState.AddUTXO(utxo)
+			onCommitState.AddRewardUTXO(tx.TxID, utxo)
 
 			offset++
 		}
 
 		// Reward the delegatee here
 		if delegateeReward > 0 {
-			outIntf, err := vm.fx.CreateOutput(delegateeReward, vdr.RewardsOwner)
+			outIntf, err := vm.fx.CreateOutput(delegateeReward, vdrTx.RewardsOwner)
 			if err != nil {
 				return nil, nil, nil, nil, permError{
 					fmt.Errorf("failed to create output: %w", err),
@@ -314,48 +269,47 @@ func (tx *UnsignedRewardValidatorTx) SemanticVerify(
 			if !ok {
 				return nil, nil, nil, nil, permError{errInvalidState}
 			}
-			if err := vm.putUTXO(onCommitDB, &avax.UTXO{
+			utxo := &avax.UTXO{
 				UTXOID: avax.UTXOID{
 					TxID:        tx.TxID,
 					OutputIndex: uint32(len(uStakerTx.Outs) + len(uStakerTx.Stake) + offset),
 				},
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				Out:   out,
-			}); err != nil {
-				return nil, nil, nil, nil, tempError{
-					fmt.Errorf("failed to put UTXO: %w", err),
-				}
 			}
+
+			onCommitState.AddUTXO(utxo)
+			onCommitState.AddRewardUTXO(tx.TxID, utxo)
 		}
+
 		nodeID = uStakerTx.Validator.ID()
 		startTime = vdrTx.StartTime()
 	default:
 		return nil, nil, nil, nil, permError{errShouldBeDSValidator}
 	}
 
-	// Regardless of whether this tx is committed or aborted, update the
-	// validator set to remove the staker. onAbortDB or onCommitDB should commit
-	// (flush to vm.DB) before this is called
-	updateValidators := func() error { return vm.updateVdrMgr(false) }
-
-	uptime, err := vm.calculateUptime(vm.DB, nodeID, startTime)
+	uptime, err := vm.CalculateUptimePercent(nodeID, startTime)
 	if err != nil {
 		return nil, nil, nil, nil, tempError{
 			fmt.Errorf("failed to calculate uptime: %w", err),
 		}
 	}
+	tx.shouldPreferCommit = uptime >= vm.UptimePercentage
 
-	tx.shouldPreferCommit = uptime >= vm.uptimePercentage
-	return onCommitDB, onAbortDB, updateValidators, updateValidators, nil
+	// Regardless of whether this tx is committed or aborted, update the
+	// validator set to remove the staker. onAbortDB or onCommitDB should commit
+	// (flush to vm.DB) before this is called
+	updateValidators := func() error { return vm.updateValidators(false) }
+	return onCommitState, onAbortState, updateValidators, updateValidators, nil
 }
 
-// InitiallyPrefersCommit returns true.
-//
-// Right now, *Commit (that is, remove the validator and reward them) is always
-// preferred over *Abort (remove the validator but don't reward them.)
+// InitiallyPrefersCommit returns true if this node thinks the validator
+// should receive a staking reward.
 //
 // TODO: A validator should receive a reward only if they are sufficiently
 // responsive and correct during the time they are validating.
+// Right now they receive a reward if they're up (but not necessarily
+// correct and responsive) for a sufficient amount of time
 func (tx *UnsignedRewardValidatorTx) InitiallyPrefersCommit(*VM) bool {
 	return tx.shouldPreferCommit
 }
@@ -366,5 +320,5 @@ func (vm *VM) newRewardValidatorTx(txID ids.ID) (*Tx, error) {
 	tx := &Tx{UnsignedTx: &UnsignedRewardValidatorTx{
 		TxID: txID,
 	}}
-	return tx, tx.Sign(vm.codec, nil)
+	return tx, tx.Sign(Codec, nil)
 }

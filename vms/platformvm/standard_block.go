@@ -6,9 +6,13 @@ package platformvm
 import (
 	"fmt"
 
-	"github.com/ava-labs/avalanchego/database/versiondb"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/vms/components/core"
+	"github.com/ava-labs/avalanchego/snow/choices"
+)
+
+var (
+	_ Block    = &StandardBlock{}
+	_ decision = &StandardBlock{}
 )
 
 // StandardBlock being accepted results in the transactions contained in the
@@ -19,15 +23,15 @@ type StandardBlock struct {
 	Txs []*Tx `serialize:"true" json:"txs"`
 }
 
-// initialize this block
-func (sb *StandardBlock) initialize(vm *VM, bytes []byte) error {
-	if err := sb.SingleDecisionBlock.initialize(vm, bytes); err != nil {
+func (sb *StandardBlock) initialize(vm *VM, bytes []byte, status choices.Status, blk Block) error {
+	if err := sb.SingleDecisionBlock.initialize(vm, bytes, status, blk); err != nil {
 		return fmt.Errorf("failed to initialize: %w", err)
 	}
 	for _, tx := range sb.Txs {
-		if err := tx.Sign(vm.codec, nil); err != nil {
+		if err := tx.Sign(Codec, nil); err != nil {
 			return fmt.Errorf("failed to sign block: %w", err)
 		}
+		tx.InitCtx(vm.ctx)
 	}
 	return nil
 }
@@ -38,49 +42,66 @@ func (sb *StandardBlock) initialize(vm *VM, bytes []byte) error {
 //
 // This function also sets onAcceptDB database if the verification passes.
 func (sb *StandardBlock) Verify() error {
-	parentBlock := sb.parentBlock()
+	blkID := sb.ID()
+
+	if err := sb.SingleDecisionBlock.Verify(); err != nil {
+		if err := sb.Reject(); err != nil {
+			sb.vm.ctx.Log.Error(
+				"failed to reject standard block %s due to %s",
+				blkID,
+				err,
+			)
+		}
+		return err
+	}
+
+	parentIntf, err := sb.parentBlock()
+	if err != nil {
+		return err
+	}
+
 	// StandardBlock is not a modifier on a proposal block, so its parent must
 	// be a decision.
-	parent, ok := parentBlock.(decision)
+	parent, ok := parentIntf.(decision)
 	if !ok {
-		if err := sb.Reject(); err == nil {
-			if err := sb.vm.DB.Commit(); err != nil {
-				return fmt.Errorf("failed to commit VM's database: %w", err)
-			}
-		} else {
-			sb.vm.DB.Abort()
+		if err := sb.Reject(); err != nil {
+			sb.vm.ctx.Log.Error(
+				"failed to reject standard block %s due to %s",
+				blkID,
+				err,
+			)
 		}
 		return errInvalidBlockType
 	}
 
-	pdb := parent.onAccept()
+	parentState := parent.onAccept()
+	sb.onAcceptState = newVersionedState(
+		parentState,
+		parentState.CurrentStakerChainState(),
+		parentState.PendingStakerChainState(),
+	)
 
-	sb.onAcceptDB = versiondb.New(pdb)
 	funcs := make([]func() error, 0, len(sb.Txs))
 	for _, tx := range sb.Txs {
 		utx, ok := tx.UnsignedTx.(UnsignedDecisionTx)
 		if !ok {
 			return errWrongTxType
 		}
-		onAccept, err := utx.SemanticVerify(sb.vm, sb.onAcceptDB, tx)
+		txID := tx.ID()
+		onAccept, err := utx.Execute(sb.vm, sb.onAcceptState, tx)
 		if err != nil {
-			sb.vm.droppedTxCache.Put(tx.ID(), nil) // cache tx as dropped
-			if err := sb.Reject(); err == nil {
-				if err := sb.vm.DB.Commit(); err != nil {
-					return fmt.Errorf("failed to commit VM's database: %w", err)
-				}
-			} else {
-				sb.vm.DB.Abort()
+			sb.vm.droppedTxCache.Put(txID, err.Error()) // cache tx as dropped
+			if err := sb.Reject(); err != nil {
+				sb.vm.ctx.Log.Error(
+					"failed to reject standard block %s due to %s",
+					blkID,
+					err,
+				)
 			}
 			return err
 		}
-		if txBytes, err := sb.vm.codec.Marshal(tx); err != nil {
-			return fmt.Errorf("failed to marshal tx %s: %w", tx.ID(), err)
-		} else if err := sb.vm.putTx(sb.onAcceptDB, tx.ID(), txBytes); err != nil {
-			return fmt.Errorf("failed to put tx %s: %w", tx.ID(), err)
-		} else if err := sb.vm.putStatus(sb.onAcceptDB, tx.ID(), Committed); err != nil {
-			return fmt.Errorf("failed to put tx %s status: %w", tx.ID(), err)
-		} else if onAccept != nil {
+		sb.onAcceptState.AddTx(tx, Committed)
+		if onAccept != nil {
 			funcs = append(funcs, onAccept)
 		}
 	}
@@ -98,16 +119,29 @@ func (sb *StandardBlock) Verify() error {
 		}
 	}
 
-	sb.vm.currentBlocks[sb.ID().Key()] = sb
-	sb.parentBlock().addChild(sb)
+	sb.timestamp = sb.onAcceptState.GetTimestamp()
+
+	sb.vm.blockBuilder.RemoveDecisionTxs(sb.Txs)
+	sb.vm.currentBlocks[blkID] = sb
+	parentIntf.addChild(sb)
 	return nil
 }
 
-// Reject implements the snowman.Block interface
 func (sb *StandardBlock) Reject() error {
+	sb.vm.ctx.Log.Verbo(
+		"Rejecting Standard Block %s at height %d with parent %s",
+		sb.ID(),
+		sb.Height(),
+		sb.Parent(),
+	)
+
 	for _, tx := range sb.Txs {
-		if err := sb.vm.mempool.IssueTx(tx); err != nil {
-			sb.vm.Ctx.Log.Debug("failed to reissue tx %q due to: %s", tx.ID(), err)
+		if err := sb.vm.blockBuilder.AddVerifiedTx(tx); err != nil {
+			sb.vm.ctx.Log.Debug(
+				"failed to reissue tx %q due to: %s",
+				tx.ID(),
+				err,
+			)
 		}
 	}
 	return sb.SingleDecisionBlock.Reject()
@@ -120,8 +154,8 @@ func (vm *VM) newStandardBlock(parentID ids.ID, height uint64, txs []*Tx) (*Stan
 		SingleDecisionBlock: SingleDecisionBlock{
 			CommonDecisionBlock: CommonDecisionBlock{
 				CommonBlock: CommonBlock{
-					Block: core.NewBlock(parentID, height),
-					vm:    vm,
+					PrntID: parentID,
+					Hght:   height,
 				},
 			},
 		},
@@ -131,10 +165,9 @@ func (vm *VM) newStandardBlock(parentID ids.ID, height uint64, txs []*Tx) (*Stan
 	// We serialize this block as a Block so that it can be deserialized into a
 	// Block
 	blk := Block(sb)
-	bytes, err := vm.codec.Marshal(&blk)
+	bytes, err := Codec.Marshal(CodecVersion, &blk)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal block: %w", err)
 	}
-	sb.Block.Initialize(bytes, vm.SnowmanVM)
-	return sb, nil
+	return sb, sb.initialize(vm, bytes, choices.Processing, sb)
 }

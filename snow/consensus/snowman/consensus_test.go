@@ -5,7 +5,6 @@ package snowman
 
 import (
 	"errors"
-	"math/rand"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -14,24 +13,27 @@ import (
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/choices"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowball"
+	"github.com/ava-labs/avalanchego/utils/sampler"
 )
 
 var (
-	GenesisID = ids.Empty.Prefix(0)
-	Genesis   = &TestBlock{TestDecidable: choices.TestDecidable{
+	GenesisID     = ids.Empty.Prefix(0)
+	GenesisHeight = uint64(0)
+	Genesis       = &TestBlock{TestDecidable: choices.TestDecidable{
 		IDV:     GenesisID,
 		StatusV: choices.Accepted,
 	}}
 
 	Tests = []func(*testing.T, Factory){
 		InitializeTest,
+		NumProcessingTest,
 		AddToTailTest,
 		AddToNonTailTest,
 		AddToUnknownTest,
-		IssuedPreviouslyAcceptedTest,
-		IssuedPreviouslyRejectedTest,
-		IssuedUnissuedTest,
-		IssuedIssuedTest,
+		StatusOrProcessingPreviouslyAcceptedTest,
+		StatusOrProcessingPreviouslyRejectedTest,
+		StatusOrProcessingUnissuedTest,
+		StatusOrProcessingIssuedTest,
 		RecordPollAcceptSingleBlockTest,
 		RecordPollAcceptAndRejectTest,
 		RecordPollWhenFinalizedTest,
@@ -40,6 +42,7 @@ var (
 		RecordPollInvalidVoteTest,
 		RecordPollTransitiveVotingTest,
 		RecordPollDivergedVotingTest,
+		RecordPollChangePreferredChainTest,
 		MetricsProcessingErrorTest,
 		MetricsAcceptedErrorTest,
 		MetricsRejectedErrorTest,
@@ -64,24 +67,79 @@ func InitializeTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      3,
-		BetaRogue:         5,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          3,
+		BetaRogue:             5,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
 
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
 	if p := sm.Parameters(); p != params {
 		t.Fatalf("Wrong returned parameters")
-	} else if pref := sm.Preference(); !pref.Equals(GenesisID) {
+	} else if pref := sm.Preference(); pref != GenesisID {
 		t.Fatalf("Wrong preference returned")
 	} else if !sm.Finalized() {
 		t.Fatalf("Wrong should have marked the instance as being finalized")
+	}
+}
+
+// Make sure that the number of processing blocks is tracked correctly
+func NumProcessingTest(t *testing.T, factory Factory) {
+	sm := factory.New()
+
+	ctx := snow.DefaultContextTest()
+	params := snowball.Parameters{
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          1,
+		BetaRogue:             1,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
+	}
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
+		t.Fatal(err)
+	}
+
+	block := &TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.Empty.Prefix(1),
+			StatusV: choices.Processing,
+		},
+		ParentV: Genesis.IDV,
+	}
+
+	if numProcessing := sm.NumProcessing(); numProcessing != 0 {
+		t.Fatalf("expected %d blocks to be processing but returned %d", 0, numProcessing)
+	}
+
+	// Adding to the previous preference will update the preference
+	if err := sm.Add(block); err != nil {
+		t.Fatal(err)
+	}
+
+	if numProcessing := sm.NumProcessing(); numProcessing != 1 {
+		t.Fatalf("expected %d blocks to be processing but returned %d", 1, numProcessing)
+	}
+
+	votes := ids.Bag{}
+	votes.Add(block.ID())
+	if err := sm.RecordPoll(votes); err != nil {
+		t.Fatal(err)
+	}
+
+	if numProcessing := sm.NumProcessing(); numProcessing != 0 {
+		t.Fatalf("expected %d blocks to be processing but returned %d", 0, numProcessing)
 	}
 }
 
@@ -91,14 +149,17 @@ func AddToTailTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      3,
-		BetaRogue:         5,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          3,
+		BetaRogue:             5,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -107,14 +168,16 @@ func AddToTailTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 
 	// Adding to the previous preference will update the preference
 	if err := sm.Add(block); err != nil {
 		t.Fatal(err)
-	} else if pref := sm.Preference(); !pref.Equals(block.IDV) {
-		t.Fatalf("Wrong preference. Expected %s, got %s", block.IDV, pref)
+	} else if pref := sm.Preference(); pref != block.ID() {
+		t.Fatalf("Wrong preference. Expected %s, got %s", block.ID(), pref)
+	} else if !sm.IsPreferred(block) {
+		t.Fatalf("Should have marked %s as being Preferred", pref)
 	}
 }
 
@@ -124,14 +187,17 @@ func AddToNonTailTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      3,
-		BetaRogue:         5,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          3,
+		BetaRogue:             5,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -140,20 +206,20 @@ func AddToNonTailTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	secondBlock := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(2),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 
 	// Adding to the previous preference will update the preference
 	if err := sm.Add(firstBlock); err != nil {
 		t.Fatal(err)
-	} else if pref := sm.Preference(); !pref.Equals(firstBlock.IDV) {
+	} else if pref := sm.Preference(); pref != firstBlock.IDV {
 		t.Fatalf("Wrong preference. Expected %s, got %s", firstBlock.IDV, pref)
 	}
 
@@ -161,7 +227,7 @@ func AddToNonTailTest(t *testing.T, factory Factory) {
 	// preference
 	if err := sm.Add(secondBlock); err != nil {
 		t.Fatal(err)
-	} else if pref := sm.Preference(); !pref.Equals(firstBlock.IDV) {
+	} else if pref := sm.Preference(); pref != firstBlock.IDV {
 		t.Fatalf("Wrong preference. Expected %s, got %s", firstBlock.IDV, pref)
 	}
 }
@@ -173,14 +239,17 @@ func AddToUnknownTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      3,
-		BetaRogue:         5,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          3,
+		BetaRogue:             5,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -194,54 +263,66 @@ func AddToUnknownTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(2),
 			StatusV: choices.Processing,
 		},
-		ParentV: parent,
+		ParentV: parent.IDV,
 	}
 
 	// Adding a block with an unknown parent means the parent must have already
 	// been rejected. Therefore the block should be immediately rejected
 	if err := sm.Add(block); err != nil {
 		t.Fatal(err)
-	} else if pref := sm.Preference(); !pref.Equals(GenesisID) {
+	} else if pref := sm.Preference(); pref != GenesisID {
 		t.Fatalf("Wrong preference. Expected %s, got %s", GenesisID, pref)
 	} else if status := block.Status(); status != choices.Rejected {
 		t.Fatalf("Should have rejected the block")
 	}
 }
 
-func IssuedPreviouslyAcceptedTest(t *testing.T, factory Factory) {
+func StatusOrProcessingPreviouslyAcceptedTest(t *testing.T, factory Factory) {
 	sm := factory.New()
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      3,
-		BetaRogue:         5,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          3,
+		BetaRogue:             5,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
-	if !sm.Issued(Genesis) {
-		t.Fatalf("Should have marked an accepted block as having been issued")
+	if !sm.AcceptedOrProcessing(Genesis) {
+		t.Fatalf("Should have marked an accepted block as having been decided")
+	}
+	if !sm.DecidedOrProcessing(Genesis) {
+		t.Fatalf("Should have marked an accepted block as having been decided")
+	}
+	if !sm.IsPreferred(Genesis) {
+		t.Fatalf("Should have marked an accepted block as being preferred")
 	}
 }
 
-func IssuedPreviouslyRejectedTest(t *testing.T, factory Factory) {
+func StatusOrProcessingPreviouslyRejectedTest(t *testing.T, factory Factory) {
 	sm := factory.New()
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      3,
-		BetaRogue:         5,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          3,
+		BetaRogue:             5,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -250,27 +331,36 @@ func IssuedPreviouslyRejectedTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Rejected,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 
-	if !sm.Issued(block) {
-		t.Fatalf("Should have marked a rejected block as having been issued")
+	if sm.AcceptedOrProcessing(block) {
+		t.Fatalf("Shouldn't have marked a rejected block as having been accepted")
+	}
+	if !sm.DecidedOrProcessing(block) {
+		t.Fatalf("Should have marked a rejected block as having been decided")
+	}
+	if sm.IsPreferred(block) {
+		t.Fatalf("Shouldn't have marked a rejected block as being preferred")
 	}
 }
 
-func IssuedUnissuedTest(t *testing.T, factory Factory) {
+func StatusOrProcessingUnissuedTest(t *testing.T, factory Factory) {
 	sm := factory.New()
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      3,
-		BetaRogue:         5,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          3,
+		BetaRogue:             5,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -279,27 +369,37 @@ func IssuedUnissuedTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
+		HeightV: 1,
 	}
 
-	if sm.Issued(block) {
-		t.Fatalf("Shouldn't have marked an unissued block as having been issued")
+	if sm.AcceptedOrProcessing(block) {
+		t.Fatalf("Shouldn't have marked an unissued block as being processing")
+	}
+	if sm.DecidedOrProcessing(block) {
+		t.Fatalf("Shouldn't have marked an unissued block as being processing")
+	}
+	if sm.IsPreferred(block) {
+		t.Fatalf("Shouldn't have marked an unissued block as being preferred")
 	}
 }
 
-func IssuedIssuedTest(t *testing.T, factory Factory) {
+func StatusOrProcessingIssuedTest(t *testing.T, factory Factory) {
 	sm := factory.New()
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      3,
-		BetaRogue:         5,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          3,
+		BetaRogue:             5,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -308,13 +408,20 @@ func IssuedIssuedTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 
 	if err := sm.Add(block); err != nil {
 		t.Fatal(err)
-	} else if !sm.Issued(block) {
-		t.Fatalf("Should have marked a pending block as having been issued")
+	}
+	if !sm.AcceptedOrProcessing(block) {
+		t.Fatalf("Should have marked a the block as processing")
+	}
+	if !sm.DecidedOrProcessing(block) {
+		t.Fatalf("Should have marked a the block as processing")
+	}
+	if !sm.IsPreferred(block) {
+		t.Fatalf("Should have marked the tail as being preferred")
 	}
 }
 
@@ -323,14 +430,17 @@ func RecordPollAcceptSingleBlockTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      2,
-		BetaRogue:         3,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          2,
+		BetaRogue:             3,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -339,7 +449,7 @@ func RecordPollAcceptSingleBlockTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 
 	if err := sm.Add(block); err != nil {
@@ -350,7 +460,7 @@ func RecordPollAcceptSingleBlockTest(t *testing.T, factory Factory) {
 	votes.Add(block.ID())
 	if err := sm.RecordPoll(votes); err != nil {
 		t.Fatal(err)
-	} else if pref := sm.Preference(); !pref.Equals(block.ID()) {
+	} else if pref := sm.Preference(); pref != block.ID() {
 		t.Fatalf("Preference returned the wrong block")
 	} else if sm.Finalized() {
 		t.Fatalf("Snowman instance finalized too soon")
@@ -358,7 +468,7 @@ func RecordPollAcceptSingleBlockTest(t *testing.T, factory Factory) {
 		t.Fatalf("Block's status changed unexpectedly")
 	} else if err := sm.RecordPoll(votes); err != nil {
 		t.Fatal(err)
-	} else if pref := sm.Preference(); !pref.Equals(block.ID()) {
+	} else if pref := sm.Preference(); pref != block.ID() {
 		t.Fatalf("Preference returned the wrong block")
 	} else if !sm.Finalized() {
 		t.Fatalf("Snowman instance didn't finalize")
@@ -372,14 +482,17 @@ func RecordPollAcceptAndRejectTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      1,
-		BetaRogue:         2,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          1,
+		BetaRogue:             2,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -388,14 +501,14 @@ func RecordPollAcceptAndRejectTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	secondBlock := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(2),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 
 	if err := sm.Add(firstBlock); err != nil {
@@ -409,7 +522,7 @@ func RecordPollAcceptAndRejectTest(t *testing.T, factory Factory) {
 
 	if err := sm.RecordPoll(votes); err != nil {
 		t.Fatal(err)
-	} else if pref := sm.Preference(); !pref.Equals(firstBlock.ID()) {
+	} else if pref := sm.Preference(); pref != firstBlock.ID() {
 		t.Fatalf("Preference returned the wrong block")
 	} else if sm.Finalized() {
 		t.Fatalf("Snowman instance finalized too soon")
@@ -419,7 +532,7 @@ func RecordPollAcceptAndRejectTest(t *testing.T, factory Factory) {
 		t.Fatalf("Block's status changed unexpectedly")
 	} else if err := sm.RecordPoll(votes); err != nil {
 		t.Fatal(err)
-	} else if pref := sm.Preference(); !pref.Equals(firstBlock.ID()) {
+	} else if pref := sm.Preference(); pref != firstBlock.ID() {
 		t.Fatalf("Preference returned the wrong block")
 	} else if !sm.Finalized() {
 		t.Fatalf("Snowman instance didn't finalize")
@@ -435,14 +548,17 @@ func RecordPollWhenFinalizedTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      1,
-		BetaRogue:         2,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          1,
+		BetaRogue:             2,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -452,7 +568,7 @@ func RecordPollWhenFinalizedTest(t *testing.T, factory Factory) {
 		t.Fatal(err)
 	} else if !sm.Finalized() {
 		t.Fatalf("Consensus should still be finalized")
-	} else if pref := sm.Preference(); !GenesisID.Equals(pref) {
+	} else if pref := sm.Preference(); GenesisID != pref {
 		t.Fatalf("Wrong preference listed")
 	}
 }
@@ -462,14 +578,17 @@ func RecordPollRejectTransitivelyTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      1,
-		BetaRogue:         1,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          1,
+		BetaRogue:             1,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -478,21 +597,21 @@ func RecordPollRejectTransitivelyTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	block1 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(2),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	block2 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(3),
 			StatusV: choices.Processing,
 		},
-		ParentV: block1,
+		ParentV: block1.IDV,
 	}
 
 	if err := sm.Add(block0); err != nil {
@@ -523,7 +642,7 @@ func RecordPollRejectTransitivelyTest(t *testing.T, factory Factory) {
 
 	if !sm.Finalized() {
 		t.Fatalf("Finalized too late")
-	} else if pref := sm.Preference(); !block0.ID().Equals(pref) {
+	} else if pref := sm.Preference(); block0.ID() != pref {
 		t.Fatalf("Wrong preference listed")
 	} else if status := block0.Status(); status != choices.Accepted {
 		t.Fatalf("Wrong status returned")
@@ -539,14 +658,17 @@ func RecordPollTransitivelyResetConfidenceTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      2,
-		BetaRogue:         2,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          2,
+		BetaRogue:             2,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -555,28 +677,28 @@ func RecordPollTransitivelyResetConfidenceTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	block1 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(2),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	block2 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(3),
 			StatusV: choices.Processing,
 		},
-		ParentV: block1,
+		ParentV: block1.IDV,
 	}
 	block3 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(4),
 			StatusV: choices.Processing,
 		},
-		ParentV: block1,
+		ParentV: block1.IDV,
 	}
 
 	if err := sm.Add(block0); err != nil {
@@ -602,7 +724,7 @@ func RecordPollTransitivelyResetConfidenceTest(t *testing.T, factory Factory) {
 		t.Fatal(err)
 	} else if sm.Finalized() {
 		t.Fatalf("Finalized too early")
-	} else if pref := sm.Preference(); !block2.ID().Equals(pref) {
+	} else if pref := sm.Preference(); block2.ID() != pref {
 		t.Fatalf("Wrong preference listed")
 	}
 
@@ -611,13 +733,13 @@ func RecordPollTransitivelyResetConfidenceTest(t *testing.T, factory Factory) {
 		t.Fatal(err)
 	} else if sm.Finalized() {
 		t.Fatalf("Finalized too early")
-	} else if pref := sm.Preference(); !block2.ID().Equals(pref) {
+	} else if pref := sm.Preference(); block2.ID() != pref {
 		t.Fatalf("Wrong preference listed")
 	} else if err := sm.RecordPoll(votesFor2); err != nil {
 		t.Fatal(err)
 	} else if sm.Finalized() {
 		t.Fatalf("Finalized too early")
-	} else if pref := sm.Preference(); !block2.ID().Equals(pref) {
+	} else if pref := sm.Preference(); block2.ID() != pref {
 		t.Fatalf("Wrong preference listed")
 	}
 
@@ -627,13 +749,13 @@ func RecordPollTransitivelyResetConfidenceTest(t *testing.T, factory Factory) {
 		t.Fatal(err)
 	} else if sm.Finalized() {
 		t.Fatalf("Finalized too early")
-	} else if pref := sm.Preference(); !block2.ID().Equals(pref) {
+	} else if pref := sm.Preference(); block2.ID() != pref {
 		t.Fatalf("Wrong preference listed")
 	} else if err := sm.RecordPoll(votesFor3); err != nil {
 		t.Fatal(err)
 	} else if !sm.Finalized() {
 		t.Fatalf("Finalized too late")
-	} else if pref := sm.Preference(); !block3.ID().Equals(pref) {
+	} else if pref := sm.Preference(); block3.ID() != pref {
 		t.Fatalf("Wrong preference listed")
 	} else if status := block0.Status(); status != choices.Rejected {
 		t.Fatalf("Wrong status returned")
@@ -651,14 +773,17 @@ func RecordPollInvalidVoteTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      2,
-		BetaRogue:         2,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          2,
+		BetaRogue:             2,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -667,7 +792,7 @@ func RecordPollInvalidVoteTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	unknownBlockID := ids.Empty.Prefix(2)
 
@@ -689,7 +814,7 @@ func RecordPollInvalidVoteTest(t *testing.T, factory Factory) {
 		t.Fatal(err)
 	} else if sm.Finalized() {
 		t.Fatalf("Finalized too early")
-	} else if pref := sm.Preference(); !block.ID().Equals(pref) {
+	} else if pref := sm.Preference(); block.ID() != pref {
 		t.Fatalf("Wrong preference listed")
 	}
 }
@@ -699,14 +824,17 @@ func RecordPollTransitiveVotingTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 3,
-		Alpha:             3,
-		BetaVirtuous:      1,
-		BetaRogue:         1,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     3,
+		Alpha:                 3,
+		BetaVirtuous:          1,
+		BetaRogue:             1,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -715,35 +843,35 @@ func RecordPollTransitiveVotingTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	block1 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(2),
 			StatusV: choices.Processing,
 		},
-		ParentV: block0,
+		ParentV: block0.IDV,
 	}
 	block2 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(3),
 			StatusV: choices.Processing,
 		},
-		ParentV: block1,
+		ParentV: block1.IDV,
 	}
 	block3 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(4),
 			StatusV: choices.Processing,
 		},
-		ParentV: block0,
+		ParentV: block0.IDV,
 	}
 	block4 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(5),
 			StatusV: choices.Processing,
 		},
-		ParentV: block3,
+		ParentV: block3.IDV,
 	}
 
 	if err := sm.Add(block0); err != nil {
@@ -788,7 +916,7 @@ func RecordPollTransitiveVotingTest(t *testing.T, factory Factory) {
 
 	pref := sm.Preference()
 	switch {
-	case !block2.ID().Equals(pref):
+	case block2.ID() != pref:
 		t.Fatalf("Wrong preference listed")
 	case sm.Finalized():
 		t.Fatalf("Finalized too early")
@@ -816,7 +944,7 @@ func RecordPollTransitiveVotingTest(t *testing.T, factory Factory) {
 
 	pref = sm.Preference()
 	switch {
-	case !block2.ID().Equals(pref):
+	case block2.ID() != pref:
 		t.Fatalf("Wrong preference listed")
 	case !sm.Finalized():
 		t.Fatalf("Finalized too late")
@@ -838,44 +966,47 @@ func RecordPollDivergedVotingTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      1,
-		BetaRogue:         2,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          1,
+		BetaRogue:             2,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
 	block0 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
-			IDV:     ids.NewID([32]byte{0x0f}), // 0b1111
+			IDV:     ids.ID{0x0f}, // 0b1111
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	block1 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
-			IDV:     ids.NewID([32]byte{0x08}), // 0b1000
+			IDV:     ids.ID{0x08}, // 0b1000
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	block2 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
-			IDV:     ids.NewID([32]byte{0x01}), // 0b0001
+			IDV:     ids.ID{0x01}, // 0b0001
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	block3 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: block2,
+		ParentV: block2.IDV,
 	}
 
 	if err := sm.Add(block0); err != nil {
@@ -913,30 +1044,167 @@ func RecordPollDivergedVotingTest(t *testing.T, factory Factory) {
 	}
 }
 
+func RecordPollChangePreferredChainTest(t *testing.T, factory Factory) {
+	sm := factory.New()
+
+	ctx := snow.DefaultContextTest()
+	params := snowball.Parameters{
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          10,
+		BetaRogue:             10,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
+	}
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
+		t.Fatal(err)
+	}
+
+	a1Block := &TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: Genesis.IDV,
+		HeightV: 1,
+	}
+	b1Block := &TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: Genesis.IDV,
+		HeightV: 1,
+	}
+	a2Block := &TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: a1Block.IDV,
+		HeightV: 2,
+	}
+	b2Block := &TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: b1Block.IDV,
+		HeightV: 2,
+	}
+
+	if err := sm.Add(a1Block); err != nil {
+		t.Fatal(err)
+	}
+	if err := sm.Add(a2Block); err != nil {
+		t.Fatal(err)
+	}
+	if err := sm.Add(b1Block); err != nil {
+		t.Fatal(err)
+	}
+	if err := sm.Add(b2Block); err != nil {
+		t.Fatal(err)
+	}
+
+	if sm.Preference() != a2Block.ID() {
+		t.Fatal("Wrong preference reported")
+	}
+
+	if !sm.IsPreferred(a1Block) {
+		t.Fatalf("Should have reported a1 as being preferred")
+	}
+	if !sm.IsPreferred(a2Block) {
+		t.Fatalf("Should have reported a2 as being preferred")
+	}
+	if sm.IsPreferred(b1Block) {
+		t.Fatalf("Shouldn't have reported b1 as being preferred")
+	}
+	if sm.IsPreferred(b2Block) {
+		t.Fatalf("Shouldn't have reported b2 as being preferred")
+	}
+
+	b2Votes := ids.Bag{}
+	b2Votes.Add(b2Block.ID())
+
+	if err := sm.RecordPoll(b2Votes); err != nil {
+		t.Fatal(err)
+	}
+
+	if sm.Preference() != b2Block.ID() {
+		t.Fatal("Wrong preference reported")
+	}
+
+	if sm.IsPreferred(a1Block) {
+		t.Fatalf("Shouldn't have reported a1 as being preferred")
+	}
+	if sm.IsPreferred(a2Block) {
+		t.Fatalf("Shouldn't have reported a2 as being preferred")
+	}
+	if !sm.IsPreferred(b1Block) {
+		t.Fatalf("Should have reported b1 as being preferred")
+	}
+	if !sm.IsPreferred(b2Block) {
+		t.Fatalf("Should have reported b2 as being preferred")
+	}
+
+	a1Votes := ids.Bag{}
+	a1Votes.Add(a1Block.ID())
+
+	if err := sm.RecordPoll(a1Votes); err != nil {
+		t.Fatal(err)
+	}
+	if err := sm.RecordPoll(a1Votes); err != nil {
+		t.Fatal(err)
+	}
+
+	if sm.Preference() != a2Block.ID() {
+		t.Fatal("Wrong preference reported")
+	}
+
+	if !sm.IsPreferred(a1Block) {
+		t.Fatalf("Should have reported a1 as being preferred")
+	}
+	if !sm.IsPreferred(a2Block) {
+		t.Fatalf("Should have reported a2 as being preferred")
+	}
+	if sm.IsPreferred(b1Block) {
+		t.Fatalf("Shouldn't have reported b1 as being preferred")
+	}
+	if sm.IsPreferred(b2Block) {
+		t.Fatalf("Shouldn't have reported b2 as being preferred")
+	}
+}
+
 func MetricsProcessingErrorTest(t *testing.T, factory Factory) {
 	sm := factory.New()
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      1,
-		BetaRogue:         1,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          1,
+		BetaRogue:             1,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
 
 	numProcessing := prometheus.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: params.Namespace,
-			Name:      "processing",
+			Name:      "blks_processing",
 		})
 
 	if err := params.Metrics.Register(numProcessing); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := sm.Initialize(ctx, params, GenesisID); err == nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err == nil {
 		t.Fatalf("should have errored during initialization due to a duplicate metric")
 	}
 }
@@ -946,25 +1214,28 @@ func MetricsAcceptedErrorTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      1,
-		BetaRogue:         1,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          1,
+		BetaRogue:             1,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
 
 	numAccepted := prometheus.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: params.Namespace,
-			Name:      "accepted",
+			Name:      "blks_accepted_count",
 		})
 
 	if err := params.Metrics.Register(numAccepted); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := sm.Initialize(ctx, params, GenesisID); err == nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err == nil {
 		t.Fatalf("should have errored during initialization due to a duplicate metric")
 	}
 }
@@ -974,25 +1245,28 @@ func MetricsRejectedErrorTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      1,
-		BetaRogue:         1,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          1,
+		BetaRogue:             1,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
 
 	numRejected := prometheus.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: params.Namespace,
-			Name:      "rejected",
+			Name:      "blks_rejected_count",
 		})
 
 	if err := params.Metrics.Register(numRejected); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := sm.Initialize(ctx, params, GenesisID); err == nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err == nil {
 		t.Fatalf("should have errored during initialization due to a duplicate metric")
 	}
 }
@@ -1002,15 +1276,18 @@ func ErrorOnInitialRejectionTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      1,
-		BetaRogue:         1,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          1,
+		BetaRogue:             1,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
 
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1025,7 +1302,7 @@ func ErrorOnInitialRejectionTest(t *testing.T, factory Factory) {
 			RejectV: errors.New(""),
 			StatusV: choices.Processing,
 		},
-		ParentV: rejectedBlock,
+		ParentV: rejectedBlock.IDV,
 	}
 
 	if err := sm.Add(block); err == nil {
@@ -1038,15 +1315,18 @@ func ErrorOnAcceptTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      1,
-		BetaRogue:         1,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          1,
+		BetaRogue:             1,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
 
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1056,7 +1336,7 @@ func ErrorOnAcceptTest(t *testing.T, factory Factory) {
 			AcceptV: errors.New(""),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 
 	if err := sm.Add(block); err != nil {
@@ -1075,15 +1355,18 @@ func ErrorOnRejectSiblingTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      1,
-		BetaRogue:         1,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          1,
+		BetaRogue:             1,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
 
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1092,7 +1375,7 @@ func ErrorOnRejectSiblingTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	block1 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
@@ -1100,7 +1383,7 @@ func ErrorOnRejectSiblingTest(t *testing.T, factory Factory) {
 			RejectV: errors.New(""),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 
 	if err := sm.Add(block0); err != nil {
@@ -1121,15 +1404,18 @@ func ErrorOnTransitiveRejectionTest(t *testing.T, factory Factory) {
 
 	ctx := snow.DefaultContextTest()
 	params := snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 1,
-		Alpha:             1,
-		BetaVirtuous:      1,
-		BetaRogue:         1,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     1,
+		Alpha:                 1,
+		BetaVirtuous:          1,
+		BetaRogue:             1,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
 
-	if err := sm.Initialize(ctx, params, GenesisID); err != nil {
+	if err := sm.Initialize(ctx, params, GenesisID, GenesisHeight); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1138,14 +1424,14 @@ func ErrorOnTransitiveRejectionTest(t *testing.T, factory Factory) {
 			IDV:     ids.Empty.Prefix(1),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	block1 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.Empty.Prefix(2),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 	}
 	block2 := &TestBlock{
 		TestDecidable: choices.TestDecidable{
@@ -1153,7 +1439,7 @@ func ErrorOnTransitiveRejectionTest(t *testing.T, factory Factory) {
 			RejectV: errors.New(""),
 			StatusV: choices.Processing,
 		},
-		ParentV: block1,
+		ParentV: block1.IDV,
 	}
 
 	if err := sm.Add(block0); err != nil {
@@ -1175,15 +1461,19 @@ func RandomizedConsistencyTest(t *testing.T, factory Factory) {
 	numColors := 50
 	numNodes := 100
 	params := snowball.Parameters{
-		Metrics:      prometheus.NewRegistry(),
-		K:            20,
-		Alpha:        15,
-		BetaVirtuous: 20,
-		BetaRogue:    30,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     20,
+		Alpha:                 15,
+		BetaVirtuous:          20,
+		BetaRogue:             30,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
 	seed := int64(0)
 
-	rand.Seed(seed)
+	sampler.Seed(seed)
 
 	n := Network{}
 	n.Initialize(params, numColors)

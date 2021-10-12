@@ -4,9 +4,9 @@
 package snowball
 
 import (
-	"math/rand"
 	"testing"
 
+	"github.com/ava-labs/avalanchego/utils/sampler"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -24,13 +24,13 @@ func TestSnowballGovernance(t *testing.T) {
 	nBitwise := Network{}
 	nBitwise.Initialize(params, numColors)
 
-	rand.Seed(seed)
+	sampler.Seed(seed)
 	for i := 0; i < numRed; i++ {
 		nBitwise.AddNodeSpecificColor(&Tree{}, []int{0, 1})
 	}
 
 	for _, node := range nBitwise.nodes {
-		if !node.Preference().Equals(nBitwise.colors[0]) {
+		if node.Preference() != nBitwise.colors[0] {
 			t.Fatalf("Wrong preferences")
 		}
 	}
@@ -51,7 +51,7 @@ func TestSnowballGovernance(t *testing.T) {
 		if _, ok := node.(*Byzantine); ok {
 			continue
 		}
-		if !node.Preference().Equals(nBitwise.colors[0]) {
+		if node.Preference() != nBitwise.colors[0] {
 			t.Fatalf("Wrong preferences")
 		}
 	}

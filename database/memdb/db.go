@@ -14,8 +14,17 @@ import (
 )
 
 const (
+	// Name is the name of this database for database switches
+	Name = "memdb"
+
 	// DefaultSize is the default initial size of the memory database
-	DefaultSize = 1 << 10
+	DefaultSize = 1024
+)
+
+var (
+	_ database.Database = &Database{}
+	_ database.Batch    = &batch{}
+	_ database.Iterator = &iterator{}
 )
 
 // Database is an ephemeral key-value store that implements the Database
@@ -168,18 +177,18 @@ type batch struct {
 
 func (b *batch) Put(key, value []byte) error {
 	b.writes = append(b.writes, keyValue{utils.CopyBytes(key), utils.CopyBytes(value), false})
-	b.size += len(value)
+	b.size += len(key) + len(value)
 	return nil
 }
 
 func (b *batch) Delete(key []byte) error {
 	b.writes = append(b.writes, keyValue{utils.CopyBytes(key), nil, true})
-	b.size++
+	b.size += len(key)
 	return nil
 }
 
-// ValueSize implements the Batch interface
-func (b *batch) ValueSize() int { return b.size }
+// Size implements the Batch interface
+func (b *batch) Size() int { return b.size }
 
 // Write implements the Batch interface
 func (b *batch) Write() error {

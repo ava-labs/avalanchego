@@ -4,6 +4,7 @@
 package common
 
 import (
+	"github.com/ava-labs/avalanchego/health"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow"
 )
@@ -20,7 +21,10 @@ type Engine interface {
 
 	// Returns nil if the engine is healthy.
 	// Periodically called and reported through the health API
-	Health() (interface{}, error)
+	health.Checkable
+
+	// GetVM returns this engine's VM
+	GetVM() VM
 }
 
 // Handler defines the functions that are acted on the node
@@ -64,7 +68,7 @@ type FrontierHandler interface {
 	AcceptedFrontier(
 		validatorID ids.ShortID,
 		requestID uint32,
-		containerIDs ids.Set,
+		containerIDs []ids.ID,
 	) error
 
 	// Notify this engine that a get accepted frontier request it issued has
@@ -96,7 +100,7 @@ type AcceptedHandler interface {
 	GetAccepted(
 		validatorID ids.ShortID,
 		requestID uint32,
-		containerIDs ids.Set,
+		containerIDs []ids.ID,
 	) error
 
 	// Notify this engine of a set of accepted vertices.
@@ -109,7 +113,7 @@ type AcceptedHandler interface {
 	Accepted(
 		validatorID ids.ShortID,
 		requestID uint32,
-		containerIDs ids.Set,
+		containerIDs []ids.ID,
 	) error
 
 	// Notify this engine that a get accepted request it issued has failed.
@@ -124,9 +128,40 @@ type AcceptedHandler interface {
 	GetAcceptedFailed(validatorID ids.ShortID, requestID uint32) error
 }
 
+type AppHandler interface {
+	// Notify this engine of a request for data from [nodeID].
+	// This node should send an AppResponse to [nodeID] in response to
+	// this message using the same request ID.
+	// The VM may choose to not send a response to this request.
+	// The meaning of [request], and what should be sent in response to it,
+	// is application (VM) defined.
+	AppRequest(nodeID ids.ShortID, requestID uint32, request []byte) error
+
+	// Notify this engine that an AppRequest message it sent to
+	// [nodeID] with request ID [requestID] failed.
+	// This may be because the request timed out or because the message
+	// couldn't be sent to [nodeID].
+	// An AppResponse with the same [nodeID] and [requestID] may be received
+	// later; if so, it should be ignored.
+	AppRequestFailed(nodeID ids.ShortID, requestID uint32) error
+
+	// Notify this engine of a response to the AppRequest message it sent
+	// to [nodeID] with request ID [requestID].
+	// The meaning of [response] is application (VM) defined.
+	AppResponse(nodeID ids.ShortID, requestID uint32, response []byte) error
+
+	// Notify this engine of a gossip message from [nodeID].
+	// This message is not expected in response to any event, and it does
+	// not need to be responded to.
+	// The meaning of [msg] is application (VM) defined.
+	AppGossip(nodeID ids.ShortID, msg []byte) error
+}
+
 // FetchHandler defines how a consensus engine reacts to retrieval messages from
 // other validators. Functions only return fatal errors if they occur.
 type FetchHandler interface {
+	AppHandler
+
 	// Notify this engine of a request for a container.
 	//
 	// This function can be called by any validator. It is not safe to assume
@@ -262,7 +297,7 @@ type QueryHandler interface {
 	// This function can be called by any validator. It is not safe to assume
 	// this message is in response to a PullQuery or a PushQuery message.
 	// However, the validatorID is assumed to be authenticated.
-	Chits(validatorID ids.ShortID, requestID uint32, containerIDs ids.Set) error
+	Chits(validatorID ids.ShortID, requestID uint32, containerIDs []ids.ID) error
 
 	// Notify this engine that a query it issued has failed.
 	//
@@ -280,14 +315,18 @@ type QueryHandler interface {
 // other components of this validator. Functions only return fatal errors if
 // they occur.
 type InternalHandler interface {
-	// Startup this engine.
-	//
-	// This function will be called once the environment is configured to be
-	// able to run the engine.
-	Startup() error
+	// Notify this engine that a registered timeout has fired.
+	Timeout() error
 
 	// Gossip to the network a container on the accepted frontier
 	Gossip() error
+
+	// Halt this engine.
+	//
+	// This function will be called before the environment starts exiting. This
+	// function is slightly special, in that it does not expect the chain's
+	// context lock to be held before calling this function.
+	Halt()
 
 	// Shutdown this engine.
 	//

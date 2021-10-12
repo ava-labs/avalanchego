@@ -6,13 +6,15 @@ package ids
 import (
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestShortSetContains(t *testing.T) {
 	set := ShortSet{}
 
-	id0 := NewShortID([20]byte{0})
-	id1 := NewShortID([20]byte{1})
+	id0 := ShortID{0}
+	id1 := ShortID{1}
 
 	switch {
 	case set.Contains(id0):
@@ -62,8 +64,8 @@ func TestShortSetUnion(t *testing.T) {
 	set := ShortSet{}
 	unionSet := ShortSet{}
 
-	id0 := NewShortID([20]byte{0})
-	id1 := NewShortID([20]byte{1})
+	id0 := ShortID{0}
+	id1 := ShortID{1}
 
 	unionSet.Add(id0)
 	set.Union(unionSet)
@@ -105,6 +107,33 @@ func TestShortSetUnion(t *testing.T) {
 	}
 }
 
+func TestShortSetDifference(t *testing.T) {
+	set := ShortSet{}
+	diffSet := ShortSet{}
+
+	id0 := ShortID{0}
+	id1 := ShortID{1}
+
+	diffSet.Add(id0)
+	set.Add(id0, id1)
+
+	switch {
+	case !set.Contains(id0):
+		t.Fatalf("Set should contain %s", id0)
+	case !set.Contains(id1):
+		t.Fatalf("Set should contain %s", id1)
+	}
+
+	set.Difference(diffSet)
+
+	switch {
+	case set.Contains(id0):
+		t.Fatalf("Set shouldn't contain %s", id0)
+	case !set.Contains(id1):
+		t.Fatalf("Set should contain %s", id1)
+	}
+}
+
 func TestShortSetEquals(t *testing.T) {
 	set := ShortSet{}
 	otherSet := ShortSet{}
@@ -115,7 +144,7 @@ func TestShortSetEquals(t *testing.T) {
 		t.Fatal("Empty sets should be equal")
 	}
 
-	set.Add(NewShortID([20]byte{1, 2, 3, 4, 5}))
+	set.Add(ShortID{1, 2, 3, 4, 5})
 	if set.Equals(otherSet) {
 		t.Fatal("Sets should be unequal")
 	}
@@ -123,7 +152,7 @@ func TestShortSetEquals(t *testing.T) {
 		t.Fatal("Sets should be unequal")
 	}
 
-	otherSet.Add(NewShortID([20]byte{1, 2, 3, 4, 5}))
+	otherSet.Add(ShortID{1, 2, 3, 4, 5})
 	if !set.Equals(otherSet) {
 		t.Fatal("sets should be equal")
 	}
@@ -131,7 +160,7 @@ func TestShortSetEquals(t *testing.T) {
 		t.Fatal("sets should be equal")
 	}
 
-	otherSet.Add(NewShortID([20]byte{6, 7, 8, 9, 10}))
+	otherSet.Add(ShortID{6, 7, 8, 9, 10})
 	if set.Equals(otherSet) {
 		t.Fatal("Sets should be unequal")
 	}
@@ -139,7 +168,7 @@ func TestShortSetEquals(t *testing.T) {
 		t.Fatal("Sets should be unequal")
 	}
 
-	set.Add(NewShortID([20]byte{6, 7, 8, 9, 10}))
+	set.Add(ShortID{6, 7, 8, 9, 10})
 	if !set.Equals(otherSet) {
 		t.Fatal("sets should be equal")
 	}
@@ -147,7 +176,7 @@ func TestShortSetEquals(t *testing.T) {
 		t.Fatal("sets should be equal")
 	}
 
-	otherSet.Add(NewShortID([20]byte{11, 12, 13, 14, 15}))
+	otherSet.Add(ShortID{11, 12, 13, 14, 15})
 	if set.Equals(otherSet) {
 		t.Fatal("Sets should be unequal")
 	}
@@ -155,7 +184,7 @@ func TestShortSetEquals(t *testing.T) {
 		t.Fatal("Sets should be unequal")
 	}
 
-	set.Add(NewShortID([20]byte{11, 12, 13, 14, 16}))
+	set.Add(ShortID{11, 12, 13, 14, 16})
 	if set.Equals(otherSet) {
 		t.Fatal("Sets should be unequal")
 	}
@@ -168,8 +197,8 @@ func TestShortSetList(t *testing.T) {
 	set := ShortSet{}
 	otherSet := ShortSet{}
 
-	id0 := NewShortID([20]byte{0})
-	id1 := NewShortID([20]byte{1})
+	id0 := ShortID{0}
+	id1 := ShortID{1}
 
 	set.Add(id0)
 	otherSet.Add(set.List()...)
@@ -202,11 +231,11 @@ func TestShortSetCappedList(t *testing.T) {
 		t.Fatalf("List should have been empty but was %v", list)
 	} else if list := set.CappedList(1); len(list) != 1 {
 		t.Fatalf("List should have had length %d but had %d", 1, len(list))
-	} else if returnedID := list[0]; !id.Equals(returnedID) {
+	} else if returnedID := list[0]; id != returnedID {
 		t.Fatalf("List should have been %s but was %s", id, returnedID)
 	} else if list := set.CappedList(2); len(list) != 1 {
 		t.Fatalf("List should have had length %d but had %d", 1, len(list))
-	} else if returnedID := list[0]; !id.Equals(returnedID) {
+	} else if returnedID := list[0]; id != returnedID {
 		t.Fatalf("List should have been %s but was %s", id, returnedID)
 	}
 }
@@ -214,8 +243,8 @@ func TestShortSetCappedList(t *testing.T) {
 func TestShortSetString(t *testing.T) {
 	set := ShortSet{}
 
-	id0 := NewShortID([20]byte{0})
-	id1 := NewShortID([20]byte{1})
+	id0 := ShortID{0}
+	id1 := ShortID{1}
 
 	if str := set.String(); str != "{}" {
 		t.Fatalf("Set should have been %s but was %s", "{}", str)
@@ -236,4 +265,55 @@ func TestShortSetString(t *testing.T) {
 	} else if count := strings.Count(str, ","); count != 1 {
 		t.Fatalf("Should only have one %s in %s", ",", str)
 	}
+}
+
+func TestShortSetPop(t *testing.T) {
+	var s ShortSet
+	_, ok := s.Pop()
+	assert.False(t, ok)
+
+	s = make(ShortSet)
+	_, ok = s.Pop()
+	assert.False(t, ok)
+
+	id1, id2 := GenerateTestShortID(), GenerateTestShortID()
+	s.Add(id1, id2)
+
+	got, ok := s.Pop()
+	assert.True(t, ok)
+	assert.True(t, got == id1 || got == id2)
+	assert.EqualValues(t, 1, s.Len())
+
+	got, ok = s.Pop()
+	assert.True(t, ok)
+	assert.True(t, got == id1 || got == id2)
+	assert.EqualValues(t, 0, s.Len())
+
+	_, ok = s.Pop()
+	assert.False(t, ok)
+}
+
+func TestShortSortedList(t *testing.T) {
+	assert := assert.New(t)
+
+	set := ShortSet{}
+	assert.Len(set.SortedList(), 0)
+
+	set.Add(ShortID{0})
+	sorted := set.SortedList()
+	assert.Len(sorted, 1)
+	assert.Equal(ShortID{0}, sorted[0])
+
+	set.Add(ShortID{1})
+	sorted = set.SortedList()
+	assert.Len(sorted, 2)
+	assert.Equal(ShortID{0}, sorted[0])
+	assert.Equal(ShortID{1}, sorted[1])
+
+	set.Add(ShortID{2})
+	sorted = set.SortedList()
+	assert.Len(sorted, 3)
+	assert.Equal(ShortID{0}, sorted[0])
+	assert.Equal(ShortID{1}, sorted[1])
+	assert.Equal(ShortID{2}, sorted[2])
 }

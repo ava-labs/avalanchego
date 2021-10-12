@@ -7,6 +7,12 @@ import (
 	"github.com/ava-labs/avalanchego/database"
 )
 
+var (
+	_ database.Database = &Database{}
+	_ database.Batch    = &Batch{}
+	_ database.Iterator = &Iterator{}
+)
+
 // Database is a lightning fast key value store with probabilistic operations.
 type Database struct{}
 
@@ -57,8 +63,8 @@ func (*Batch) Put(_, _ []byte) error { return database.ErrClosed }
 // Delete returns nil
 func (*Batch) Delete([]byte) error { return database.ErrClosed }
 
-// ValueSize returns 0
-func (*Batch) ValueSize() int { return 0 }
+// Size returns 0
+func (*Batch) Size() int { return 0 }
 
 // Write returns nil
 func (*Batch) Write() error { return database.ErrClosed }

@@ -7,11 +7,19 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ava-labs/avalanchego/cache"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/choices"
 	"github.com/ava-labs/avalanchego/snow/consensus/avalanche"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowstorm"
+	"github.com/ava-labs/avalanchego/snow/engine/avalanche/vertex"
 	"github.com/ava-labs/avalanchego/utils/formatting"
+	"github.com/ava-labs/avalanchego/utils/hashing"
+)
+
+var (
+	_ cache.Evictable  = &uniqueVertex{}
+	_ avalanche.Vertex = &uniqueVertex{}
 )
 
 // uniqueVertex acts as a cache for vertices in the database.
@@ -27,7 +35,67 @@ type uniqueVertex struct {
 	v     *vertexState
 }
 
+// newUniqueVertex returns a uniqueVertex instance from [b] by checking the cache
+// and then parsing the vertex bytes on a cache miss.
+func newUniqueVertex(s *Serializer, b []byte) (*uniqueVertex, error) {
+	vtx := &uniqueVertex{
+		vtxID:      hashing.ComputeHash256Array(b),
+		serializer: s,
+	}
+	vtx.shallowRefresh()
+
+	// If the vtx exists, then the vertex is already known
+	if vtx.v.vtx != nil {
+		return vtx, nil
+	}
+
+	// If it wasn't in the cache parse the vertex and set it
+	innerVertex, err := s.parseVertex(b)
+	if err != nil {
+		return nil, err
+	}
+	if err := innerVertex.Verify(); err != nil {
+		return nil, err
+	}
+
+	unparsedTxs := innerVertex.Txs()
+	txs := make([]snowstorm.Tx, len(unparsedTxs))
+	for i, txBytes := range unparsedTxs {
+		tx, err := vtx.serializer.vm.ParseTx(txBytes)
+		if err != nil {
+			return nil, err
+		}
+		txs[i] = tx
+	}
+
+	vtx.v.vtx = innerVertex
+	vtx.v.txs = txs
+
+	// If the vertex has already been fetched,
+	// skip persisting the vertex.
+	if vtx.v.status.Fetched() {
+		return vtx, nil
+	}
+
+	// The vertex is newly parsed, so set the status
+	// and persist it.
+	vtx.v.status = choices.Processing
+	return vtx, vtx.persist()
+}
+
 func (vtx *uniqueVertex) refresh() {
+	vtx.shallowRefresh()
+
+	if vtx.v.vtx == nil && vtx.v.status.Fetched() {
+		vtx.v.vtx = vtx.serializer.state.Vertex(vtx.ID())
+	}
+}
+
+// shallowRefresh checks the cache for the uniqueVertex and gets the
+// most up to date status for [vtx]
+// ensures that the status is up to date for this vertex
+// inner vertex may be nil after calling shallowRefresh
+func (vtx *uniqueVertex) shallowRefresh() {
 	if vtx.v == nil {
 		vtx.v = &vertexState{}
 	}
@@ -45,10 +113,7 @@ func (vtx *uniqueVertex) refresh() {
 		*vtx = *unique
 	}
 
-	switch {
-	case vtx.v.vtx == nil && prevVtx == nil:
-		vtx.v.vtx = vtx.serializer.state.Vertex(vtx.ID())
-	case vtx.v.vtx == nil:
+	if vtx.v.vtx == nil {
 		vtx.v.vtx = prevVtx
 	}
 }
@@ -61,20 +126,34 @@ func (vtx *uniqueVertex) Evict() {
 	}
 }
 
-func (vtx *uniqueVertex) setVertex(innerVtx *innerVertex) error {
-	vtx.refresh()
-	if vtx.v.vtx != nil {
+func (vtx *uniqueVertex) setVertex(innerVtx vertex.StatelessVertex) error {
+	vtx.shallowRefresh()
+	vtx.v.vtx = innerVtx
+
+	if vtx.v.status.Fetched() {
 		return nil
 	}
-	vtx.v.vtx = innerVtx
-	if err := vtx.serializer.state.SetVertex(innerVtx); err != nil {
+
+	if _, err := vtx.Txs(); err != nil {
 		return err
 	}
-	return vtx.setStatus(choices.Processing)
+
+	vtx.v.status = choices.Processing
+	return vtx.persist()
+}
+
+func (vtx *uniqueVertex) persist() error {
+	if err := vtx.serializer.state.SetVertex(vtx.v.vtx); err != nil {
+		return err
+	}
+	if err := vtx.serializer.state.SetStatus(vtx.ID(), vtx.v.status); err != nil {
+		return err
+	}
+	return vtx.serializer.db.Commit()
 }
 
 func (vtx *uniqueVertex) setStatus(status choices.Status) error {
-	vtx.refresh()
+	vtx.shallowRefresh()
 	if vtx.v.status == status {
 		return nil
 	}
@@ -82,7 +161,8 @@ func (vtx *uniqueVertex) setStatus(status choices.Status) error {
 	return vtx.serializer.state.SetStatus(vtx.ID(), status)
 }
 
-func (vtx *uniqueVertex) ID() ids.ID { return vtx.vtxID }
+func (vtx *uniqueVertex) ID() ids.ID       { return vtx.vtxID }
+func (vtx *uniqueVertex) Key() interface{} { return vtx.vtxID }
 
 func (vtx *uniqueVertex) Accept() error {
 	if err := vtx.setStatus(choices.Accepted); err != nil {
@@ -122,6 +202,9 @@ func (vtx *uniqueVertex) Reject() error {
 	return vtx.serializer.db.Commit()
 }
 
+// TODO: run performance test to see if shallow refreshing
+// (which will mean that refresh must be called in Bytes and Verify)
+// improves performance
 func (vtx *uniqueVertex) Status() choices.Status { vtx.refresh(); return vtx.v.status }
 
 func (vtx *uniqueVertex) Parents() ([]avalanche.Vertex, error) {
@@ -131,9 +214,10 @@ func (vtx *uniqueVertex) Parents() ([]avalanche.Vertex, error) {
 		return nil, fmt.Errorf("failed to get parents for vertex with status: %s", vtx.v.status)
 	}
 
-	if len(vtx.v.parents) != len(vtx.v.vtx.parentIDs) {
-		vtx.v.parents = make([]avalanche.Vertex, len(vtx.v.vtx.parentIDs))
-		for i, parentID := range vtx.v.vtx.parentIDs {
+	parentIDs := vtx.v.vtx.ParentIDs()
+	if len(vtx.v.parents) != len(parentIDs) {
+		vtx.v.parents = make([]avalanche.Vertex, len(parentIDs))
+		for i, parentID := range parentIDs {
 			vtx.v.parents[i] = &uniqueVertex{
 				serializer: vtx.serializer,
 				vtxID:      parentID,
@@ -151,7 +235,17 @@ func (vtx *uniqueVertex) Height() (uint64, error) {
 		return 0, fmt.Errorf("failed to get height for vertex with status: %s", vtx.v.status)
 	}
 
-	return vtx.v.vtx.height, nil
+	return vtx.v.vtx.Height(), nil
+}
+
+func (vtx *uniqueVertex) Epoch() (uint32, error) {
+	vtx.refresh()
+
+	if vtx.v.vtx == nil {
+		return 0, fmt.Errorf("failed to get epoch for vertex with status: %s", vtx.v.status)
+	}
+
+	return vtx.v.vtx.Epoch(), nil
 }
 
 func (vtx *uniqueVertex) Txs() ([]snowstorm.Tx, error) {
@@ -161,9 +255,14 @@ func (vtx *uniqueVertex) Txs() ([]snowstorm.Tx, error) {
 		return nil, fmt.Errorf("failed to get txs for vertex with status: %s", vtx.v.status)
 	}
 
-	if len(vtx.v.vtx.txs) != len(vtx.v.txs) {
-		vtx.v.txs = make([]snowstorm.Tx, len(vtx.v.vtx.txs))
-		for i, tx := range vtx.v.vtx.txs {
+	txs := vtx.v.vtx.Txs()
+	if len(txs) != len(vtx.v.txs) {
+		vtx.v.txs = make([]snowstorm.Tx, len(txs))
+		for i, txBytes := range txs {
+			tx, err := vtx.serializer.vm.ParseTx(txBytes)
+			if err != nil {
+				return nil, err
+			}
 			vtx.v.txs[i] = tx
 		}
 	}
@@ -215,7 +314,7 @@ func (vtx *uniqueVertex) String() string {
 type vertexState struct {
 	unique bool
 
-	vtx    *innerVertex
+	vtx    vertex.StatelessVertex
 	status choices.Status
 
 	parents []avalanche.Vertex

@@ -33,16 +33,7 @@ var (
 )
 
 // StaticService defines the static API methods exposed by the platform VM
-type StaticService struct{ encodingManager formatting.EncodingManager }
-
-// CreateStaticService ...
-func CreateStaticService(defaultEnc string) (*StaticService, error) {
-	encodingManager, err := formatting.NewEncodingManager(defaultEnc)
-	if err != nil {
-		return nil, err
-	}
-	return &StaticService{encodingManager: encodingManager}, nil
-}
+type StaticService struct{}
 
 // APIUTXO is a UTXO on the Platform Chain that exists at the chain's genesis.
 type APIUTXO struct {
@@ -53,11 +44,13 @@ type APIUTXO struct {
 }
 
 // APIStaker is the representation of a staker sent via APIs.
+// [TxID] is the txID of the transaction that added this staker.
 // [Amount] is the amount of tokens being staked.
 // [StartTime] is the Unix time when they start staking
 // [Endtime] is the Unix time repr. of when they are done staking
 // [NodeID] is the node ID of the staker
 type APIStaker struct {
+	TxID        ids.ID       `json:"txID"`
 	StartTime   json.Uint64  `json:"startTime"`
 	EndTime     json.Uint64  `json:"endTime"`
 	Weight      *json.Uint64 `json:"weight,omitempty"`
@@ -136,13 +129,13 @@ type BuildGenesisArgs struct {
 	Time          json.Uint64           `json:"time"`
 	InitialSupply json.Uint64           `json:"initialSupply"`
 	Message       string                `json:"message"`
-	Encoding      string                `json:"encoding"`
+	Encoding      formatting.Encoding   `json:"encoding"`
 }
 
 // BuildGenesisReply is the reply from BuildGenesis
 type BuildGenesisReply struct {
-	Bytes    string `json:"bytes"`
-	Encoding string `json:"encoding"`
+	Bytes    string              `json:"bytes"`
+	Encoding formatting.Encoding `json:"encoding"`
 }
 
 // GenesisUTXO adds messages to UTXOs
@@ -161,7 +154,6 @@ type Genesis struct {
 	Message       string         `serialize:"true"`
 }
 
-// Initialize ...
 func (g *Genesis) Initialize() error {
 	for _, tx := range g.Validators {
 		if err := tx.Sign(GenesisCodec, nil); err != nil {
@@ -187,10 +179,6 @@ func bech32ToID(address string) (ids.ShortID, error) {
 
 // BuildGenesis build the genesis state of the Platform Chain (and thereby the Avalanche network.)
 func (ss *StaticService) BuildGenesis(_ *http.Request, args *BuildGenesisArgs, reply *BuildGenesisReply) error {
-	encoding, err := ss.encodingManager.GetEncoding(args.Encoding)
-	if err != nil {
-		return fmt.Errorf("problem getting encoding formatter for '%s': %w", args.Encoding, err)
-	}
 	// Specify the UTXOs on the Platform chain that exist at genesis.
 	utxos := make([]*GenesisUTXO, 0, len(args.UTXOs))
 	for i, apiUTXO := range args.UTXOs {
@@ -223,7 +211,7 @@ func (ss *StaticService) BuildGenesis(_ *http.Request, args *BuildGenesisArgs, r
 				TransferableOut: utxo.Out.(avax.TransferableOut),
 			}
 		}
-		messageBytes, err := encoding.ConvertString(apiUTXO.Message)
+		messageBytes, err := formatting.Decode(args.Encoding, apiUTXO.Message)
 		if err != nil {
 			return fmt.Errorf("problem decoding UTXO message bytes: %w", err)
 		}
@@ -234,12 +222,11 @@ func (ss *StaticService) BuildGenesis(_ *http.Request, args *BuildGenesisArgs, r
 	}
 
 	// Specify the validators that are validating the primary network at genesis.
-	validators := &EventHeap{}
+	validators := newTxHeapByEndTime()
 	for _, validator := range args.Validators {
 		weight := uint64(0)
 		stake := make([]*avax.TransferableOutput, len(validator.Staked))
 		sortAPIUTXOs(validator.Staked)
-		memo := []byte(nil)
 		for i, apiUTXO := range validator.Staked {
 			addrID, err := bech32ToID(apiUTXO.Address)
 			if err != nil {
@@ -260,7 +247,7 @@ func (ss *StaticService) BuildGenesis(_ *http.Request, args *BuildGenesisArgs, r
 			if apiUTXO.Locktime > args.Time {
 				utxo.Out = &StakeableLockOut{
 					Locktime:        uint64(apiUTXO.Locktime),
-					TransferableOut: utxo.Out.(avax.TransferableOut),
+					TransferableOut: utxo.Out,
 				}
 			}
 			stake[i] = utxo
@@ -270,11 +257,6 @@ func (ss *StaticService) BuildGenesis(_ *http.Request, args *BuildGenesisArgs, r
 				return errStakeOverflow
 			}
 			weight = newWeight
-			messageBytes, err := encoding.ConvertString(apiUTXO.Message)
-			if err != nil {
-				return fmt.Errorf("problem decoding validator UTXO message bytes: %w", err)
-			}
-			memo = append(memo, messageBytes...)
 		}
 
 		if weight == 0 {
@@ -331,7 +313,7 @@ func (ss *StaticService) BuildGenesis(_ *http.Request, args *BuildGenesisArgs, r
 	// Specify the chains that exist at genesis.
 	chains := []*Tx{}
 	for _, chain := range args.Chains {
-		genesisBytes, err := encoding.ConvertString(chain.GenesisData)
+		genesisBytes, err := formatting.Decode(args.Encoding, chain.GenesisData)
 		if err != nil {
 			return fmt.Errorf("problem decoding chain genesis data: %w", err)
 		}
@@ -354,10 +336,15 @@ func (ss *StaticService) BuildGenesis(_ *http.Request, args *BuildGenesisArgs, r
 		chains = append(chains, tx)
 	}
 
+	validatorTxs := make([]*Tx, validators.Len())
+	for i, tx := range validators.txs {
+		validatorTxs[i] = tx.tx
+	}
+
 	// genesis holds the genesis state
 	genesis := Genesis{
 		UTXOs:         utxos,
-		Validators:    validators.Txs,
+		Validators:    validatorTxs,
 		Chains:        chains,
 		Timestamp:     uint64(args.Time),
 		InitialSupply: uint64(args.InitialSupply),
@@ -365,10 +352,16 @@ func (ss *StaticService) BuildGenesis(_ *http.Request, args *BuildGenesisArgs, r
 	}
 
 	// Marshal genesis to bytes
-	bytes, err := GenesisCodec.Marshal(genesis)
-	reply.Bytes = encoding.ConvertBytes(bytes)
-	reply.Encoding = encoding.Encoding()
-	return err
+	bytes, err := GenesisCodec.Marshal(CodecVersion, genesis)
+	if err != nil {
+		return fmt.Errorf("couldn't marshal genesis: %w", err)
+	}
+	reply.Bytes, err = formatting.EncodeWithChecksum(args.Encoding, bytes)
+	if err != nil {
+		return fmt.Errorf("couldn't encode genesis as string: %w", err)
+	}
+	reply.Encoding = args.Encoding
+	return nil
 }
 
 type innerSortAPIUTXO []APIUTXO

@@ -5,9 +5,7 @@ package sampler
 
 import "errors"
 
-var (
-	errOutOfRange = errors.New("out of range")
-)
+var errOutOfRange = errors.New("out of range")
 
 // Weighted defines how to sample a specified valued based on a provided
 // weighted distribution
@@ -23,9 +21,13 @@ func NewWeighted() Weighted {
 			&weightedArray{},
 			&weightedHeap{},
 			&weightedUniform{
-				maxWeight: 1 << 10,
+				maxWeight: 1024,
 			},
 		},
 		benchmarkIterations: 100,
 	}
+}
+
+func NewDeterministicWeighted() Weighted {
+	return &weightedHeap{}
 }

@@ -8,10 +8,11 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ava-labs/avalanchego/database/memdb"
+	"github.com/ava-labs/avalanchego/database/manager"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/utils/crypto"
+	"github.com/ava-labs/avalanchego/version"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
 	"github.com/ava-labs/avalanchego/vms/dilithium4fx"
@@ -99,12 +100,12 @@ func TestBaseTxSerialization(t *testing.T) {
 		}},
 		Ins: []*avax.TransferableInput{{
 			UTXOID: avax.UTXOID{
-				TxID: ids.NewID([32]byte{
+				TxID: ids.ID{
 					0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 					0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 					0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 					0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-				}),
+				},
 				OutputIndex: 1,
 			},
 			Asset: avax.Asset{ID: assetID},
@@ -118,7 +119,7 @@ func TestBaseTxSerialization(t *testing.T) {
 		Memo: []byte{0x00, 0x01, 0x02, 0x03},
 	}}}
 
-	c := setupCodec()
+	_, c := setupCodec()
 	if err := tx.SignSECP256K1Fx(c, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -256,12 +257,12 @@ func TestBaseTxGetters(t *testing.T) {
 		}},
 		Ins: []*avax.TransferableInput{{
 			UTXOID: avax.UTXOID{
-				TxID: ids.NewID([32]byte{
+				TxID: ids.ID{
 					0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 					0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 					0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 					0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-				}),
+				},
 				OutputIndex: 1,
 			},
 			Asset: avax.Asset{ID: assetID},
@@ -287,18 +288,18 @@ func TestBaseTxGetters(t *testing.T) {
 		t.Fatalf("Wrong consumed asset returned")
 	} else if utxos := tx.UTXOs(); len(utxos) != 1 {
 		t.Fatalf("Wrong number of utxos returned")
-	} else if utxo := utxos[0]; !utxo.TxID.Equals(txID) {
+	} else if utxo := utxos[0]; utxo.TxID != txID {
 		t.Fatalf("Wrong tx ID returned")
 	} else if utxoIndex := utxo.OutputIndex; utxoIndex != 0 {
 		t.Fatalf("Wrong output index returned")
-	} else if assetID := utxo.AssetID(); !assetID.Equals(assetID) {
+	} else if gotAssetID := utxo.AssetID(); gotAssetID != assetID {
 		t.Fatalf("Wrong asset ID returned")
 	}
 }
 
 func TestBaseTxSyntacticVerify(t *testing.T) {
 	ctx := NewContext(t)
-	c := setupCodec()
+	_, c := setupCodec()
 
 	tx := &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID,
@@ -315,12 +316,12 @@ func TestBaseTxSyntacticVerify(t *testing.T) {
 		}},
 		Ins: []*avax.TransferableInput{{
 			UTXOID: avax.UTXOID{
-				TxID: ids.NewID([32]byte{
+				TxID: ids.ID{
 					0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 					0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 					0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 					0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-				}),
+				},
 				OutputIndex: 0,
 			},
 			Asset: avax.Asset{ID: assetID},
@@ -341,7 +342,7 @@ func TestBaseTxSyntacticVerify(t *testing.T) {
 
 func TestBaseTxSyntacticVerifyMemoTooLarge(t *testing.T) {
 	ctx := NewContext(t)
-	c := setupCodec()
+	_, c := setupCodec()
 
 	tx := &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID,
@@ -358,12 +359,12 @@ func TestBaseTxSyntacticVerifyMemoTooLarge(t *testing.T) {
 		}},
 		Ins: []*avax.TransferableInput{{
 			UTXOID: avax.UTXOID{
-				TxID: ids.NewID([32]byte{
+				TxID: ids.ID{
 					0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 					0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 					0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 					0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-				}),
+				},
 				OutputIndex: 0,
 			},
 			Asset: avax.Asset{ID: assetID},
@@ -385,7 +386,7 @@ func TestBaseTxSyntacticVerifyMemoTooLarge(t *testing.T) {
 
 func TestBaseTxSyntacticVerifyNil(t *testing.T) {
 	ctx := NewContext(t)
-	c := setupCodec()
+	_, c := setupCodec()
 
 	tx := (*BaseTx)(nil)
 	if err := tx.SyntacticVerify(ctx, c, ids.Empty, 0, 0, 0); err == nil {
@@ -395,7 +396,7 @@ func TestBaseTxSyntacticVerifyNil(t *testing.T) {
 
 func TestBaseTxSyntacticVerifyWrongNetworkID(t *testing.T) {
 	ctx := NewContext(t)
-	c := setupCodec()
+	_, c := setupCodec()
 
 	tx := &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID + 1,
@@ -412,12 +413,12 @@ func TestBaseTxSyntacticVerifyWrongNetworkID(t *testing.T) {
 		}},
 		Ins: []*avax.TransferableInput{{
 			UTXOID: avax.UTXOID{
-				TxID: ids.NewID([32]byte{
+				TxID: ids.ID{
 					0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 					0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 					0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 					0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-				}),
+				},
 				OutputIndex: 1,
 			},
 			Asset: avax.Asset{ID: assetID},
@@ -438,7 +439,7 @@ func TestBaseTxSyntacticVerifyWrongNetworkID(t *testing.T) {
 
 func TestBaseTxSyntacticVerifyWrongChainID(t *testing.T) {
 	ctx := NewContext(t)
-	c := setupCodec()
+	_, c := setupCodec()
 
 	tx := &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID,
@@ -455,12 +456,12 @@ func TestBaseTxSyntacticVerifyWrongChainID(t *testing.T) {
 		}},
 		Ins: []*avax.TransferableInput{{
 			UTXOID: avax.UTXOID{
-				TxID: ids.NewID([32]byte{
+				TxID: ids.ID{
 					0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 					0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 					0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 					0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-				}),
+				},
 				OutputIndex: 1,
 			},
 			Asset: avax.Asset{ID: assetID},
@@ -481,7 +482,7 @@ func TestBaseTxSyntacticVerifyWrongChainID(t *testing.T) {
 
 func TestBaseTxSyntacticVerifyInvalidOutput(t *testing.T) {
 	ctx := NewContext(t)
-	c := setupCodec()
+	_, c := setupCodec()
 
 	tx := &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID,
@@ -489,12 +490,12 @@ func TestBaseTxSyntacticVerifyInvalidOutput(t *testing.T) {
 		Outs:         []*avax.TransferableOutput{nil},
 		Ins: []*avax.TransferableInput{{
 			UTXOID: avax.UTXOID{
-				TxID: ids.NewID([32]byte{
+				TxID: ids.ID{
 					0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 					0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 					0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 					0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-				}),
+				},
 				OutputIndex: 1,
 			},
 			Asset: avax.Asset{ID: assetID},
@@ -515,7 +516,7 @@ func TestBaseTxSyntacticVerifyInvalidOutput(t *testing.T) {
 
 func TestBaseTxSyntacticVerifyUnsortedOutputs(t *testing.T) {
 	ctx := NewContext(t)
-	c := setupCodec()
+	_, c := setupCodec()
 
 	tx := &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID,
@@ -545,12 +546,12 @@ func TestBaseTxSyntacticVerifyUnsortedOutputs(t *testing.T) {
 		Ins: []*avax.TransferableInput{
 			{
 				UTXOID: avax.UTXOID{
-					TxID: ids.NewID([32]byte{
+					TxID: ids.ID{
 						0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 						0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 						0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 						0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-					}),
+					},
 					OutputIndex: 1,
 				},
 				Asset: avax.Asset{ID: assetID},
@@ -572,7 +573,7 @@ func TestBaseTxSyntacticVerifyUnsortedOutputs(t *testing.T) {
 
 func TestBaseTxSyntacticVerifyInvalidInput(t *testing.T) {
 	ctx := NewContext(t)
-	c := setupCodec()
+	_, c := setupCodec()
 
 	tx := &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID,
@@ -598,7 +599,7 @@ func TestBaseTxSyntacticVerifyInvalidInput(t *testing.T) {
 
 func TestBaseTxSyntacticVerifyInputOverflow(t *testing.T) {
 	ctx := NewContext(t)
-	c := setupCodec()
+	_, c := setupCodec()
 
 	tx := &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID,
@@ -616,12 +617,12 @@ func TestBaseTxSyntacticVerifyInputOverflow(t *testing.T) {
 		Ins: []*avax.TransferableInput{
 			{
 				UTXOID: avax.UTXOID{
-					TxID: ids.NewID([32]byte{
+					TxID: ids.ID{
 						0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 						0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 						0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 						0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-					}),
+					},
 					OutputIndex: 0,
 				},
 				Asset: avax.Asset{ID: assetID},
@@ -634,12 +635,12 @@ func TestBaseTxSyntacticVerifyInputOverflow(t *testing.T) {
 			},
 			{
 				UTXOID: avax.UTXOID{
-					TxID: ids.NewID([32]byte{
+					TxID: ids.ID{
 						0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 						0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 						0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 						0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-					}),
+					},
 					OutputIndex: 1,
 				},
 				Asset: avax.Asset{ID: assetID},
@@ -661,7 +662,7 @@ func TestBaseTxSyntacticVerifyInputOverflow(t *testing.T) {
 
 func TestBaseTxSyntacticVerifyOutputOverflow(t *testing.T) {
 	ctx := NewContext(t)
-	c := setupCodec()
+	_, c := setupCodec()
 
 	tx := &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID,
@@ -690,12 +691,12 @@ func TestBaseTxSyntacticVerifyOutputOverflow(t *testing.T) {
 		},
 		Ins: []*avax.TransferableInput{{
 			UTXOID: avax.UTXOID{
-				TxID: ids.NewID([32]byte{
+				TxID: ids.ID{
 					0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 					0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 					0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 					0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-				}),
+				},
 				OutputIndex: 0,
 			},
 			Asset: avax.Asset{ID: assetID},
@@ -716,7 +717,7 @@ func TestBaseTxSyntacticVerifyOutputOverflow(t *testing.T) {
 
 func TestBaseTxSyntacticVerifyInsufficientFunds(t *testing.T) {
 	ctx := NewContext(t)
-	c := setupCodec()
+	_, c := setupCodec()
 
 	tx := &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID,
@@ -733,12 +734,12 @@ func TestBaseTxSyntacticVerifyInsufficientFunds(t *testing.T) {
 		}},
 		Ins: []*avax.TransferableInput{{
 			UTXOID: avax.UTXOID{
-				TxID: ids.NewID([32]byte{
+				TxID: ids.ID{
 					0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 					0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 					0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 					0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-				}),
+				},
 				OutputIndex: 0,
 			},
 			Asset: avax.Asset{ID: assetID},
@@ -759,7 +760,7 @@ func TestBaseTxSyntacticVerifyInsufficientFunds(t *testing.T) {
 
 func TestBaseTxSyntacticVerifyUninitialized(t *testing.T) {
 	ctx := NewContext(t)
-	c := setupCodec()
+	_, c := setupCodec()
 
 	tx := &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID,
@@ -776,12 +777,12 @@ func TestBaseTxSyntacticVerifyUninitialized(t *testing.T) {
 		}},
 		Ins: []*avax.TransferableInput{{
 			UTXOID: avax.UTXOID{
-				TxID: ids.NewID([32]byte{
+				TxID: ids.ID{
 					0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 					0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 					0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 					0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-				}),
+				},
 				OutputIndex: 0,
 			},
 			Asset: avax.Asset{ID: assetID},
@@ -835,19 +836,31 @@ func TestBaseTxSemanticVerify(t *testing.T) {
 	}
 
 	uTx := &UniqueTx{
-		TxState: &TxState{
+		TxCachedState: &TxCachedState{
 			Tx: tx,
 		},
 		vm:   vm,
 		txID: tx.ID(),
 	}
-	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err != nil {
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Credentials()); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestBaseTxSemanticVerifyUnknownFx(t *testing.T) {
-	genesisBytes, _, vm, _ := GenesisVM(t)
+	genesisBytes, _, vm, _ := GenesisVMWithArgs(
+		t,
+		[]*common.Fx{{
+			ID: ids.GenerateTestID(),
+			Fx: &FxTest{
+				InitializeF: func(vmIntf interface{}) error {
+					vm := vmIntf.(secp256k1fx.VM)
+					return vm.CodecRegistry().RegisterType(&avax.TestVerifiable{})
+				},
+			},
+		}},
+		nil,
+	)
 	ctx := vm.ctx
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
@@ -855,10 +868,6 @@ func TestBaseTxSemanticVerifyUnknownFx(t *testing.T) {
 		}
 		ctx.Lock.Unlock()
 	}()
-
-	if err := vm.codec.RegisterType(&avax.TestVerifiable{}); err != nil {
-		t.Fatal(err)
-	}
 
 	genesisTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
 
@@ -882,22 +891,22 @@ func TestBaseTxSemanticVerifyUnknownFx(t *testing.T) {
 				},
 			}},
 		}},
-		Creds: []verify.Verifiable{
-			&avax.TestVerifiable{},
-		},
+		Creds: []*FxCredential{{
+			Verifiable: &avax.TestVerifiable{},
+		}},
 	}
 	if err := tx.SignSECP256K1Fx(vm.codec, nil); err != nil {
 		t.Fatal(err)
 	}
 
 	uTx := &UniqueTx{
-		TxState: &TxState{
+		TxCachedState: &TxCachedState{
 			Tx: tx,
 		},
 		vm:   vm,
 		txID: tx.ID(),
 	}
-	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Credentials()); err == nil {
 		t.Fatalf("should have errored due to an unknown feature extension")
 	}
 }
@@ -911,10 +920,6 @@ func TestBaseTxSemanticVerifyWrongAssetID(t *testing.T) {
 		}
 		ctx.Lock.Unlock()
 	}()
-
-	if err := vm.codec.RegisterType(&avax.TestVerifiable{}); err != nil {
-		t.Fatal(err)
-	}
 
 	genesisTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
 
@@ -943,14 +948,14 @@ func TestBaseTxSemanticVerifyWrongAssetID(t *testing.T) {
 	}
 
 	uTx := &UniqueTx{
-		TxState: &TxState{
+		TxCachedState: &TxCachedState{
 			Tx: tx,
 		},
 		vm:   vm,
 		txID: tx.ID(),
 	}
 
-	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Credentials()); err == nil {
 		t.Fatalf("should have errored due to an asset ID mismatch")
 	}
 }
@@ -966,12 +971,20 @@ func TestBaseTxSemanticVerifyUnauthorizedFx(t *testing.T) {
 		ctx.Lock.Unlock()
 	}()
 
+	fx := &FxTest{}
+	fx.InitializeF = func(vmIntf interface{}) error {
+		vm := vmIntf.(secp256k1fx.VM)
+		return vm.CodecRegistry().RegisterType(&avax.TestTransferable{})
+	}
+
 	genesisBytes := BuildGenesisTest(t)
 	issuer := make(chan common.Message, 1)
 	err := vm.Initialize(
 		ctx,
-		memdb.New(),
+		manager.NewMemDB(version.DefaultVersion1_0_0),
 		genesisBytes,
+		nil,
+		nil,
 		issuer,
 		[]*common.Fx{
 			{
@@ -979,10 +992,11 @@ func TestBaseTxSemanticVerifyUnauthorizedFx(t *testing.T) {
 				Fx: &secp256k1fx.Fx{},
 			},
 			{
-				ID: ids.NewID([32]byte{1}),
-				Fx: &FxTest{},
+				ID: ids.ID{1},
+				Fx: fx,
 			},
 		},
+		nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -996,17 +1010,6 @@ func TestBaseTxSemanticVerifyUnauthorizedFx(t *testing.T) {
 
 	err = vm.Bootstrapped()
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	cr := codecRegistry{
-		genesisCodec:  vm.genesisCodec,
-		codec:         vm.codec,
-		index:         1,
-		typeToFxIndex: vm.typeToFxIndex,
-	}
-
-	if err := cr.RegisterType(&avax.TestTransferable{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1030,14 +1033,14 @@ func TestBaseTxSemanticVerifyUnauthorizedFx(t *testing.T) {
 	}
 
 	uTx := &UniqueTx{
-		TxState: &TxState{
+		TxCachedState: &TxCachedState{
 			Tx: tx,
 		},
 		vm:   vm,
 		txID: tx.ID(),
 	}
 
-	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Credentials()); err == nil {
 		t.Fatalf("should have errored due to an unsupported fx")
 	}
 }
@@ -1074,9 +1077,11 @@ func TestBaseTxSemanticVerifyInvalidSignature(t *testing.T) {
 				},
 			}},
 		}},
-		Creds: []verify.Verifiable{
-			&secp256k1fx.Credential{
-				Sigs: [][crypto.SECP256K1RSigLen]byte{{}},
+		Creds: []*FxCredential{
+			{
+				Verifiable: &secp256k1fx.Credential{
+					Sigs: [][crypto.SECP256K1RSigLen]byte{{}},
+				},
 			},
 		},
 	}
@@ -1085,13 +1090,13 @@ func TestBaseTxSemanticVerifyInvalidSignature(t *testing.T) {
 	}
 
 	uTx := &UniqueTx{
-		TxState: &TxState{
+		TxCachedState: &TxCachedState{
 			Tx: tx,
 		},
 		vm:   vm,
 		txID: tx.ID(),
 	}
-	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Credentials()); err == nil {
 		t.Fatalf("Invalid credential should have failed verification")
 	}
 }
@@ -1133,14 +1138,14 @@ func TestBaseTxSemanticVerifyMissingUTXO(t *testing.T) {
 	}
 
 	uTx := &UniqueTx{
-		TxState: &TxState{
+		TxCachedState: &TxCachedState{
 			Tx: tx,
 		},
 		vm:   vm,
 		txID: tx.ID(),
 	}
 
-	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Credentials()); err == nil {
 		t.Fatalf("Unknown UTXO should have failed verification")
 	}
 }
@@ -1182,14 +1187,14 @@ func TestBaseTxSemanticVerifyInvalidUTXO(t *testing.T) {
 	}
 
 	uTx := &UniqueTx{
-		TxState: &TxState{
+		TxCachedState: &TxCachedState{
 			Tx: tx,
 		},
 		vm:   vm,
 		txID: tx.ID(),
 	}
 
-	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Credentials()); err == nil {
 		t.Fatalf("Invalid UTXO should have failed verification")
 	}
 }
@@ -1221,7 +1226,7 @@ func TestBaseTxSemanticVerifyPendingInvalidUTXO(t *testing.T) {
 		Outs: []*avax.TransferableOutput{{
 			Asset: avax.Asset{ID: genesisTx.ID()},
 			Out: &secp256k1fx.TransferOutput{
-				Amt: startBalance - vm.txFee,
+				Amt: startBalance - vm.TxFee,
 				OutputOwners: secp256k1fx.OutputOwners{
 					Locktime:  0,
 					Threshold: 1,
@@ -1277,14 +1282,14 @@ func TestBaseTxSemanticVerifyPendingInvalidUTXO(t *testing.T) {
 	}
 
 	uTx := &UniqueTx{
-		TxState: &TxState{
+		TxCachedState: &TxCachedState{
 			Tx: tx,
 		},
 		vm:   vm,
 		txID: tx.ID(),
 	}
 
-	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Credentials()); err == nil {
 		t.Fatalf("Invalid UTXO should have failed verification")
 	}
 }
@@ -1316,7 +1321,7 @@ func TestBaseTxSemanticVerifyPendingWrongAssetID(t *testing.T) {
 		Outs: []*avax.TransferableOutput{{
 			Asset: avax.Asset{ID: genesisTx.ID()},
 			Out: &secp256k1fx.TransferOutput{
-				Amt: startBalance - vm.txFee,
+				Amt: startBalance - vm.TxFee,
 				OutputOwners: secp256k1fx.OutputOwners{
 					Locktime:  0,
 					Threshold: 1,
@@ -1373,14 +1378,14 @@ func TestBaseTxSemanticVerifyPendingWrongAssetID(t *testing.T) {
 	}
 
 	uTx := &UniqueTx{
-		TxState: &TxState{
+		TxCachedState: &TxCachedState{
 			Tx: tx,
 		},
 		vm:   vm,
 		txID: tx.ID(),
 	}
 
-	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Credentials()); err == nil {
 		t.Fatalf("Wrong asset ID should have failed verification")
 	}
 }
@@ -1394,21 +1399,31 @@ func TestBaseTxSemanticVerifyPendingUnauthorizedFx(t *testing.T) {
 	ctx.Lock.Lock()
 
 	vm := &VM{}
+
+	fx := &FxTest{}
+	fx.InitializeF = func(vmIntf interface{}) error {
+		vm := vmIntf.(secp256k1fx.VM)
+		return vm.CodecRegistry().RegisterType(&avax.TestVerifiable{})
+	}
+
 	err := vm.Initialize(
 		ctx,
-		memdb.New(),
+		manager.NewMemDB(version.DefaultVersion1_0_0),
 		genesisBytes,
+		nil,
+		nil,
 		issuer,
 		[]*common.Fx{
 			{
-				ID: ids.NewID([32]byte{1}),
+				ID: ids.ID{1},
 				Fx: &secp256k1fx.Fx{},
 			},
 			{
 				ID: ids.Empty,
-				Fx: &FxTest{},
+				Fx: fx,
 			},
 		},
+		nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -1422,17 +1437,6 @@ func TestBaseTxSemanticVerifyPendingUnauthorizedFx(t *testing.T) {
 
 	err = vm.Bootstrapped()
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	cr := codecRegistry{
-		genesisCodec:  vm.genesisCodec,
-		codec:         vm.codec,
-		index:         1,
-		typeToFxIndex: vm.typeToFxIndex,
-	}
-
-	if err := cr.RegisterType(&avax.TestVerifiable{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1459,7 +1463,7 @@ func TestBaseTxSemanticVerifyPendingUnauthorizedFx(t *testing.T) {
 		Outs: []*avax.TransferableOutput{{
 			Asset: avax.Asset{ID: genesisTx.ID()},
 			Out: &secp256k1fx.TransferOutput{
-				Amt: startBalance - vm.txFee,
+				Amt: startBalance - vm.TxFee,
 				OutputOwners: secp256k1fx.OutputOwners{
 					Locktime:  0,
 					Threshold: 1,
@@ -1511,23 +1515,23 @@ func TestBaseTxSemanticVerifyPendingUnauthorizedFx(t *testing.T) {
 				},
 			}},
 		}},
-		Creds: []verify.Verifiable{
-			&avax.TestVerifiable{},
-		},
+		Creds: []*FxCredential{{
+			Verifiable: &avax.TestVerifiable{},
+		}},
 	}
 	if err := tx.SignSECP256K1Fx(vm.codec, nil); err != nil {
 		t.Fatal(err)
 	}
 
 	uTx := &UniqueTx{
-		TxState: &TxState{
+		TxCachedState: &TxCachedState{
 			Tx: tx,
 		},
 		vm:   vm,
 		txID: tx.ID(),
 	}
 
-	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Credentials()); err == nil {
 		t.Fatalf("Unsupported feature extension should have failed verification")
 	}
 }
@@ -1541,21 +1545,31 @@ func TestBaseTxSemanticVerifyPendingInvalidSignature(t *testing.T) {
 	ctx.Lock.Lock()
 
 	vm := &VM{}
+
+	fx := &FxTest{}
+	fx.InitializeF = func(vmIntf interface{}) error {
+		vm := vmIntf.(secp256k1fx.VM)
+		return vm.CodecRegistry().RegisterType(&avax.TestVerifiable{})
+	}
+
 	err := vm.Initialize(
 		ctx,
-		memdb.New(),
+		manager.NewMemDB(version.DefaultVersion1_0_0),
 		genesisBytes,
+		nil,
+		nil,
 		issuer,
 		[]*common.Fx{
 			{
-				ID: ids.NewID([32]byte{1}),
+				ID: ids.ID{1},
 				Fx: &secp256k1fx.Fx{},
 			},
 			{
 				ID: ids.Empty,
-				Fx: &FxTest{},
+				Fx: fx,
 			},
 		},
+		nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -1569,17 +1583,6 @@ func TestBaseTxSemanticVerifyPendingInvalidSignature(t *testing.T) {
 
 	err = vm.Bootstrapped()
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	cr := codecRegistry{
-		genesisCodec:  vm.genesisCodec,
-		codec:         vm.codec,
-		index:         1,
-		typeToFxIndex: vm.typeToFxIndex,
-	}
-
-	if err := cr.RegisterType(&avax.TestVerifiable{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1606,7 +1609,7 @@ func TestBaseTxSemanticVerifyPendingInvalidSignature(t *testing.T) {
 		Outs: []*avax.TransferableOutput{{
 			Asset: avax.Asset{ID: genesisTx.ID()},
 			Out: &secp256k1fx.TransferOutput{
-				Amt: startBalance - vm.txFee,
+				Amt: startBalance - vm.TxFee,
 				OutputOwners: secp256k1fx.OutputOwners{
 					Locktime:  0,
 					Threshold: 1,
@@ -1658,9 +1661,11 @@ func TestBaseTxSemanticVerifyPendingInvalidSignature(t *testing.T) {
 				},
 			}},
 		}},
-		Creds: []verify.Verifiable{
-			&secp256k1fx.Credential{
-				Sigs: [][crypto.SECP256K1RSigLen]byte{{}},
+		Creds: []*FxCredential{
+			{
+				Verifiable: &secp256k1fx.Credential{
+					Sigs: [][crypto.SECP256K1RSigLen]byte{{}},
+				},
 			},
 		},
 	}
@@ -1669,13 +1674,13 @@ func TestBaseTxSemanticVerifyPendingInvalidSignature(t *testing.T) {
 	}
 
 	uTx := &UniqueTx{
-		TxState: &TxState{
+		TxCachedState: &TxCachedState{
 			Tx: tx,
 		},
 		vm:   vm,
 		txID: tx.ID(),
 	}
-	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Credentials()); err == nil {
 		t.Fatalf("Invalid signature should have failed verification")
 	}
 }
@@ -1727,13 +1732,25 @@ func TestBaseTxSemanticVerifyMalformedOutput(t *testing.T) {
 	}
 
 	tx := &Tx{}
-	if err := vm.codec.Unmarshal(txBytes, tx); err == nil {
+	if _, err := vm.codec.Unmarshal(txBytes, tx); err == nil {
 		t.Fatalf("should have failed to unmarshal the tx")
 	}
 }
 
 func TestBaseTxSemanticVerifyInvalidFxOutput(t *testing.T) {
-	genesisBytes, _, vm, _ := GenesisVM(t)
+	genesisBytes, _, vm, _ := GenesisVMWithArgs(
+		t,
+		[]*common.Fx{{
+			ID: ids.GenerateTestID(),
+			Fx: &FxTest{
+				InitializeF: func(vmIntf interface{}) error {
+					vm := vmIntf.(secp256k1fx.VM)
+					return vm.CodecRegistry().RegisterType(&avax.TestTransferable{})
+				},
+			},
+		}},
+		nil,
+	)
 	ctx := vm.ctx
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
@@ -1741,10 +1758,6 @@ func TestBaseTxSemanticVerifyInvalidFxOutput(t *testing.T) {
 		}
 		ctx.Lock.Unlock()
 	}()
-
-	if err := vm.codec.RegisterType(&avax.TestTransferable{}); err != nil {
-		t.Fatal(err)
-	}
 
 	genesisTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
 
@@ -1778,14 +1791,14 @@ func TestBaseTxSemanticVerifyInvalidFxOutput(t *testing.T) {
 	}
 
 	uTx := &UniqueTx{
-		TxState: &TxState{
+		TxCachedState: &TxCachedState{
 			Tx: tx,
 		},
 		vm:   vm,
 		txID: tx.ID(),
 	}
 
-	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Creds); err == nil {
+	if err := tx.UnsignedTx.SemanticVerify(vm, uTx.UnsignedTx, tx.Credentials()); err == nil {
 		t.Fatalf("should have errored due to sending funds to an un-authorized fx")
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/vms/types"
 )
 
 // MaxMemoSize is the maximum number of bytes in the memo field
@@ -28,14 +29,14 @@ type BaseTx struct {
 	BlockchainID ids.ID                `serialize:"true" json:"blockchainID"` // ID of the chain on which this transaction exists (prevents replay attacks)
 	Outs         []*TransferableOutput `serialize:"true" json:"outputs"`      // The outputs of this transaction
 	Ins          []*TransferableInput  `serialize:"true" json:"inputs"`       // The inputs to this transaction
-	Memo         []byte                `serialize:"true" json:"memo"`         // Memo field contains arbitrary bytes, up to maxMemoSize
+	Memo         types.JSONByteSlice   `serialize:"true" json:"memo"`         // Memo field contains arbitrary bytes, up to maxMemoSize
 }
 
 // InputUTXOs track which UTXOs this transaction is consuming.
 func (t *BaseTx) InputUTXOs() []*UTXOID {
-	utxos := []*UTXOID(nil)
-	for _, in := range t.Ins {
-		utxos = append(utxos, &in.UTXOID)
+	utxos := make([]*UTXOID, len(t.Ins))
+	for i, in := range t.Ins {
+		utxos[i] = &in.UTXOID
 	}
 	return utxos
 }
@@ -79,7 +80,7 @@ func (t *BaseTx) MetadataVerify(ctx *snow.Context) error {
 		return errNilTx
 	case t.NetworkID != ctx.NetworkID:
 		return errWrongNetworkID
-	case !t.BlockchainID.Equals(ctx.ChainID):
+	case t.BlockchainID != ctx.ChainID:
 		return errWrongChainID
 	case len(t.Memo) > MaxMemoSize:
 		return fmt.Errorf("memo length, %d, exceeds maximum memo length, %d",

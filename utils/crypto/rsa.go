@@ -14,13 +14,10 @@ import (
 	"github.com/ava-labs/avalanchego/utils/hashing"
 )
 
-var (
-	errWrongKeyType = errors.New("wrong key type")
-)
+var errWrongKeyType = errors.New("wrong key type")
 
 const rsaSize = 3072
 
-// FactoryRSA ...
 type FactoryRSA struct{}
 
 // NewPrivateKey implements the Factory interface
@@ -61,7 +58,6 @@ func (*FactoryRSA) ToPrivateKey(b []byte) (PrivateKey, error) {
 	}, nil
 }
 
-// PublicKeyRSA ...
 type PublicKeyRSA struct {
 	pk    *rsa.PublicKey
 	addr  ids.ShortID
@@ -80,7 +76,7 @@ func (k *PublicKeyRSA) VerifyHash(hash, sig []byte) bool {
 
 // Address implements the PublicKey interface
 func (k *PublicKeyRSA) Address() ids.ShortID {
-	if k.addr.IsZero() {
+	if k.addr == ids.ShortEmpty {
 		addr, err := ids.ToShortID(hashing.PubkeyBytesToAddress(k.Bytes()))
 		if err != nil {
 			panic(err)
@@ -102,7 +98,6 @@ func (k *PublicKeyRSA) Bytes() []byte {
 	return k.bytes
 }
 
-// PrivateKeyRSA ...
 type PrivateKeyRSA struct {
 	sk    *rsa.PrivateKey
 	pk    *PublicKeyRSA

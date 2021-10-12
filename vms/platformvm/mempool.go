@@ -1,402 +1,216 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// (c) 2021, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package platformvm
 
 import (
 	"errors"
-	"fmt"
-	"time"
 
-	"github.com/ava-labs/avalanchego/database"
+	"github.com/ava-labs/avalanchego/cache"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
-	"github.com/ava-labs/avalanchego/utils/constants"
-	"github.com/ava-labs/avalanchego/utils/timer"
+	"github.com/ava-labs/avalanchego/utils/units"
 )
 
 const (
-	// syncBound is the synchrony bound used for safe decision making
-	syncBound = 10 * time.Second
+	// droppedTxIDsCacheSize is the maximum number of dropped txIDs to cache
+	droppedTxIDsCacheSize = 50
 
-	// BatchSize is the number of decision transaction to place into a block
-	BatchSize = 30
+	initialConsumedUTXOsSize = 512
 
-	// Time interval to round to when issuing an advanceTimeTx to
-	// catch up the chain time closer to local time
-	roundInterval = time.Hour
-
-	// Time difference between local time and current chain time
-	// at which to attempt to increase the chain timestamp
-	catchUpTime = 2 * time.Hour
+	// maxMempoolSize is the maximum number of bytes allowed in the mempool
+	maxMempoolSize = 64 * units.MiB
 )
 
 var (
-	errEndOfTime       = errors.New("program time is suspiciously far in the future. Either this codebase was way more successful than expected, or a critical error has occurred")
-	errNoPendingBlocks = errors.New("no pending blocks")
-	errUnknownTxType   = errors.New("unknown transaction type")
+	errUnknownTxType = errors.New("unknown transaction type")
+	errDuplicatedTx  = errors.New("duplicated transaction")
+	errConflictingTx = errors.New("conflicting transaction")
+	errMempoolFull   = errors.New("mempool is full")
+
+	_ Mempool = &mempool{}
 )
 
-// Mempool implements a simple mempool to convert txs into valid blocks
-type Mempool struct {
-	vm *VM
+type Mempool interface {
+	Add(tx *Tx) error
+	Has(txID ids.ID) bool
+	Get(txID ids.ID) *Tx
 
-	// TODO: factor out VM into separable interfaces
+	AddDecisionTx(tx *Tx)
+	AddAtomicTx(tx *Tx)
+	AddProposalTx(tx *Tx)
 
-	// vm.codec
-	// vm.ctx.Log
-	// vm.ctx.Lock
+	HasDecisionTxs() bool
+	HasAtomicTx() bool
+	HasProposalTx() bool
 
-	// vm.DB
-	// vm.State.PutBlock()
-	// vm.DB.Commit()
+	RemoveDecisionTxs(txs []*Tx)
+	RemoveAtomicTx(tx *Tx)
+	RemoveProposalTx(tx *Tx)
 
-	// vm.preferredHeight()
-	// vm.Preferred()
-	// vm.getBlock()
+	PopDecisionTxs(numTxs int) []*Tx
+	PopAtomicTx() *Tx
+	PopProposalTx() *Tx
 
-	// vm.getTimestamp()
-	// vm.nextStakerStop()
-	// vm.nextStakerChangeTime()
-
-	// vm.newAdvanceTimeTx()
-	// vm.newRewardValidatorTx()
-
-	// vm.newStandardBlock()
-	// vm.newAtomicBlock()
-	// vm.newProposalBlock()
-
-	// vm.SnowmanVM.NotifyBlockReady()
-
-	// This timer goes off when it is time for the next validator to add/leave
-	// the validator set. When it goes off ResetTimer() is called, potentially
-	// triggering creation of a new block.
-	timer *timer.Timer
-
-	// Transactions that have not been put into blocks yet
-	unissuedProposalTxs *EventHeap
-	unissuedDecisionTxs []*Tx
-	unissuedAtomicTxs   []*Tx
-	unissuedTxIDs       ids.Set
+	MarkDropped(txID ids.ID)
+	WasDropped(txID ids.ID) bool
 }
 
-// Initialize this mempool.
-func (m *Mempool) Initialize(vm *VM) {
-	m.vm = vm
+// Transactions from clients that have not yet been put into blocks and added to
+// consensus
+type mempool struct {
+	unissuedProposalTxs TxHeap
+	unissuedDecisionTxs TxHeap
+	unissuedAtomicTxs   TxHeap
+	totalBytesSize      int
 
-	m.vm.Ctx.Log.Verbo("initializing platformVM mempool")
+	droppedTxIDs *cache.LRU
 
-	// Transactions from clients that have not yet been put into blocks and
-	// added to consensus
-	m.unissuedProposalTxs = &EventHeap{SortByStartTime: true}
-
-	m.timer = timer.NewTimer(func() {
-		m.vm.Ctx.Lock.Lock()
-		defer m.vm.Ctx.Lock.Unlock()
-
-		m.ResetTimer()
-	})
-	go m.vm.Ctx.Log.RecoverAndPanic(m.timer.Dispatch)
+	consumedUTXOs ids.Set
 }
 
-// IssueTx enqueues the [tx] to be put into a block
-func (m *Mempool) IssueTx(tx *Tx) error {
-	// Initialize the transaction
-	if err := tx.Sign(m.vm.codec, nil); err != nil {
-		return err
+func NewMempool() Mempool {
+	return &mempool{
+		unissuedProposalTxs: NewTxHeapByStartTime(),
+		unissuedDecisionTxs: NewTxHeapByAge(),
+		unissuedAtomicTxs:   NewTxHeapByAge(),
+		droppedTxIDs:        &cache.LRU{Size: droppedTxIDsCacheSize},
+		consumedUTXOs:       ids.NewSet(initialConsumedUTXOsSize),
 	}
+}
+
+func (m *mempool) Add(tx *Tx) error {
+	// Note: a previously dropped tx can be re-added
 	txID := tx.ID()
-	if m.unissuedTxIDs.Contains(txID) {
-		return nil
+	if m.Has(txID) {
+		return errDuplicatedTx
 	}
+	if txBytes := tx.Bytes(); m.totalBytesSize+len(txBytes) > maxMempoolSize {
+		return errMempoolFull
+	}
+
+	inputs := tx.InputIDs()
+	if m.consumedUTXOs.Overlaps(inputs) {
+		return errConflictingTx
+	}
+
 	switch tx.UnsignedTx.(type) {
 	case TimedTx:
-		m.unissuedProposalTxs.Add(tx)
+		m.AddProposalTx(tx)
 	case UnsignedDecisionTx:
-		m.unissuedDecisionTxs = append(m.unissuedDecisionTxs, tx)
+		m.AddDecisionTx(tx)
 	case UnsignedAtomicTx:
-		m.unissuedAtomicTxs = append(m.unissuedAtomicTxs, tx)
+		m.AddAtomicTx(tx)
 	default:
 		return errUnknownTxType
 	}
-	m.unissuedTxIDs.Add(txID)
-	m.ResetTimer()
+
+	// Mark these UTXOs as consumed in the mempool
+	m.consumedUTXOs.Union(inputs)
+
+	// ensure that a mempool tx is either dropped or available (not both)
+	m.droppedTxIDs.Evict(txID)
 	return nil
 }
 
-// BuildBlock builds a block to be added to consensus
-func (m *Mempool) BuildBlock() (snowman.Block, error) {
-	m.vm.Ctx.Log.Debug("in BuildBlock")
-	// TODO: Add PreferredHeight() to core.snowmanVM
-	preferredHeight, err := m.vm.preferredHeight()
-	if err != nil {
-		return nil, fmt.Errorf("couldn't get preferred block's height: %w", err)
-	}
-
-	preferredID := m.vm.Preferred()
-
-	// If there are pending decision txs, build a block with a batch of them
-	if len(m.unissuedDecisionTxs) > 0 {
-		numTxs := BatchSize
-		if numTxs > len(m.unissuedDecisionTxs) {
-			numTxs = len(m.unissuedDecisionTxs)
-		}
-		var txs []*Tx
-		txs, m.unissuedDecisionTxs = m.unissuedDecisionTxs[:numTxs], m.unissuedDecisionTxs[numTxs:]
-		for _, tx := range txs {
-			m.unissuedTxIDs.Remove(tx.ID())
-		}
-		blk, err := m.vm.newStandardBlock(preferredID, preferredHeight+1, txs)
-		if err != nil {
-			m.ResetTimer()
-			return nil, err
-		}
-		if err := blk.Verify(); err != nil {
-			m.ResetTimer()
-			return nil, err
-		}
-		if err := m.vm.State.PutBlock(m.vm.DB, blk); err != nil {
-			m.ResetTimer()
-			return nil, err
-		}
-		return blk, m.vm.DB.Commit()
-	}
-
-	// If there is a pending atomic tx, build a block with it
-	if len(m.unissuedAtomicTxs) > 0 {
-		tx := m.unissuedAtomicTxs[0]
-		m.unissuedAtomicTxs = m.unissuedAtomicTxs[1:]
-		m.unissuedTxIDs.Remove(tx.ID())
-		blk, err := m.vm.newAtomicBlock(preferredID, preferredHeight+1, *tx)
-		if err != nil {
-			return nil, err
-		}
-		if err := blk.Verify(); err != nil {
-			m.ResetTimer()
-			return nil, err
-		}
-		if err := m.vm.State.PutBlock(m.vm.DB, blk); err != nil {
-			return nil, err
-		}
-		return blk, m.vm.DB.Commit()
-	}
-
-	// Get the preferred block (which we want to build off)
-	preferred, err := m.vm.getBlock(preferredID)
-	m.vm.Ctx.Log.AssertNoError(err)
-
-	// The database if the preferred block were to be accepted
-	var db database.Database
-	// The preferred block should always be a decision block
-	if preferred, ok := preferred.(decision); ok {
-		db = preferred.onAccept()
-	} else {
-		return nil, errInvalidBlockType
-	}
-
-	// The chain time if the preferred block were to be committed
-	currentChainTimestamp, err := m.vm.getTimestamp(db)
-	if err != nil {
-		return nil, err
-	}
-	if !currentChainTimestamp.Before(timer.MaxTime) {
-		return nil, errEndOfTime
-	}
-
-	// If the chain time would be the time for the next primary network staker to leave,
-	// then we create a block that removes the staker and proposes they receive a staker reward
-	tx, err := m.vm.nextStakerStop(db, constants.PrimaryNetworkID)
-	if err != nil {
-		return nil, err
-	}
-	staker, ok := tx.Tx.UnsignedTx.(TimedTx)
-	if !ok {
-		return nil, fmt.Errorf("expected staker tx to be TimedTx but got %T", tx)
-	}
-	nextValidatorEndtime := staker.EndTime()
-	if currentChainTimestamp.Equal(nextValidatorEndtime) {
-		rewardValidatorTx, err := m.vm.newRewardValidatorTx(tx.Tx.ID())
-		if err != nil {
-			return nil, err
-		}
-		blk, err := m.vm.newProposalBlock(preferredID, preferredHeight+1, *rewardValidatorTx)
-		if err != nil {
-			return nil, err
-		}
-		if err := m.vm.State.PutBlock(m.vm.DB, blk); err != nil {
-			return nil, err
-		}
-		return blk, m.vm.DB.Commit()
-	}
-
-	// If local time is >= time of the next staker set change,
-	// propose moving the chain time forward
-	nextStakerChangeTime, err := m.vm.nextStakerChangeTime(db)
-	if err != nil {
-		return nil, err
-	}
-
-	localTime := m.vm.clock.Time()
-	if !localTime.Before(nextStakerChangeTime) { // local time is at or after the time for the next staker to start/stop
-		advanceTimeTx, err := m.vm.newAdvanceTimeTx(nextStakerChangeTime)
-		if err != nil {
-			return nil, err
-		}
-		blk, err := m.vm.newProposalBlock(preferredID, preferredHeight+1, *advanceTimeTx)
-		if err != nil {
-			return nil, err
-		}
-		if err := m.vm.State.PutBlock(m.vm.DB, blk); err != nil {
-			return nil, err
-		}
-		return blk, m.vm.DB.Commit()
-	}
-
-	truncatedTime := localTime.Truncate(roundInterval)
-	// If the truncated time is before the next staker change time
-	// but more than [catchUpTime] past the local wall clock time
-	// then issue an advanceTime proposal to catch up to wall clock time
-	if truncatedTime.Before(nextStakerChangeTime) && truncatedTime.After(currentChainTimestamp.Add(catchUpTime)) {
-		advanceTimeTx, err := m.vm.newAdvanceTimeTx(truncatedTime)
-		if err != nil {
-			return nil, err
-		}
-		blk, err := m.vm.newProposalBlock(preferredID, preferredHeight+1, *advanceTimeTx)
-		if err != nil {
-			return nil, err
-		}
-		if err := m.vm.State.PutBlock(m.vm.DB, blk); err != nil {
-			return nil, err
-		}
-		return blk, m.vm.DB.Commit()
-	}
-
-	// Propose adding a new validator but only if their start time is in the
-	// future relative to local time (plus Delta)
-	syncTime := localTime.Add(syncBound)
-	for m.unissuedProposalTxs.Len() > 0 {
-		tx := m.unissuedProposalTxs.Remove()
-		m.unissuedTxIDs.Remove(tx.ID())
-		utx := tx.UnsignedTx.(TimedTx)
-		if syncTime.After(utx.StartTime()) {
-			txID := tx.ID()
-			m.unissuedTxIDs.Remove(txID)
-			m.vm.droppedTxCache.Put(txID, nil) // cache tx as dropped
-
-			m.vm.Ctx.Log.Debug("dropping tx to add validator because start time too late")
-			continue
-		}
-
-		blk, err := m.vm.newProposalBlock(preferredID, preferredHeight+1, *tx)
-		if err != nil {
-			return nil, err
-		}
-		if err := m.vm.State.PutBlock(m.vm.DB, blk); err != nil {
-			return nil, err
-		}
-		return blk, m.vm.DB.Commit()
-	}
-
-	m.vm.Ctx.Log.Debug("BuildBlock returning error (no blocks)")
-	return nil, errNoPendingBlocks
+func (m *mempool) Has(txID ids.ID) bool {
+	return m.Get(txID) != nil
 }
 
-// ResetTimer Check if there is a block ready to be added to consensus. If so, notify the
-// consensus engine.
-func (m *Mempool) ResetTimer() {
-	// If there is a pending transaction, trigger building of a block with that
-	// transaction
-	if len(m.unissuedDecisionTxs) > 0 || len(m.unissuedAtomicTxs) > 0 {
-		m.vm.SnowmanVM.NotifyBlockReady()
-		return
+func (m *mempool) Get(txID ids.ID) *Tx {
+	if tx := m.unissuedDecisionTxs.Get(txID); tx != nil {
+		return tx
 	}
+	if tx := m.unissuedAtomicTxs.Get(txID); tx != nil {
+		return tx
+	}
+	return m.unissuedProposalTxs.Get(txID)
+}
 
-	// Get the preferred block
-	preferredIntf, err := m.vm.getBlock(m.vm.Preferred())
-	if err != nil {
-		m.vm.Ctx.Log.Error("Error fetching the preferred block (%s), %s", m.vm.Preferred(), err)
-		return
-	}
+func (m *mempool) AddDecisionTx(tx *Tx) {
+	m.unissuedDecisionTxs.Add(tx)
+	m.register(tx)
+}
 
-	// The database if the preferred block were to be committed
-	var db database.Database
-	// The preferred block should always be a decision block
-	if preferred, ok := preferredIntf.(decision); ok {
-		db = preferred.onAccept()
-	} else {
-		m.vm.Ctx.Log.Error("The preferred block, %s, should always be a decision block", m.vm.Preferred())
-		return
-	}
+func (m *mempool) AddAtomicTx(tx *Tx) {
+	m.unissuedAtomicTxs.Add(tx)
+	m.register(tx)
+}
 
-	// The chain time if the preferred block were to be committed
-	timestamp, err := m.vm.getTimestamp(db)
-	if err != nil {
-		m.vm.Ctx.Log.Error("could not retrieve timestamp from database")
-		return
-	}
-	if timestamp.Equal(timer.MaxTime) {
-		m.vm.Ctx.Log.Error("Program time is suspiciously far in the future. Either this codebase was way more successful than expected, or a critical error has occurred.")
-		return
-	}
+func (m *mempool) AddProposalTx(tx *Tx) {
+	m.unissuedProposalTxs.Add(tx)
+	m.register(tx)
+}
 
-	// If local time is >= time of the next change in the validator set,
-	// propose moving forward the chain timestamp
-	nextStakerChangeTime, err := m.vm.nextStakerChangeTime(db)
-	if err != nil {
-		m.vm.Ctx.Log.Error("couldn't get next staker change time: %s", err)
-		return
-	}
-	if timestamp.Equal(nextStakerChangeTime) {
-		m.vm.SnowmanVM.NotifyBlockReady() // Should issue a proposal to reward validator
-		return
-	}
+func (m *mempool) HasDecisionTxs() bool { return m.unissuedDecisionTxs.Len() > 0 }
 
-	localTime := m.vm.clock.Time()
-	if !localTime.Before(nextStakerChangeTime) { // time is at or after the time for the next validator to join/leave
-		m.vm.SnowmanVM.NotifyBlockReady() // Should issue a proposal to advance timestamp
-		return
-	}
+func (m *mempool) HasAtomicTx() bool { return m.unissuedAtomicTxs.Len() > 0 }
 
-	truncatedTime := localTime.Truncate(roundInterval)
-	if truncatedTime.Before(nextStakerChangeTime) && truncatedTime.After(timestamp.Add(catchUpTime)) {
-		// Should issue a proposal to advance timestamp closer to wall clock time
-		// without skipping any staker change times
-		m.vm.SnowmanVM.NotifyBlockReady()
-		return
-	}
+func (m *mempool) HasProposalTx() bool { return m.unissuedProposalTxs.Len() > 0 }
 
-	syncTime := localTime.Add(syncBound)
-	for m.unissuedProposalTxs.Len() > 0 {
-		if !syncTime.After(m.unissuedProposalTxs.Peek().UnsignedTx.(TimedTx).StartTime()) {
-			m.vm.SnowmanVM.NotifyBlockReady() // Should issue a ProposeAddValidator
-			return
-		}
-		// If the tx doesn't meet the synchrony bound, drop it
-		tx := m.unissuedProposalTxs.Remove()
-
+func (m *mempool) RemoveDecisionTxs(txs []*Tx) {
+	for _, tx := range txs {
 		txID := tx.ID()
-		m.unissuedTxIDs.Remove(txID)
-		m.vm.droppedTxCache.Put(tx.ID(), nil) // cache tx as dropped
-
-		m.vm.Ctx.Log.Debug("dropping tx %q to add validator because its start time has passed", txID)
+		m.unissuedDecisionTxs.Remove(txID)
+		m.deregister(tx)
 	}
-
-	waitTime := nextStakerChangeTime.Sub(localTime)
-	m.vm.Ctx.Log.Debug("next scheduled event is at %s (%s in the future)", nextStakerChangeTime, waitTime)
-
-	// Wake up when it's time to add/remove the next validator
-	m.timer.SetTimeoutIn(waitTime)
 }
 
-// Shutdown this mempool
-func (m *Mempool) Shutdown() {
-	if m.timer == nil {
-		return
+func (m *mempool) RemoveAtomicTx(tx *Tx) {
+	txID := tx.ID()
+	m.unissuedAtomicTxs.Remove(txID)
+	m.deregister(tx)
+}
+
+func (m *mempool) RemoveProposalTx(tx *Tx) {
+	txID := tx.ID()
+	m.unissuedProposalTxs.Remove(txID)
+	m.deregister(tx)
+}
+
+func (m *mempool) PopDecisionTxs(numTxs int) []*Tx {
+	if maxLen := m.unissuedDecisionTxs.Len(); numTxs > maxLen {
+		numTxs = maxLen
 	}
 
-	// There is a potential deadlock if the timer is about to execute a timeout.
-	// So, the lock must be released before stopping the timer.
-	m.vm.Ctx.Lock.Unlock()
-	m.timer.Stop()
-	m.vm.Ctx.Lock.Lock()
+	txs := make([]*Tx, numTxs)
+	for i := range txs {
+		tx := m.unissuedDecisionTxs.RemoveTop()
+		m.deregister(tx)
+		txs[i] = tx
+	}
+	return txs
+}
+
+func (m *mempool) PopAtomicTx() *Tx {
+	tx := m.unissuedAtomicTxs.RemoveTop()
+	m.deregister(tx)
+	return tx
+}
+
+func (m *mempool) PopProposalTx() *Tx {
+	tx := m.unissuedProposalTxs.RemoveTop()
+	m.deregister(tx)
+	return tx
+}
+
+func (m *mempool) MarkDropped(txID ids.ID) {
+	m.droppedTxIDs.Put(txID, struct{}{})
+}
+
+func (m *mempool) WasDropped(txID ids.ID) bool {
+	_, exist := m.droppedTxIDs.Get(txID)
+	return exist
+}
+
+func (m *mempool) register(tx *Tx) {
+	txBytes := tx.Bytes()
+	m.totalBytesSize += len(txBytes)
+}
+
+func (m *mempool) deregister(tx *Tx) {
+	txBytes := tx.Bytes()
+	m.totalBytesSize -= len(txBytes)
+
+	inputs := tx.InputIDs()
+	m.consumedUTXOs.Difference(inputs)
 }

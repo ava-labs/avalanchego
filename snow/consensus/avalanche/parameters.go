@@ -13,7 +13,8 @@ import (
 // optimal number of parents
 type Parameters struct {
 	snowball.Parameters
-	Parents, BatchSize int
+	Parents   int `json:"parents"`
+	BatchSize int `json:"batchSize"`
 }
 
 // Valid returns nil if the parameters describe a valid initialization.
@@ -24,6 +25,6 @@ func (p Parameters) Valid() error {
 	case p.BatchSize <= 0:
 		return fmt.Errorf("batchSize = %d: Fails the condition that: 0 < BatchSize", p.BatchSize)
 	default:
-		return p.Parameters.Valid()
+		return p.Parameters.Verify()
 	}
 }

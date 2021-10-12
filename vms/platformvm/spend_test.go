@@ -1,3 +1,6 @@
+// (c) 2019-2021, Ava Labs, Inc. All rights reserved.
+// See the file LICENSE for licensing terms.
+
 package platformvm
 
 import (
@@ -10,22 +13,34 @@ import (
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 )
 
+type dummyUnsignedTx struct {
+	BaseTx
+}
+
+func (du *dummyUnsignedTx) SemanticVerify(vm *VM, parentState MutableState, stx *Tx) error {
+	return nil
+}
+
 func TestSemanticVerifySpendUTXOs(t *testing.T) {
-	vm, _ := defaultVM()
-	vm.Ctx.Lock.Lock()
+	vm, _, _ := defaultVM()
+	vm.ctx.Lock.Lock()
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
 		}
-		vm.Ctx.Lock.Unlock()
+		vm.ctx.Lock.Unlock()
 	}()
 
-	now := time.Now()
-	vm.clock.Set(now)
+	// The VM time during a test, unless [chainTimestamp] is set
+	now := time.Unix(1607133207, 0)
 
-	unsignedTx := avax.Metadata{}
+	unsignedTx := dummyUnsignedTx{
+		BaseTx: BaseTx{},
+	}
 	unsignedTx.Initialize([]byte{0}, []byte{1})
 
+	// Note that setting [chainTimestamp] also set's the VM's clock.
+	// Adjust input/output locktimes accordingly.
 	tests := []struct {
 		description string
 		utxos       []*avax.UTXO
@@ -43,7 +58,7 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 			outs:        []*avax.TransferableOutput{},
 			creds:       []verify.Verifiable{},
 			fee:         0,
-			assetID:     vm.Ctx.AVAXAssetID,
+			assetID:     vm.ctx.AVAXAssetID,
 			shouldErr:   false,
 		},
 		{
@@ -53,7 +68,7 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 			outs:        []*avax.TransferableOutput{},
 			creds:       []verify.Verifiable{},
 			fee:         1,
-			assetID:     vm.Ctx.AVAXAssetID,
+			assetID:     vm.ctx.AVAXAssetID,
 			shouldErr:   true,
 		},
 		{
@@ -63,19 +78,19 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 			outs:        []*avax.TransferableOutput{},
 			creds:       []verify.Verifiable{},
 			fee:         1,
-			assetID:     vm.Ctx.AVAXAssetID,
+			assetID:     vm.ctx.AVAXAssetID,
 			shouldErr:   true,
 		},
 		{
 			description: "one input, no outputs, positive fee",
 			utxos: []*avax.UTXO{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				Out: &secp256k1fx.TransferOutput{
 					Amt: 1,
 				},
 			}},
 			ins: []*avax.TransferableInput{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				In: &secp256k1fx.TransferInput{
 					Amt: 1,
 				},
@@ -85,19 +100,19 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 				&secp256k1fx.Credential{},
 			},
 			fee:       1,
-			assetID:   vm.Ctx.AVAXAssetID,
+			assetID:   vm.ctx.AVAXAssetID,
 			shouldErr: false,
 		},
 		{
 			description: "wrong number of credentials",
 			utxos: []*avax.UTXO{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				Out: &secp256k1fx.TransferOutput{
 					Amt: 1,
 				},
 			}},
 			ins: []*avax.TransferableInput{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				In: &secp256k1fx.TransferInput{
 					Amt: 1,
 				},
@@ -105,14 +120,14 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 			outs:      []*avax.TransferableOutput{},
 			creds:     []verify.Verifiable{},
 			fee:       1,
-			assetID:   vm.Ctx.AVAXAssetID,
+			assetID:   vm.ctx.AVAXAssetID,
 			shouldErr: true,
 		},
 		{
 			description: "wrong number of UTXOs",
 			utxos:       []*avax.UTXO{},
 			ins: []*avax.TransferableInput{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				In: &secp256k1fx.TransferInput{
 					Amt: 1,
 				},
@@ -122,19 +137,19 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 				&secp256k1fx.Credential{},
 			},
 			fee:       1,
-			assetID:   vm.Ctx.AVAXAssetID,
+			assetID:   vm.ctx.AVAXAssetID,
 			shouldErr: true,
 		},
 		{
 			description: "invalid credential",
 			utxos: []*avax.UTXO{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				Out: &secp256k1fx.TransferOutput{
 					Amt: 1,
 				},
 			}},
 			ins: []*avax.TransferableInput{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				In: &secp256k1fx.TransferInput{
 					Amt: 1,
 				},
@@ -144,19 +159,19 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 				(*secp256k1fx.Credential)(nil),
 			},
 			fee:       1,
-			assetID:   vm.Ctx.AVAXAssetID,
+			assetID:   vm.ctx.AVAXAssetID,
 			shouldErr: true,
 		},
 		{
 			description: "one input, no outputs, positive fee",
 			utxos: []*avax.UTXO{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				Out: &secp256k1fx.TransferOutput{
 					Amt: 1,
 				},
 			}},
 			ins: []*avax.TransferableInput{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				In: &secp256k1fx.TransferInput{
 					Amt: 1,
 				},
@@ -166,13 +181,13 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 				&secp256k1fx.Credential{},
 			},
 			fee:       1,
-			assetID:   vm.Ctx.AVAXAssetID,
+			assetID:   vm.ctx.AVAXAssetID,
 			shouldErr: false,
 		},
 		{
 			description: "locked one input, no outputs, no fee",
 			utxos: []*avax.UTXO{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				Out: &StakeableLockOut{
 					Locktime: uint64(now.Unix()) + 1,
 					TransferableOut: &secp256k1fx.TransferOutput{
@@ -181,7 +196,7 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 				},
 			}},
 			ins: []*avax.TransferableInput{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				In: &StakeableLockIn{
 					Locktime: uint64(now.Unix()) + 1,
 					TransferableIn: &secp256k1fx.TransferInput{
@@ -194,13 +209,13 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 				&secp256k1fx.Credential{},
 			},
 			fee:       0,
-			assetID:   vm.Ctx.AVAXAssetID,
+			assetID:   vm.ctx.AVAXAssetID,
 			shouldErr: false,
 		},
 		{
 			description: "locked one input, no outputs, positive fee",
 			utxos: []*avax.UTXO{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				Out: &StakeableLockOut{
 					Locktime: uint64(now.Unix()) + 1,
 					TransferableOut: &secp256k1fx.TransferOutput{
@@ -209,7 +224,7 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 				},
 			}},
 			ins: []*avax.TransferableInput{{
-				Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 				In: &StakeableLockIn{
 					Locktime: uint64(now.Unix()) + 1,
 					TransferableIn: &secp256k1fx.TransferInput{
@@ -222,14 +237,14 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 				&secp256k1fx.Credential{},
 			},
 			fee:       1,
-			assetID:   vm.Ctx.AVAXAssetID,
+			assetID:   vm.ctx.AVAXAssetID,
 			shouldErr: true,
 		},
 		{
 			description: "one locked one unlock input, one locked output, positive fee",
 			utxos: []*avax.UTXO{
 				{
-					Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 					Out: &StakeableLockOut{
 						Locktime: uint64(now.Unix()) + 1,
 						TransferableOut: &secp256k1fx.TransferOutput{
@@ -238,7 +253,7 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 					},
 				},
 				{
-					Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 					Out: &secp256k1fx.TransferOutput{
 						Amt: 1,
 					},
@@ -246,7 +261,7 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 			},
 			ins: []*avax.TransferableInput{
 				{
-					Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 					In: &StakeableLockIn{
 						Locktime: uint64(now.Unix()) + 1,
 						TransferableIn: &secp256k1fx.TransferInput{
@@ -255,7 +270,7 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 					},
 				},
 				{
-					Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 					In: &secp256k1fx.TransferInput{
 						Amt: 1,
 					},
@@ -263,7 +278,7 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 			},
 			outs: []*avax.TransferableOutput{
 				{
-					Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 					Out: &StakeableLockOut{
 						Locktime: uint64(now.Unix()) + 1,
 						TransferableOut: &secp256k1fx.TransferOutput{
@@ -277,14 +292,14 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 				&secp256k1fx.Credential{},
 			},
 			fee:       1,
-			assetID:   vm.Ctx.AVAXAssetID,
+			assetID:   vm.ctx.AVAXAssetID,
 			shouldErr: false,
 		},
 		{
 			description: "one locked one unlock input, one locked output, positive fee, partially locked",
 			utxos: []*avax.UTXO{
 				{
-					Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 					Out: &StakeableLockOut{
 						Locktime: uint64(now.Unix()) + 1,
 						TransferableOut: &secp256k1fx.TransferOutput{
@@ -293,7 +308,7 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 					},
 				},
 				{
-					Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 					Out: &secp256k1fx.TransferOutput{
 						Amt: 2,
 					},
@@ -301,7 +316,7 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 			},
 			ins: []*avax.TransferableInput{
 				{
-					Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 					In: &StakeableLockIn{
 						Locktime: uint64(now.Unix()) + 1,
 						TransferableIn: &secp256k1fx.TransferInput{
@@ -310,7 +325,7 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 					},
 				},
 				{
-					Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 					In: &secp256k1fx.TransferInput{
 						Amt: 2,
 					},
@@ -318,7 +333,7 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 			},
 			outs: []*avax.TransferableOutput{
 				{
-					Asset: avax.Asset{ID: vm.Ctx.AVAXAssetID},
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
 					Out: &StakeableLockOut{
 						Locktime: uint64(now.Unix()) + 1,
 						TransferableOut: &secp256k1fx.TransferOutput{
@@ -332,12 +347,50 @@ func TestSemanticVerifySpendUTXOs(t *testing.T) {
 				&secp256k1fx.Credential{},
 			},
 			fee:       1,
-			assetID:   vm.Ctx.AVAXAssetID,
+			assetID:   vm.ctx.AVAXAssetID,
+			shouldErr: false,
+		},
+		{
+			description: "one unlock input, one locked output, zero fee, unlocked",
+			utxos: []*avax.UTXO{
+				{
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
+					Out: &StakeableLockOut{
+						Locktime: uint64(now.Unix()) - 1,
+						TransferableOut: &secp256k1fx.TransferOutput{
+							Amt: 1,
+						},
+					},
+				},
+			},
+			ins: []*avax.TransferableInput{
+				{
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
+					In: &secp256k1fx.TransferInput{
+						Amt: 1,
+					},
+				},
+			},
+			outs: []*avax.TransferableOutput{
+				{
+					Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
+					Out: &secp256k1fx.TransferOutput{
+						Amt: 1,
+					},
+				},
+			},
+			creds: []verify.Verifiable{
+				&secp256k1fx.Credential{},
+			},
+			fee:       0,
+			assetID:   vm.ctx.AVAXAssetID,
 			shouldErr: false,
 		},
 	}
 
 	for _, test := range tests {
+		vm.clock.Set(now)
+
 		t.Run(test.description, func(t *testing.T) {
 			err := vm.semanticVerifySpendUTXOs(
 				&unsignedTx,

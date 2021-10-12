@@ -4,7 +4,7 @@
 package nat
 
 import (
-	"fmt"
+	"errors"
 	"math"
 	"net"
 	"time"
@@ -15,7 +15,10 @@ import (
 )
 
 var (
-	pmpClientTimeout = 500 * time.Millisecond
+	errInvalidLifetime = errors.New("invalid mapping duration range")
+
+	pmpClientTimeout        = 500 * time.Millisecond
+	_                Router = &pmpRouter{}
 )
 
 // pmpRouter adapts the NAT-PMP protocol implementation so it conforms to the
@@ -43,7 +46,7 @@ func (r *pmpRouter) MapPort(
 	lifetime := mappingDuration.Seconds()
 	// Assumes the architecture is at least 32-bit
 	if lifetime < 0 || lifetime > math.MaxInt32 {
-		return fmt.Errorf("invalid mapping duration range")
+		return errInvalidLifetime
 	}
 
 	_, err := r.client.AddPortMapping(protocol, internalPort, externalPort, int(lifetime))

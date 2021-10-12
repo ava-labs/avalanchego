@@ -11,19 +11,27 @@ on:
 # A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:
   # This workflow contains a single job called "build"
-  build:
+  build-win:
     # The type of runner that the job will run on
-    runs-on: windows-2019 
-
+    runs-on: windows-2019
     # Steps represent a sequence of tasks that will be executed as part of the job
     steps:
     # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
     - uses: actions/checkout@v2
+    - uses: actions/setup-go@v2
+      with:
+         go-version: '1.17.1' # The Go version to download (if necessary) and use.
+    - run: go version
 
     - name: Get the version
       id: get_version
       run: echo ::set-output name=VERSION::${GITHUB_REF/refs\/tags\//}
       shell: bash
+    
+    - name: Install awscli
+      run: |
+        msiexec.exe /passive /i /n https://awscli.amazonaws.com/AWSCLIV2.msi 
+        aws --version
 
     # Runs a single command using the runners shell
     - name: Build the avalanchego binaries 
@@ -36,12 +44,12 @@ jobs:
         mv .\build\plugins\evm .\build\plugins\evm.exe
         Compress-Archive -Path .\build\avalanchego.exe,.\build\plugins -DestinationPath .\build\avalanchego-win-${{ steps.get_version.outputs.VERSION }}-experimental.zip
 
-    - name: Install aws cli
-      env:
-        AWS_ACCESS_KEY_ID: ${{ secrets.UPLOAD_ID }}
-        AWS_SECRET_ACCESS_KEY: ${{ secrets.UPLOAD_KEY }}
-      run: |
-        Install-Module -Name AWS.Tools.Installer -Force
-        Install-AWSToolsModule AWS.Tools.EC2,AWS.Tools.S3 -CleanUp -Force
-        Write-S3Object -BucketName ${{ secrets.BUCKET }} -File .\build\avalanchego-win-${{ steps.get_version.outputs.VERSION }}-experimental.zip -Key windows/avalanchego-win-${{ steps.get_version.outputs.VERSION }}-experimental.zip
+    - name: Configure AWS Credentials
+      uses: aws-actions/configure-aws-credentials@v1
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: us-east-1
 
+    - name: Copy to s3
+      run: aws s3 cp .\build\avalanchego-win-${{ steps.get_version.outputs.VERSION }}-experimental.zip s3://${{ secrets.BUCKET }}/windows/avalanchego-win-${{ steps.get_version.outputs.VERSION }}-experimental.zip

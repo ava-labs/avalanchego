@@ -9,9 +9,9 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/ava-labs/avalanchego/codec"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow"
-	"github.com/ava-labs/avalanchego/utils/codec"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 )
 
@@ -34,6 +34,8 @@ var (
 	errIllegalSymbolCharacter       = errors.New("asset's symbol must be all upper case letters")
 	errUnexpectedWhitespace         = errors.New("unexpected whitespace provided")
 	errDenominationTooLarge         = errors.New("denomination is too large")
+
+	_ UnsignedTx = &CreateAssetTx{}
 )
 
 // CreateAssetTx is a transaction that creates a new asset.
@@ -43,6 +45,15 @@ type CreateAssetTx struct {
 	Symbol       string          `serialize:"true" json:"symbol"`
 	Denomination byte            `serialize:"true" json:"denomination"`
 	States       []*InitialState `serialize:"true" json:"initialStates"`
+}
+
+func (t *CreateAssetTx) Init(vm *VM) error {
+	for _, state := range t.States {
+		fx := vm.fxs[state.FxIndex]
+		state.FxID = fx.ID
+		state.InitCtx(vm.ctx)
+	}
+	return t.BaseTx.Init(vm)
 }
 
 // InitialStates track which virtual machines, and the initial state of these
@@ -75,7 +86,7 @@ func (t *CreateAssetTx) UTXOs() []*avax.UTXO {
 // SyntacticVerify that this transaction is well-formed.
 func (t *CreateAssetTx) SyntacticVerify(
 	ctx *snow.Context,
-	c codec.Codec,
+	c codec.Manager,
 	txFeeAssetID ids.ID,
 	_ uint64,
 	txFee uint64,
@@ -126,5 +137,4 @@ func (t *CreateAssetTx) SyntacticVerify(
 	return nil
 }
 
-// Sort ...
 func (t *CreateAssetTx) Sort() { sortInitialStates(t.States) }

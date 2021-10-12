@@ -4,6 +4,9 @@
 package network
 
 import (
+	"context"
+	"crypto"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -12,11 +15,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	cryptorand "crypto/rand"
+
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/ava-labs/avalanchego/api/health"
+	"github.com/ava-labs/avalanchego/health"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/dialer"
+	"github.com/ava-labs/avalanchego/network/message"
+	"github.com/ava-labs/avalanchego/network/throttling"
 	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/snow/networking/benchlist"
 	"github.com/ava-labs/avalanchego/snow/networking/router"
 	"github.com/ava-labs/avalanchego/snow/networking/sender"
 	"github.com/ava-labs/avalanchego/snow/triggers"
@@ -25,37 +34,19 @@ import (
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/formatting"
 	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/utils/math"
 	"github.com/ava-labs/avalanchego/utils/sampler"
 	"github.com/ava-labs/avalanchego/utils/timer"
 	"github.com/ava-labs/avalanchego/version"
 )
 
-// reasonable default values
-const (
-	defaultInitialReconnectDelay                     = time.Second
-	defaultMaxReconnectDelay                         = time.Hour
-	DefaultMaxMessageSize                     uint32 = 1 << 21
-	defaultSendQueueSize                             = 1 << 10
-	defaultMaxNetworkPendingSendBytes                = 1 << 29 // 512MB
-	defaultNetworkPendingSendBytesToRateLimit        = defaultMaxNetworkPendingSendBytes / 4
-	defaultMaxClockDifference                        = time.Minute
-	defaultPeerListGossipSpacing                     = time.Minute
-	defaultPeerListGossipSize                        = 100
-	defaultPeerListStakerGossipFraction              = 2
-	defaultGetVersionTimeout                         = 2 * time.Second
-	defaultAllowPrivateIPs                           = true
-	defaultGossipSize                                = 50
-	defaultPingPongTimeout                           = time.Minute
-	defaultPingFrequency                             = 3 * defaultPingPongTimeout / 4
-	defaultReadBufferSize                            = 16 * 1024
-	defaultReadHandshakeTimeout                      = 15 * time.Second
-	defaultConnMeterCacheSize                        = 10000
+var (
+	errNetworkClosed         = errors.New("network closed")
+	errPeerIsMyself          = errors.New("peer is myself")
+	errNetworkLayerUnhealthy = errors.New("network layer is unhealthy")
 )
 
-var (
-	errNetworkClosed = errors.New("network closed")
-	errPeerIsMyself  = errors.New("peer is myself")
-)
+var _ Network = &network{}
 
 func init() { rand.Seed(time.Now().UnixNano()) }
 
@@ -69,10 +60,6 @@ type Network interface {
 	// Thread safety must be managed internally in the network.
 	triggers.Acceptor
 
-	// The network should be able to report the last time the network interacted
-	// with a peer
-	health.Heartbeater
-
 	// Should only be called once, will run until either a fatal error occurs,
 	// or the network is closed. Returns a non-nil error.
 	Dispatch() error
@@ -80,251 +67,313 @@ type Network interface {
 	// Attempt to connect to this IP. Thread safety must be managed internally
 	// to the network. The network will never stop attempting to connect to this
 	// IP.
-	Track(ip utils.IPDesc)
+	TrackIP(ip utils.IPDesc)
 
-	// Returns the description of the nodes this network is currently connected
-	// to externally. Thread safety must be managed internally to the network.
-	Peers() []PeerID
+	// Attempt to connect to this node ID at IP. Thread safety must be managed
+	// internally to the network.
+	Track(ip utils.IPDesc, nodeID ids.ShortID)
+
+	// Returns the description of the specified [nodeIDs] this network is currently
+	// connected to externally or all nodes this network is connected to if [nodeIDs]
+	// is empty. Thread safety must be managed internally to the network.
+	Peers(nodeIDs []ids.ShortID) []PeerID
 
 	// Close this network and all existing connections it has. Thread safety
 	// must be managed internally to the network. Calling close multiple times
 	// will return a nil error.
 	Close() error
+
+	// Return the IP of the node
+	IP() utils.IPDesc
+
+	// Has a health check
+	health.Checkable
 }
 
 type network struct {
+	config *Config
 	// The metrics that this network tracks
-	metrics
+	metrics metrics
+	// Unix time at which last message of any type received over network
+	// Must only be accessed atomically
+	lastMsgReceivedTime int64
+	// Unix time at which last message of any type sent over network
+	// Must only be accessed atomically
+	lastMsgSentTime int64
+	// Keeps track of the percentage of sends that fail
+	sendFailRateCalculator math.Averager
+	log                    logging.Logger
+	currentIP              utils.DynamicIPDesc
+	versionCompatibility   version.Compatibility
+	parser                 version.ApplicationParser
+	listener               net.Listener
+	dialer                 dialer.Dialer
+	serverUpgrader         Upgrader
+	clientUpgrader         Upgrader
+	router                 router.Router // router must be thread safe
+	// This field just makes sure we don't connect to ourselves when TLS is
+	// disabled. So, cryptographically secure random number generation isn't
+	// used here.
+	dummyNodeID uint32
+	clock       timer.Clock
+	c           message.Codec
+	b           message.Builder
 
-	log            logging.Logger
-	id             ids.ShortID
-	ip             utils.DynamicIPDesc
-	networkID      uint32
-	version        version.Version
-	parser         version.Parser
-	listener       net.Listener
-	dialer         Dialer
-	serverUpgrader Upgrader
-	clientUpgrader Upgrader
-	vdrs           validators.Set // set of current validators in the Avalanche network
-	beacons        validators.Set // set of beacons in the Avalanche network
-	router         router.Router  // router must be thread safe
-
-	nodeID uint32
-
-	clock         timer.Clock
-	lastHeartbeat int64
-
-	initialReconnectDelay              time.Duration
-	maxReconnectDelay                  time.Duration
-	maxMessageSize                     int64
-	sendQueueSize                      int
-	maxNetworkPendingSendBytes         int64
-	networkPendingSendBytesToRateLimit int64
-	maxClockDifference                 time.Duration
-	peerListGossipSpacing              time.Duration
-	peerListGossipSize                 int
-	peerListStakerGossipFraction       int
-	getVersionTimeout                  time.Duration
-	allowPrivateIPs                    bool
-	gossipSize                         int
-	pingPongTimeout                    time.Duration
-	pingFrequency                      time.Duration
-	readBufferSize                     uint32
-	readHandshakeTimeout               time.Duration
-	connMeterMaxConns                  int
-	connMeter                          ConnMeter
-
-	executor timer.Executor
-
-	b Builder
-
-	// stateLock should never be held when grabbing a peer lock
 	stateLock sync.RWMutex
+	closed    utils.AtomicBool
 
-	pendingBytes    int64
-	closed          utils.AtomicBool
-	disconnectedIPs map[string]struct{}
-	connectedIPs    map[string]struct{}
-	retryDelay      map[string]time.Duration
+	// May contain peers that we have not finished the handshake with.
+	peers peersData
+
+	// disconnectedIPs, connectedIPs, peerAliasIPs, and myIPs
+	// are maps with ip.String() keys that are used to determine if
+	// we should attempt to dial an IP. [stateLock] should be held
+	// whenever accessing one of these maps.
+	disconnectedIPs map[string]struct{} // set of IPs we are attempting to connect to
+	connectedIPs    map[string]struct{} // set of IPs we have open connections with
+	peerAliasIPs    map[string]struct{} // set of alternate IPs we've reached existing peers at
 	// TODO: bound the size of [myIPs] to avoid DoS. LRU caching would be ideal
 	myIPs map[string]struct{} // set of IPs that resulted in my ID.
-	peers map[[20]byte]*peer
+
+	// retryDelay is a map with ip.String() keys that is used to track
+	// the backoff delay we should wait before attempting to dial an IP address
+	// again.
+	retryDelay map[string]time.Duration
+
+	// ensures the close of the network only happens once.
+	closeOnce sync.Once
+
+	hasMasked        bool
+	maskedValidators ids.ShortSet
+
+	benchlistManager benchlist.Manager
+
+	// [lastTimestampLock] should be held when touching  [lastVersionIP],
+	// [lastVersionTimestamp], and [lastVersionSignature]
+	timeForIPLock sync.Mutex
+	// The IP for ourself that we included in the most recent Version message we
+	// sent.
+	lastVersionIP utils.IPDesc
+	// The timestamp we included in the most recent Version message we sent.
+	lastVersionTimestamp uint64
+	// The signature we included in the most recent Version message we sent.
+	lastVersionSignature []byte
+
+	// Node ID --> Latest IP/timestamp of this node from a Version or PeerList message
+	// The values in this map all have [signature] == nil
+	// A peer is removed from this map when [connected] is called with the peer as the argument
+	// TODO also remove from this map when the peer leaves the validator set
+	latestPeerIP map[ids.ShortID]signedPeerIP
+
+	// Node ID --> Function to execute to stop trying to dial the node.
+	// A node is present in this map if and only if we are actively
+	// trying to dial the node.
+	connAttempts sync.Map
+
+	// Contains []byte. Used as an optimization.
+	// Can be accessed by multiple goroutines concurrently.
+	byteSlicePool sync.Pool
+
+	// Rate-limits incoming messages
+	inboundMsgThrottler         throttling.InboundMsgThrottler
+	inboundConnUpgradeThrottler throttling.InboundConnUpgradeThrottler
+
+	// Rate-limits outgoing messages
+	outboundMsgThrottler throttling.OutboundMsgThrottler
 }
 
-// NewDefaultNetwork returns a new Network implementation with the provided
-// parameters and some reasonable default values.
-func NewDefaultNetwork(
-	registerer prometheus.Registerer,
-	log logging.Logger,
-	id ids.ShortID,
-	ip utils.DynamicIPDesc,
-	networkID uint32,
-	version version.Version,
-	parser version.Parser,
-	listener net.Listener,
-	dialer Dialer,
-	serverUpgrader,
-	clientUpgrader Upgrader,
-	vdrs validators.Set,
-	beacons validators.Set,
-	router router.Router,
-	connMeterResetDuration time.Duration,
-	connMeterMaxConns int,
-) Network {
-	return NewNetwork(
-		registerer,
-		log,
-		id,
-		ip,
-		networkID,
-		version,
-		parser,
-		listener,
-		dialer,
-		serverUpgrader,
-		clientUpgrader,
-		vdrs,
-		beacons,
-		router,
-		defaultInitialReconnectDelay,
-		defaultMaxReconnectDelay,
-		DefaultMaxMessageSize,
-		defaultSendQueueSize,
-		defaultMaxNetworkPendingSendBytes,
-		defaultNetworkPendingSendBytesToRateLimit,
-		defaultMaxClockDifference,
-		defaultPeerListGossipSpacing,
-		defaultPeerListGossipSize,
-		defaultPeerListStakerGossipFraction,
-		defaultGetVersionTimeout,
-		defaultAllowPrivateIPs,
-		defaultGossipSize,
-		defaultPingPongTimeout,
-		defaultPingFrequency,
-		defaultReadBufferSize,
-		defaultReadHandshakeTimeout,
-		connMeterResetDuration,
-		defaultConnMeterCacheSize,
-		connMeterMaxConns,
-	)
+type PeerListGossipConfig struct {
+	PeerListSize                 uint32        `json:"peerListSize"`
+	PeerListGossipSize           uint32        `json:"peerListGossipSize"`
+	PeerListStakerGossipFraction uint32        `json:"peerListStakerGossipFraction"`
+	PeerListGossipFreq           time.Duration `json:"peerListGossipFreq"`
+}
+
+type TimeoutConfig struct {
+	GetVersionTimeout    time.Duration `json:"getVersionTimeout"`
+	PingPongTimeout      time.Duration `json:"pingPongTimeout"`
+	ReadHandshakeTimeout time.Duration `json:"readHandshakeTimeout"`
+	// peerAliasTimeout is the age a peer alias must
+	// be before we attempt to release it (so that we
+	// attempt to dial the IP again if gossiped to us).
+	PeerAliasTimeout time.Duration `json:"peerAliasTimeout"`
+}
+
+type DelayConfig struct {
+	InitialReconnectDelay time.Duration `json:"initialReconnectDelay"`
+	MaxReconnectDelay     time.Duration `json:"maxReconnectDelay"`
+}
+
+type GossipConfig struct {
+	GossipAcceptedFrontierSize uint `json:"gossipAcceptedFrontierSize"`
+	GossipOnAcceptSize         uint `json:"gossipOnAcceptSize"`
+	AppGossipNonValidatorSize  uint `json:"appGossipNonValidatorSize"`
+	AppGossipValidatorSize     uint `json:"appGossipValidatorSize"`
+}
+
+type ThrottlerConfig struct {
+	InboundConnUpgradeThrottlerConfig throttling.InboundConnUpgradeThrottlerConfig `json:"inboundConnUpgradeThrottlerConfig"`
+	InboundMsgThrottlerConfig         throttling.MsgThrottlerConfig                `json:"inboundMsgThrottlerConfig"`
+	OutboundMsgThrottlerConfig        throttling.MsgThrottlerConfig                `json:"outboundMsgThrottlerConfig"`
+	MaxIncomingConnsPerSec            float64                                      `json:"maxIncomingConnsPerSec"`
+}
+
+type Config struct {
+	HealthConfig         `json:"healthConfig"`
+	PeerListGossipConfig `json:"peerListGossipConfig"`
+	GossipConfig         `json:"gossipConfig"`
+	TimeoutConfig        `json:"timeoutConfigs"`
+	DelayConfig          `json:"delayConfig"`
+	ThrottlerConfig      ThrottlerConfig `json:"throttlerConfig"`
+
+	DialerConfig dialer.Config `json:"dialerConfig"`
+	TLSConfig    *tls.Config   `json:"-"`
+
+	Namespace          string              `json:"namespace"`
+	MyNodeID           ids.ShortID         `json:"myNodeID"`
+	MyIP               utils.DynamicIPDesc `json:"myIP"`
+	NetworkID          uint32              `json:"networkID"`
+	MaxClockDifference time.Duration       `json:"maxClockDifference"`
+	PingFrequency      time.Duration       `json:"pingFrequency"`
+	AllowPrivateIPs    bool                `json:"allowPrivateIPs"`
+	CompressionEnabled bool                `json:"compressionEnabled"`
+	// This node's TLS key
+	TLSKey crypto.Signer `json:"-"`
+	// WhitelistedSubnets of the node
+	WhitelistedSubnets ids.Set        `json:"whitelistedSubnets"`
+	Beacons            validators.Set `json:"beacons"`
+	// Set of current validators in the Avalanche network
+	Validators validators.Set `json:"validators"`
+
+	// Require that all connections must have at least one validator between the
+	// 2 peers. This can be useful to enable if the node wants to connect to the
+	// minimum number of nodes without impacting the network negatively.
+	RequireValidatorToConnect bool `json:"requireValidatorToConnect"`
 }
 
 // NewNetwork returns a new Network implementation with the provided parameters.
 func NewNetwork(
-	registerer prometheus.Registerer,
+	config *Config,
+	metricsRegisterer prometheus.Registerer,
 	log logging.Logger,
-	id ids.ShortID,
-	ip utils.DynamicIPDesc,
-	networkID uint32,
-	version version.Version,
-	parser version.Parser,
 	listener net.Listener,
-	dialer Dialer,
-	serverUpgrader,
-	clientUpgrader Upgrader,
-	vdrs validators.Set,
-	beacons validators.Set,
 	router router.Router,
-	initialReconnectDelay,
-	maxReconnectDelay time.Duration,
-	maxMessageSize uint32,
-	sendQueueSize int,
-	maxNetworkPendingSendBytes int,
-	networkPendingSendBytesToRateLimit int,
-	maxClockDifference time.Duration,
-	peerListGossipSpacing time.Duration,
-	peerListGossipSize int,
-	peerListStakerGossipFraction int,
-	getVersionTimeout time.Duration,
-	allowPrivateIPs bool,
-	gossipSize int,
-	pingPongTimeout time.Duration,
-	pingFrequency time.Duration,
-	readBufferSize uint32,
-	readHandshakeTimeout time.Duration,
-	connMeterResetDuration time.Duration,
-	connMeterCacheSize int,
-	connMeterMaxConns int,
-) Network {
+	benchlistManager benchlist.Manager,
+) (Network, error) {
 	// #nosec G404
 	netw := &network{
-		log:            log,
-		id:             id,
-		ip:             ip,
-		networkID:      networkID,
-		version:        version,
-		parser:         parser,
-		listener:       listener,
-		dialer:         dialer,
-		serverUpgrader: serverUpgrader,
-		clientUpgrader: clientUpgrader,
-		vdrs:           vdrs,
-		beacons:        beacons,
-		router:         router,
-		// This field just makes sure we don't connect to ourselves when TLS is
-		// disabled. So, cryptographically secure random number generation isn't
-		// used here.
-		nodeID:                             rand.Uint32(),
-		initialReconnectDelay:              initialReconnectDelay,
-		maxReconnectDelay:                  maxReconnectDelay,
-		maxMessageSize:                     int64(maxMessageSize),
-		sendQueueSize:                      sendQueueSize,
-		maxNetworkPendingSendBytes:         int64(maxNetworkPendingSendBytes),
-		networkPendingSendBytesToRateLimit: int64(networkPendingSendBytesToRateLimit),
-		maxClockDifference:                 maxClockDifference,
-		peerListGossipSpacing:              peerListGossipSpacing,
-		peerListGossipSize:                 peerListGossipSize,
-		peerListStakerGossipFraction:       peerListStakerGossipFraction,
-		getVersionTimeout:                  getVersionTimeout,
-		allowPrivateIPs:                    allowPrivateIPs,
-		gossipSize:                         gossipSize,
-		pingPongTimeout:                    pingPongTimeout,
-		pingFrequency:                      pingFrequency,
-		disconnectedIPs:                    make(map[string]struct{}),
-		connectedIPs:                       make(map[string]struct{}),
-		retryDelay:                         make(map[string]time.Duration),
-		myIPs:                              map[string]struct{}{ip.IP().String(): {}},
-		peers:                              make(map[[20]byte]*peer),
-		readBufferSize:                     readBufferSize,
-		readHandshakeTimeout:               readHandshakeTimeout,
-		connMeter:                          NewConnMeter(connMeterResetDuration, connMeterCacheSize),
-		connMeterMaxConns:                  connMeterMaxConns,
+		log:                         log,
+		currentIP:                   config.MyIP,
+		parser:                      version.NewDefaultApplicationParser(),
+		listener:                    listener,
+		router:                      router,
+		dummyNodeID:                 rand.Uint32(),
+		disconnectedIPs:             make(map[string]struct{}),
+		connectedIPs:                make(map[string]struct{}),
+		peerAliasIPs:                make(map[string]struct{}),
+		retryDelay:                  make(map[string]time.Duration),
+		myIPs:                       map[string]struct{}{config.MyIP.IP().String(): {}},
+		inboundConnUpgradeThrottler: throttling.NewInboundConnUpgradeThrottler(log, config.ThrottlerConfig.InboundConnUpgradeThrottlerConfig),
+		benchlistManager:            benchlistManager,
+		latestPeerIP:                make(map[ids.ShortID]signedPeerIP),
+		byteSlicePool: sync.Pool{
+			New: func() interface{} {
+				return make([]byte, 0, constants.DefaultByteSliceCap)
+			},
+		},
+		versionCompatibility: version.GetCompatibility(config.NetworkID),
+		config:               config,
 	}
-	if err := netw.initialize(registerer); err != nil {
-		log.Warn("initializing network metrics failed with: %s", err)
+
+	netw.serverUpgrader = NewTLSServerUpgrader(config.TLSConfig)
+	netw.clientUpgrader = NewTLSClientUpgrader(config.TLSConfig)
+
+	netw.dialer = dialer.NewDialer(constants.NetworkType, config.DialerConfig, log)
+
+	inboundMsgThrottler, err := throttling.NewSybilInboundMsgThrottler(
+		log,
+		config.Namespace,
+		metricsRegisterer,
+		config.Validators,
+		config.ThrottlerConfig.InboundMsgThrottlerConfig,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("initializing inbound message throttler failed with: %s", err)
 	}
-	netw.executor.Initialize()
-	go netw.executor.Dispatch()
-	netw.heartbeat()
-	return netw
+	netw.inboundMsgThrottler = inboundMsgThrottler
+
+	outboundMsgThrottler, err := throttling.NewSybilOutboundMsgThrottler(
+		log,
+		config.Namespace,
+		metricsRegisterer,
+		config.Validators,
+		config.ThrottlerConfig.OutboundMsgThrottlerConfig,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("initializing outbound message throttler failed with: %s", err)
+	}
+	netw.outboundMsgThrottler = outboundMsgThrottler
+
+	codec, err := message.NewCodecWithAllocator(
+		fmt.Sprintf("%s_codec", config.Namespace),
+		metricsRegisterer,
+		func() []byte {
+			return netw.byteSlicePool.Get().([]byte)
+		},
+		int64(constants.DefaultMaxMessageSize),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("initializing codec failed with: %s", err)
+	}
+	netw.c = codec
+	netw.b = message.NewBuilder(codec)
+	netw.peers.initialize()
+	netw.sendFailRateCalculator = math.NewSyncAverager(math.NewAverager(0, config.MaxSendFailRateHalflife, netw.clock.Time()))
+	if err := netw.metrics.initialize(config.Namespace, metricsRegisterer); err != nil {
+		return nil, fmt.Errorf("initializing network failed with: %s", err)
+	}
+	return netw, nil
 }
 
 // GetAcceptedFrontier implements the Sender interface.
-// assumes the stateLock is not held.
-func (n *network) GetAcceptedFrontier(validatorIDs ids.ShortSet, chainID ids.ID, requestID uint32, deadline time.Time) {
-	msg, err := n.b.GetAcceptedFrontier(chainID, requestID, uint64(deadline.Sub(n.clock.Time())))
+// Assumes [n.stateLock] is not held.
+func (n *network) SendGetAcceptedFrontier(nodeIDs ids.ShortSet, chainID ids.ID, requestID uint32, deadline time.Duration) []ids.ShortID {
+	msg, err := n.b.GetAcceptedFrontier(chainID, requestID, uint64(deadline))
 	n.log.AssertNoError(err)
+	msgLen := len(msg.Bytes())
 
-	for _, peerElement := range n.getPeers(validatorIDs) {
+	sentTo := make([]ids.ShortID, 0, nodeIDs.Len())
+	now := n.clock.Time()
+	for _, peerElement := range n.getPeers(nodeIDs) {
 		peer := peerElement.peer
-		vID := peerElement.id
-		if peer == nil || !peer.connected.GetValue() || !peer.Send(msg) {
+		nodeID := peerElement.id
+		if peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, false) {
 			n.log.Debug("failed to send GetAcceptedFrontier(%s, %s, %d)",
-				vID,
+				nodeID,
 				chainID,
 				requestID)
-			n.executor.Add(func() { n.router.GetAcceptedFrontierFailed(vID, chainID, requestID) })
-			n.getAcceptedFrontier.numFailed.Inc()
+			n.metrics.getAcceptedFrontier.numFailed.Inc()
+			n.sendFailRateCalculator.Observe(1, now)
 		} else {
-			n.getAcceptedFrontier.numSent.Inc()
+			sentTo = append(sentTo, nodeID)
+			n.metrics.getAcceptedFrontier.numSent.Inc()
+			n.sendFailRateCalculator.Observe(0, now)
+			n.metrics.getAcceptedFrontier.sentBytes.Add(float64(msgLen))
+			// assume that if [saved] == 0, [msg] wasn't compressed
+			if saved := msg.BytesSavedCompression(); saved != 0 {
+				n.metrics.getAcceptedFrontier.savedSentBytes.Observe(float64(saved))
+			}
 		}
 	}
+	return sentTo
 }
 
 // AcceptedFrontier implements the Sender interface.
-// assumes the stateLock is not held.
-func (n *network) AcceptedFrontier(validatorID ids.ShortID, chainID ids.ID, requestID uint32, containerIDs ids.Set) {
+// Assumes [n.stateLock] is not held.
+func (n *network) SendAcceptedFrontier(nodeID ids.ShortID, chainID ids.ID, requestID uint32, containerIDs []ids.ID) {
+	now := n.clock.Time()
+
+	peer := n.getPeer(nodeID)
 	msg, err := n.b.AcceptedFrontier(chainID, requestID, containerIDs)
 	if err != nil {
 		n.log.Error("failed to build AcceptedFrontier(%s, %d, %s): %s",
@@ -332,59 +381,78 @@ func (n *network) AcceptedFrontier(validatorID ids.ShortID, chainID ids.ID, requ
 			requestID,
 			containerIDs,
 			err)
+		n.sendFailRateCalculator.Observe(1, now)
 		return // Packing message failed
 	}
 
-	peer := n.getPeer(validatorID)
-	if peer == nil || !peer.connected.GetValue() || !peer.Send(msg) {
+	msgLen := len(msg.Bytes())
+	if peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, true) {
 		n.log.Debug("failed to send AcceptedFrontier(%s, %s, %d, %s)",
-			validatorID,
+			nodeID,
 			chainID,
 			requestID,
 			containerIDs)
-		n.acceptedFrontier.numFailed.Inc()
+		n.metrics.acceptedFrontier.numFailed.Inc()
+		n.sendFailRateCalculator.Observe(1, now)
 	} else {
-		n.acceptedFrontier.numSent.Inc()
+		n.metrics.acceptedFrontier.numSent.Inc()
+		n.sendFailRateCalculator.Observe(0, now)
+		n.metrics.acceptedFrontier.sentBytes.Add(float64(msgLen))
+		// assume that if [saved] == 0, [msg] wasn't compressed
+		if saved := msg.BytesSavedCompression(); saved != 0 {
+			n.metrics.acceptedFrontier.savedSentBytes.Observe(float64(saved))
+		}
 	}
 }
 
 // GetAccepted implements the Sender interface.
-// assumes the stateLock is not held.
-func (n *network) GetAccepted(validatorIDs ids.ShortSet, chainID ids.ID, requestID uint32, deadline time.Time, containerIDs ids.Set) {
-	msg, err := n.b.GetAccepted(chainID, requestID, uint64(deadline.Sub(n.clock.Time())), containerIDs)
+// Assumes [n.stateLock] is not held.
+func (n *network) SendGetAccepted(nodeIDs ids.ShortSet, chainID ids.ID, requestID uint32, deadline time.Duration, containerIDs []ids.ID) []ids.ShortID {
+	now := n.clock.Time()
+
+	msg, err := n.b.GetAccepted(chainID, requestID, uint64(deadline), containerIDs)
 	if err != nil {
 		n.log.Error("failed to build GetAccepted(%s, %d, %s): %s",
 			chainID,
 			requestID,
 			containerIDs,
 			err)
-		for _, validatorID := range validatorIDs.List() {
-			vID := validatorID
-			n.executor.Add(func() { n.router.GetAcceptedFailed(vID, chainID, requestID) })
-		}
-		return
+		n.sendFailRateCalculator.Observe(1, now)
+		return nil
 	}
+	msgLen := len(msg.Bytes())
 
-	for _, peerElement := range n.getPeers(validatorIDs) {
+	sentTo := make([]ids.ShortID, 0, nodeIDs.Len())
+	for _, peerElement := range n.getPeers(nodeIDs) {
 		peer := peerElement.peer
 		vID := peerElement.id
-		if peer == nil || !peer.connected.GetValue() || !peer.Send(msg) {
+		if peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, false) {
 			n.log.Debug("failed to send GetAccepted(%s, %s, %d, %s)",
 				vID,
 				chainID,
 				requestID,
 				containerIDs)
-			n.executor.Add(func() { n.router.GetAcceptedFailed(vID, chainID, requestID) })
-			n.getAccepted.numFailed.Inc()
+			n.metrics.getAccepted.numFailed.Inc()
+			n.sendFailRateCalculator.Observe(1, now)
 		} else {
-			n.getAccepted.numSent.Inc()
+			n.metrics.getAccepted.numSent.Inc()
+			n.sendFailRateCalculator.Observe(0, now)
+			n.metrics.getAccepted.sentBytes.Add(float64(msgLen))
+			// assume that if [saved] == 0, [msg] wasn't compressed
+			if saved := msg.BytesSavedCompression(); saved != 0 {
+				n.metrics.getAccepted.savedSentBytes.Observe(float64(saved))
+			}
+			sentTo = append(sentTo, vID)
 		}
 	}
+	return sentTo
 }
 
 // Accepted implements the Sender interface.
-// assumes the stateLock is not held.
-func (n *network) Accepted(validatorID ids.ShortID, chainID ids.ID, requestID uint32, containerIDs ids.Set) {
+// Assumes [n.stateLock] is not held.
+func (n *network) SendAccepted(nodeID ids.ShortID, chainID ids.ID, requestID uint32, containerIDs []ids.ID) {
+	now := n.clock.Time()
+
 	msg, err := n.b.Accepted(chainID, requestID, containerIDs)
 	if err != nil {
 		n.log.Error("failed to build Accepted(%s, %d, %s): %s",
@@ -392,91 +460,138 @@ func (n *network) Accepted(validatorID ids.ShortID, chainID ids.ID, requestID ui
 			requestID,
 			containerIDs,
 			err)
+		n.sendFailRateCalculator.Observe(1, now)
 		return // Packing message failed
 	}
+	msgLen := len(msg.Bytes())
 
-	peer := n.getPeer(validatorID)
-	if peer == nil || !peer.connected.GetValue() || !peer.Send(msg) {
+	peer := n.getPeer(nodeID)
+	if peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, true) {
 		n.log.Debug("failed to send Accepted(%s, %s, %d, %s)",
-			validatorID,
+			nodeID,
 			chainID,
 			requestID,
 			containerIDs)
-		n.accepted.numFailed.Inc()
+		n.metrics.accepted.numFailed.Inc()
+		n.sendFailRateCalculator.Observe(1, now)
 	} else {
-		n.accepted.numSent.Inc()
+		n.sendFailRateCalculator.Observe(0, now)
+		n.metrics.accepted.numSent.Inc()
+		n.metrics.accepted.sentBytes.Add(float64(msgLen))
+		// assume that if [saved] == 0, [msg] wasn't compressed
+		if saved := msg.BytesSavedCompression(); saved != 0 {
+			n.metrics.accepted.savedSentBytes.Observe(float64(saved))
+		}
 	}
 }
 
 // GetAncestors implements the Sender interface.
-// assumes the stateLock is not held.
-func (n *network) GetAncestors(validatorID ids.ShortID, chainID ids.ID, requestID uint32, deadline time.Time, containerID ids.ID) {
-	msg, err := n.b.GetAncestors(chainID, requestID, uint64(deadline.Sub(n.clock.Time())), containerID)
+// Assumes [n.stateLock] is not held.
+func (n *network) SendGetAncestors(nodeID ids.ShortID, chainID ids.ID, requestID uint32, deadline time.Duration, containerID ids.ID) bool {
+	now := n.clock.Time()
+
+	peer := n.getPeer(nodeID)
+
+	msg, err := n.b.GetAncestors(chainID, requestID, uint64(deadline), containerID)
 	if err != nil {
 		n.log.Error("failed to build GetAncestors message: %s", err)
-		return
+		n.sendFailRateCalculator.Observe(1, now)
+		return false
 	}
 
-	peer := n.getPeer(validatorID)
-	if peer == nil || !peer.connected.GetValue() || !peer.Send(msg) {
+	msgLen := len(msg.Bytes())
+	if peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, true) {
 		n.log.Debug("failed to send GetAncestors(%s, %s, %d, %s)",
-			validatorID,
+			nodeID,
 			chainID,
 			requestID,
 			containerID)
-		n.executor.Add(func() { n.router.GetAncestorsFailed(validatorID, chainID, requestID) })
-		n.getAncestors.numFailed.Inc()
-	} else {
-		n.getAncestors.numSent.Inc()
+		n.metrics.getAncestors.numFailed.Inc()
+		n.sendFailRateCalculator.Observe(1, now)
+		return false
 	}
+	n.metrics.getAncestors.numSent.Inc()
+	n.sendFailRateCalculator.Observe(0, now)
+	n.metrics.getAncestors.sentBytes.Add(float64(msgLen))
+	// assume that if [saved] == 0, [msg] wasn't compressed
+	if saved := msg.BytesSavedCompression(); saved != 0 {
+		n.metrics.getAncestors.savedSentBytes.Observe(float64(saved))
+	}
+	return true
 }
 
 // MultiPut implements the Sender interface.
-// assumes the stateLock is not held.
-func (n *network) MultiPut(validatorID ids.ShortID, chainID ids.ID, requestID uint32, containers [][]byte) {
-	msg, err := n.b.MultiPut(chainID, requestID, containers)
+// Assumes [n.stateLock] is not held.
+func (n *network) SendMultiPut(nodeID ids.ShortID, chainID ids.ID, requestID uint32, containers [][]byte) {
+	now := n.clock.Time()
+
+	// Compress this message only if the peer can handle compressed
+	// messages and we have compression enabled
+	msg, err := n.b.MultiPut(chainID, requestID, containers, n.config.CompressionEnabled)
 	if err != nil {
 		n.log.Error("failed to build MultiPut message because of container of size %d", len(containers))
+		n.sendFailRateCalculator.Observe(1, now)
 		return
 	}
 
-	peer := n.getPeer(validatorID)
-	if peer == nil || !peer.connected.GetValue() || !peer.Send(msg) {
+	msgLen := len(msg.Bytes())
+	if peer := n.getPeer(nodeID); peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, true) {
 		n.log.Debug("failed to send MultiPut(%s, %s, %d, %d)",
-			validatorID,
+			nodeID,
 			chainID,
 			requestID,
 			len(containers))
-		n.multiPut.numFailed.Inc()
+		n.metrics.multiPut.numFailed.Inc()
+		n.sendFailRateCalculator.Observe(1, now)
 	} else {
-		n.multiPut.numSent.Inc()
+		n.metrics.multiPut.numSent.Inc()
+		n.sendFailRateCalculator.Observe(0, now)
+		n.metrics.multiPut.sentBytes.Add(float64(msgLen))
+		// assume that if [saved] == 0, [msg] wasn't compressed
+		if saved := msg.BytesSavedCompression(); saved != 0 {
+			n.metrics.multiPut.savedSentBytes.Observe(float64(saved))
+		}
 	}
 }
 
 // Get implements the Sender interface.
-// assumes the stateLock is not held.
-func (n *network) Get(validatorID ids.ShortID, chainID ids.ID, requestID uint32, deadline time.Time, containerID ids.ID) {
-	msg, err := n.b.Get(chainID, requestID, uint64(deadline.Sub(n.clock.Time())), containerID)
+// Assumes [n.stateLock] is not held.
+func (n *network) SendGet(nodeID ids.ShortID, chainID ids.ID, requestID uint32, deadline time.Duration, containerID ids.ID) bool {
+	now := n.clock.Time()
+
+	msg, err := n.b.Get(chainID, requestID, uint64(deadline), containerID)
 	n.log.AssertNoError(err)
 
-	peer := n.getPeer(validatorID)
-	if peer == nil || !peer.connected.GetValue() || !peer.Send(msg) {
+	msgLen := len(msg.Bytes())
+	peer := n.getPeer(nodeID)
+	if peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, true) {
 		n.log.Debug("failed to send Get(%s, %s, %d, %s)",
-			validatorID,
+			nodeID,
 			chainID,
 			requestID,
 			containerID)
-		n.executor.Add(func() { n.router.GetFailed(validatorID, chainID, requestID) })
-		n.get.numFailed.Inc()
-	} else {
-		n.get.numSent.Inc()
+		n.metrics.get.numFailed.Inc()
+		n.sendFailRateCalculator.Observe(1, now)
+		return false
 	}
+	n.metrics.get.numSent.Inc()
+	n.sendFailRateCalculator.Observe(0, now)
+	n.metrics.get.sentBytes.Add(float64(msgLen))
+	// assume that if [saved] == 0, [msg] wasn't compressed
+	if saved := msg.BytesSavedCompression(); saved != 0 {
+		n.metrics.get.savedSentBytes.Observe(float64(saved))
+	}
+	return true
 }
 
 // Put implements the Sender interface.
-// assumes the stateLock is not held.
-func (n *network) Put(validatorID ids.ShortID, chainID ids.ID, requestID uint32, containerID ids.ID, container []byte) {
-	msg, err := n.b.Put(chainID, requestID, containerID, container)
+// Assumes [n.stateLock] is not held.
+func (n *network) SendPut(nodeID ids.ShortID, chainID ids.ID, requestID uint32, containerID ids.ID, container []byte) {
+	now := n.clock.Time()
+
+	// Compress this message only if the peer can handle compressed
+	// messages and we have compression enabled
+	msg, err := n.b.Put(chainID, requestID, containerID, container, n.config.CompressionEnabled)
 	if err != nil {
 		n.log.Error("failed to build Put(%s, %d, %s): %s. len(container) : %d",
 			chainID,
@@ -484,28 +599,37 @@ func (n *network) Put(validatorID ids.ShortID, chainID ids.ID, requestID uint32,
 			containerID,
 			err,
 			len(container))
+		n.sendFailRateCalculator.Observe(1, now)
 		return
 	}
+	msgLen := len(msg.Bytes())
 
-	peer := n.getPeer(validatorID)
-	if peer == nil || !peer.connected.GetValue() || !peer.Send(msg) {
+	if peer := n.getPeer(nodeID); peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, true) {
 		n.log.Debug("failed to send Put(%s, %s, %d, %s)",
-			validatorID,
+			nodeID,
 			chainID,
 			requestID,
 			containerID)
 		n.log.Verbo("container: %s", formatting.DumpBytes{Bytes: container})
-		n.put.numFailed.Inc()
+		n.metrics.put.numFailed.Inc()
+		n.sendFailRateCalculator.Observe(1, now)
 	} else {
-		n.put.numSent.Inc()
+		n.metrics.put.numSent.Inc()
+		n.sendFailRateCalculator.Observe(0, now)
+		n.metrics.put.sentBytes.Add(float64(msgLen))
+		// assume that if [saved] == 0, [msg] wasn't compressed
+		if saved := msg.BytesSavedCompression(); saved != 0 {
+			n.metrics.put.savedSentBytes.Observe(float64(saved))
+		}
 	}
 }
 
 // PushQuery implements the Sender interface.
-// assumes the stateLock is not held.
-func (n *network) PushQuery(validatorIDs ids.ShortSet, chainID ids.ID, requestID uint32, deadline time.Time, containerID ids.ID, container []byte) {
-	msg, err := n.b.PushQuery(chainID, requestID, uint64(deadline.Sub(n.clock.Time())), containerID, container)
+// Assumes [n.stateLock] is not held.
+func (n *network) SendPushQuery(nodeIDs ids.ShortSet, chainID ids.ID, requestID uint32, deadline time.Duration, containerID ids.ID, container []byte) []ids.ShortID {
+	now := n.clock.Time()
 
+	msg, err := n.b.PushQuery(chainID, requestID, uint64(deadline), containerID, container, n.config.CompressionEnabled)
 	if err != nil {
 		n.log.Error("failed to build PushQuery(%s, %d, %s): %s. len(container): %d",
 			chainID,
@@ -514,57 +638,78 @@ func (n *network) PushQuery(validatorIDs ids.ShortSet, chainID ids.ID, requestID
 			err,
 			len(container))
 		n.log.Verbo("container: %s", formatting.DumpBytes{Bytes: container})
-		for _, validatorID := range validatorIDs.List() {
-			vID := validatorID
-			n.executor.Add(func() { n.router.QueryFailed(vID, chainID, requestID) })
-		}
-		return // Packing message failed
+		n.sendFailRateCalculator.Observe(1, now)
+		return nil // Packing message failed
 	}
 
-	for _, peerElement := range n.getPeers(validatorIDs) {
+	sentTo := make([]ids.ShortID, 0, nodeIDs.Len())
+	for _, peerElement := range n.getPeers(nodeIDs) {
 		peer := peerElement.peer
 		vID := peerElement.id
-		if peer == nil || !peer.connected.GetValue() || !peer.Send(msg) {
+		if peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, false) {
 			n.log.Debug("failed to send PushQuery(%s, %s, %d, %s)",
 				vID,
 				chainID,
 				requestID,
 				containerID)
 			n.log.Verbo("container: %s", formatting.DumpBytes{Bytes: container})
-			n.executor.Add(func() { n.router.QueryFailed(vID, chainID, requestID) })
-			n.pushQuery.numFailed.Inc()
+			n.metrics.pushQuery.numFailed.Inc()
+			n.sendFailRateCalculator.Observe(1, now)
 		} else {
-			n.pushQuery.numSent.Inc()
+			sentTo = append(sentTo, vID)
+			n.metrics.pushQuery.numSent.Inc()
+			n.sendFailRateCalculator.Observe(0, now)
+			n.metrics.pushQuery.sentBytes.Add(float64(len(msg.Bytes())))
+			// assume that if [saved] == 0, [msg] wasn't compressed
+			if saved := msg.BytesSavedCompression(); saved != 0 {
+				n.metrics.pushQuery.savedSentBytes.Observe(float64(saved))
+			}
 		}
 	}
+	return sentTo
 }
 
 // PullQuery implements the Sender interface.
-// assumes the stateLock is not held.
-func (n *network) PullQuery(validatorIDs ids.ShortSet, chainID ids.ID, requestID uint32, deadline time.Time, containerID ids.ID) {
-	msg, err := n.b.PullQuery(chainID, requestID, uint64(deadline.Sub(n.clock.Time())), containerID)
-	n.log.AssertNoError(err)
+// Assumes [n.stateLock] is not held.
+func (n *network) SendPullQuery(nodeIDs ids.ShortSet, chainID ids.ID, requestID uint32, deadline time.Duration, containerID ids.ID) []ids.ShortID {
+	now := n.clock.Time()
 
-	for _, peerElement := range n.getPeers(validatorIDs) {
+	msg, err := n.b.PullQuery(chainID, requestID, uint64(deadline), containerID)
+	n.log.AssertNoError(err)
+	msgLen := len(msg.Bytes())
+
+	sentTo := make([]ids.ShortID, 0, nodeIDs.Len())
+	for _, peerElement := range n.getPeers(nodeIDs) {
 		peer := peerElement.peer
 		vID := peerElement.id
-		if peer == nil || !peer.connected.GetValue() || !peer.Send(msg) {
+		if peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, false) {
 			n.log.Debug("failed to send PullQuery(%s, %s, %d, %s)",
 				vID,
 				chainID,
 				requestID,
 				containerID)
-			n.executor.Add(func() { n.router.QueryFailed(vID, chainID, requestID) })
-			n.pullQuery.numFailed.Inc()
+			n.metrics.pullQuery.numFailed.Inc()
+			n.sendFailRateCalculator.Observe(1, now)
 		} else {
-			n.pullQuery.numSent.Inc()
+			sentTo = append(sentTo, vID)
+			n.metrics.pullQuery.numSent.Inc()
+			n.sendFailRateCalculator.Observe(0, now)
+			n.metrics.pullQuery.sentBytes.Add(float64(msgLen))
+			// assume that if [saved] == 0, [msg] wasn't compressed
+			if saved := msg.BytesSavedCompression(); saved != 0 {
+				n.metrics.pullQuery.savedSentBytes.Observe(float64(saved))
+			}
 		}
 	}
+	return sentTo
 }
 
 // Chits implements the Sender interface.
-// assumes the stateLock is not held.
-func (n *network) Chits(validatorID ids.ShortID, chainID ids.ID, requestID uint32, votes ids.Set) {
+// Assumes [n.stateLock] is not held.
+func (n *network) SendChits(nodeID ids.ShortID, chainID ids.ID, requestID uint32, votes []ids.ID) {
+	now := n.clock.Time()
+
+	peer := n.getPeer(nodeID)
 	msg, err := n.b.Chits(chainID, requestID, votes)
 	if err != nil {
 		n.log.Error("failed to build Chits(%s, %d, %s): %s",
@@ -572,54 +717,240 @@ func (n *network) Chits(validatorID ids.ShortID, chainID ids.ID, requestID uint3
 			requestID,
 			votes,
 			err)
+		n.sendFailRateCalculator.Observe(1, now)
 		return
 	}
+	msgLen := len(msg.Bytes())
 
-	peer := n.getPeer(validatorID)
-	if peer == nil || !peer.connected.GetValue() || !peer.Send(msg) {
+	if peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, true) {
 		n.log.Debug("failed to send Chits(%s, %s, %d, %s)",
-			validatorID,
+			nodeID,
 			chainID,
 			requestID,
 			votes)
-		n.chits.numFailed.Inc()
+		n.metrics.chits.numFailed.Inc()
+		n.sendFailRateCalculator.Observe(1, now)
 	} else {
-		n.chits.numSent.Inc()
+		n.sendFailRateCalculator.Observe(0, now)
+		n.metrics.chits.numSent.Inc()
+		n.metrics.chits.sentBytes.Add(float64(msgLen))
+		// assume that if [saved] == 0, [msg] wasn't compressed
+		if saved := msg.BytesSavedCompression(); saved != 0 {
+			n.metrics.chits.savedSentBytes.Observe(float64(saved))
+		}
 	}
 }
 
-// Gossip attempts to gossip the container to the network
+// AppRequest implements the Sender interface.
 // assumes the stateLock is not held.
-func (n *network) Gossip(chainID, containerID ids.ID, container []byte) {
-	if err := n.gossipContainer(chainID, containerID, container); err != nil {
+func (n *network) SendAppRequest(nodeIDs ids.ShortSet, chainID ids.ID, requestID uint32, deadline time.Duration, appRequestBytes []byte) []ids.ShortID {
+	now := n.clock.Time()
+
+	msg, err := n.b.AppRequest(chainID, requestID, uint64(deadline), appRequestBytes, n.config.CompressionEnabled)
+	if err != nil {
+		n.log.Error("failed to build AppRequest(%s, %d): %s", chainID, requestID, err)
+		n.log.Verbo("message: %s", formatting.DumpBytes{Bytes: appRequestBytes})
+		n.sendFailRateCalculator.Observe(1, now)
+		return nil
+	}
+
+	sentTo := make([]ids.ShortID, 0, nodeIDs.Len())
+	for _, peerElement := range n.getPeers(nodeIDs) {
+		peer := peerElement.peer
+		nodeID := peerElement.id
+		if peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, false) {
+			n.log.Debug("failed to send AppRequest(%s, %s, %d)", nodeID, chainID, requestID)
+			n.log.Verbo("failed message: %s", formatting.DumpBytes{Bytes: appRequestBytes})
+			n.metrics.appRequest.numFailed.Inc()
+			n.sendFailRateCalculator.Observe(1, now)
+		} else {
+			sentTo = append(sentTo, nodeID)
+			n.metrics.appRequest.numSent.Inc()
+			n.sendFailRateCalculator.Observe(0, now)
+			n.metrics.appRequest.sentBytes.Add(float64(len(msg.Bytes())))
+			if saved := msg.BytesSavedCompression(); saved != 0 {
+				n.metrics.appRequest.savedSentBytes.Observe(float64(saved))
+			}
+		}
+	}
+	return sentTo
+}
+
+// AppResponse implements the Sender interface.
+// assumes the stateLock is not held.
+func (n *network) SendAppResponse(nodeID ids.ShortID, chainID ids.ID, requestID uint32, appResponse []byte) {
+	now := n.clock.Time()
+
+	msg, err := n.b.AppResponse(chainID, requestID, appResponse, n.config.CompressionEnabled)
+	if err != nil {
+		n.log.Error("failed to build AppResponse(%s, %d): %s", chainID, requestID, err)
+		n.log.Verbo("message: %s", formatting.DumpBytes{Bytes: appResponse})
+		n.sendFailRateCalculator.Observe(1, now)
+		return
+	}
+
+	peer := n.getPeer(nodeID)
+	if peer == nil || !peer.finishedHandshake.GetValue() || !peer.Send(msg, true) {
+		n.log.Debug("failed to send AppResponse(%s, %s, %d)", nodeID, chainID, requestID)
+		n.log.Verbo("container: %s", formatting.DumpBytes{Bytes: appResponse})
+		n.metrics.appResponse.numFailed.Inc()
+		n.sendFailRateCalculator.Observe(1, now)
+	} else {
+		n.metrics.appResponse.numSent.Inc()
+		n.sendFailRateCalculator.Observe(0, now)
+		n.metrics.appResponse.sentBytes.Add(float64(len(msg.Bytes())))
+		if saved := msg.BytesSavedCompression(); saved != 0 {
+			n.metrics.appResponse.savedSentBytes.Observe(float64(saved))
+		}
+	}
+}
+
+// AppGossip implements the Sender interface.
+// assumes the stateLock is not held.
+func (n *network) SendAppGossip(subnetID, chainID ids.ID, appGossipBytes []byte) {
+	now := n.clock.Time()
+
+	msg, err := n.b.AppGossip(chainID, appGossipBytes, n.config.CompressionEnabled)
+	if err != nil {
+		n.log.Error("failed to build AppGossip(%s): %s", chainID, err)
+		n.log.Verbo("message: %s", formatting.DumpBytes{Bytes: appGossipBytes})
+		n.sendFailRateCalculator.Observe(1, now)
+		return
+	}
+
+	n.stateLock.RLock()
+	// Gossip the message to [n.config.AppGossipNonValidatorSize] random nodes
+	// in the network.
+	peersAll, err := n.peers.sample(subnetID, false, int(n.config.AppGossipNonValidatorSize))
+	if err != nil {
+		n.log.Debug("failed to sample %d peers for AppGossip: %s", n.config.AppGossipNonValidatorSize, err)
+		n.stateLock.RUnlock()
+		return
+	}
+
+	// Gossip the message to [n.config.AppGossipValidatorSize] random validators
+	// in the network. This does not gossip by stake - but uniformly to the
+	// validator set.
+	peersValidators, err := n.peers.sample(subnetID, true, int(n.config.AppGossipValidatorSize))
+	n.stateLock.RUnlock()
+	if err != nil {
+		n.log.Debug("failed to sample %d validators for AppGossip: %s", n.config.AppGossipValidatorSize, err)
+		return
+	}
+
+	sentPeers := ids.ShortSet{}
+	for _, peers := range [][]*peer{peersAll, peersValidators} {
+		for _, peer := range peers {
+			if sentPeers.Contains(peer.nodeID) {
+				continue
+			}
+			sentPeers.Add(peer.nodeID)
+
+			sent := peer.Send(msg, false)
+			if !sent {
+				n.log.Debug("failed to send AppGossip(%s, %s)", peer.nodeID, chainID)
+				n.log.Verbo("failed message: %s", formatting.DumpBytes{Bytes: appGossipBytes})
+				n.metrics.appGossip.numFailed.Inc()
+				n.sendFailRateCalculator.Observe(1, now)
+			} else {
+				n.metrics.appGossip.numSent.Inc()
+				n.metrics.appGossip.sentBytes.Add(float64(len(msg.Bytes())))
+				n.sendFailRateCalculator.Observe(0, now)
+				if saved := msg.BytesSavedCompression(); saved != 0 {
+					n.metrics.appGossip.savedSentBytes.Observe(float64(saved))
+				}
+			}
+		}
+	}
+}
+
+// SendGossip attempts to gossip the container to the network
+// Assumes [n.stateLock] is not held.
+func (n *network) SendGossip(subnetID, chainID, containerID ids.ID, container []byte) {
+	if err := n.gossipContainer(subnetID, chainID, containerID, container, n.config.GossipAcceptedFrontierSize); err != nil {
 		n.log.Debug("failed to Gossip(%s, %s): %s", chainID, containerID, err)
 		n.log.Verbo("container:\n%s", formatting.DumpBytes{Bytes: container})
 	}
 }
 
 // Accept is called after every consensus decision
-// assumes the stateLock is not held.
+// Assumes [n.stateLock] is not held.
 func (n *network) Accept(ctx *snow.Context, containerID ids.ID, container []byte) error {
 	if !ctx.IsBootstrapped() {
 		// don't gossip during bootstrapping
 		return nil
 	}
-	return n.gossipContainer(ctx.ChainID, containerID, container)
+	return n.gossipContainer(ctx.SubnetID, ctx.ChainID, containerID, container, n.config.GossipOnAcceptSize)
 }
 
-// heartbeat registers a new heartbeat to signal liveness
-func (n *network) heartbeat() { atomic.StoreInt64(&n.lastHeartbeat, n.clock.Time().Unix()) }
+// shouldUpgradeIncoming returns whether we should
+// upgrade an incoming connection from a peer
+// at the IP whose string repr. is [ipStr].
+// Assumes stateLock is not held.
+func (n *network) shouldUpgradeIncoming(ipStr string) bool {
+	n.stateLock.RLock()
+	defer n.stateLock.RUnlock()
 
-// GetHeartbeat returns the most recent heartbeat time
-func (n *network) GetHeartbeat() int64 { return atomic.LoadInt64(&n.lastHeartbeat) }
+	if _, ok := n.connectedIPs[ipStr]; ok {
+		n.log.Debug("not upgrading connection to %s because it's connected", ipStr)
+		return false
+	}
+	if _, ok := n.myIPs[ipStr]; ok {
+		n.log.Debug("not upgrading connection to %s because it's myself", ipStr)
+		return false
+	}
+	if _, ok := n.peerAliasIPs[ipStr]; ok {
+		n.log.Debug("not upgrading connection to %s because it's an alias", ipStr)
+		return false
+	}
+	if !n.inboundConnUpgradeThrottler.ShouldUpgrade(ipStr) {
+		n.log.Debug("not upgrading connection to %s due to rate-limiting", ipStr)
+		n.metrics.inboundConnRateLimited.Inc()
+		return false
+	}
+	n.metrics.inboundConnAllowed.Inc()
+
+	// Note that we attempt to upgrade remote addresses in
+	// [n.disconnectedIPs] because that could allow us to initialize
+	// a connection with a peer we've been attempting to dial.
+	return true
+}
+
+// shouldHoldConnection returns true if this node should have a connection to
+// the provided peerID. If the node is attempting to connect to the minimum number of peers, then it should only connect
+// if this node is a validator, or the peer is a validator/beacon.
+func (n *network) shouldHoldConnection(peerID ids.ShortID) bool {
+	return !n.config.RequireValidatorToConnect ||
+		n.config.Validators.Contains(n.config.MyNodeID) ||
+		n.config.Validators.Contains(peerID) ||
+		n.config.Beacons.Contains(peerID)
+}
 
 // Dispatch starts accepting connections from other nodes attempting to connect
 // to this node.
-// assumes the stateLock is not held.
+// Assumes [n.stateLock] is not held.
 func (n *network) Dispatch() error {
-	go n.gossip()
-	for {
-		conn, err := n.listener.Accept()
+	go n.gossipPeerList() // Periodically gossip peers
+	go n.inboundConnUpgradeThrottler.Dispatch()
+	defer n.inboundConnUpgradeThrottler.Stop()
+	go func() {
+		duration := time.Until(n.versionCompatibility.MaskTime())
+		time.Sleep(duration)
+
+		n.stateLock.Lock()
+		defer n.stateLock.Unlock()
+
+		n.hasMasked = true
+		for _, vdrID := range n.maskedValidators.List() {
+			if err := n.config.Validators.MaskValidator(vdrID); err != nil {
+				n.log.Error("failed to mask validator %s due to %s", vdrID, err)
+			}
+		}
+		n.maskedValidators.Clear()
+		n.log.Verbo("The new staking set is:\n%s", n.config.Validators)
+	}()
+	for { // Continuously accept new connections
+		conn, err := n.listener.Accept() // Returns error when n.Close() is called
 		if err != nil {
 			if netErr, ok := err.(net.Error); ok && netErr.Temporary() {
 				// Sleep for a small amount of time to try to wait for the
@@ -628,9 +959,35 @@ func (n *network) Dispatch() error {
 				continue
 			}
 
+			// When [n].Close() is called, [n.listener].Close() is called.
+			// This causes [n.listener].Accept() to return an error.
+			// If that happened, don't log/return an error here.
+			if n.closed.GetValue() {
+				return errNetworkClosed
+			}
 			n.log.Debug("error during server accept: %s", err)
 			return err
 		}
+
+		// We pessimistically drop an incoming connection if the remote
+		// address is found in connectedIPs, myIPs, or peerAliasIPs.
+		// This protects our node from spending CPU cycles on TLS
+		// handshakes to upgrade connections from existing peers.
+		// Specifically, this can occur when one of our existing
+		// peers attempts to connect to one our IP aliases (that they
+		// aren't yet aware is an alias).
+		remoteAddr := conn.RemoteAddr().String()
+		ip, err := utils.ToIPDesc(remoteAddr)
+		if err != nil {
+			return fmt.Errorf("unable to convert remote address %s to IPDesc: %w", remoteAddr, err)
+		}
+		ipStr := ip.IP.String()
+		upgrade := n.shouldUpgradeIncoming(ipStr)
+		if !upgrade {
+			_ = conn.Close()
+			continue
+		}
+
 		if conn, ok := conn.(*net.TCPConn); ok {
 			if err := conn.SetLinger(0); err != nil {
 				n.log.Warn("failed to set no linger due to: %s", err)
@@ -640,47 +997,52 @@ func (n *network) Dispatch() error {
 			}
 		}
 
-		addr := conn.RemoteAddr().String()
-		ticks, err := n.connMeter.Register(addr)
-		// looking for > n.connMeterMaxConns indicating the second tick
-		if err == nil && ticks > n.connMeterMaxConns {
-			n.log.Debug("connection from: %s temporarily dropped", addr)
-			_ = conn.Close()
-			continue
-		}
-
 		go func() {
-			err := n.upgrade(
-				&peer{
-					net:          n,
-					conn:         conn,
-					tickerCloser: make(chan struct{}),
-				},
-				n.serverUpgrader,
-			)
-			if err != nil {
+			if err := n.upgrade(newPeer(n, conn, utils.IPDesc{}), n.serverUpgrader); err != nil {
 				n.log.Verbo("failed to upgrade connection: %s", err)
 			}
 		}()
 	}
 }
 
-// IPs implements the Network interface
-// assumes the stateLock is not held.
-func (n *network) Peers() []PeerID {
+// Returns information about peers.
+// If [nodeIDs] is empty, returns info about all peers that have finished
+// the handshake. Otherwise, returns info about the peers in [nodeIDs]
+// that have finished the handshake.
+// Assumes [n.stateLock] is not held.
+func (n *network) Peers(nodeIDs []ids.ShortID) []PeerID {
 	n.stateLock.RLock()
 	defer n.stateLock.RUnlock()
 
-	peers := make([]PeerID, 0, len(n.peers))
-	for _, peer := range n.peers {
-		if peer.connected.GetValue() {
+	if len(nodeIDs) == 0 { // Return info about all peers
+		peers := make([]PeerID, 0, n.peers.size())
+		for _, peer := range n.peers.peersList {
+			if peer.finishedHandshake.GetValue() {
+				peers = append(peers, PeerID{
+					IP:           peer.conn.RemoteAddr().String(),
+					PublicIP:     peer.getIP().String(),
+					ID:           peer.nodeID.PrefixedString(constants.NodeIDPrefix),
+					Version:      peer.versionStr.GetValue().(string),
+					LastSent:     time.Unix(atomic.LoadInt64(&peer.lastSent), 0),
+					LastReceived: time.Unix(atomic.LoadInt64(&peer.lastReceived), 0),
+					Benched:      n.benchlistManager.GetBenched(peer.nodeID),
+				})
+			}
+		}
+		return peers
+	}
+
+	peers := make([]PeerID, 0, len(nodeIDs))
+	for _, nodeID := range nodeIDs { // Return info about given peers
+		if peer, ok := n.peers.getByID(nodeID); ok && peer.finishedHandshake.GetValue() {
 			peers = append(peers, PeerID{
 				IP:           peer.conn.RemoteAddr().String(),
 				PublicIP:     peer.getIP().String(),
-				ID:           peer.id.PrefixedString(constants.NodeIDPrefix),
+				ID:           peer.nodeID.PrefixedString(constants.NodeIDPrefix),
 				Version:      peer.versionStr.GetValue().(string),
 				LastSent:     time.Unix(atomic.LoadInt64(&peer.lastSent), 0),
 				LastReceived: time.Unix(atomic.LoadInt64(&peer.lastReceived), 0),
+				Benched:      n.benchlistManager.GetBenched(peer.nodeID),
 			})
 		}
 	}
@@ -688,80 +1050,98 @@ func (n *network) Peers() []PeerID {
 }
 
 // Close implements the Network interface
-// assumes the stateLock is not held.
+// Assumes [n.stateLock] is not held.
 func (n *network) Close() error {
-	err := n.listener.Close()
-	if err != nil {
+	n.closeOnce.Do(n.close)
+	return nil
+}
+
+func (n *network) close() {
+	n.log.Info("shutting down network")
+
+	if err := n.listener.Close(); err != nil {
 		n.log.Debug("closing network listener failed with: %s", err)
 	}
 
 	if n.closed.GetValue() {
-		return nil
+		return
 	}
 
 	n.stateLock.Lock()
 	if n.closed.GetValue() {
 		n.stateLock.Unlock()
-		return nil
+		return
 	}
 	n.closed.SetValue(true)
 
-	peersToClose := make([]*peer, 0, len(n.peers))
-	for _, peer := range n.peers {
-		peersToClose = append(peersToClose, peer)
-	}
-	n.peers = make(map[[20]byte]*peer)
+	peersToClose := make([]*peer, n.peers.size())
+	copy(peersToClose, n.peers.peersList)
+	n.peers.reset()
 	n.stateLock.Unlock()
 
 	for _, peer := range peersToClose {
 		peer.Close() // Grabs the stateLock
 	}
-	return err
+}
+
+// TrackIP implements the Network interface
+// Assumes [n.stateLock] is not held.
+func (n *network) TrackIP(ip utils.IPDesc) {
+	n.Track(ip, ids.ShortEmpty)
 }
 
 // Track implements the Network interface
-// assumes the stateLock is not held.
-func (n *network) Track(ip utils.IPDesc) {
+// Assumes [n.stateLock] is not held.
+func (n *network) Track(ip utils.IPDesc, nodeID ids.ShortID) {
 	n.stateLock.Lock()
 	defer n.stateLock.Unlock()
 
-	n.track(ip)
+	n.track(ip, nodeID)
 }
 
-// assumes the stateLock is not held.
-func (n *network) gossipContainer(chainID, containerID ids.ID, container []byte) error {
-	msg, err := n.b.Put(chainID, constants.GossipMsgRequestID, containerID, container)
+func (n *network) IP() utils.IPDesc {
+	return n.currentIP.IP()
+}
+
+// Assumes [n.stateLock] is not held.
+func (n *network) gossipContainer(subnetID, chainID, containerID ids.ID, container []byte, numToGossip uint) error {
+	now := n.clock.Time()
+
+	// Sent to peers that handle compressed messages (and messages with the isCompress flag)
+	msg, err := n.b.Put(chainID, constants.GossipMsgRequestID, containerID, container, n.config.CompressionEnabled)
 	if err != nil {
+		n.sendFailRateCalculator.Observe(1, now)
 		return fmt.Errorf("attempted to pack too large of a Put message.\nContainer length: %d", len(container))
 	}
 
-	allPeers := n.getAllPeers()
-
-	numToGossip := n.gossipSize
-	if numToGossip > len(allPeers) {
-		numToGossip = len(allPeers)
-	}
-
-	s := sampler.NewUniform()
-	if err := s.Initialize(uint64(len(allPeers))); err != nil {
-		return err
-	}
-	indices, err := s.Sample(numToGossip)
+	n.stateLock.RLock()
+	peers, err := n.peers.sample(subnetID, false, int(numToGossip))
+	n.stateLock.RUnlock()
 	if err != nil {
 		return err
 	}
-	for _, index := range indices {
-		if allPeers[int(index)].Send(msg) {
-			n.put.numSent.Inc()
+
+	for _, peer := range peers {
+		sent := peer.Send(msg, false)
+		if sent {
+			n.metrics.put.numSent.Inc()
+			n.metrics.put.sentBytes.Add(float64(len(msg.Bytes())))
+			// assume that if [saved] == 0, [msg] wasn't compressed
+			if saved := msg.BytesSavedCompression(); saved != 0 {
+				n.metrics.put.savedSentBytes.Observe(float64(saved))
+			}
+			n.sendFailRateCalculator.Observe(0, now)
 		} else {
-			n.put.numFailed.Inc()
+			n.sendFailRateCalculator.Observe(1, now)
+			n.metrics.put.numFailed.Inc()
 		}
 	}
 	return nil
 }
 
 // assumes the stateLock is held.
-func (n *network) track(ip utils.IPDesc) {
+// Try to connect to [nodeID] at [ip].
+func (n *network) track(ip utils.IPDesc, nodeID ids.ShortID) {
 	if n.closed.GetValue() {
 		return
 	}
@@ -773,17 +1153,27 @@ func (n *network) track(ip utils.IPDesc) {
 	if _, ok := n.connectedIPs[str]; ok {
 		return
 	}
+	if _, ok := n.peerAliasIPs[str]; ok {
+		return
+	}
 	if _, ok := n.myIPs[str]; ok {
 		return
 	}
+	// If we saw an IP gossiped for this node ID
+	// with a later timestamp, don't track this old IP
+	if latestIP, ok := n.latestPeerIP[nodeID]; ok {
+		if !latestIP.ip.Equal(ip) {
+			return
+		}
+	}
 	n.disconnectedIPs[str] = struct{}{}
 
-	go n.connectTo(ip)
+	go n.connectTo(ip, nodeID)
 }
 
-// assumes the stateLock is not held. Only returns after the network is closed.
-func (n *network) gossip() {
-	t := time.NewTicker(n.peerListGossipSpacing)
+// Assumes [n.stateLock] is not held. Only returns after the network is closed.
+func (n *network) gossipPeerList() {
+	t := time.NewTicker(n.config.PeerListGossipFreq)
 	defer t.Stop()
 
 	for range t.C {
@@ -796,43 +1186,21 @@ func (n *network) gossip() {
 			continue
 		}
 
-		ips := make([]utils.IPDesc, 0, len(allPeers))
-		for _, peer := range allPeers {
-			ip := peer.getIP()
-			if peer.connected.GetValue() &&
-				!ip.IsZero() &&
-				n.vdrs.Contains(peer.id) {
-				ips = append(ips, ip)
-			}
-		}
-
-		if len(ips) == 0 {
-			n.log.Debug("skipping validator gossiping as no public validators are connected")
-			continue
-		}
-		msg, err := n.b.PeerList(ips)
-		if err != nil {
-			n.log.Error("failed to build peer list to gossip: %s. len(ips): %d",
-				err,
-				len(ips))
-			continue
-		}
-
 		stakers := make([]*peer, 0, len(allPeers))
 		nonStakers := make([]*peer, 0, len(allPeers))
 		for _, peer := range allPeers {
-			if n.vdrs.Contains(peer.id) {
+			if n.config.Validators.Contains(peer.nodeID) {
 				stakers = append(stakers, peer)
 			} else {
 				nonStakers = append(nonStakers, peer)
 			}
 		}
 
-		numStakersToSend := (n.peerListGossipSize + n.peerListStakerGossipFraction - 1) / n.peerListStakerGossipFraction
+		numStakersToSend := int((n.config.PeerListGossipSize + n.config.PeerListStakerGossipFraction - 1) / n.config.PeerListStakerGossipFraction)
 		if len(stakers) < numStakersToSend {
 			numStakersToSend = len(stakers)
 		}
-		numNonStakersToSend := n.peerListGossipSize - numStakersToSend
+		numNonStakersToSend := int(n.config.PeerListGossipSize) - numStakersToSend
 		if len(nonStakers) < numNonStakersToSend {
 			numNonStakersToSend = len(nonStakers)
 		}
@@ -851,9 +1219,6 @@ func (n *network) gossip() {
 				len(stakers))
 			continue
 		}
-		for _, index := range stakerIndices {
-			stakers[int(index)].Send(msg)
-		}
 
 		if err := s.Initialize(uint64(len(nonStakers))); err != nil {
 			n.log.Error("failed to select non-stakers to sample: %s. len(nonStakers): %d",
@@ -868,15 +1233,48 @@ func (n *network) gossip() {
 				len(nonStakers))
 			continue
 		}
+
+		ipCerts, err := n.validatorIPs()
+		if err != nil {
+			n.log.Error("failed to fetch validator IPs: %s", err)
+			continue
+		}
+
+		if len(ipCerts) == 0 {
+			n.log.Debug("skipping validator IP gossiping as no IPs are connected")
+			continue
+		}
+
+		// Sent to peers that handle compressed messages (and messages with the isCompress flag)
+		msg, err := n.b.PeerList(ipCerts, n.config.CompressionEnabled)
+		if err != nil {
+			n.log.Error("failed to build signed peerlist to gossip: %s. len(ips): %d",
+				err,
+				len(ipCerts))
+			continue
+		}
+
+		for _, index := range stakerIndices {
+			peer := stakers[int(index)]
+			peer.Send(msg, false)
+		}
 		for _, index := range nonStakerIndices {
-			nonStakers[int(index)].Send(msg)
+			peer := nonStakers[int(index)]
+			peer.Send(msg, false)
 		}
 	}
 }
 
-// assumes the stateLock is not held. Only returns if the ip is connected to or
-// the network is closed
-func (n *network) connectTo(ip utils.IPDesc) {
+// Returns when:
+// * We connected to [ip]
+// * The network is closed
+// * We gave up connecting to [ip] because the IP is stale
+// If [nodeID] == ids.ShortEmpty, won't cancel an existing
+// attempt to connect to the peer with that IP.
+// We do this so we don't cancel attempted to connect to bootstrap beacons.
+// See method TrackIP.
+// Assumes [n.stateLock] isn't held when this method is called.
+func (n *network) connectTo(ip utils.IPDesc, nodeID ids.ShortID) {
 	str := ip.String()
 	n.stateLock.RLock()
 	delay := n.retryDelay[str]
@@ -886,27 +1284,36 @@ func (n *network) connectTo(ip utils.IPDesc) {
 		time.Sleep(delay)
 
 		if delay == 0 {
-			delay = n.initialReconnectDelay
+			delay = n.config.InitialReconnectDelay
 		}
 
 		// Randomization is only performed here to distribute reconnection
 		// attempts to a node that previously shut down. This doesn't require
 		// cryptographically secure random number generation.
 		delay = time.Duration(float64(delay) * (1 + rand.Float64())) // #nosec G404
-		if delay > n.maxReconnectDelay {
+		if delay > n.config.MaxReconnectDelay {
 			// set the timeout to [.75, 1) * maxReconnectDelay
-			delay = time.Duration(float64(n.maxReconnectDelay) * (3 + rand.Float64()) / 4) // #nosec G404
+			delay = time.Duration(float64(n.config.MaxReconnectDelay) * (3 + rand.Float64()) / 4) // #nosec G404
 		}
 
 		n.stateLock.Lock()
 		_, isDisconnected := n.disconnectedIPs[str]
 		_, isConnected := n.connectedIPs[str]
 		_, isMyself := n.myIPs[str]
+		// If we saw an IP gossiped for this node ID
+		// with a later timestamp, don't track this old IP
+		isLatestIP := true
+		if latestIP, ok := n.latestPeerIP[nodeID]; ok {
+			isLatestIP = latestIP.ip.Equal(ip)
+		}
 		closed := n.closed
 
-		if !isDisconnected || isConnected || isMyself || closed.GetValue() {
+		if !isDisconnected || !isLatestIP || isConnected || isMyself || closed.GetValue() {
 			// If the IP was discovered by the peer connecting to us, we don't
 			// need to attempt to connect anymore
+
+			// If we've seen an IP gossiped for this peer with a later timestamp,
+			// don't try to connect to the old IP anymore
 
 			// If the IP was discovered to be our IP address, we don't need to
 			// attempt to connect anymore
@@ -920,7 +1327,31 @@ func (n *network) connectTo(ip utils.IPDesc) {
 		n.retryDelay[str] = delay
 		n.stateLock.Unlock()
 
-		err := n.attemptConnect(ip)
+		// If we are already trying to connect to this node ID,
+		// cancel the existing attempt.
+		// If [nodeID] is the empty ID, [ip] is a bootstrap beacon.
+		// In that case, don't cancel existing connection attempt.
+		if nodeID != ids.ShortEmpty {
+			if cancel, exists := n.connAttempts.Load(nodeID); exists {
+				n.log.Verbo("canceling attempt to connect to stale IP of %s%s", constants.NodeIDPrefix, nodeID)
+				cancel.(context.CancelFunc)()
+			}
+		}
+
+		// When [cancel] is called, we give up on this attempt to connect
+		// (if we have not yet connected.)
+		// This occurs at the sooner of:
+		// * [connectTo] is called again with the same node ID
+		// * The call to [attemptConnect] below returns
+		ctx, cancel := context.WithCancel(context.Background())
+		n.connAttempts.Store(nodeID, cancel)
+
+		// Attempt to connect
+		err := n.attemptConnect(ctx, ip)
+		cancel() // to avoid goroutine leak
+
+		n.connAttempts.Delete(nodeID)
+
 		if err == nil {
 			return
 		}
@@ -929,15 +1360,25 @@ func (n *network) connectTo(ip utils.IPDesc) {
 	}
 }
 
-// assumes the stateLock is not held. Returns nil if a connection was able to be
-// established, or the network is closed.
-func (n *network) attemptConnect(ip utils.IPDesc) error {
+// Attempt to connect to the peer at [ip].
+// If [ctx] is canceled, stops trying to connect.
+// Returns nil if:
+// * A connection was established
+// * The network is closed.
+// * [ctx] is canceled.
+// Assumes [n.stateLock] is not held when this method is called.
+func (n *network) attemptConnect(ctx context.Context, ip utils.IPDesc) error {
 	n.log.Verbo("attempting to connect to %s", ip)
-
-	conn, err := n.dialer.Dial(ip)
+	conn, err := n.dialer.Dial(ctx, ip)
 	if err != nil {
+		// If [ctx] was canceled, return nil so we don't try to connect again
+		if ctx.Err() == context.Canceled {
+			return nil
+		}
+		// Error wasn't because connection attempt was canceled
 		return err
 	}
+
 	if conn, ok := conn.(*net.TCPConn); ok {
 		if err := conn.SetLinger(0); err != nil {
 			n.log.Warn("failed to set no linger due to: %s", err)
@@ -946,24 +1387,19 @@ func (n *network) attemptConnect(ip utils.IPDesc) error {
 			n.log.Warn("failed to set socket nodelay due to: %s", err)
 		}
 	}
-	return n.upgrade(&peer{
-		net:          n,
-		ip:           ip,
-		conn:         conn,
-		tickerCloser: make(chan struct{}),
-	}, n.clientUpgrader)
+	return n.upgrade(newPeer(n, conn, ip), n.clientUpgrader)
 }
 
-// assumes the stateLock is not held. Returns an error if the peer's connection
+// Assumes [n.stateLock] is not held. Returns an error if the peer's connection
 // wasn't able to be upgraded.
 func (n *network) upgrade(p *peer, upgrader Upgrader) error {
-	if err := p.conn.SetReadDeadline(time.Now().Add(n.readHandshakeTimeout)); err != nil {
+	if err := p.conn.SetReadDeadline(time.Now().Add(n.config.ReadHandshakeTimeout)); err != nil {
 		_ = p.conn.Close()
 		n.log.Verbo("failed to set the read deadline with %s", err)
 		return err
 	}
 
-	id, conn, err := upgrader.Upgrade(p.conn)
+	nodeID, conn, cert, err := upgrader.Upgrade(p.conn)
 	if err != nil {
 		_ = p.conn.Close()
 		n.log.Verbo("failed to upgrade connection with %s", err)
@@ -976,8 +1412,8 @@ func (n *network) upgrade(p *peer, upgrader Upgrader) error {
 		return err
 	}
 
-	p.sender = make(chan []byte, n.sendQueueSize)
-	p.id = id
+	p.cert = cert
+	p.nodeID = nodeID
 	p.conn = conn
 
 	if err := n.tryAddPeer(p); err != nil {
@@ -987,15 +1423,11 @@ func (n *network) upgrade(p *peer, upgrader Upgrader) error {
 	return nil
 }
 
-// assumes the stateLock is not held. Returns an error if the peer couldn't be
-// added.
+// Returns an error if the peer couldn't be added.
+// Assumes [n.stateLock] is not held.
 func (n *network) tryAddPeer(p *peer) error {
 	n.stateLock.Lock()
 	defer n.stateLock.Unlock()
-
-	ip := p.getIP()
-
-	key := p.id.Key()
 
 	if n.closed.GetValue() {
 		// the network is closing, so make sure that no further reconnect
@@ -1003,15 +1435,17 @@ func (n *network) tryAddPeer(p *peer) error {
 		return errNetworkClosed
 	}
 
+	ip := p.getIP()
+
 	// if this connection is myself, then I should delete the connection and
 	// mark the IP as one of mine.
-	if p.id.Equals(n.id) {
+	if p.nodeID == n.config.MyNodeID {
 		if !ip.IsZero() {
 			// if n.ip is less useful than p.ip set it to this IP
-			if n.ip.IP().IsZero() {
+			if n.currentIP.IP().IsZero() {
 				n.log.Info("setting my ip to %s because I was able to connect to myself through this channel",
 					p.ip)
-				n.ip.Update(p.ip)
+				n.currentIP.Update(p.ip)
 			}
 			str := ip.String()
 			delete(n.disconnectedIPs, str)
@@ -1021,49 +1455,138 @@ func (n *network) tryAddPeer(p *peer) error {
 		return errPeerIsMyself
 	}
 
-	// If I am already connected to this peer, then I should close this new
-	// connection.
-	if _, ok := n.peers[key]; ok {
+	if !n.shouldHoldConnection(p.nodeID) {
 		if !ip.IsZero() {
 			str := ip.String()
 			delete(n.disconnectedIPs, str)
 			delete(n.retryDelay, str)
 		}
-		return fmt.Errorf("duplicated connection from %s at %s", p.id.PrefixedString(constants.NodeIDPrefix), ip)
+		return fmt.Errorf("non-validator connection from %s at %s", p.nodeID.PrefixedString(constants.NodeIDPrefix), ip)
 	}
 
-	n.peers[key] = p
-	n.numPeers.Set(float64(len(n.peers)))
+	// If I am already connected to this peer, then I should close this new
+	// connection and add an alias record.
+	if peer, ok := n.peers.getByID(p.nodeID); ok {
+		if !ip.IsZero() {
+			str := ip.String()
+			delete(n.disconnectedIPs, str)
+			delete(n.retryDelay, str)
+			peer.addAlias(ip)
+		}
+		return fmt.Errorf("duplicated connection from %s at %s", p.nodeID.PrefixedString(constants.NodeIDPrefix), ip)
+	}
+
+	n.peers.add(p)
+	n.metrics.numPeers.Set(float64(n.peers.size()))
 	p.Start()
 	return nil
 }
 
-// assumes the stateLock is not held. Returns the ips of connections that have
-// valid IPs that are marked as validators.
-func (n *network) validatorIPs() []utils.IPDesc {
+// Returns the IPs, certs and signatures of validators we're connected
+// to that have finished the handshake.
+// Assumes [n.stateLock] is not held.
+func (n *network) validatorIPs() ([]utils.IPCertDesc, error) {
 	n.stateLock.RLock()
 	defer n.stateLock.RUnlock()
-	ips := make([]utils.IPDesc, 0, len(n.peers))
-	for _, peer := range n.peers {
-		ip := peer.getIP()
-		if peer.connected.GetValue() &&
-			!ip.IsZero() &&
-			n.vdrs.Contains(peer.id) {
-			ips = append(ips, ip)
-		}
+
+	totalNumPeers := n.peers.size()
+
+	numToSend := int(n.config.PeerListSize)
+	if totalNumPeers < numToSend {
+		numToSend = totalNumPeers
 	}
-	return ips
+
+	if numToSend == 0 {
+		return nil, nil
+	}
+	res := make([]utils.IPCertDesc, 0, numToSend)
+
+	s := sampler.NewUniform()
+	if err := s.Initialize(uint64(totalNumPeers)); err != nil {
+		return nil, err
+	}
+
+	for len(res) != numToSend {
+		sampledIdx, err := s.Next() // lazy-sampling
+		if err != nil {
+			// all peers have been sampled and not enough valid ones found.
+			// return what we have
+			return res, nil
+		}
+
+		// TODO: consider possibility of grouping peers in different buckets
+		// (e.g. validators/non-validators, connected/disconnected)
+		peer, found := n.peers.getByIdx(int(sampledIdx))
+		if !found {
+			return res, fmt.Errorf("no peer at index %v", sampledIdx)
+		}
+
+		peerIP := peer.getIP()
+		switch {
+		case !peer.finishedHandshake.GetValue():
+			continue
+		case peerIP.IsZero():
+			continue
+		case !n.config.Validators.Contains(peer.nodeID):
+			continue
+		}
+
+		peerVersion := peer.versionStruct.GetValue().(version.Application)
+		if n.versionCompatibility.Unmaskable(peerVersion) != nil {
+			continue
+		}
+
+		signedIP, ok := peer.sigAndTime.GetValue().(signedPeerIP)
+		if !ok || !signedIP.ip.Equal(peerIP) {
+			continue
+		}
+
+		res = append(res, utils.IPCertDesc{
+			IPDesc:    peerIP,
+			Signature: signedIP.signature,
+			Cert:      peer.cert,
+			Time:      signedIP.time,
+		})
+	}
+
+	return res, nil
 }
 
-// should only be called after the peer is marked as connected. Should not be
-// called after disconnected is called with this peer.
-// assumes the stateLock is not held.
+// Should only be called after the peer finishes the handshake.
+// Should not be called after [disconnected] is called with this peer.
+// Assumes [n.stateLock] is not held.
 func (n *network) connected(p *peer) {
 	p.net.stateLock.Lock()
 	defer p.net.stateLock.Unlock()
 
+	p.finishedHandshake.SetValue(true)
+
+	peerVersion := p.versionStruct.GetValue().(version.Application)
+
+	if n.hasMasked {
+		if n.versionCompatibility.Unmaskable(peerVersion) != nil {
+			if err := n.config.Validators.MaskValidator(p.nodeID); err != nil {
+				n.log.Error("failed to mask validator %s due to %s", p.nodeID, err)
+			}
+		} else {
+			if err := n.config.Validators.RevealValidator(p.nodeID); err != nil {
+				n.log.Error("failed to reveal validator %s due to %s", p.nodeID, err)
+			}
+		}
+		n.log.Verbo("The new staking set is:\n%s", n.config.Validators)
+	} else {
+		if n.versionCompatibility.WontMask(peerVersion) != nil {
+			n.maskedValidators.Add(p.nodeID)
+		} else {
+			n.maskedValidators.Remove(p.nodeID)
+		}
+	}
+
+	// TODO also delete an entry from this map when they leave the validator set
+	delete(n.latestPeerIP, p.nodeID)
+
 	ip := p.getIP()
-	n.log.Debug("connected to %s at %s", p.id, ip)
+	n.log.Debug("connected to %s at %s", p.nodeID, ip)
 
 	if !ip.IsZero() {
 		str := ip.String()
@@ -1073,22 +1596,23 @@ func (n *network) connected(p *peer) {
 		n.connectedIPs[str] = struct{}{}
 	}
 
-	n.router.Connected(p.id)
+	n.router.Connected(p.nodeID)
+	n.metrics.connected.Inc()
 }
 
 // should only be called after the peer is marked as connected.
-// assumes the stateLock is not held.
+// Assumes [n.stateLock] is not held.
 func (n *network) disconnected(p *peer) {
 	p.net.stateLock.Lock()
 	defer p.net.stateLock.Unlock()
 
 	ip := p.getIP()
+	n.log.Debug("disconnected from %s at %s", p.nodeID, ip)
 
-	n.log.Debug("disconnected from %s at %s", p.id, ip)
+	n.peers.remove(p)
+	n.metrics.numPeers.Set(float64(n.peers.size()))
 
-	key := p.id.Key()
-	delete(n.peers, key)
-	n.numPeers.Set(float64(len(n.peers)))
+	p.releaseAllAliases()
 
 	if !ip.IsZero() {
 		str := ip.String()
@@ -1096,15 +1620,19 @@ func (n *network) disconnected(p *peer) {
 		delete(n.disconnectedIPs, str)
 		delete(n.connectedIPs, str)
 
-		n.track(ip)
+		if n.config.Validators.Contains(p.nodeID) {
+			n.track(ip, p.nodeID)
+		}
 	}
 
-	if p.connected.GetValue() {
-		n.router.Disconnected(p.id)
+	// Only send Disconnected to router if Connected was sent
+	if p.finishedHandshake.GetValue() {
+		n.router.Disconnected(p.nodeID)
 	}
+	n.metrics.disconnected.Inc()
 }
 
-// holds onto the peer object as a result of helper functions
+// PeerElement holds onto the peer object as a result of helper functions
 type PeerElement struct {
 	// the peer, if it wasn't a peer when we cloned the list this value will be
 	// nil
@@ -1115,8 +1643,8 @@ type PeerElement struct {
 }
 
 // Safe copy the peers dressed as a PeerElement
-// assumes the stateLock is not held.
-func (n *network) getPeers(validatorIDs ids.ShortSet) []*PeerElement {
+// Assumes [n.stateLock] is not held.
+func (n *network) getPeers(nodeIDs ids.ShortSet) []*PeerElement {
 	n.stateLock.RLock()
 	defer n.stateLock.RUnlock()
 
@@ -1124,19 +1652,24 @@ func (n *network) getPeers(validatorIDs ids.ShortSet) []*PeerElement {
 		return nil
 	}
 
-	vIDS := validatorIDs.List()
-	peers := make([]*PeerElement, 0, len(vIDS))
-	for _, validatorID := range vIDS {
-		peers = append(peers, &PeerElement{
-			peer: n.peers[validatorID.Key()],
-			id:   validatorID,
-		})
+	peers := make([]*PeerElement, nodeIDs.Len())
+	i := 0
+	for nodeID := range nodeIDs {
+		nodeID := nodeID                   // Prevent overwrite in next loop iteration
+		peer, _ := n.peers.getByID(nodeID) // note: peer may be nil
+		peers[i] = &PeerElement{
+			peer: peer,
+			id:   nodeID,
+		}
+		i++
 	}
+
 	return peers
 }
 
-// Safe copy the peers
-// assumes the stateLock is not held.
+// Returns a copy of the peer set.
+// Only includes peers that have finished the handshake.
+// Assumes [n.stateLock] is not held.
 func (n *network) getAllPeers() []*peer {
 	n.stateLock.RLock()
 	defer n.stateLock.RUnlock()
@@ -1145,21 +1678,98 @@ func (n *network) getAllPeers() []*peer {
 		return nil
 	}
 
-	peers := make([]*peer, 0, len(n.peers))
-	for _, peer := range n.peers {
-		peers = append(peers, peer)
+	peers := make([]*peer, 0, n.peers.size())
+	for _, peer := range n.peers.peersList {
+		if peer.finishedHandshake.GetValue() {
+			peers = append(peers, peer)
+		}
 	}
 	return peers
 }
 
 // Safe find a single peer
-// assumes the stateLock is not held.
-func (n *network) getPeer(validatorID ids.ShortID) *peer {
+// Assumes [n.stateLock] is not held.
+func (n *network) getPeer(nodeID ids.ShortID) *peer {
 	n.stateLock.RLock()
 	defer n.stateLock.RUnlock()
 
 	if n.closed.GetValue() {
 		return nil
 	}
-	return n.peers[validatorID.Key()]
+
+	res, _ := n.peers.getByID(nodeID) // note: peer may be nil
+	return res
+}
+
+// HealthCheck returns information about several network layer health checks.
+// 1) Information about health check results
+// 2) An error if the health check reports unhealthy
+// Assumes [n.stateLock] is not held
+func (n *network) HealthCheck() (interface{}, error) {
+	// Get some data with the state lock held
+	connectedTo := 0
+	n.stateLock.RLock()
+	for _, peer := range n.peers.peersList {
+		if peer != nil && peer.finishedHandshake.GetValue() {
+			connectedTo++
+		}
+	}
+	sendFailRate := n.sendFailRateCalculator.Read()
+	n.stateLock.RUnlock()
+
+	// Make sure we're connected to at least the minimum number of peers
+	healthy := connectedTo >= int(n.config.HealthConfig.MinConnectedPeers)
+	details := map[string]interface{}{
+		"connectedPeers": connectedTo,
+	}
+
+	// Make sure we've received an incoming message within the threshold
+	now := n.clock.Time()
+
+	lastMsgReceivedAt := time.Unix(atomic.LoadInt64(&n.lastMsgReceivedTime), 0)
+	timeSinceLastMsgReceived := now.Sub(lastMsgReceivedAt)
+	healthy = healthy && timeSinceLastMsgReceived <= n.config.HealthConfig.MaxTimeSinceMsgReceived
+	details["timeSinceLastMsgReceived"] = timeSinceLastMsgReceived.String()
+	n.metrics.timeSinceLastMsgReceived.Set(float64(timeSinceLastMsgReceived))
+
+	// Make sure we've sent an outgoing message within the threshold
+	lastMsgSentAt := time.Unix(atomic.LoadInt64(&n.lastMsgSentTime), 0)
+	timeSinceLastMsgSent := now.Sub(lastMsgSentAt)
+	healthy = healthy && timeSinceLastMsgSent <= n.config.HealthConfig.MaxTimeSinceMsgSent
+	details["timeSinceLastMsgSent"] = timeSinceLastMsgSent.String()
+	n.metrics.timeSinceLastMsgSent.Set(float64(timeSinceLastMsgSent))
+
+	// Make sure the message send failed rate isn't too high
+	healthy = healthy && sendFailRate <= n.config.HealthConfig.MaxSendFailRate
+	details["sendFailRate"] = sendFailRate
+	n.metrics.sendFailRate.Set(sendFailRate)
+
+	// Network layer is unhealthy
+	if !healthy {
+		return details, errNetworkLayerUnhealthy
+	}
+	return details, nil
+}
+
+// assume [n.stateLock] is held. Returns the timestamp and signature that should
+// be sent in a Version message. We only update these values when our IP has
+// changed.
+func (n *network) getVersion(ip utils.IPDesc) (uint64, []byte, error) {
+	n.timeForIPLock.Lock()
+	defer n.timeForIPLock.Unlock()
+
+	if !ip.Equal(n.lastVersionIP) {
+		newTimestamp := n.clock.Unix()
+		msgHash := ipAndTimeHash(ip, newTimestamp)
+		sig, err := n.config.TLSKey.Sign(cryptorand.Reader, msgHash, crypto.SHA256)
+		if err != nil {
+			return 0, nil, err
+		}
+
+		n.lastVersionIP = ip
+		n.lastVersionTimestamp = newTimestamp
+		n.lastVersionSignature = sig
+	}
+
+	return n.lastVersionTimestamp, n.lastVersionSignature, nil
 }

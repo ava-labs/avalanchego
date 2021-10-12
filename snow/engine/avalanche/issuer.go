@@ -36,6 +36,7 @@ func (i *issuer) Abandon() {
 		i.t.pending.Remove(vtxID)
 		i.abandoned = true
 		i.t.vtxBlocked.Abandon(vtxID) // Inform vertices waiting on this vtx that it won't be issued
+		i.t.metrics.blockerVtxs.Set(float64(i.t.vtxBlocked.Len()))
 	}
 }
 
@@ -60,6 +61,7 @@ func (i *issuer) Update() {
 	for _, tx := range txs {
 		if err := tx.Verify(); err != nil {
 			i.t.Ctx.Log.Debug("Transaction %s failed verification due to %s", tx.ID(), err)
+			i.t.txBlocked.Abandon(tx.ID())
 		} else {
 			validTxs = append(validTxs, tx)
 		}
@@ -69,10 +71,11 @@ func (i *issuer) Update() {
 	// Take the valid transactions and issue a new vertex with them.
 	if len(validTxs) != len(txs) {
 		i.t.Ctx.Log.Debug("Abandoning %s due to failed transaction verification", vtxID)
-		if err := i.t.batch(validTxs, false /*=force*/, false /*=empty*/); err != nil {
+		if _, err := i.t.batch(validTxs, false /*=force*/, false /*=empty*/, false /*=limit*/); err != nil {
 			i.t.errs.Add(err)
 		}
 		i.t.vtxBlocked.Abandon(vtxID)
+		i.t.metrics.blockerVtxs.Set(float64(i.t.vtxBlocked.Len()))
 		return
 	}
 
@@ -93,12 +96,13 @@ func (i *issuer) Update() {
 		vdrBag.Add(vdr.ID())
 	}
 
-	vdrSet := ids.ShortSet{}
-	vdrSet.Add(vdrBag.List()...)
+	vdrList := vdrBag.List()
+	vdrSet := ids.NewShortSet(len(vdrList))
+	vdrSet.Add(vdrList...)
 
 	i.t.RequestID++
 	if err == nil && i.t.polls.Add(i.t.RequestID, vdrBag) {
-		i.t.Sender.PushQuery(vdrSet, i.t.RequestID, vtxID, i.vtx.Bytes())
+		i.t.Sender.SendPushQuery(vdrSet, i.t.RequestID, vtxID, i.vtx.Bytes())
 	} else if err != nil {
 		i.t.Ctx.Log.Error("Query for %s was dropped due to an insufficient number of validators", vtxID)
 	}
@@ -108,9 +112,11 @@ func (i *issuer) Update() {
 	for _, tx := range txs {
 		i.t.txBlocked.Fulfill(tx.ID())
 	}
+	i.t.metrics.blockerTxs.Set(float64(i.t.txBlocked.Len()))
+	i.t.metrics.blockerVtxs.Set(float64(i.t.vtxBlocked.Len()))
 
 	// Issue a repoll
-	i.t.errs.Add(i.t.repoll())
+	i.t.repoll()
 }
 
 type vtxIssuer struct{ i *issuer }

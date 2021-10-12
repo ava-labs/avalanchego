@@ -8,92 +8,99 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/ava-labs/avalanchego/utils/timer"
+	"github.com/ava-labs/avalanchego/utils/metric"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
 )
 
-func newMetric(namespace, name string) prometheus.Histogram {
-	return prometheus.NewHistogram(prometheus.HistogramOpts{
-		Namespace: namespace,
-		Name:      name,
-		Help:      fmt.Sprintf("Latency of a %s call in nanoseconds", name),
-		Buckets:   timer.NanosecondsBuckets,
-	})
+func newSizeMetric(namespace, name string, reg prometheus.Registerer, errs *wrappers.Errs) metric.Averager {
+	return metric.NewAveragerWithErrs(
+		namespace,
+		fmt.Sprintf("%s_size", name),
+		fmt.Sprintf("bytes passed in a %s call", name),
+		reg,
+		errs,
+	)
+}
+
+func newTimeMetric(namespace, name string, reg prometheus.Registerer, errs *wrappers.Errs) metric.Averager {
+	return metric.NewAveragerWithErrs(
+		namespace,
+		name,
+		fmt.Sprintf("time (in ns) of a %s", name),
+		reg,
+		errs,
+	)
 }
 
 type metrics struct {
+	readSize,
+	writeSize,
 	has,
+	hasSize,
 	get,
+	getSize,
 	put,
+	putSize,
 	delete,
+	deleteSize,
 	newBatch,
 	newIterator,
 	stat,
 	compact,
 	close,
 	bPut,
+	bPutSize,
 	bDelete,
-	bValueSize,
+	bDeleteSize,
+	bSize,
 	bWrite,
+	bWriteSize,
 	bReset,
 	bReplay,
 	bInner,
 	iNext,
+	iNextSize,
 	iError,
 	iKey,
 	iValue,
-	iRelease prometheus.Histogram
+	iRelease metric.Averager
 }
 
 func (m *metrics) Initialize(
 	namespace string,
-	registerer prometheus.Registerer,
+	reg prometheus.Registerer,
 ) error {
-	m.has = newMetric(namespace, "has")
-	m.get = newMetric(namespace, "get")
-	m.put = newMetric(namespace, "put")
-	m.delete = newMetric(namespace, "delete")
-	m.newBatch = newMetric(namespace, "new_batch")
-	m.newIterator = newMetric(namespace, "new_iterator")
-	m.stat = newMetric(namespace, "stat")
-	m.compact = newMetric(namespace, "compact")
-	m.close = newMetric(namespace, "close")
-	m.bPut = newMetric(namespace, "batch_put")
-	m.bDelete = newMetric(namespace, "batch_delete")
-	m.bValueSize = newMetric(namespace, "batch_value_size")
-	m.bWrite = newMetric(namespace, "batch_write")
-	m.bReset = newMetric(namespace, "batch_reset")
-	m.bReplay = newMetric(namespace, "batch_replay")
-	m.bInner = newMetric(namespace, "batch_inner")
-	m.iNext = newMetric(namespace, "iterator_next")
-	m.iError = newMetric(namespace, "iterator_error")
-	m.iKey = newMetric(namespace, "iterator_key")
-	m.iValue = newMetric(namespace, "iterator_value")
-	m.iRelease = newMetric(namespace, "iterator_release")
-
 	errs := wrappers.Errs{}
-	errs.Add(
-		registerer.Register(m.has),
-		registerer.Register(m.get),
-		registerer.Register(m.put),
-		registerer.Register(m.delete),
-		registerer.Register(m.newBatch),
-		registerer.Register(m.newIterator),
-		registerer.Register(m.stat),
-		registerer.Register(m.compact),
-		registerer.Register(m.close),
-		registerer.Register(m.bPut),
-		registerer.Register(m.bDelete),
-		registerer.Register(m.bValueSize),
-		registerer.Register(m.bWrite),
-		registerer.Register(m.bReset),
-		registerer.Register(m.bReplay),
-		registerer.Register(m.bInner),
-		registerer.Register(m.iNext),
-		registerer.Register(m.iError),
-		registerer.Register(m.iKey),
-		registerer.Register(m.iValue),
-		registerer.Register(m.iRelease),
-	)
+	m.readSize = newSizeMetric(namespace, "read", reg, &errs)
+	m.writeSize = newSizeMetric(namespace, "write", reg, &errs)
+	m.has = newTimeMetric(namespace, "has", reg, &errs)
+	m.hasSize = newSizeMetric(namespace, "has", reg, &errs)
+	m.get = newTimeMetric(namespace, "get", reg, &errs)
+	m.getSize = newSizeMetric(namespace, "get", reg, &errs)
+	m.put = newTimeMetric(namespace, "put", reg, &errs)
+	m.putSize = newSizeMetric(namespace, "put", reg, &errs)
+	m.delete = newTimeMetric(namespace, "delete", reg, &errs)
+	m.deleteSize = newSizeMetric(namespace, "delete", reg, &errs)
+	m.newBatch = newTimeMetric(namespace, "new_batch", reg, &errs)
+	m.newIterator = newTimeMetric(namespace, "new_iterator", reg, &errs)
+	m.stat = newTimeMetric(namespace, "stat", reg, &errs)
+	m.compact = newTimeMetric(namespace, "compact", reg, &errs)
+	m.close = newTimeMetric(namespace, "close", reg, &errs)
+	m.bPut = newTimeMetric(namespace, "batch_put", reg, &errs)
+	m.bPutSize = newSizeMetric(namespace, "batch_put", reg, &errs)
+	m.bDelete = newTimeMetric(namespace, "batch_delete", reg, &errs)
+	m.bDeleteSize = newSizeMetric(namespace, "batch_delete", reg, &errs)
+	m.bSize = newTimeMetric(namespace, "batch_size", reg, &errs)
+	m.bWrite = newTimeMetric(namespace, "batch_write", reg, &errs)
+	m.bWriteSize = newSizeMetric(namespace, "batch_write", reg, &errs)
+	m.bReset = newTimeMetric(namespace, "batch_reset", reg, &errs)
+	m.bReplay = newTimeMetric(namespace, "batch_replay", reg, &errs)
+	m.bInner = newTimeMetric(namespace, "batch_inner", reg, &errs)
+	m.iNext = newTimeMetric(namespace, "iterator_next", reg, &errs)
+	m.iNextSize = newSizeMetric(namespace, "iterator_next", reg, &errs)
+	m.iError = newTimeMetric(namespace, "iterator_error", reg, &errs)
+	m.iKey = newTimeMetric(namespace, "iterator_key", reg, &errs)
+	m.iValue = newTimeMetric(namespace, "iterator_value", reg, &errs)
+	m.iRelease = newTimeMetric(namespace, "iterator_release", reg, &errs)
 	return errs.Err
 }

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/network"
 	"github.com/ava-labs/avalanchego/snow/choices"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowball"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
@@ -21,11 +20,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/wrappers"
 )
 
-const (
-	// TODO define this constant in one place rather than here and in snowman
-	// Max containers size in a MultiPut message
-	maxContainersLen = int(4 * network.DefaultMaxMessageSize / 5)
-)
+var _ Engine = &Transitive{}
 
 // Transitive implements the Engine interface by attempting to fetch all
 // transitive dependencies.
@@ -48,6 +43,10 @@ type Transitive struct {
 	// operations that are blocked on a block being issued. This could be
 	// issuing another block, responding to a query, or applying votes to consensus
 	blocked events.Blocker
+
+	// number of times build block needs to be called once the number of
+	// processing blocks has gone below the optimal number.
+	pendingBuildBlocks int
 
 	// errs tracks if an error has occurred in a callback
 	errs wrappers.Errs
@@ -82,35 +81,44 @@ func (t *Transitive) Initialize(config Config) error {
 // When bootstrapping is finished, this will be called.
 // This initializes the consensus engine with the last accepted block.
 func (t *Transitive) finishBootstrapping() error {
-	// initialize consensus to the last accepted blockID
-	lastAcceptedID := t.VM.LastAccepted()
-	if err := t.Consensus.Initialize(t.Ctx, t.Params, lastAcceptedID); err != nil {
+	lastAcceptedID, err := t.VM.LastAccepted()
+	if err != nil {
 		return err
 	}
-
-	lastAccepted, err := t.VM.GetBlock(lastAcceptedID)
+	lastAccepted, err := t.GetBlock(lastAcceptedID)
 	if err != nil {
 		t.Ctx.Log.Error("failed to get last accepted block due to: %s", err)
 		return err
 	}
+
+	// initialize consensus to the last accepted blockID
+	if err := t.Consensus.Initialize(t.Ctx, t.Params, lastAcceptedID, lastAccepted.Height()); err != nil {
+		return err
+	}
+
 	// to maintain the invariant that oracle blocks are issued in the correct
 	// preferences, we need to handle the case that we are bootstrapping into an oracle block
-	switch blk := lastAccepted.(type) {
-	case OracleBlock:
-		options, err := blk.Options()
-		if err != nil {
-			return err
-		}
-		for _, blk := range options {
-			// note that deliver will set the VM's preference
-			if err := t.deliver(blk); err != nil {
+	if oracleBlk, ok := lastAccepted.(snowman.OracleBlock); ok {
+		options, err := oracleBlk.Options()
+		switch {
+		case err == snowman.ErrNotOracle:
+			// if there aren't blocks we need to deliver on startup, we need to set
+			// the preference to the last accepted block
+			if err := t.VM.SetPreference(lastAcceptedID); err != nil {
 				return err
 			}
+		case err != nil:
+			return err
+		default:
+			for _, blk := range options {
+				// note that deliver will set the VM's preference
+				if err := t.deliver(blk); err != nil {
+					return err
+				}
+			}
 		}
-	default:
-		// if there aren't blocks we need to deliver on startup, we need to set
-		// the preference to the last accepted block
-		t.VM.SetPreference(lastAcceptedID)
+	} else if err := t.VM.SetPreference(lastAcceptedID); err != nil {
+		return err
 	}
 
 	t.Ctx.Log.Info("bootstrapping finished with %s as the last accepted block", lastAcceptedID)
@@ -119,14 +127,17 @@ func (t *Transitive) finishBootstrapping() error {
 
 // Gossip implements the Engine interface
 func (t *Transitive) Gossip() error {
-	blkID := t.VM.LastAccepted()
-	blk, err := t.VM.GetBlock(blkID)
+	blkID, err := t.VM.LastAccepted()
+	if err != nil {
+		return err
+	}
+	blk, err := t.GetBlock(blkID)
 	if err != nil {
 		t.Ctx.Log.Warn("dropping gossip request as %s couldn't be loaded due to %s", blkID, err)
 		return nil
 	}
 	t.Ctx.Log.Verbo("gossiping %s as accepted to the network", blkID)
-	t.Sender.Gossip(blkID, blk.Bytes())
+	t.Sender.SendGossip(blkID, blk.Bytes())
 	return nil
 }
 
@@ -138,42 +149,42 @@ func (t *Transitive) Shutdown() error {
 
 // Get implements the Engine interface
 func (t *Transitive) Get(vdr ids.ShortID, requestID uint32, blkID ids.ID) error {
-	blk, err := t.VM.GetBlock(blkID)
+	blk, err := t.GetBlock(blkID)
 	if err != nil {
 		// If we failed to get the block, that means either an unexpected error
-		// has occurred, the validator is not following the protocol, or the
+		// has occurred, [vdr] is not following the protocol, or the
 		// block has been pruned.
 		t.Ctx.Log.Debug("Get(%s, %d, %s) failed with: %s", vdr, requestID, blkID, err)
 		return nil
 	}
 
 	// Respond to the validator with the fetched block and the same requestID.
-	t.Sender.Put(vdr, requestID, blkID, blk.Bytes())
+	t.Sender.SendPut(vdr, requestID, blkID, blk.Bytes())
 	return nil
 }
 
 // GetAncestors implements the Engine interface
 func (t *Transitive) GetAncestors(vdr ids.ShortID, requestID uint32, blkID ids.ID) error {
 	startTime := time.Now()
-	blk, err := t.VM.GetBlock(blkID)
+	blk, err := t.GetBlock(blkID)
 	if err != nil { // Don't have the block. Drop this request.
 		t.Ctx.Log.Verbo("couldn't get block %s. dropping GetAncestors(%s, %d, %s)", blkID, vdr, requestID, blkID)
 		return nil
 	}
 
-	ancestorsBytes := make([][]byte, 1, common.MaxContainersPerMultiPut) // First elt is byte repr. of blk, then its parents, then grandparent, etc.
+	// First elt is byte repr. of [blk], then its parent, then grandparent, etc.
+	ancestorsBytes := make([][]byte, 1, t.Config.MultiputMaxContainersSent)
 	ancestorsBytes[0] = blk.Bytes()
 	ancestorsBytesLen := len(blk.Bytes()) + wrappers.IntLen // length, in bytes, of all elements of ancestors
 
-	for numFetched := 1; numFetched < common.MaxContainersPerMultiPut && time.Since(startTime) < common.MaxTimeFetchingAncestors; numFetched++ {
-		blk = blk.Parent()
-		if blk.Status() == choices.Unknown {
+	for numFetched := 1; numFetched < t.Config.MultiputMaxContainersSent && time.Since(startTime) < t.Config.MaxTimeGetAncestors; numFetched++ {
+		if blk, err = t.GetBlock(blk.Parent()); err != nil {
 			break
 		}
 		blkBytes := blk.Bytes()
 		// Ensure response size isn't too large. Include wrappers.IntLen because the size of the message
 		// is included with each container, and the size is repr. by an int.
-		if newLen := wrappers.IntLen + ancestorsBytesLen + len(blkBytes); newLen < maxContainersLen {
+		if newLen := wrappers.IntLen + ancestorsBytesLen + len(blkBytes); newLen < constants.MaxContainersLen {
 			ancestorsBytes = append(ancestorsBytes, blkBytes)
 			ancestorsBytesLen = newLen
 		} else { // reached maximum response size
@@ -182,7 +193,7 @@ func (t *Transitive) GetAncestors(vdr ids.ShortID, requestID uint32, blkID ids.I
 	}
 
 	t.metrics.getAncestorsBlks.Observe(float64(len(ancestorsBytes)))
-	t.Sender.MultiPut(vdr, requestID, ancestorsBytes)
+	t.Sender.SendMultiPut(vdr, requestID, ancestorsBytes)
 	return nil
 }
 
@@ -214,8 +225,10 @@ func (t *Transitive) Put(vdr ids.ShortID, requestID uint32, blkID ids.ID, blkByt
 	// receive requests to fill the ancestry. dependencies that have already
 	// been fetched, but with missing dependencies themselves won't be requested
 	// from the vdr.
-	_, err = t.issueFrom(vdr, blk)
-	return err
+	if _, err := t.issueFrom(vdr, blk); err != nil {
+		return err
+	}
+	return t.buildBlocks()
 }
 
 // GetFailed implements the Engine interface
@@ -236,7 +249,8 @@ func (t *Transitive) GetFailed(vdr ids.ShortID, requestID uint32) error {
 
 	// Because the get request was dropped, we no longer expect blkID to be issued.
 	t.blocked.Abandon(blkID)
-	return t.errs.Err
+	t.metrics.numBlockers.Set(float64(t.blocked.Len()))
+	return t.buildBlocks()
 }
 
 // PullQuery implements the Engine interface
@@ -269,7 +283,8 @@ func (t *Transitive) PullQuery(vdr ids.ShortID, requestID uint32, blkID ids.ID) 
 	}
 
 	t.blocked.Register(c)
-	return t.errs.Err
+	t.metrics.numBlockers.Set(float64(t.blocked.Len()))
+	return t.buildBlocks()
 }
 
 // PushQuery implements the Engine interface
@@ -302,7 +317,7 @@ func (t *Transitive) PushQuery(vdr ids.ShortID, requestID uint32, blkID ids.ID, 
 }
 
 // Chits implements the Engine interface
-func (t *Transitive) Chits(vdr ids.ShortID, requestID uint32, votes ids.Set) error {
+func (t *Transitive) Chits(vdr ids.ShortID, requestID uint32, votes []ids.ID) error {
 	// if the engine hasn't been bootstrapped, we shouldn't be receiving chits
 	if !t.Ctx.IsBootstrapped() {
 		t.Ctx.Log.Debug("dropping Chits(%s, %d) due to bootstrapping", vdr, requestID)
@@ -310,14 +325,14 @@ func (t *Transitive) Chits(vdr ids.ShortID, requestID uint32, votes ids.Set) err
 	}
 
 	// Since this is a linear chain, there should only be one ID in the vote set
-	if votes.Len() != 1 {
-		t.Ctx.Log.Debug("Chits(%s, %d) was called with %d votes (expected 1)", vdr, requestID, votes.Len())
+	if len(votes) != 1 {
+		t.Ctx.Log.Debug("Chits(%s, %d) was called with %d votes (expected 1)", vdr, requestID, len(votes))
 		// because QueryFailed doesn't utilize the assumption that we actually
 		// sent a Query message, we can safely call QueryFailed here to
 		// potentially abandon the request.
 		return t.QueryFailed(vdr, requestID)
 	}
-	blkID := votes.List()[0]
+	blkID := votes[0]
 
 	t.Ctx.Log.Verbo("Chits(%s, %d) contains vote for %s", vdr, requestID, blkID)
 
@@ -333,14 +348,14 @@ func (t *Transitive) Chits(vdr ids.ShortID, requestID uint32, votes ids.Set) err
 	if err != nil {
 		return err
 	}
-
 	// Wait until [blkID] has been issued to consensus before for applying this chit.
 	if !added {
 		v.deps.Add(blkID)
 	}
 
 	t.blocked.Register(v)
-	return t.errs.Err
+	t.metrics.numBlockers.Set(float64(t.blocked.Len()))
+	return t.buildBlocks()
 }
 
 // QueryFailed implements the Engine interface
@@ -356,7 +371,48 @@ func (t *Transitive) QueryFailed(vdr ids.ShortID, requestID uint32) error {
 		vdr:       vdr,
 		requestID: requestID,
 	})
-	return t.errs.Err
+	t.metrics.numBlockers.Set(float64(t.blocked.Len()))
+	return t.buildBlocks()
+}
+
+// AppRequest implements the Engine interface
+func (t *Transitive) AppRequest(nodeID ids.ShortID, requestID uint32, request []byte) error {
+	if !t.Ctx.IsBootstrapped() {
+		t.Ctx.Log.Debug("dropping AppRequest(%s, %d) due to bootstrapping", nodeID, requestID)
+		return nil
+	}
+	// Notify the VM of this request
+	return t.VM.AppRequest(nodeID, requestID, request)
+}
+
+// AppResponse implements the Engine interface
+func (t *Transitive) AppResponse(nodeID ids.ShortID, requestID uint32, response []byte) error {
+	if !t.Ctx.IsBootstrapped() {
+		t.Ctx.Log.Debug("dropping AppResponse(%s, %d) due to bootstrapping", nodeID, requestID)
+		return nil
+	}
+	// Notify the VM of a response to its request
+	return t.VM.AppResponse(nodeID, requestID, response)
+}
+
+// AppRequestFailed implements the Engine interface
+func (t *Transitive) AppRequestFailed(nodeID ids.ShortID, requestID uint32) error {
+	if !t.Ctx.IsBootstrapped() {
+		t.Ctx.Log.Debug("dropping AppRequestFailed(%s, %d) due to bootstrapping", nodeID, requestID)
+		return nil
+	}
+	// Notify the VM that a request it made failed
+	return t.VM.AppRequestFailed(nodeID, requestID)
+}
+
+// AppGossip implements the Engine interface
+func (t *Transitive) AppGossip(nodeID ids.ShortID, msg []byte) error {
+	if !t.Ctx.IsBootstrapped() {
+		t.Ctx.Log.Debug("dropping AppGossip(%s) due to bootstrapping", nodeID)
+		return nil
+	}
+	// Notify the VM of this message which has been gossiped to it
+	return t.VM.AppGossip(nodeID, msg)
 }
 
 // Notify implements the Engine interface
@@ -371,11 +427,30 @@ func (t *Transitive) Notify(msg common.Message) error {
 	switch msg {
 	case common.PendingTxs:
 		// the pending txs message means we should attempt to build a block.
+		t.pendingBuildBlocks++
+		return t.buildBlocks()
+	default:
+		t.Ctx.Log.Warn("unexpected message from the VM: %s", msg)
+	}
+	return nil
+}
+
+// Build blocks if they have been requested and the number of processing blocks
+// is less than optimal.
+func (t *Transitive) buildBlocks() error {
+	if err := t.errs.Err; err != nil {
+		return err
+	}
+	for t.pendingBuildBlocks > 0 && t.Consensus.NumProcessing() < t.Params.OptimalProcessing {
+		t.pendingBuildBlocks--
+
 		blk, err := t.VM.BuildBlock()
 		if err != nil {
 			t.Ctx.Log.Debug("VM.BuildBlock errored with: %s", err)
+			t.numBuildsFailed.Inc()
 			return nil
 		}
+		t.numBuilt.Inc()
 
 		// a newly created block is expected to be processing. If this check
 		// fails, there is potentially an error in the VM this engine is running
@@ -385,8 +460,8 @@ func (t *Transitive) Notify(msg common.Message) error {
 
 		// The newly created block should be built on top of the preferred block.
 		// Otherwise, the new block doesn't have the best chance of being confirmed.
-		parentID := blk.Parent().ID()
-		if pref := t.Consensus.Preference(); !parentID.Equals(pref) {
+		parentID := blk.Parent()
+		if pref := t.Consensus.Preference(); parentID != pref {
 			t.Ctx.Log.Warn("built block with parent: %s, expected %s", parentID, pref)
 		}
 
@@ -401,8 +476,6 @@ func (t *Transitive) Notify(msg common.Message) error {
 		} else {
 			t.Ctx.Log.Warn("VM.BuildBlock returned a block with unissued ancestors")
 		}
-	default:
-		t.Ctx.Log.Warn("unexpected message from the VM: %s", msg)
 	}
 	return nil
 }
@@ -415,15 +488,15 @@ func (t *Transitive) repoll() {
 	prefID := t.Consensus.Preference()
 
 	for i := t.polls.Len(); i < t.Params.ConcurrentRepolls; i++ {
-		t.pullSample(prefID)
+		t.pullQuery(prefID)
 	}
 }
 
 // issueFromByID attempts to issue the branch ending with a block [blkID] into consensus.
 // If we do not have [blkID], request it.
-// Returns true if the block was issued, now or previously, to consensus.
+// Returns true if the block is processing in consensus or is decided.
 func (t *Transitive) issueFromByID(vdr ids.ShortID, blkID ids.ID) (bool, error) {
-	blk, err := t.VM.GetBlock(blkID)
+	blk, err := t.GetBlock(blkID)
 	if err != nil {
 		t.sendRequest(vdr, blkID)
 		return false, nil
@@ -432,46 +505,69 @@ func (t *Transitive) issueFromByID(vdr ids.ShortID, blkID ids.ID) (bool, error) 
 }
 
 // issueFrom attempts to issue the branch ending with block [blkID] to consensus.
-// Returns true if the block was issued, now or previously, to consensus.
+// Returns true if the block is processing in consensus or is decided.
 // If a dependency is missing, request it from [vdr].
 func (t *Transitive) issueFrom(vdr ids.ShortID, blk snowman.Block) (bool, error) {
 	blkID := blk.ID()
 	// issue [blk] and its ancestors to consensus.
-	// If the block has been issued, we don't need to issue it.
+	// If the block has been decided, we don't need to issue it.
+	// If the block is processing, we don't need to issue it.
 	// If the block is queued to be issued, we don't need to issue it.
-	for !t.Consensus.Issued(blk) && !t.pending.Contains(blkID) {
+	for !t.Consensus.DecidedOrProcessing(blk) && !t.pending.Contains(blkID) {
 		if err := t.issue(blk); err != nil {
 			return false, err
 		}
 
-		blk = blk.Parent()
-		blkID = blk.ID()
+		blkID = blk.Parent()
+		var err error
+		blk, err = t.GetBlock(blkID)
 
 		// If we don't have this ancestor, request it from [vdr]
-		if !blk.Status().Fetched() {
+		if err != nil || !blk.Status().Fetched() {
 			t.sendRequest(vdr, blkID)
 			return false, nil
 		}
 	}
-	return t.Consensus.Issued(blk), nil
+
+	// Remove any outstanding requests for this block
+	t.blkReqs.RemoveAny(blkID)
+
+	issued := t.Consensus.DecidedOrProcessing(blk)
+	if issued {
+		// A dependency should never be waiting on a decided or processing
+		// block. However, if the block was marked as rejected by the VM, the
+		// dependencies may still be waiting. Therefore, they should abandoned.
+		t.blocked.Abandon(blkID)
+	}
+
+	// Tracks performance statistics
+	t.metrics.numRequests.Set(float64(t.blkReqs.Len()))
+	t.metrics.numBlockers.Set(float64(t.blocked.Len()))
+	return issued, t.errs.Err
 }
 
 // issueWithAncestors attempts to issue the branch ending with [blk] to consensus.
-// Returns true if [blk] was issued, now or previously, to consensus.
+// Returns true if the block is processing in consensus or is decided.
 // If a dependency is missing and the dependency hasn't been requested, the issuance will be abandoned.
 func (t *Transitive) issueWithAncestors(blk snowman.Block) (bool, error) {
 	blkID := blk.ID()
 	// issue [blk] and its ancestors into consensus
-	for blk.Status().Fetched() && !t.Consensus.Issued(blk) && !t.pending.Contains(blkID) {
+	status := blk.Status()
+	for status.Fetched() && !t.Consensus.DecidedOrProcessing(blk) && !t.pending.Contains(blkID) {
 		if err := t.issue(blk); err != nil {
 			return false, err
 		}
-		blk = blk.Parent()
-		blkID = blk.ID()
+		blkID = blk.Parent()
+		var err error
+		if blk, err = t.GetBlock(blkID); err != nil {
+			status = choices.Unknown
+			break
+		}
+		status = blk.Status()
 	}
 
 	// The block was issued into consensus. This is the happy path.
-	if t.Consensus.Issued(blk) {
+	if status != choices.Unknown && t.Consensus.DecidedOrProcessing(blk) {
 		return true, nil
 	}
 
@@ -484,6 +580,7 @@ func (t *Transitive) issueWithAncestors(blk snowman.Block) (bool, error) {
 	// We don't have this block and have no reason to expect that we will get it.
 	// Abandon the block to avoid a memory leak.
 	t.blocked.Abandon(blkID)
+	t.metrics.numBlockers.Set(float64(t.blocked.Len()))
 	return false, t.errs.Err
 }
 
@@ -504,8 +601,8 @@ func (t *Transitive) issue(blk snowman.Block) error {
 	}
 
 	// block on the parent if needed
-	if parent := blk.Parent(); !t.Consensus.Issued(parent) {
-		parentID := parent.ID()
+	parentID := blk.Parent()
+	if parent, err := t.GetBlock(parentID); err != nil || !t.Consensus.DecidedOrProcessing(parent) {
 		t.Ctx.Log.Verbo("block %s waiting for parent %s to be issued", blkID, parentID)
 		i.deps.Add(parentID)
 	}
@@ -513,8 +610,9 @@ func (t *Transitive) issue(blk snowman.Block) error {
 	t.blocked.Register(i)
 
 	// Tracks performance statistics
-	t.numRequests.Set(float64(t.blkReqs.Len()))
-	t.numBlocked.Set(float64(t.pending.Len()))
+	t.metrics.numRequests.Set(float64(t.blkReqs.Len()))
+	t.metrics.numBlocked.Set(float64(t.pending.Len()))
+	t.metrics.numBlockers.Set(float64(t.blocked.Len()))
 	return t.errs.Err
 }
 
@@ -528,14 +626,14 @@ func (t *Transitive) sendRequest(vdr ids.ShortID, blkID ids.ID) {
 	t.RequestID++
 	t.blkReqs.Add(vdr, t.RequestID, blkID)
 	t.Ctx.Log.Verbo("sending Get(%s, %d, %s)", vdr, t.RequestID, blkID)
-	t.Sender.Get(vdr, t.RequestID, blkID)
+	t.Sender.SendGet(vdr, t.RequestID, blkID)
 
 	// Tracks performance statistics
-	t.numRequests.Set(float64(t.blkReqs.Len()))
+	t.metrics.numRequests.Set(float64(t.blkReqs.Len()))
 }
 
-// send a pull request for this block ID
-func (t *Transitive) pullSample(blkID ids.ID) {
+// send a pull query for this block ID
+func (t *Transitive) pullQuery(blkID ids.ID) {
 	t.Ctx.Log.Verbo("about to sample from: %s", t.Validators)
 	// The validators we will query
 	vdrs, err := t.Validators.Sample(t.Params.K)
@@ -546,17 +644,17 @@ func (t *Transitive) pullSample(blkID ids.ID) {
 
 	t.RequestID++
 	if err == nil && t.polls.Add(t.RequestID, vdrBag) {
-		vdrSet := ids.ShortSet{}
-		vdrSet.Add(vdrBag.List()...)
-
-		t.Sender.PullQuery(vdrSet, t.RequestID, blkID)
+		vdrList := vdrBag.List()
+		vdrSet := ids.NewShortSet(len(vdrList))
+		vdrSet.Add(vdrList...)
+		t.Sender.SendPullQuery(vdrSet, t.RequestID, blkID)
 	} else if err != nil {
 		t.Ctx.Log.Error("query for %s was dropped due to an insufficient number of validators", blkID)
 	}
 }
 
-// send a push request for this block
-func (t *Transitive) pushSample(blk snowman.Block) {
+// send a push query for this block
+func (t *Transitive) pushQuery(blk snowman.Block) {
 	t.Ctx.Log.Verbo("about to sample from: %s", t.Validators)
 	vdrs, err := t.Validators.Sample(t.Params.K)
 	vdrBag := ids.ShortBag{}
@@ -566,10 +664,11 @@ func (t *Transitive) pushSample(blk snowman.Block) {
 
 	t.RequestID++
 	if err == nil && t.polls.Add(t.RequestID, vdrBag) {
-		vdrSet := ids.ShortSet{}
-		vdrSet.Add(vdrBag.List()...)
+		vdrList := vdrBag.List()
+		vdrSet := ids.NewShortSet(len(vdrList))
+		vdrSet.Add(vdrList...)
 
-		t.Sender.PushQuery(vdrSet, t.RequestID, blk.ID(), blk.Bytes())
+		t.Sender.SendPushQuery(vdrSet, t.RequestID, blk.ID(), blk.Bytes())
 	} else if err != nil {
 		t.Ctx.Log.Error("query for %s was dropped due to an insufficient number of validators", blk.ID())
 	}
@@ -577,21 +676,40 @@ func (t *Transitive) pushSample(blk snowman.Block) {
 
 // issue [blk] to consensus
 func (t *Transitive) deliver(blk snowman.Block) error {
-	if t.Consensus.Issued(blk) {
+	if t.Consensus.DecidedOrProcessing(blk) {
 		return nil
 	}
 
-	// we are adding the block to consensus, so it is no longer pending
+	// we are no longer waiting on adding the block to consensus, so it is no
+	// longer pending
 	blkID := blk.ID()
 	t.pending.Remove(blkID)
+	parentID := blk.Parent()
+	parent, err := t.GetBlock(parentID)
+	// Because the dependency must have been fulfilled by the time this function
+	// is called - we don't expect [err] to be non-nil. But it is handled for
+	// completness and future proofing.
+	if err != nil || !t.Consensus.AcceptedOrProcessing(parent) {
+		// if the parent isn't processing or the last accepted block, then this
+		// block is effectively rejected
+		t.blocked.Abandon(blkID)
+		t.metrics.numBlocked.Set(float64(t.pending.Len())) // Tracks performance statistics
+		t.metrics.numBlockers.Set(float64(t.blocked.Len()))
+		return t.errs.Err
+	}
 
-	// Make sure this block is valid
+	// By ensuring that the parent is either processing or accepted, it is
+	// guaranteed that the parent was successfully verified. This means that
+	// calling Verify on this block is allowed.
+
+	// make sure this block is valid
 	if err := blk.Verify(); err != nil {
 		t.Ctx.Log.Debug("block failed verification due to %s, dropping block", err)
 
 		// if verify fails, then all descendants are also invalid
 		t.blocked.Abandon(blkID)
-		t.numBlocked.Set(float64(t.pending.Len())) // Tracks performance statistics
+		t.metrics.numBlocked.Set(float64(t.pending.Len())) // Tracks performance statistics
+		t.metrics.numBlockers.Set(float64(t.blocked.Len()))
 		return t.errs.Err
 	}
 
@@ -605,49 +723,62 @@ func (t *Transitive) deliver(blk snowman.Block) error {
 	// any potential reentrant bugs.
 	added := []snowman.Block{}
 	dropped := []snowman.Block{}
-	if blk, ok := blk.(OracleBlock); ok {
+	if blk, ok := blk.(snowman.OracleBlock); ok {
 		options, err := blk.Options()
-		if err != nil {
-			return err
-		}
-		for _, blk := range options {
-			if err := blk.Verify(); err != nil {
-				t.Ctx.Log.Debug("block failed verification due to %s, dropping block", err)
-				dropped = append(dropped, blk)
-			} else {
-				if err := t.Consensus.Add(blk); err != nil {
-					return err
+		if err != snowman.ErrNotOracle {
+			if err != nil {
+				return err
+			}
+
+			for _, blk := range options {
+				if err := blk.Verify(); err != nil {
+					t.Ctx.Log.Debug("block failed verification due to %s, dropping block", err)
+					dropped = append(dropped, blk)
+				} else {
+					if err := t.Consensus.Add(blk); err != nil {
+						return err
+					}
+					added = append(added, blk)
 				}
-				added = append(added, blk)
 			}
 		}
 	}
 
-	t.VM.SetPreference(t.Consensus.Preference())
+	if err := t.VM.SetPreference(t.Consensus.Preference()); err != nil {
+		return err
+	}
 
-	// Query the network for its preferences given this new block
-	t.pushSample(blk)
+	// If the block is now preferred, query the network for its preferences
+	// with this new block.
+	if t.Consensus.IsPreferred(blk) {
+		t.pushQuery(blk)
+	}
 
 	t.blocked.Fulfill(blkID)
 	for _, blk := range added {
-		t.pushSample(blk)
+		if t.Consensus.IsPreferred(blk) {
+			t.pushQuery(blk)
+		}
 
 		blkID := blk.ID()
 		t.pending.Remove(blkID)
 		t.blocked.Fulfill(blkID)
+		t.blkReqs.RemoveAny(blkID)
 	}
 	for _, blk := range dropped {
 		blkID := blk.ID()
 		t.pending.Remove(blkID)
 		t.blocked.Abandon(blkID)
+		t.blkReqs.RemoveAny(blkID)
 	}
 
 	// If we should issue multiple queries at the same time, we need to repoll
 	t.repoll()
 
 	// Tracks performance statistics
-	t.numRequests.Set(float64(t.blkReqs.Len()))
-	t.numBlocked.Set(float64(t.pending.Len()))
+	t.metrics.numRequests.Set(float64(t.blkReqs.Len()))
+	t.metrics.numBlocked.Set(float64(t.pending.Len()))
+	t.metrics.numBlockers.Set(float64(t.blocked.Len()))
 	return t.errs.Err
 }
 
@@ -656,8 +787,35 @@ func (t *Transitive) IsBootstrapped() bool {
 	return t.Ctx.IsBootstrapped()
 }
 
-// Health implements the common.Engine interface
-func (t *Transitive) Health() (interface{}, error) {
-	// TODO add more health checks
-	return t.VM.Health()
+// HealthCheck implements the common.Engine interface
+func (t *Transitive) HealthCheck() (interface{}, error) {
+	var (
+		consensusIntf interface{} = struct{}{}
+		consensusErr  error
+	)
+	if t.Ctx.IsBootstrapped() {
+		consensusIntf, consensusErr = t.Consensus.HealthCheck()
+	}
+	vmIntf, vmErr := t.VM.HealthCheck()
+	intf := map[string]interface{}{
+		"consensus": consensusIntf,
+		"vm":        vmIntf,
+	}
+	if consensusErr == nil {
+		return intf, vmErr
+	}
+	if vmErr == nil {
+		return intf, consensusErr
+	}
+	return intf, fmt.Errorf("vm: %s ; consensus: %s", vmErr, consensusErr)
+}
+
+// GetBlock implements the snowman.Engine interface
+func (t *Transitive) GetBlock(blkID ids.ID) (snowman.Block, error) {
+	return t.VM.GetBlock(blkID)
+}
+
+// GetVM implements the snowman.Engine interface
+func (t *Transitive) GetVM() common.VM {
+	return t.VM
 }

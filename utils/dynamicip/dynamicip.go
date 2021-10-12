@@ -1,3 +1,6 @@
+// (c) 2021, Ava Labs, Inc. All rights reserved.
+// See the file LICENSE for licensing terms.
+
 package dynamicip
 
 import (
@@ -15,6 +18,7 @@ import (
 )
 
 var (
+	errNoResolver  = errors.New("invalid resolver")
 	errOpenDNSNoIP = errors.New("opendns returned no ip")
 )
 
@@ -34,7 +38,7 @@ func (r *NoResolver) IsResolver() bool {
 }
 
 func (r *NoResolver) Resolve() (net.IP, error) {
-	return nil, errors.New("invalid resolver")
+	return nil, errNoResolver
 }
 
 // IFConfigResolves resolves our public IP using openDNS
@@ -79,33 +83,37 @@ func (r *OpenDNSResolver) Resolve() (net.IP, error) {
 	return net.ParseIP(ip[0]), nil
 }
 
-// IFConfigResolves resolves our public IP using website ifconfig.co
-type IFConfigResolver struct{}
+// IFConfigResolves resolves our public IP using ifconfig's format
+type IFConfigResolver struct {
+	url string
+}
 
 func (r *IFConfigResolver) IsResolver() bool {
 	return true
 }
 
 func (r *IFConfigResolver) Resolve() (net.IP, error) {
-	url := "http://ifconfig.co"
-	resp, err := http.Get(url)
+	resp, err := http.Get(r.url)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 	ip, err := ioutil.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response from ifconfig: %w", err)
+		// Drop any error to report the original error
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("failed to read response from %q: %w", r.url, err)
 	}
-	ipstr := string(ip)
-	ipstr = strings.ReplaceAll(ipstr, "\r\n", "")
-	ipstr = strings.ReplaceAll(ipstr, "\r", "")
-	ipstr = strings.ReplaceAll(ipstr, "\n", "")
-	ipResolved := net.ParseIP(ipstr)
+	ipStr := string(ip)
+	ipStr = strings.ReplaceAll(ipStr, "\r\n", "")
+	ipStr = strings.ReplaceAll(ipStr, "\r", "")
+	ipStr = strings.ReplaceAll(ipStr, "\n", "")
+	ipResolved := net.ParseIP(ipStr)
 	if ipResolved == nil {
-		return nil, fmt.Errorf("invalid ip %s", ipstr)
+		// Drop any error to report the original error
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("invalid ip %s", ipStr)
 	}
-	return ipResolved, nil
+	return ipResolved, resp.Body.Close()
 }
 
 func NewResolver(opt string) Resolver {
@@ -113,7 +121,11 @@ func NewResolver(opt string) Resolver {
 	case "opendns":
 		return NewOpenDNSResolver()
 	case "ifconfig":
-		return &IFConfigResolver{}
+		return &IFConfigResolver{url: "http://ifconfig.co"}
+	case "ifconfigco":
+		return &IFConfigResolver{url: "http://ifconfig.co"}
+	case "ifconfigme":
+		return &IFConfigResolver{url: "http://ifconfig.me"}
 	default:
 		return &NoResolver{}
 	}
@@ -141,7 +153,8 @@ func NewDynamicIPManager(resolver Resolver, updateTimeout time.Duration, log log
 			tickerCloser:  make(chan struct{}),
 			log:           log,
 			updateTimeout: updateTimeout,
-			resolver:      resolver}
+			resolver:      resolver,
+		}
 		go updater.UpdateExternalIP()
 		return updater
 	}

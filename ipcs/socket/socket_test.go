@@ -1,3 +1,6 @@
+// (c) 2019-2021, Ava Labs, Inc. All rights reserved.
+// See the file LICENSE for licensing terms.
+
 package socket
 
 import (
@@ -29,9 +32,7 @@ func TestSocketSendAndReceive(t *testing.T) {
 	// Start sending in the background
 	go func() {
 		for {
-			if err := socket.Send(msg); err != nil {
-				t.Fatal("Failed to send to socket:", err.Error())
-			}
+			socket.Send(msg)
 		}
 	}()
 

@@ -4,23 +4,17 @@
 package hashing
 
 import (
-	"bytes"
 	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"io"
 
 	"golang.org/x/crypto/ripemd160"
 )
 
-var (
-	errBadLength = errors.New("input has insufficient length")
-)
+var errBadLength = errors.New("input has insufficient length")
 
-// HashLen ...
 const HashLen = sha256.Size
 
-// AddrLen ...
 const AddrLen = ripemd160.Size
 
 // Hash256 A 256 bit long hash value.
@@ -40,19 +34,6 @@ func ComputeHash256Array(buf []byte) Hash256 {
 func ComputeHash256(buf []byte) []byte {
 	arr := ComputeHash256Array(buf)
 	return arr[:]
-}
-
-// ByteArraysToHash256Array takes in byte arrays and outputs a fixed 32 length
-//					byte array for the hash
-func ByteArraysToHash256Array(byteArray ...[]byte) [32]byte {
-	buffer := new(bytes.Buffer)
-	for _, b := range byteArray {
-		err := binary.Write(buffer, binary.LittleEndian, b)
-		if err != nil {
-			panic(err)
-		}
-	}
-	return ComputeHash256Array(buffer.Bytes())
 }
 
 // ComputeHash256Ranges Compute a cryptographically strong 256 bit hash of the input
@@ -100,7 +81,6 @@ func Checksum(bytes []byte, length int) []byte {
 	return hash[len(hash)-length:]
 }
 
-// ToHash256 ...
 func ToHash256(bytes []byte) (Hash256, error) {
 	hash := Hash256{}
 	if len(bytes) != HashLen {
@@ -110,7 +90,6 @@ func ToHash256(bytes []byte) (Hash256, error) {
 	return hash, nil
 }
 
-// ToHash160 ...
 func ToHash160(bytes []byte) (Hash160, error) {
 	hash := Hash160{}
 	if len(bytes) != ripemd160.Size {
@@ -120,7 +99,6 @@ func ToHash160(bytes []byte) (Hash160, error) {
 	return hash, nil
 }
 
-// PubkeyBytesToAddress ...
 func PubkeyBytesToAddress(key []byte) []byte {
 	return ComputeHash160(ComputeHash256(key))
 }

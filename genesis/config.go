@@ -6,6 +6,9 @@ package genesis
 import (
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io/ioutil"
+	"path/filepath"
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/constants"
@@ -15,13 +18,11 @@ import (
 	safemath "github.com/ava-labs/avalanchego/utils/math"
 )
 
-// LockedAmount ...
 type LockedAmount struct {
 	Amount   uint64 `json:"amount"`
 	Locktime uint64 `json:"locktime"`
 }
 
-// Allocation ...
 type Allocation struct {
 	ETHAddr        ids.ShortID    `json:"ethAddr"`
 	AVAXAddr       ids.ShortID    `json:"avaxAddr"`
@@ -29,7 +30,6 @@ type Allocation struct {
 	UnlockSchedule []LockedAmount `json:"unlockSchedule"`
 }
 
-// Unparse ...
 func (a Allocation) Unparse(networkID uint32) (UnparsedAllocation, error) {
 	ua := UnparsedAllocation{
 		InitialAmount:  a.InitialAmount,
@@ -45,14 +45,12 @@ func (a Allocation) Unparse(networkID uint32) (UnparsedAllocation, error) {
 	return ua, err
 }
 
-// Staker ...
 type Staker struct {
 	NodeID        ids.ShortID `json:"nodeID"`
 	RewardAddress ids.ShortID `json:"rewardAddress"`
 	DelegationFee uint32      `json:"delegationFee"`
 }
 
-// Unparse ...
 func (s Staker) Unparse(networkID uint32) (UnparsedStaker, error) {
 	avaxAddr, err := formatting.FormatAddress(
 		"X",
@@ -75,7 +73,7 @@ type Config struct {
 	StartTime                  uint64        `json:"startTime"`
 	InitialStakeDuration       uint64        `json:"initialStakeDuration"`
 	InitialStakeDurationOffset uint64        `json:"initialStakeDurationOffset"`
-	InitialStakedFunds         []ids.ShortID `json:"unitialStakedFunds"`
+	InitialStakedFunds         []ids.ShortID `json:"initialStakedFunds"`
 	InitialStakers             []Staker      `json:"initialStakers"`
 
 	CChainGenesis string `json:"cChainGenesis"`
@@ -83,7 +81,6 @@ type Config struct {
 	Message string `json:"message"`
 }
 
-// Unparse ...
 func (c Config) Unparse() (UnparsedConfig, error) {
 	uc := UnparsedConfig{
 		NetworkID:                  c.NetworkID,
@@ -125,7 +122,6 @@ func (c Config) Unparse() (UnparsedConfig, error) {
 	return uc, nil
 }
 
-// InitialSupply ...
 func (c *Config) InitialSupply() (uint64, error) {
 	initialSupply := uint64(0)
 	for _, allocation := range c.Allocations {
@@ -190,7 +186,6 @@ func init() {
 	}
 }
 
-// GetConfig ...
 func GetConfig(networkID uint32) *Config {
 	switch networkID {
 	case constants.MainnetID:
@@ -204,4 +199,25 @@ func GetConfig(networkID uint32) *Config {
 		tempConfig.NetworkID = networkID
 		return &tempConfig
 	}
+}
+
+// GetConfigFile loads a *Config from a provided
+// filepath.
+func GetConfigFile(fp string) (*Config, error) {
+	b, err := ioutil.ReadFile(filepath.Clean(fp))
+	if err != nil {
+		return nil, fmt.Errorf("unable to load file %s: %w", fp, err)
+	}
+
+	var unparsedConfig UnparsedConfig
+	if err := json.Unmarshal(b, &unparsedConfig); err != nil {
+		return nil, fmt.Errorf("could not unmarshal JSON: %w", err)
+	}
+
+	config, err := unparsedConfig.Parse()
+	if err != nil {
+		return nil, fmt.Errorf("unable to parse config: %w", err)
+	}
+
+	return &config, nil
 }

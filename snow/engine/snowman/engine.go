@@ -5,6 +5,7 @@ package snowman
 
 import (
 	"github.com/ava-labs/avalanchego/snow/engine/common"
+	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 )
 
 // Engine describes the events that can occur to a Snowman instance.
@@ -17,7 +18,8 @@ import (
 // environment where lose of liveness and manual intervention is tolerable.
 type Engine interface {
 	common.Engine
+	block.Getter
 
 	// Initialize this engine.
-	Initialize(Config)
+	Initialize(Config) error
 }

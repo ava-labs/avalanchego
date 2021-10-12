@@ -13,10 +13,13 @@ import (
 	"github.com/ava-labs/avalanchego/vms/components/state"
 )
 
-var errWrongType = errors.New("got unexpected type from database")
+var (
+	errWrongType    = errors.New("got unexpected type from database")
+	errNotBlockType = errors.New("expected snowman.Block but got unexpected type")
+)
 
 // state.Get(Db, IDTypeID, lastAcceptedID) == ID of last accepted block
-var lastAcceptedID = ids.NewID([32]byte{'l', 'a', 's', 't'})
+var lastAcceptedID = ids.ID{'l', 'a', 's', 't'}
 
 // SnowmanState is a wrapper around state.State
 // In additions to the methods exposed by state.State,
@@ -80,7 +83,7 @@ func NewSnowmanState(unmarshalBlockFunc func([]byte) (snowman.Block, error)) (Sn
 			if block, ok := b.(snowman.Block); ok {
 				return block.Bytes(), nil
 			}
-			return nil, errors.New("expected snowman.Block but got unexpected type")
+			return nil, errNotBlockType
 		},
 		func(bytes []byte) (interface{}, error) {
 			return unmarshalBlockFunc(bytes)

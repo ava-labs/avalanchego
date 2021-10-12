@@ -6,21 +6,22 @@ package avm
 import (
 	"fmt"
 
+	"github.com/ava-labs/avalanchego/codec"
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow"
-	"github.com/ava-labs/avalanchego/utils/codec"
 	"github.com/ava-labs/avalanchego/utils/crypto"
 	"github.com/ava-labs/avalanchego/utils/hashing"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
 	"github.com/ava-labs/avalanchego/vms/dilithium4fx"
 	"github.com/ava-labs/avalanchego/vms/nftfx"
+	"github.com/ava-labs/avalanchego/vms/propertyfx"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 )
 
-// UnsignedTx ...
 type UnsignedTx interface {
+	Init(*VM) error
 	Initialize(unsignedBytes, bytes []byte)
 	ID() ids.ID
 	UnsignedBytes() []byte
@@ -35,7 +36,7 @@ type UnsignedTx interface {
 
 	SyntacticVerify(
 		ctx *snow.Context,
-		c codec.Codec,
+		c codec.Manager,
 		txFeeAssetID ids.ID,
 		txFee uint64,
 		creationTxFee uint64,
@@ -53,17 +54,36 @@ type UnsignedTx interface {
 type Tx struct {
 	UnsignedTx `serialize:"true" json:"unsignedTx"`
 
-	Creds []verify.Verifiable `serialize:"true" json:"credentials"` // The credentials of this transaction
+	Creds []*FxCredential `serialize:"true" json:"credentials"` // The credentials of this transaction
+}
+
+// Init initializes FxID where required
+// Used for JSON marshaling of data
+func (t *Tx) Init(vm *VM) error {
+	for _, cred := range t.Creds {
+		fx, err := vm.getParsedFx(cred.Verifiable)
+		if err != nil {
+			return err
+		}
+		cred.FxID = fx.ID
+	}
+	return t.UnsignedTx.Init(vm)
 }
 
 // Credentials describes the authorization that allows the Inputs to consume the
 // specified UTXOs. The returned array should not be modified.
-func (t *Tx) Credentials() []verify.Verifiable { return t.Creds }
+func (t *Tx) Credentials() []verify.Verifiable {
+	creds := make([]verify.Verifiable, len(t.Creds))
+	for i, fxCred := range t.Creds {
+		creds[i] = fxCred.Verifiable
+	}
+	return creds
+}
 
 // SyntacticVerify verifies that this transaction is well-formed.
 func (t *Tx) SyntacticVerify(
 	ctx *snow.Context,
-	c codec.Codec,
+	c codec.Manager,
 	txFeeAssetID ids.ID,
 	txFee uint64,
 	creationTxFee uint64,
@@ -98,12 +118,11 @@ func (t *Tx) SemanticVerify(vm *VM, tx UnsignedTx) error {
 		return errNilTx
 	}
 
-	return t.UnsignedTx.SemanticVerify(vm, tx, t.Creds)
+	return t.UnsignedTx.SemanticVerify(vm, tx, t.Credentials())
 }
 
-// SignSECP256K1Fx ...
-func (t *Tx) SignSECP256K1Fx(c codec.Codec, signers [][]*crypto.PrivateKeySECP256K1R) error {
-	unsignedBytes, err := c.Marshal(&t.UnsignedTx)
+func (t *Tx) SignSECP256K1Fx(c codec.Manager, signers [][]*crypto.PrivateKeySECP256K1R) error {
+	unsignedBytes, err := c.Marshal(codecVersion, &t.UnsignedTx)
 	if err != nil {
 		return fmt.Errorf("problem creating transaction: %w", err)
 	}
@@ -120,10 +139,10 @@ func (t *Tx) SignSECP256K1Fx(c codec.Codec, signers [][]*crypto.PrivateKeySECP25
 			}
 			copy(cred.Sigs[i][:], sig)
 		}
-		t.Creds = append(t.Creds, cred)
+		t.Creds = append(t.Creds, &FxCredential{Verifiable: cred})
 	}
 
-	signedBytes, err := c.Marshal(t)
+	signedBytes, err := c.Marshal(codecVersion, t)
 	if err != nil {
 		return fmt.Errorf("problem creating transaction: %w", err)
 	}
@@ -131,7 +150,35 @@ func (t *Tx) SignSECP256K1Fx(c codec.Codec, signers [][]*crypto.PrivateKeySECP25
 	return nil
 }
 
-// SignDILITHIUM4Fx ...
+func (t *Tx) SignPropertyFx(c codec.Manager, signers [][]*crypto.PrivateKeySECP256K1R) error {
+	unsignedBytes, err := c.Marshal(codecVersion, &t.UnsignedTx)
+	if err != nil {
+		return fmt.Errorf("problem creating transaction: %w", err)
+	}
+
+	hash := hashing.ComputeHash256(unsignedBytes)
+	for _, keys := range signers {
+		cred := &propertyfx.Credential{Credential: secp256k1fx.Credential{
+			Sigs: make([][crypto.SECP256K1RSigLen]byte, len(keys)),
+		}}
+		for i, key := range keys {
+			sig, err := key.SignHash(hash)
+			if err != nil {
+				return fmt.Errorf("problem creating transaction: %w", err)
+			}
+			copy(cred.Sigs[i][:], sig)
+		}
+		t.Creds = append(t.Creds, &FxCredential{Verifiable: cred})
+	}
+
+	signedBytes, err := c.Marshal(codecVersion, t)
+	if err != nil {
+		return fmt.Errorf("problem creating transaction: %w", err)
+	}
+	t.Initialize(unsignedBytes, signedBytes)
+	return nil
+}
+
 func (t *Tx) SignDILITHIUM4Fx(c codec.Codec, signers [][]*crypto.PrivateKeyDILITHIUM4) error {
 	unsignedBytes, err := c.Marshal(&t.UnsignedTx)
 	if err != nil {
@@ -162,9 +209,8 @@ func (t *Tx) SignDILITHIUM4Fx(c codec.Codec, signers [][]*crypto.PrivateKeyDILIT
 	return nil
 }
 
-// SignNFTFx ...
-func (t *Tx) SignNFTFx(c codec.Codec, signers [][]*crypto.PrivateKeySECP256K1R) error {
-	unsignedBytes, err := c.Marshal(&t.UnsignedTx)
+func (t *Tx) SignNFTFx(c codec.Manager, signers [][]*crypto.PrivateKeySECP256K1R) error {
+	unsignedBytes, err := c.Marshal(codecVersion, &t.UnsignedTx)
 	if err != nil {
 		return fmt.Errorf("problem creating transaction: %w", err)
 	}
@@ -181,10 +227,10 @@ func (t *Tx) SignNFTFx(c codec.Codec, signers [][]*crypto.PrivateKeySECP256K1R) 
 			}
 			copy(cred.Sigs[i][:], sig)
 		}
-		t.Creds = append(t.Creds, cred)
+		t.Creds = append(t.Creds, &FxCredential{Verifiable: cred})
 	}
 
-	signedBytes, err := c.Marshal(t)
+	signedBytes, err := c.Marshal(codecVersion, t)
 	if err != nil {
 		return fmt.Errorf("problem creating transaction: %w", err)
 	}

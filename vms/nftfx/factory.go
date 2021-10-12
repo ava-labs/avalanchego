@@ -1,3 +1,6 @@
+// (c) 2021, Ava Labs, Inc. All rights reserved.
+// See the file LICENSE for licensing terms.
+
 package nftfx
 
 import (
@@ -7,11 +10,9 @@ import (
 
 // ID that this Fx uses when labeled
 var (
-	ID = ids.NewID([32]byte{'n', 'f', 't', 'f', 'x'})
+	ID = ids.ID{'n', 'f', 't', 'f', 'x'}
 )
 
-// Factory ...
 type Factory struct{}
 
-// New ...
 func (f *Factory) New(*snow.Context) (interface{}, error) { return &Fx{}, nil }

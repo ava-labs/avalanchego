@@ -5,9 +5,10 @@ package network
 
 import (
 	"time"
+
+	"github.com/ava-labs/avalanchego/ids"
 )
 
-// PeerID ...
 type PeerID struct {
 	IP           string    `json:"ip"`
 	PublicIP     string    `json:"publicIP"`
@@ -15,4 +16,5 @@ type PeerID struct {
 	Version      string    `json:"version"`
 	LastSent     time.Time `json:"lastSent"`
 	LastReceived time.Time `json:"lastReceived"`
+	Benched      []ids.ID  `json:"benched"`
 }

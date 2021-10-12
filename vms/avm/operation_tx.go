@@ -6,9 +6,9 @@ package avm
 import (
 	"errors"
 
+	"github.com/ava-labs/avalanchego/codec"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow"
-	"github.com/ava-labs/avalanchego/utils/codec"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
 )
@@ -17,12 +17,26 @@ var (
 	errOperationsNotSortedUnique = errors.New("operations not sorted and unique")
 	errNoOperations              = errors.New("an operationTx must have at least one operation")
 	errDoubleSpend               = errors.New("inputs attempt to double spend an input")
+
+	_ UnsignedTx = &OperationTx{}
 )
 
 // OperationTx is a transaction with no credentials.
 type OperationTx struct {
 	BaseTx `serialize:"true"`
 	Ops    []*Operation `serialize:"true" json:"operations"`
+}
+
+func (t *OperationTx) Init(vm *VM) error {
+	for _, op := range t.Ops {
+		fx, err := vm.getParsedFx(op.Op)
+		if err != nil {
+			return err
+		}
+		op.FxID = fx.ID
+		op.Op.InitCtx(vm.ctx)
+	}
+	return t.BaseTx.Init(vm)
 }
 
 // Operations track which ops this transaction is performing. The returned array
@@ -86,7 +100,7 @@ func (t *OperationTx) UTXOs() []*avax.UTXO {
 // SyntacticVerify that this transaction is well-formed.
 func (t *OperationTx) SyntacticVerify(
 	ctx *snow.Context,
-	c codec.Codec,
+	c codec.Manager,
 	txFeeAssetID ids.ID,
 	txFee uint64,
 	_ uint64,
@@ -103,7 +117,7 @@ func (t *OperationTx) SyntacticVerify(
 		return err
 	}
 
-	inputs := ids.Set{}
+	inputs := ids.NewSet(len(t.Ins))
 	for _, in := range t.Ins {
 		inputs.Add(in.InputID())
 	}

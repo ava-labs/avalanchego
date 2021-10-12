@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/ava-labs/avalanchego/cache"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/choices"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowstorm"
@@ -21,23 +22,27 @@ var (
 	errRejectedTx      = errors.New("transaction is rejected")
 )
 
+var (
+	_ snowstorm.Tx    = &UniqueTx{}
+	_ cache.Evictable = &UniqueTx{}
+)
+
 // UniqueTx provides a de-duplication service for txs. This only provides a
 // performance boost
 type UniqueTx struct {
-	*TxState
+	*TxCachedState
 
 	vm   *VM
 	txID ids.ID
 }
 
-// TxState ...
-type TxState struct {
+type TxCachedState struct {
 	*Tx
 
 	unique, verifiedTx, verifiedState bool
 	validity                          error
 
-	inputs     ids.Set
+	inputs     []ids.ID
 	inputUTXOs []*avax.UTXOID
 	utxos      []*avax.UTXO
 	deps       []snowstorm.Tx
@@ -48,20 +53,20 @@ type TxState struct {
 func (tx *UniqueTx) refresh() {
 	tx.vm.numTxRefreshes.Inc()
 
-	if tx.TxState == nil {
-		tx.TxState = &TxState{}
+	if tx.TxCachedState == nil {
+		tx.TxCachedState = &TxCachedState{}
 	}
 	if tx.unique {
 		return
 	}
-	unique := tx.vm.state.UniqueTx(tx)
+	unique := tx.vm.state.DeduplicateTx(tx)
 	prevTx := tx.Tx
 	if unique == tx {
 		tx.vm.numTxRefreshMisses.Inc()
 
 		// If no one was in the cache, make sure that there wasn't an
 		// intermediate object whose state I must reflect
-		if status, err := tx.vm.state.Status(tx.ID()); err == nil {
+		if status, err := tx.vm.state.GetStatus(tx.ID()); err == nil {
 			tx.status = status
 		}
 		tx.unique = true
@@ -71,7 +76,7 @@ func (tx *UniqueTx) refresh() {
 		// If someone is in the cache, they must be up to date
 
 		// This ensures that every unique tx object points to the same tx state
-		tx.TxState = unique.TxState
+		tx.TxCachedState = unique.TxCachedState
 	}
 
 	if tx.Tx != nil {
@@ -79,8 +84,7 @@ func (tx *UniqueTx) refresh() {
 	}
 
 	if prevTx == nil {
-		// TODO: register hits/misses for this
-		if innerTx, err := tx.vm.state.Tx(tx.ID()); err == nil {
+		if innerTx, err := tx.vm.state.GetTx(tx.ID()); err == nil {
 			tx.Tx = innerTx
 		}
 	} else {
@@ -102,62 +106,79 @@ func (tx *UniqueTx) setStatus(status choices.Status) error {
 		return nil
 	}
 	tx.status = status
-	return tx.vm.state.SetStatus(tx.ID(), status)
+	return tx.vm.state.PutStatus(tx.ID(), status)
 }
 
 // ID returns the wrapped txID
-func (tx *UniqueTx) ID() ids.ID { return tx.txID }
+func (tx *UniqueTx) ID() ids.ID       { return tx.txID }
+func (tx *UniqueTx) Key() interface{} { return tx.txID }
 
 // Accept is called when the transaction was finalized as accepted by consensus
 func (tx *UniqueTx) Accept() error {
 	if s := tx.Status(); s != choices.Processing {
-		tx.vm.ctx.Log.Error("Failed to accept tx %s because the tx is in state %s", tx.txID, s)
 		return fmt.Errorf("transaction has invalid status: %s", s)
 	}
 
+	txID := tx.ID()
 	defer tx.vm.db.Abort()
 
+	// Fetch the input UTXOs
+	inputUTXOIDs := tx.InputUTXOs()
+	inputUTXOs := make([]*avax.UTXO, 0, len(inputUTXOIDs))
+	for _, utxoID := range inputUTXOIDs {
+		// Don't bother fetching the input UTXO if its symbolic
+		if utxoID.Symbolic() {
+			continue
+		}
+
+		utxo, err := tx.vm.getUTXO(utxoID)
+		if err != nil {
+			// should never happen because the UTXO was previously verified to
+			// exist
+			return fmt.Errorf("error finding UTXO %s: %s", utxoID, err)
+		}
+		inputUTXOs = append(inputUTXOs, utxo)
+	}
+
+	outputUTXOs := tx.UTXOs()
+	// index input and output UTXOs
+	if err := tx.vm.addressTxsIndexer.Accept(tx.ID(), inputUTXOs, outputUTXOs); err != nil {
+		return fmt.Errorf("error indexing tx: %s", err)
+	}
+
 	// Remove spent utxos
-	for _, utxo := range tx.InputUTXOs() {
+	for _, utxo := range inputUTXOIDs {
 		if utxo.Symbolic() {
 			// If the UTXO is symbolic, it can't be spent
 			continue
 		}
 		utxoID := utxo.InputID()
-		if err := tx.vm.state.SpendUTXO(utxoID); err != nil {
-			tx.vm.ctx.Log.Error("Failed to spend utxo %s due to %s", utxoID, err)
-			return err
+		if err := tx.vm.state.DeleteUTXO(utxoID); err != nil {
+			return fmt.Errorf("couldn't delete UTXO %s: %s", utxoID, err)
 		}
 	}
-
 	// Add new utxos
-	for _, utxo := range tx.UTXOs() {
-		if err := tx.vm.state.FundUTXO(utxo); err != nil {
-			tx.vm.ctx.Log.Error("Failed to fund utxo %s due to %s", utxo.InputID(), err)
-			return err
+	for _, utxo := range outputUTXOs {
+		utxoID := utxo.InputID()
+		if err := tx.vm.state.PutUTXO(utxoID, utxo); err != nil {
+			return fmt.Errorf("couldn't put UTXO %s: %w", utxoID, err)
 		}
 	}
 
 	if err := tx.setStatus(choices.Accepted); err != nil {
-		tx.vm.ctx.Log.Error("Failed to accept tx %s due to %s", tx.txID, err)
-		return err
+		return fmt.Errorf("couldn't set status of tx %s: %w", txID, err)
 	}
 
-	txID := tx.ID()
 	commitBatch, err := tx.vm.db.CommitBatch()
 	if err != nil {
-		tx.vm.ctx.Log.Error("Failed to calculate CommitBatch for %s due to %s", txID, err)
-		return err
+		return fmt.Errorf("couldn't create commitBatch while processing tx %s: %w", txID, err)
 	}
 
 	if err := tx.ExecuteWithSideEffects(tx.vm, commitBatch); err != nil {
-		tx.vm.ctx.Log.Error("Failed to commit accept %s due to %s", txID, err)
-		return err
+		return fmt.Errorf("ExecuteWithSideEffects errored while processing tx %s: %w", txID, err)
 	}
 
-	tx.vm.ctx.Log.Verbo("Accepted Tx: %s", txID)
-
-	tx.vm.pubsub.Publish("accepted", txID)
+	tx.vm.pubsub.Publish(txID, NewPubSubFilterer(tx.Tx))
 	tx.vm.walletService.decided(txID)
 
 	tx.deps = nil // Needed to prevent a memory leak
@@ -182,7 +203,6 @@ func (tx *UniqueTx) Reject() error {
 		return err
 	}
 
-	tx.vm.pubsub.Publish("rejected", txID)
 	tx.vm.walletService.decided(txID)
 
 	tx.deps = nil // Needed to prevent a memory leak
@@ -219,7 +239,7 @@ func (tx *UniqueTx) Dependencies() []snowstorm.Tx {
 		})
 	}
 	consumedIDs := tx.Tx.ConsumedAssetIDs()
-	for _, assetID := range tx.Tx.AssetIDs().List() {
+	for assetID := range tx.Tx.AssetIDs() {
 		if consumedIDs.Contains(assetID) || txIDs.Contains(assetID) {
 			continue
 		}
@@ -233,14 +253,16 @@ func (tx *UniqueTx) Dependencies() []snowstorm.Tx {
 }
 
 // InputIDs returns the set of utxoIDs this transaction consumes
-func (tx *UniqueTx) InputIDs() ids.Set {
+func (tx *UniqueTx) InputIDs() []ids.ID {
 	tx.refresh()
-	if tx.Tx == nil || tx.inputs.Len() != 0 {
+	if tx.Tx == nil || len(tx.inputs) != 0 {
 		return tx.inputs
 	}
 
-	for _, utxo := range tx.InputUTXOs() {
-		tx.inputs.Add(utxo.InputID())
+	inputUTXOs := tx.InputUTXOs()
+	tx.inputs = make([]ids.ID, len(inputUTXOs))
+	for i, utxo := range inputUTXOs {
+		tx.inputs[i] = utxo.InputID()
 	}
 	return tx.inputs
 }
@@ -291,7 +313,6 @@ func (tx *UniqueTx) Verify() error {
 	}
 
 	tx.verifiedState = true
-	tx.vm.pubsub.Publish("verified", tx.ID())
 	return nil
 }
 
@@ -311,9 +332,9 @@ func (tx *UniqueTx) SyntacticVerify() error {
 	tx.validity = tx.Tx.SyntacticVerify(
 		tx.vm.ctx,
 		tx.vm.codec,
-		tx.vm.ctx.AVAXAssetID,
-		tx.vm.txFee,
-		tx.vm.creationTxFee,
+		tx.vm.feeAssetID,
+		tx.vm.TxFee,
+		tx.vm.CreateAssetTxFee,
 		len(tx.vm.fxs),
 	)
 	return tx.validity

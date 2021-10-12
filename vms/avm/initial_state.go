@@ -8,8 +8,10 @@ import (
 	"errors"
 	"sort"
 
+	"github.com/ava-labs/avalanchego/codec"
+	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/utils"
-	"github.com/ava-labs/avalanchego/utils/codec"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
 )
 
@@ -19,18 +21,24 @@ var (
 	errOutputsNotSorted = errors.New("outputs not sorted")
 )
 
-// InitialState ...
 type InitialState struct {
-	FxID uint32         `serialize:"true" json:"fxID"`
-	Outs []verify.State `serialize:"true" json:"outputs"`
+	FxIndex uint32         `serialize:"true" json:"fxIndex"`
+	FxID    ids.ID         `serialize:"false" json:"fxID"`
+	Outs    []verify.State `serialize:"true" json:"outputs"`
+}
+
+func (is *InitialState) InitCtx(ctx *snow.Context) {
+	for _, out := range is.Outs {
+		out.InitCtx(ctx)
+	}
 }
 
 // Verify implements the verify.Verifiable interface
-func (is *InitialState) Verify(c codec.Codec, numFxs int) error {
+func (is *InitialState) Verify(c codec.Manager, numFxs int) error {
 	switch {
 	case is == nil:
 		return errNilInitialState
-	case is.FxID >= uint32(numFxs):
+	case is.FxIndex >= uint32(numFxs):
 		return errUnknownFx
 	}
 
@@ -49,23 +57,22 @@ func (is *InitialState) Verify(c codec.Codec, numFxs int) error {
 	return nil
 }
 
-// Sort ...
-func (is *InitialState) Sort(c codec.Codec) { sortState(is.Outs, c) }
+func (is *InitialState) Sort(c codec.Manager) { sortState(is.Outs, c) }
 
 type innerSortState struct {
 	vers  []verify.State
-	codec codec.Codec
+	codec codec.Manager
 }
 
 func (vers *innerSortState) Less(i, j int) bool {
 	iVer := vers.vers[i]
 	jVer := vers.vers[j]
 
-	iBytes, err := vers.codec.Marshal(&iVer)
+	iBytes, err := vers.codec.Marshal(codecVersion, &iVer)
 	if err != nil {
 		return false
 	}
-	jBytes, err := vers.codec.Marshal(&jVer)
+	jBytes, err := vers.codec.Marshal(codecVersion, &jVer)
 	if err != nil {
 		return false
 	}
@@ -74,16 +81,17 @@ func (vers *innerSortState) Less(i, j int) bool {
 func (vers *innerSortState) Len() int      { return len(vers.vers) }
 func (vers *innerSortState) Swap(i, j int) { v := vers.vers; v[j], v[i] = v[i], v[j] }
 
-func sortState(vers []verify.State, c codec.Codec) {
+func sortState(vers []verify.State, c codec.Manager) {
 	sort.Sort(&innerSortState{vers: vers, codec: c})
 }
-func isSortedState(vers []verify.State, c codec.Codec) bool {
+
+func isSortedState(vers []verify.State, c codec.Manager) bool {
 	return sort.IsSorted(&innerSortState{vers: vers, codec: c})
 }
 
 type innerSortInitialState []*InitialState
 
-func (iss innerSortInitialState) Less(i, j int) bool { return iss[i].FxID < iss[j].FxID }
+func (iss innerSortInitialState) Less(i, j int) bool { return iss[i].FxIndex < iss[j].FxIndex }
 func (iss innerSortInitialState) Len() int           { return len(iss) }
 func (iss innerSortInitialState) Swap(i, j int)      { iss[j], iss[i] = iss[i], iss[j] }
 

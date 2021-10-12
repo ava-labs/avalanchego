@@ -4,24 +4,15 @@
 package json
 
 import (
-	"errors"
-	"math"
 	"strconv"
 )
 
-var (
-	errTooLarge16 = errors.New("value overflowed uint16")
-)
-
-// Uint16 ...
 type Uint16 uint16
 
-// MarshalJSON ...
 func (u Uint16) MarshalJSON() ([]byte, error) {
 	return []byte("\"" + strconv.FormatUint(uint64(u), 10) + "\""), nil
 }
 
-// UnmarshalJSON ...
 func (u *Uint16) UnmarshalJSON(b []byte) error {
 	str := string(b)
 	if str == Null {
@@ -32,10 +23,7 @@ func (u *Uint16) UnmarshalJSON(b []byte) error {
 			str = str[1:lastIndex]
 		}
 	}
-	val, err := strconv.ParseUint(str, 10, 0)
-	if val > math.MaxUint16 {
-		return errTooLarge16
-	}
+	val, err := strconv.ParseUint(str, 10, 16)
 	*u = Uint16(val)
 	return err
 }

@@ -6,45 +6,45 @@ package avm
 import (
 	"bytes"
 	"fmt"
+	"math/rand"
 	"strings"
 	"testing"
+	"time"
 
-	"math/rand"
+	json2 "encoding/json"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/stretchr/testify/assert"
 
 	"github.com/ava-labs/avalanchego/api"
-	"github.com/ava-labs/avalanchego/api/keystore"
 	"github.com/ava-labs/avalanchego/chains/atomic"
+	"github.com/ava-labs/avalanchego/database/manager"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/choices"
+	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/crypto"
 	"github.com/ava-labs/avalanchego/utils/formatting"
 	"github.com/ava-labs/avalanchego/utils/json"
 	"github.com/ava-labs/avalanchego/utils/sampler"
+	"github.com/ava-labs/avalanchego/version"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
+	"github.com/ava-labs/avalanchego/vms/components/index"
+	"github.com/ava-labs/avalanchego/vms/components/verify"
+	"github.com/ava-labs/avalanchego/vms/nftfx"
+	"github.com/ava-labs/avalanchego/vms/propertyfx"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 )
 
-var (
-	testChangeAddr = ids.GenerateTestShortID()
-)
+var testChangeAddr = ids.GenerateTestShortID()
 
-// Returns:
-// 1) genesis bytes of vm
-// 2) the VM
-// 3) The service that wraps the VM
-// 4) atomic memory to use in tests
-func setup(t *testing.T) ([]byte, *VM, *Service, *atomic.Memory) {
-	genesisBytes, _, vm, m := GenesisVM(t)
-	keystore := keystore.CreateTestKeystore()
-	if err := keystore.AddUser(username, password); err != nil {
-		t.Fatalf("couldn't add user: %s", err)
-	}
-	vm.ctx.Keystore = keystore.NewBlockchainKeyStore(chainID)
-	s := &Service{vm: vm}
-	return genesisBytes, vm, s, m
+var testCases = []struct {
+	name      string
+	avaxAsset bool
+}{
+	{"genesis asset is AVAX", true},
+	{"genesis asset is TEST", false},
 }
 
 // Returns:
@@ -52,8 +52,48 @@ func setup(t *testing.T) ([]byte, *VM, *Service, *atomic.Memory) {
 // 2) the VM
 // 3) The service that wraps the VM
 // 4) atomic memory to use in tests
-func setupWithKeys(t *testing.T) ([]byte, *VM, *Service, *atomic.Memory) {
-	genesisBytes, vm, s, m := setup(t)
+func setup(t *testing.T, isAVAXAsset bool) ([]byte, *VM, *Service, *atomic.Memory, *Tx) {
+	var genesisBytes []byte
+	var vm *VM
+	var m *atomic.Memory
+	var genesisTx *Tx
+	if isAVAXAsset {
+		genesisBytes, _, vm, m = GenesisVM(t)
+		genesisTx = GetAVAXTxFromGenesisTest(genesisBytes, t)
+	} else {
+		genesisBytes, _, vm, m = setupTxFeeAssets(t)
+		genesisTx = GetCreateTxFromGenesisTest(t, genesisBytes, feeAssetName)
+	}
+	s := &Service{vm: vm}
+	return genesisBytes, vm, s, m, genesisTx
+}
+
+// Returns:
+// 1) genesis bytes of vm
+// 2) the VM
+// 3) The service that wraps the VM
+// 4) Issuer channel
+// 5) atomic memory to use in tests
+func setupWithIssuer(t *testing.T, isAVAXAsset bool) ([]byte, *VM, *Service, chan common.Message) {
+	var genesisBytes []byte
+	var vm *VM
+	var issuer chan common.Message
+	if isAVAXAsset {
+		genesisBytes, issuer, vm, _ = GenesisVM(t)
+	} else {
+		genesisBytes, issuer, vm, _ = setupTxFeeAssets(t)
+	}
+	s := &Service{vm: vm}
+	return genesisBytes, vm, s, issuer
+}
+
+// Returns:
+// 1) genesis bytes of vm
+// 2) the VM
+// 3) The service that wraps the VM
+// 4) atomic memory to use in tests
+func setupWithKeys(t *testing.T, isAVAXAsset bool) ([]byte, *VM, *Service, *atomic.Memory, *Tx) {
+	genesisBytes, vm, s, m, tx := setup(t, isAVAXAsset)
 
 	// Import the initially funded private keys
 	user := userState{vm: vm}
@@ -73,7 +113,7 @@ func setupWithKeys(t *testing.T) ([]byte, *VM, *Service, *atomic.Memory) {
 		t.Fatalf("Failed to set user addresses: %s", err)
 	}
 
-	return genesisBytes, vm, s, m
+	return genesisBytes, vm, s, m, tx
 }
 
 // Sample from a set of addresses and return them raw and formatted as strings.
@@ -109,12 +149,12 @@ func sampleAddrs(t *testing.T, vm *VM, addrs []ids.ShortID) ([]ids.ShortID, []st
 // Returns error if [numTxFees] tx fees was not deducted from the addresses in [fromAddrs]
 // relative to their starting balance
 func verifyTxFeeDeducted(t *testing.T, s *Service, fromAddrs []ids.ShortID, numTxFees int) error {
-	totalTxFee := numTxFees * int(s.vm.txFee)
-	fromAddrsStartBalance := int(startBalance) * len(fromAddrs)
+	totalTxFee := uint64(numTxFees) * s.vm.TxFee
+	fromAddrsStartBalance := startBalance * uint64(len(fromAddrs))
 
 	// Key: Address
 	// Value: AVAX balance
-	balances := map[[20]byte]int{}
+	balances := map[ids.ShortID]uint64{}
 
 	for _, addr := range addrs { // get balances for all addresses
 		addrStr, err := s.vm.FormatLocalAddress(addr)
@@ -125,19 +165,19 @@ func verifyTxFeeDeducted(t *testing.T, s *Service, fromAddrs []ids.ShortID, numT
 		err = s.GetBalance(nil,
 			&GetBalanceArgs{
 				Address: addrStr,
-				AssetID: s.vm.ctx.AVAXAssetID.String(),
+				AssetID: s.vm.feeAssetID.String(),
 			},
 			reply,
 		)
 		if err != nil {
 			return fmt.Errorf("couldn't get balance of %s: %w", addr, err)
 		}
-		balances[addr.Key()] = int(reply.Balance)
+		balances[addr] = uint64(reply.Balance)
 	}
 
-	fromAddrsTotalBalance := 0
+	fromAddrsTotalBalance := uint64(0)
 	for _, addr := range fromAddrs {
-		fromAddrsTotalBalance += balances[addr.Key()]
+		fromAddrsTotalBalance += balances[addr]
 	}
 
 	if fromAddrsTotalBalance != fromAddrsStartBalance-totalTxFee {
@@ -150,7 +190,7 @@ func verifyTxFeeDeducted(t *testing.T, s *Service, fromAddrs []ids.ShortID, numT
 }
 
 func TestServiceIssueTx(t *testing.T) {
-	genesisBytes, vm, s, _ := setup(t)
+	genesisBytes, vm, s, _, _ := setup(t, true)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
@@ -164,21 +204,23 @@ func TestServiceIssueTx(t *testing.T) {
 	if err == nil {
 		t.Fatal("Expected empty transaction to return an error")
 	}
-
 	tx := NewTx(t, genesisBytes, vm)
-	txArgs.Tx = formatting.Hex{Bytes: tx.Bytes()}.String()
-	txArgs.Encoding = formatting.HexEncoding
+	txArgs.Tx, err = formatting.EncodeWithChecksum(formatting.Hex, tx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	txArgs.Encoding = formatting.Hex
 	txReply = &api.JSONTxID{}
 	if err := s.IssueTx(nil, txArgs, txReply); err != nil {
 		t.Fatal(err)
 	}
-	if !txReply.TxID.Equals(tx.ID()) {
+	if txReply.TxID != tx.ID() {
 		t.Fatalf("Expected %q, got %q", txReply.TxID, tx.ID())
 	}
 }
 
 func TestServiceGetTxStatus(t *testing.T) {
-	genesisBytes, vm, s, _ := setup(t)
+	genesisBytes, vm, s, _, _ := setup(t, true)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
@@ -205,9 +247,13 @@ func TestServiceGetTxStatus(t *testing.T) {
 		)
 	}
 
+	txStr, err := formatting.EncodeWithChecksum(formatting.Hex, tx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
 	txArgs := &api.FormattedTx{
-		Tx:       formatting.Hex{Bytes: tx.Bytes()}.String(),
-		Encoding: formatting.HexEncoding,
+		Tx:       txStr,
+		Encoding: formatting.Hex,
 	}
 	txReply := &api.JSONTxID{}
 	if err := s.IssueTx(nil, txArgs, txReply); err != nil {
@@ -225,8 +271,9 @@ func TestServiceGetTxStatus(t *testing.T) {
 	}
 }
 
-func TestServiceGetBalance(t *testing.T) {
-	genesisBytes, vm, s, _ := setup(t)
+// Test the GetBalance method when argument Strict is true
+func TestServiceGetBalanceStrict(t *testing.T) {
+	_, vm, s, _, _ := setup(t, true)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
@@ -234,27 +281,156 @@ func TestServiceGetBalance(t *testing.T) {
 		vm.ctx.Lock.Unlock()
 	}()
 
-	genesisTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
-	assetID := genesisTx.ID()
-	addr := keys[0].PublicKey().Address()
+	assetID := ids.GenerateTestID()
+	addr := ids.GenerateTestShortID()
 	addrStr, err := vm.FormatLocalAddress(addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	// A UTXO with a 2 out of 2 multisig
+	// where one of the addresses is [addr]
+	twoOfTwoUTXO := &avax.UTXO{
+		UTXOID: avax.UTXOID{
+			TxID:        ids.GenerateTestID(),
+			OutputIndex: 0,
+		},
+		Asset: avax.Asset{ID: assetID},
+		Out: &secp256k1fx.TransferOutput{
+			Amt: 1337,
+			OutputOwners: secp256k1fx.OutputOwners{
+				Threshold: 2,
+				Addrs:     []ids.ShortID{addr, ids.GenerateTestShortID()},
+			},
+		},
+	}
+	// Insert the UTXO
+	err = vm.state.PutUTXO(twoOfTwoUTXO.InputID(), twoOfTwoUTXO)
+	assert.NoError(t, err)
+
+	// Check the balance with IncludePartial set to true
 	balanceArgs := &GetBalanceArgs{
-		Address: addrStr,
-		AssetID: assetID.String(),
+		Address:        addrStr,
+		AssetID:        assetID.String(),
+		IncludePartial: true,
 	}
 	balanceReply := &GetBalanceReply{}
 	err = s.GetBalance(nil, balanceArgs, balanceReply)
 	assert.NoError(t, err)
-	assert.Equal(t, uint64(balanceReply.Balance), startBalance)
+	// The balance should include the UTXO since it is partly owned by [addr]
+	assert.Equal(t, uint64(1337), uint64(balanceReply.Balance))
 	assert.Len(t, balanceReply.UTXOIDs, 1, "should have only returned 1 utxoID")
+
+	// Check the balance with IncludePartial set to false
+	balanceArgs = &GetBalanceArgs{
+		Address: addrStr,
+		AssetID: assetID.String(),
+	}
+	balanceReply = &GetBalanceReply{}
+	err = s.GetBalance(nil, balanceArgs, balanceReply)
+	assert.NoError(t, err)
+	// The balance should not include the UTXO since it is only partly owned by [addr]
+	assert.Equal(t, uint64(0), uint64(balanceReply.Balance))
+	assert.Len(t, balanceReply.UTXOIDs, 0, "should have returned 0 utxoIDs")
+
+	// A UTXO with a 1 out of 2 multisig
+	// where one of the addresses is [addr]
+	oneOfTwoUTXO := &avax.UTXO{
+		UTXOID: avax.UTXOID{
+			TxID:        ids.GenerateTestID(),
+			OutputIndex: 0,
+		},
+		Asset: avax.Asset{ID: assetID},
+		Out: &secp256k1fx.TransferOutput{
+			Amt: 1337,
+			OutputOwners: secp256k1fx.OutputOwners{
+				Threshold: 1,
+				Addrs:     []ids.ShortID{addr, ids.GenerateTestShortID()},
+			},
+		},
+	}
+	// Insert the UTXO
+	err = vm.state.PutUTXO(oneOfTwoUTXO.InputID(), oneOfTwoUTXO)
+	assert.NoError(t, err)
+
+	// Check the balance with IncludePartial set to true
+	balanceArgs = &GetBalanceArgs{
+		Address:        addrStr,
+		AssetID:        assetID.String(),
+		IncludePartial: true,
+	}
+	balanceReply = &GetBalanceReply{}
+	err = s.GetBalance(nil, balanceArgs, balanceReply)
+	assert.NoError(t, err)
+	// The balance should include the UTXO since it is partly owned by [addr]
+	assert.Equal(t, uint64(1337+1337), uint64(balanceReply.Balance))
+	assert.Len(t, balanceReply.UTXOIDs, 2, "should have only returned 2 utxoIDs")
+
+	// Check the balance with IncludePartial set to false
+	balanceArgs = &GetBalanceArgs{
+		Address: addrStr,
+		AssetID: assetID.String(),
+	}
+	balanceReply = &GetBalanceReply{}
+	err = s.GetBalance(nil, balanceArgs, balanceReply)
+	assert.NoError(t, err)
+	// The balance should not include the UTXO since it is only partly owned by [addr]
+	assert.Equal(t, uint64(0), uint64(balanceReply.Balance))
+	assert.Len(t, balanceReply.UTXOIDs, 0, "should have returned 0 utxoIDs")
+
+	// A UTXO with a 1 out of 1 multisig
+	// but with a locktime in the future
+	now := vm.clock.Time()
+	futureUTXO := &avax.UTXO{
+		UTXOID: avax.UTXOID{
+			TxID:        ids.GenerateTestID(),
+			OutputIndex: 0,
+		},
+		Asset: avax.Asset{ID: assetID},
+		Out: &secp256k1fx.TransferOutput{
+			Amt: 1337,
+			OutputOwners: secp256k1fx.OutputOwners{
+				Locktime:  uint64(now.Add(10 * time.Hour).Unix()),
+				Threshold: 1,
+				Addrs:     []ids.ShortID{addr},
+			},
+		},
+	}
+	// Insert the UTXO
+	err = vm.state.PutUTXO(futureUTXO.InputID(), futureUTXO)
+	assert.NoError(t, err)
+
+	// Check the balance with IncludePartial set to true
+	balanceArgs = &GetBalanceArgs{
+		Address:        addrStr,
+		AssetID:        assetID.String(),
+		IncludePartial: true,
+	}
+	balanceReply = &GetBalanceReply{}
+	err = s.GetBalance(nil, balanceArgs, balanceReply)
+	assert.NoError(t, err)
+	// The balance should include the UTXO since it is partly owned by [addr]
+	assert.Equal(t, uint64(1337*3), uint64(balanceReply.Balance))
+	assert.Len(t, balanceReply.UTXOIDs, 3, "should have returned 3 utxoIDs")
+
+	// Check the balance with IncludePartial set to false
+	balanceArgs = &GetBalanceArgs{
+		Address: addrStr,
+		AssetID: assetID.String(),
+	}
+	balanceReply = &GetBalanceReply{}
+	err = s.GetBalance(nil, balanceArgs, balanceReply)
+	assert.NoError(t, err)
+	// The balance should not include the UTXO since it is only partly owned by [addr]
+	assert.Equal(t, uint64(0), uint64(balanceReply.Balance))
+	assert.Len(t, balanceReply.UTXOIDs, 0, "should have returned 0 utxoIDs")
 }
 
-func TestServiceGetAllBalances(t *testing.T) {
-	genesisBytes, vm, s, _ := setup(t)
+func TestServiceGetTxs(t *testing.T) {
+	_, vm, s, _, _ := setup(t, true)
+	var err error
+	vm.addressTxsIndexer, err = index.NewIndexer(vm.db, vm.ctx.Log, "", prometheus.NewRegistry(), false)
+	assert.NoError(t, err)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
@@ -262,34 +438,39 @@ func TestServiceGetAllBalances(t *testing.T) {
 		vm.ctx.Lock.Unlock()
 	}()
 
-	genesisTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
-	assetID := genesisTx.ID()
-	addr := keys[0].PublicKey().Address()
+	assetID := ids.GenerateTestID()
+	addr := ids.GenerateTestShortID()
 	addrStr, err := vm.FormatLocalAddress(addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	balanceArgs := &api.JSONAddress{
-		Address: addrStr,
+	testTxCount := 25
+	testTxs := setupTestTxsInDB(t, vm.db, addr, assetID, testTxCount)
+
+	// get the first page
+	getTxsArgs := &GetAddressTxsArgs{
+		PageSize:    10,
+		JSONAddress: api.JSONAddress{Address: addrStr},
+		AssetID:     assetID.String(),
 	}
-	balanceReply := &GetAllBalancesReply{}
-	err = s.GetAllBalances(nil, balanceArgs, balanceReply)
+	getTxsReply := &GetAddressTxsReply{}
+	err = s.GetAddressTxs(nil, getTxsArgs, getTxsReply)
 	assert.NoError(t, err)
+	assert.Len(t, getTxsReply.TxIDs, 10)
+	assert.Equal(t, getTxsReply.TxIDs, testTxs[:10])
 
-	assert.Len(t, balanceReply.Balances, 1)
-
-	balance := balanceReply.Balances[0]
-	alias, err := vm.PrimaryAlias(assetID)
-	if err != nil {
-		t.Fatalf("Failed to get primary alias of genesis asset: %s", err)
-	}
-	assert.Equal(t, balance.AssetID, alias)
-	assert.Equal(t, uint64(balance.Balance), startBalance)
+	// get the second page
+	getTxsArgs.Cursor = getTxsReply.Cursor
+	getTxsReply = &GetAddressTxsReply{}
+	err = s.GetAddressTxs(nil, getTxsArgs, getTxsReply)
+	assert.NoError(t, err)
+	assert.Len(t, getTxsReply.TxIDs, 10)
+	assert.Equal(t, getTxsReply.TxIDs, testTxs[10:20])
 }
 
-func TestServiceGetTx(t *testing.T) {
-	genesisBytes, vm, s, _ := setup(t)
+func TestServiceGetAllBalances(t *testing.T) {
+	_, vm, s, _, _ := setup(t, true)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
@@ -297,28 +478,1280 @@ func TestServiceGetTx(t *testing.T) {
 		vm.ctx.Lock.Unlock()
 	}()
 
-	genesisTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
-	genesisTxBytes := genesisTx.Bytes()
+	assetID := ids.GenerateTestID()
+	addr := ids.GenerateTestShortID()
+	addrStr, err := vm.FormatLocalAddress(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A UTXO with a 2 out of 2 multisig
+	// where one of the addresses is [addr]
+	twoOfTwoUTXO := &avax.UTXO{
+		UTXOID: avax.UTXOID{
+			TxID:        ids.GenerateTestID(),
+			OutputIndex: 0,
+		},
+		Asset: avax.Asset{ID: assetID},
+		Out: &secp256k1fx.TransferOutput{
+			Amt: 1337,
+			OutputOwners: secp256k1fx.OutputOwners{
+				Threshold: 2,
+				Addrs:     []ids.ShortID{addr, ids.GenerateTestShortID()},
+			},
+		},
+	}
+	// Insert the UTXO
+	err = vm.state.PutUTXO(twoOfTwoUTXO.InputID(), twoOfTwoUTXO)
+	assert.NoError(t, err)
+
+	// Check the balance with IncludePartial set to true
+	balanceArgs := &GetAllBalancesArgs{
+		JSONAddress:    api.JSONAddress{Address: addrStr},
+		IncludePartial: true,
+	}
+	reply := &GetAllBalancesReply{}
+	err = s.GetAllBalances(nil, balanceArgs, reply)
+	assert.NoError(t, err)
+	// The balance should include the UTXO since it is partly owned by [addr]
+	assert.Len(t, reply.Balances, 1)
+	assert.Equal(t, assetID.String(), reply.Balances[0].AssetID)
+	assert.Equal(t, uint64(1337), uint64(reply.Balances[0].Balance))
+
+	// Check the balance with IncludePartial set to false
+	balanceArgs = &GetAllBalancesArgs{
+		JSONAddress: api.JSONAddress{Address: addrStr},
+	}
+	reply = &GetAllBalancesReply{}
+	err = s.GetAllBalances(nil, balanceArgs, reply)
+	assert.NoError(t, err)
+	assert.Len(t, reply.Balances, 0)
+
+	// A UTXO with a 1 out of 2 multisig
+	// where one of the addresses is [addr]
+	oneOfTwoUTXO := &avax.UTXO{
+		UTXOID: avax.UTXOID{
+			TxID:        ids.GenerateTestID(),
+			OutputIndex: 0,
+		},
+		Asset: avax.Asset{ID: assetID},
+		Out: &secp256k1fx.TransferOutput{
+			Amt: 1337,
+			OutputOwners: secp256k1fx.OutputOwners{
+				Threshold: 1,
+				Addrs:     []ids.ShortID{addr, ids.GenerateTestShortID()},
+			},
+		},
+	}
+	// Insert the UTXO
+	err = vm.state.PutUTXO(oneOfTwoUTXO.InputID(), oneOfTwoUTXO)
+	assert.NoError(t, err)
+
+	// Check the balance with IncludePartial set to true
+	balanceArgs = &GetAllBalancesArgs{
+		JSONAddress:    api.JSONAddress{Address: addrStr},
+		IncludePartial: true,
+	}
+	reply = &GetAllBalancesReply{}
+	err = s.GetAllBalances(nil, balanceArgs, reply)
+	assert.NoError(t, err)
+	// The balance should include the UTXO since it is partly owned by [addr]
+	assert.Len(t, reply.Balances, 1)
+	assert.Equal(t, assetID.String(), reply.Balances[0].AssetID)
+	assert.Equal(t, uint64(1337*2), uint64(reply.Balances[0].Balance))
+
+	// Check the balance with IncludePartial set to false
+	balanceArgs = &GetAllBalancesArgs{
+		JSONAddress: api.JSONAddress{Address: addrStr},
+	}
+	reply = &GetAllBalancesReply{}
+	err = s.GetAllBalances(nil, balanceArgs, reply)
+	assert.NoError(t, err)
+	// The balance should not include the UTXO since it is only partly owned by [addr]
+	assert.Len(t, reply.Balances, 0)
+
+	// A UTXO with a 1 out of 1 multisig
+	// but with a locktime in the future
+	now := vm.clock.Time()
+	futureUTXO := &avax.UTXO{
+		UTXOID: avax.UTXOID{
+			TxID:        ids.GenerateTestID(),
+			OutputIndex: 0,
+		},
+		Asset: avax.Asset{ID: assetID},
+		Out: &secp256k1fx.TransferOutput{
+			Amt: 1337,
+			OutputOwners: secp256k1fx.OutputOwners{
+				Locktime:  uint64(now.Add(10 * time.Hour).Unix()),
+				Threshold: 1,
+				Addrs:     []ids.ShortID{addr},
+			},
+		},
+	}
+	// Insert the UTXO
+	err = vm.state.PutUTXO(futureUTXO.InputID(), futureUTXO)
+	assert.NoError(t, err)
+
+	// Check the balance with IncludePartial set to true
+	balanceArgs = &GetAllBalancesArgs{
+		JSONAddress:    api.JSONAddress{Address: addrStr},
+		IncludePartial: true,
+	}
+	reply = &GetAllBalancesReply{}
+	err = s.GetAllBalances(nil, balanceArgs, reply)
+	assert.NoError(t, err)
+	// The balance should include the UTXO since it is partly owned by [addr]
+	// The balance should include the UTXO since it is partly owned by [addr]
+	assert.Len(t, reply.Balances, 1)
+	assert.Equal(t, assetID.String(), reply.Balances[0].AssetID)
+	assert.Equal(t, uint64(1337*3), uint64(reply.Balances[0].Balance))
+	// Check the balance with IncludePartial set to false
+	balanceArgs = &GetAllBalancesArgs{
+		JSONAddress: api.JSONAddress{Address: addrStr},
+	}
+	reply = &GetAllBalancesReply{}
+	err = s.GetAllBalances(nil, balanceArgs, reply)
+	assert.NoError(t, err)
+	// The balance should not include the UTXO since it is only partly owned by [addr]
+	assert.Len(t, reply.Balances, 0)
+
+	// A UTXO for a different asset
+	otherAssetID := ids.GenerateTestID()
+	otherAssetUTXO := &avax.UTXO{
+		UTXOID: avax.UTXOID{
+			TxID:        ids.GenerateTestID(),
+			OutputIndex: 0,
+		},
+		Asset: avax.Asset{ID: otherAssetID},
+		Out: &secp256k1fx.TransferOutput{
+			Amt: 1337,
+			OutputOwners: secp256k1fx.OutputOwners{
+				Threshold: 2,
+				Addrs:     []ids.ShortID{addr, ids.GenerateTestShortID()},
+			},
+		},
+	}
+	// Insert the UTXO
+	err = vm.state.PutUTXO(otherAssetUTXO.InputID(), otherAssetUTXO)
+	assert.NoError(t, err)
+
+	// Check the balance with IncludePartial set to true
+	balanceArgs = &GetAllBalancesArgs{
+		JSONAddress:    api.JSONAddress{Address: addrStr},
+		IncludePartial: true,
+	}
+	reply = &GetAllBalancesReply{}
+	err = s.GetAllBalances(nil, balanceArgs, reply)
+	assert.NoError(t, err)
+	// The balance should include the UTXO since it is partly owned by [addr]
+	assert.Len(t, reply.Balances, 2)
+	gotAssetIDs := []string{reply.Balances[0].AssetID, reply.Balances[1].AssetID}
+	assert.Contains(t, gotAssetIDs, assetID.String())
+	assert.Contains(t, gotAssetIDs, otherAssetID.String())
+	gotBalances := []uint64{uint64(reply.Balances[0].Balance), uint64(reply.Balances[1].Balance)}
+	assert.Contains(t, gotBalances, uint64(1337))
+	assert.Contains(t, gotBalances, uint64(1337*3))
+
+	// Check the balance with IncludePartial set to false
+	balanceArgs = &GetAllBalancesArgs{
+		JSONAddress: api.JSONAddress{Address: addrStr},
+	}
+	reply = &GetAllBalancesReply{}
+	err = s.GetAllBalances(nil, balanceArgs, reply)
+	assert.NoError(t, err)
+	// The balance should include the UTXO since it is partly owned by [addr]
+	assert.Len(t, reply.Balances, 0)
+}
+
+func TestServiceGetTx(t *testing.T) {
+	_, vm, s, _, genesisTx := setup(t, true)
+	defer func() {
+		if err := vm.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		vm.ctx.Lock.Unlock()
+	}()
+
 	txID := genesisTx.ID()
 
-	reply := api.FormattedTx{}
+	reply := api.GetTxReply{}
 	err := s.GetTx(nil, &api.GetTxArgs{
 		TxID: txID,
 	}, &reply)
 	assert.NoError(t, err)
-	encoding, err := vm.encodingManager.GetEncoding(reply.Encoding)
 	if err != nil {
 		t.Fatal(err)
 	}
-	txBytes, err := encoding.ConvertString(reply.Tx)
+	txBytes, err := formatting.Decode(reply.Encoding, reply.Tx.(string))
 	if err != nil {
 		t.Fatal(err)
 	}
-	assert.Equal(t, genesisTxBytes, txBytes, "Wrong tx returned from service.GetTx")
+	assert.Equal(t, genesisTx.Bytes(), txBytes, "Wrong tx returned from service.GetTx")
+}
+
+func TestServiceGetTxJSON_BaseTx(t *testing.T) {
+	genesisBytes, vm, s, issuer := setupWithIssuer(t, true)
+	ctx := vm.ctx
+	defer func() {
+		if err := vm.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		ctx.Lock.Unlock()
+	}()
+
+	newTx := newAvaxBaseTxWithOutputs(t, genesisBytes, vm)
+
+	txID, err := vm.IssueTx(newTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if txID != newTx.ID() {
+		t.Fatalf("Issue Tx returned wrong TxID")
+	}
+	ctx.Lock.Unlock()
+
+	msg := <-issuer
+	if msg != common.PendingTxs {
+		t.Fatalf("Wrong message")
+	}
+	ctx.Lock.Lock()
+
+	if txs := vm.PendingTxs(); len(txs) != 1 {
+		t.Fatalf("Should have returned %d tx(s)", 1)
+	}
+
+	reply := api.GetTxReply{}
+	err = s.GetTx(nil, &api.GetTxArgs{
+		TxID:     txID,
+		Encoding: formatting.JSON,
+	}, &reply)
+	assert.NoError(t, err)
+
+	assert.Equal(t, reply.Encoding, formatting.JSON)
+	jsonTxBytes, err := json2.Marshal(reply.Tx)
+	assert.NoError(t, err)
+	jsonString := string(jsonTxBytes)
+	// fxID in the VM is really set to 11111111111111111111111111111111LpoYY for [secp256k1fx.TransferOutput]
+	assert.Contains(t, jsonString, "\"memo\":\"0x0102030405060708\"")
+	assert.Contains(t, jsonString, "\"inputs\":[{\"txID\":\"2XGxUr7VF7j1iwUp2aiGe4b6Ue2yyNghNS1SuNTNmZ77dPpXFZ\",\"outputIndex\":2,\"assetID\":\"2XGxUr7VF7j1iwUp2aiGe4b6Ue2yyNghNS1SuNTNmZ77dPpXFZ\",\"fxID\":\"11111111111111111111111111111111LpoYY\",\"input\":{\"amount\":50000,\"signatureIndices\":[0]}}]")
+	assert.Contains(t, jsonString, "\"outputs\":[{\"assetID\":\"2XGxUr7VF7j1iwUp2aiGe4b6Ue2yyNghNS1SuNTNmZ77dPpXFZ\",\"fxID\":\"11111111111111111111111111111111LpoYY\",\"output\":{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"],\"amount\":49000,\"locktime\":0,\"threshold\":1}}]")
+}
+
+func TestServiceGetTxJSON_ExportTx(t *testing.T) {
+	genesisBytes, vm, s, issuer := setupWithIssuer(t, true)
+	ctx := vm.ctx
+	defer func() {
+		if err := vm.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		ctx.Lock.Unlock()
+	}()
+
+	newTx := newAvaxExportTxWithOutputs(t, genesisBytes, vm)
+
+	txID, err := vm.IssueTx(newTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if txID != newTx.ID() {
+		t.Fatalf("Issue Tx returned wrong TxID")
+	}
+	ctx.Lock.Unlock()
+
+	msg := <-issuer
+	if msg != common.PendingTxs {
+		t.Fatalf("Wrong message")
+	}
+	ctx.Lock.Lock()
+
+	if txs := vm.PendingTxs(); len(txs) != 1 {
+		t.Fatalf("Should have returned %d tx(s)", 1)
+	}
+
+	reply := api.GetTxReply{}
+	err = s.GetTx(nil, &api.GetTxArgs{
+		TxID:     txID,
+		Encoding: formatting.JSON,
+	}, &reply)
+	assert.NoError(t, err)
+
+	assert.Equal(t, reply.Encoding, formatting.JSON)
+	jsonTxBytes, err := json2.Marshal(reply.Tx)
+	assert.NoError(t, err)
+	jsonString := string(jsonTxBytes)
+	// fxID in the VM is really set to 11111111111111111111111111111111LpoYY for [secp256k1fx.TransferOutput]
+	assert.Contains(t, jsonString, "\"inputs\":[{\"txID\":\"2XGxUr7VF7j1iwUp2aiGe4b6Ue2yyNghNS1SuNTNmZ77dPpXFZ\",\"outputIndex\":2,\"assetID\":\"2XGxUr7VF7j1iwUp2aiGe4b6Ue2yyNghNS1SuNTNmZ77dPpXFZ\",\"fxID\":\"11111111111111111111111111111111LpoYY\",\"input\":{\"amount\":50000,\"signatureIndices\":[0]}}]")
+	assert.Contains(t, jsonString, "\"exportedOutputs\":[{\"assetID\":\"2XGxUr7VF7j1iwUp2aiGe4b6Ue2yyNghNS1SuNTNmZ77dPpXFZ\",\"fxID\":\"11111111111111111111111111111111LpoYY\",\"output\":{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"],\"amount\":49000,\"locktime\":0,\"threshold\":1}}]}")
+}
+
+func TestServiceGetTxJSON_CreateAssetTx(t *testing.T) {
+	vm := &VM{}
+	ctx := NewContext(t)
+	ctx.Lock.Lock()
+	defer func() {
+		if err := vm.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		ctx.Lock.Unlock()
+	}()
+
+	genesisBytes := BuildGenesisTest(t)
+	issuer := make(chan common.Message, 1)
+	err := vm.Initialize(
+		ctx,
+		manager.NewMemDB(version.DefaultVersion1_0_0),
+		genesisBytes,
+		nil,
+		nil,
+		issuer,
+		[]*common.Fx{
+			{
+				ID: ids.Empty.Prefix(0),
+				Fx: &secp256k1fx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(1),
+				Fx: &nftfx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(2),
+				Fx: &propertyfx.Fx{},
+			},
+		},
+		&common.SenderTest{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.batchTimeout = 0
+
+	err = vm.Bootstrapping()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = vm.Bootstrapped()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	createAssetTx := newAvaxCreateAssetTxWithOutputs(t, vm)
+	txID, err := vm.IssueTx(createAssetTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if txID != createAssetTx.ID() {
+		t.Fatalf("Issue Tx returned wrong TxID")
+	}
+	ctx.Lock.Unlock()
+
+	msg := <-issuer
+	if msg != common.PendingTxs {
+		t.Fatalf("Wrong message")
+	}
+	ctx.Lock.Lock()
+
+	if txs := vm.PendingTxs(); len(txs) != 1 {
+		t.Fatalf("Should have returned %d tx(s)", 1)
+	}
+
+	reply := api.GetTxReply{}
+	s := &Service{vm: vm}
+	err = s.GetTx(nil, &api.GetTxArgs{
+		TxID:     txID,
+		Encoding: formatting.JSON,
+	}, &reply)
+	assert.NoError(t, err)
+
+	assert.Equal(t, reply.Encoding, formatting.JSON)
+	jsonTxBytes, err := json2.Marshal(reply.Tx)
+	assert.NoError(t, err)
+	jsonString := string(jsonTxBytes)
+
+	// contains the address in the right format
+	assert.Contains(t, jsonString, "\"outputs\":[{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"],\"groupID\":1,\"locktime\":0,\"threshold\":1},{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"],\"groupID\":2,\"locktime\":0,\"threshold\":1}]}")
+	assert.Contains(t, jsonString, "\"initialStates\":[{\"fxIndex\":0,\"fxID\":\"LUC1cmcxnfNR9LdkACS2ccGKLEK7SYqB4gLLTycQfg1koyfSq\",\"outputs\":[{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"],\"locktime\":0,\"threshold\":1},{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"],\"locktime\":0,\"threshold\":1}]},{\"fxIndex\":1,\"fxID\":\"TtF4d2QWbk5vzQGTEPrN48x6vwgAoAmKQ9cbp79inpQmcRKES\",\"outputs\":[{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"],\"groupID\":1,\"locktime\":0,\"threshold\":1},{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"],\"groupID\":2,\"locktime\":0,\"threshold\":1}]},{\"fxIndex\":2,\"fxID\":\"2mcwQKiD8VEspmMJpL1dc7okQQ5dDVAWeCBZ7FWBFAbxpv3t7w\",\"outputs\":[{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"],\"locktime\":0,\"threshold\":1},{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"],\"locktime\":0,\"threshold\":1}]}]},\"credentials\":[]}")
+}
+
+func TestServiceGetTxJSON_OperationTxWithNftxMintOp(t *testing.T) {
+	vm := &VM{}
+	ctx := NewContext(t)
+	ctx.Lock.Lock()
+	defer func() {
+		if err := vm.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		ctx.Lock.Unlock()
+	}()
+
+	genesisBytes := BuildGenesisTest(t)
+	issuer := make(chan common.Message, 1)
+	err := vm.Initialize(
+		ctx,
+		manager.NewMemDB(version.DefaultVersion1_0_0),
+		genesisBytes,
+		nil,
+		nil,
+		issuer,
+		[]*common.Fx{
+			{
+				ID: ids.Empty.Prefix(0),
+				Fx: &secp256k1fx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(1),
+				Fx: &nftfx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(2),
+				Fx: &propertyfx.Fx{},
+			},
+		},
+		&common.SenderTest{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.batchTimeout = 0
+
+	err = vm.Bootstrapping()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = vm.Bootstrapped()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := keys[0]
+
+	createAssetTx := newAvaxCreateAssetTxWithOutputs(t, vm)
+	_, err = vm.IssueTx(createAssetTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mintNFTTx := buildOperationTxWithOp(buildNFTxMintOp(createAssetTx, key, 2, 1))
+	err = mintNFTTx.SignNFTFx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}})
+	assert.NoError(t, err)
+
+	txID, err := vm.IssueTx(mintNFTTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if txID != mintNFTTx.ID() {
+		t.Fatalf("Issue Tx returned wrong TxID")
+	}
+	ctx.Lock.Unlock()
+
+	msg := <-issuer
+	if msg != common.PendingTxs {
+		t.Fatalf("Wrong message")
+	}
+	ctx.Lock.Lock()
+
+	if txs := vm.PendingTxs(); len(txs) != 2 {
+		t.Fatalf("Should have returned %d tx(s)", 1)
+	}
+
+	reply := api.GetTxReply{}
+	s := &Service{vm: vm}
+	err = s.GetTx(nil, &api.GetTxArgs{
+		TxID:     txID,
+		Encoding: formatting.JSON,
+	}, &reply)
+	assert.NoError(t, err)
+
+	assert.Equal(t, reply.Encoding, formatting.JSON)
+	jsonTxBytes, err := json2.Marshal(reply.Tx)
+	assert.NoError(t, err)
+	jsonString := string(jsonTxBytes)
+	// assert memo and payload are in hex
+	assert.Contains(t, jsonString, "\"memo\":\"0x\"")
+	assert.Contains(t, jsonString, "\"payload\":\"0x68656c6c6f\"")
+	// contains the address in the right format
+	assert.Contains(t, jsonString, "\"outputs\":[{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"]")
+	// contains the fxID
+	assert.Contains(t, jsonString, "\"operations\":[{\"assetID\":\"2MDgrsBHMRsEPa4D4NA1Bo1pjkVLUK173S3dd9BgT2nCJNiDuS\",\"inputIDs\":[{\"txID\":\"2MDgrsBHMRsEPa4D4NA1Bo1pjkVLUK173S3dd9BgT2nCJNiDuS\",\"outputIndex\":2}],\"fxID\":\"TtF4d2QWbk5vzQGTEPrN48x6vwgAoAmKQ9cbp79inpQmcRKES\"")
+	assert.Contains(t, jsonString, "\"credentials\":[{\"fxID\":\"TtF4d2QWbk5vzQGTEPrN48x6vwgAoAmKQ9cbp79inpQmcRKES\",\"credential\":{\"signatures\":[\"0x571f18cfdb254263ab6b987f742409bd5403eafe08b4dbc297c5cd8d1c85eb8812e4541e11d3dc692cd14b5f4bccc1835ec001df6d8935ce881caf97017c2a4801\"]}}]")
+}
+
+func TestServiceGetTxJSON_OperationTxWithMultipleNftxMintOp(t *testing.T) {
+	vm := &VM{}
+	ctx := NewContext(t)
+	ctx.Lock.Lock()
+	defer func() {
+		if err := vm.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		ctx.Lock.Unlock()
+	}()
+
+	genesisBytes := BuildGenesisTest(t)
+	issuer := make(chan common.Message, 1)
+	err := vm.Initialize(
+		ctx,
+		manager.NewMemDB(version.DefaultVersion1_0_0),
+		genesisBytes,
+		nil,
+		nil,
+		issuer,
+		[]*common.Fx{
+			{
+				ID: ids.Empty.Prefix(0),
+				Fx: &secp256k1fx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(1),
+				Fx: &nftfx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(2),
+				Fx: &propertyfx.Fx{},
+			},
+		},
+		&common.SenderTest{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.batchTimeout = 0
+
+	err = vm.Bootstrapping()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = vm.Bootstrapped()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := keys[0]
+
+	createAssetTx := newAvaxCreateAssetTxWithOutputs(t, vm)
+	_, err = vm.IssueTx(createAssetTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mintOp1 := buildNFTxMintOp(createAssetTx, key, 2, 1)
+	mintOp2 := buildNFTxMintOp(createAssetTx, key, 3, 2)
+	mintNFTTx := buildOperationTxWithOp(mintOp1, mintOp2)
+
+	err = mintNFTTx.SignNFTFx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}, {key}})
+	assert.NoError(t, err)
+
+	txID, err := vm.IssueTx(mintNFTTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if txID != mintNFTTx.ID() {
+		t.Fatalf("Issue Tx returned wrong TxID")
+	}
+	ctx.Lock.Unlock()
+
+	msg := <-issuer
+	if msg != common.PendingTxs {
+		t.Fatalf("Wrong message")
+	}
+	ctx.Lock.Lock()
+
+	if txs := vm.PendingTxs(); len(txs) != 2 {
+		t.Fatalf("Should have returned %d tx(s)", 1)
+	}
+
+	reply := api.GetTxReply{}
+	s := &Service{vm: vm}
+	err = s.GetTx(nil, &api.GetTxArgs{
+		TxID:     txID,
+		Encoding: formatting.JSON,
+	}, &reply)
+	assert.NoError(t, err)
+
+	assert.Equal(t, reply.Encoding, formatting.JSON)
+	jsonTxBytes, err := json2.Marshal(reply.Tx)
+	assert.NoError(t, err)
+	jsonString := string(jsonTxBytes)
+
+	// contains the address in the right format
+	assert.Contains(t, jsonString, "\"outputs\":[{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"]")
+
+	// contains the fxID
+	assert.Contains(t, jsonString, "\"operations\":[{\"assetID\":\"2MDgrsBHMRsEPa4D4NA1Bo1pjkVLUK173S3dd9BgT2nCJNiDuS\",\"inputIDs\":[{\"txID\":\"2MDgrsBHMRsEPa4D4NA1Bo1pjkVLUK173S3dd9BgT2nCJNiDuS\",\"outputIndex\":2}],\"fxID\":\"TtF4d2QWbk5vzQGTEPrN48x6vwgAoAmKQ9cbp79inpQmcRKES\"")
+	assert.Contains(t, jsonString, "\"credentials\":[{\"fxID\":\"TtF4d2QWbk5vzQGTEPrN48x6vwgAoAmKQ9cbp79inpQmcRKES\",\"credential\":{\"signatures\":[\"0x2400cf2cf978697b3484d5340609b524eb9dfa401e5b2bd5d1bc6cee2a6b1ae41926550f00ae0651c312c35e225cb3f39b506d96c5170fb38a820dcfed11ccd801\"]}},{\"fxID\":\"TtF4d2QWbk5vzQGTEPrN48x6vwgAoAmKQ9cbp79inpQmcRKES\",\"credential\":{\"signatures\":[\"0x2400cf2cf978697b3484d5340609b524eb9dfa401e5b2bd5d1bc6cee2a6b1ae41926550f00ae0651c312c35e225cb3f39b506d96c5170fb38a820dcfed11ccd801\"]}}]")
+}
+
+func TestServiceGetTxJSON_OperationTxWithSecpMintOp(t *testing.T) {
+	vm := &VM{}
+	ctx := NewContext(t)
+	ctx.Lock.Lock()
+	defer func() {
+		if err := vm.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		ctx.Lock.Unlock()
+	}()
+
+	genesisBytes := BuildGenesisTest(t)
+	issuer := make(chan common.Message, 1)
+	err := vm.Initialize(
+		ctx,
+		manager.NewMemDB(version.DefaultVersion1_0_0),
+		genesisBytes,
+		nil,
+		nil,
+		issuer,
+		[]*common.Fx{
+			{
+				ID: ids.Empty.Prefix(0),
+				Fx: &secp256k1fx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(1),
+				Fx: &nftfx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(2),
+				Fx: &propertyfx.Fx{},
+			},
+		},
+		&common.SenderTest{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.batchTimeout = 0
+
+	err = vm.Bootstrapping()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = vm.Bootstrapped()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := keys[0]
+
+	createAssetTx := newAvaxCreateAssetTxWithOutputs(t, vm)
+	_, err = vm.IssueTx(createAssetTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mintSecpOpTx := buildOperationTxWithOp(buildSecpMintOp(createAssetTx, key, 0))
+	err = mintSecpOpTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}})
+	assert.NoError(t, err)
+
+	txID, err := vm.IssueTx(mintSecpOpTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if txID != mintSecpOpTx.ID() {
+		t.Fatalf("Issue Tx returned wrong TxID")
+	}
+	ctx.Lock.Unlock()
+
+	msg := <-issuer
+	if msg != common.PendingTxs {
+		t.Fatalf("Wrong message")
+	}
+	ctx.Lock.Lock()
+
+	if txs := vm.PendingTxs(); len(txs) != 2 {
+		t.Fatalf("Should have returned %d tx(s)", 1)
+	}
+
+	reply := api.GetTxReply{}
+	s := &Service{vm: vm}
+	err = s.GetTx(nil, &api.GetTxArgs{
+		TxID:     txID,
+		Encoding: formatting.JSON,
+	}, &reply)
+	assert.NoError(t, err)
+
+	assert.Equal(t, reply.Encoding, formatting.JSON)
+	jsonTxBytes, err := json2.Marshal(reply.Tx)
+	assert.NoError(t, err)
+	jsonString := string(jsonTxBytes)
+
+	// ensure memo is in hex
+	assert.Contains(t, jsonString, "\"memo\":\"0x\"")
+	// contains the address in the right format
+	assert.Contains(t, jsonString, "\"mintOutput\":{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"]")
+	assert.Contains(t, jsonString, "\"transferOutput\":{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"],\"amount\":1,\"locktime\":0,\"threshold\":1}}}]}")
+
+	// contains the fxID
+	assert.Contains(t, jsonString, "\"operations\":[{\"assetID\":\"2MDgrsBHMRsEPa4D4NA1Bo1pjkVLUK173S3dd9BgT2nCJNiDuS\",\"inputIDs\":[{\"txID\":\"2MDgrsBHMRsEPa4D4NA1Bo1pjkVLUK173S3dd9BgT2nCJNiDuS\",\"outputIndex\":0}],\"fxID\":\"LUC1cmcxnfNR9LdkACS2ccGKLEK7SYqB4gLLTycQfg1koyfSq\"")
+	assert.Contains(t, jsonString, "\"credentials\":[{\"fxID\":\"LUC1cmcxnfNR9LdkACS2ccGKLEK7SYqB4gLLTycQfg1koyfSq\",\"credential\":{\"signatures\":[\"0x6d7406d5e1bdb1d80de542e276e2d162b0497d0df1170bec72b14d40e84ecf7929cb571211d60149404413a9342fdfa0a2b5d07b48e6f3eaea1e2f9f183b480500\"]}}]")
+}
+
+func TestServiceGetTxJSON_OperationTxWithMultipleSecpMintOp(t *testing.T) {
+	vm := &VM{}
+	ctx := NewContext(t)
+	ctx.Lock.Lock()
+	defer func() {
+		if err := vm.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		ctx.Lock.Unlock()
+	}()
+
+	genesisBytes := BuildGenesisTest(t)
+	issuer := make(chan common.Message, 1)
+	err := vm.Initialize(
+		ctx,
+		manager.NewMemDB(version.DefaultVersion1_0_0),
+		genesisBytes,
+		nil,
+		nil,
+		issuer,
+		[]*common.Fx{
+			{
+				ID: ids.Empty.Prefix(0),
+				Fx: &secp256k1fx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(1),
+				Fx: &nftfx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(2),
+				Fx: &propertyfx.Fx{},
+			},
+		},
+		&common.SenderTest{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.batchTimeout = 0
+
+	err = vm.Bootstrapping()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = vm.Bootstrapped()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := keys[0]
+
+	createAssetTx := newAvaxCreateAssetTxWithOutputs(t, vm)
+	_, err = vm.IssueTx(createAssetTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	op1 := buildSecpMintOp(createAssetTx, key, 0)
+	op2 := buildSecpMintOp(createAssetTx, key, 1)
+	mintSecpOpTx := buildOperationTxWithOp(op1, op2)
+
+	err = mintSecpOpTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}, {key}})
+	assert.NoError(t, err)
+
+	txID, err := vm.IssueTx(mintSecpOpTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if txID != mintSecpOpTx.ID() {
+		t.Fatalf("Issue Tx returned wrong TxID")
+	}
+	ctx.Lock.Unlock()
+
+	msg := <-issuer
+	if msg != common.PendingTxs {
+		t.Fatalf("Wrong message")
+	}
+	ctx.Lock.Lock()
+
+	if txs := vm.PendingTxs(); len(txs) != 2 {
+		t.Fatalf("Should have returned %d tx(s)", 1)
+	}
+
+	reply := api.GetTxReply{}
+	s := &Service{vm: vm}
+	err = s.GetTx(nil, &api.GetTxArgs{
+		TxID:     txID,
+		Encoding: formatting.JSON,
+	}, &reply)
+	assert.NoError(t, err)
+
+	assert.Equal(t, reply.Encoding, formatting.JSON)
+	jsonTxBytes, err := json2.Marshal(reply.Tx)
+	assert.NoError(t, err)
+	jsonString := string(jsonTxBytes)
+
+	// contains the address in the right format
+	assert.Contains(t, jsonString, "\"mintOutput\":{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"]")
+	assert.Contains(t, jsonString, "\"transferOutput\":{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"],\"amount\":1,\"locktime\":0,\"threshold\":1}}}")
+
+	// contains the fxID
+	assert.Contains(t, jsonString, "\"assetID\":\"2MDgrsBHMRsEPa4D4NA1Bo1pjkVLUK173S3dd9BgT2nCJNiDuS\",\"inputIDs\":[{\"txID\":\"2MDgrsBHMRsEPa4D4NA1Bo1pjkVLUK173S3dd9BgT2nCJNiDuS\",\"outputIndex\":1}],\"fxID\":\"LUC1cmcxnfNR9LdkACS2ccGKLEK7SYqB4gLLTycQfg1koyfSq\"")
+	assert.Contains(t, jsonString, "\"credentials\":[{\"fxID\":\"LUC1cmcxnfNR9LdkACS2ccGKLEK7SYqB4gLLTycQfg1koyfSq\",\"credential\":{\"signatures\":[\"0xcc650f48341601c348d8634e8d207e07ea7b4ee4fbdeed3055fa1f1e4f4e27556d25056447a3bd5d949e5f1cbb0155bb20216ac3a4055356e3c82dca74323e7401\"]}},{\"fxID\":\"LUC1cmcxnfNR9LdkACS2ccGKLEK7SYqB4gLLTycQfg1koyfSq\",\"credential\":{\"signatures\":[\"0xcc650f48341601c348d8634e8d207e07ea7b4ee4fbdeed3055fa1f1e4f4e27556d25056447a3bd5d949e5f1cbb0155bb20216ac3a4055356e3c82dca74323e7401\"]}}]")
+}
+
+func TestServiceGetTxJSON_OperationTxWithPropertyFxMintOp(t *testing.T) {
+	vm := &VM{}
+	ctx := NewContext(t)
+	ctx.Lock.Lock()
+	defer func() {
+		if err := vm.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		ctx.Lock.Unlock()
+	}()
+
+	genesisBytes := BuildGenesisTest(t)
+	issuer := make(chan common.Message, 1)
+	err := vm.Initialize(
+		ctx,
+		manager.NewMemDB(version.DefaultVersion1_0_0),
+		genesisBytes,
+		nil,
+		nil,
+		issuer,
+		[]*common.Fx{
+			{
+				ID: ids.Empty.Prefix(0),
+				Fx: &secp256k1fx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(1),
+				Fx: &nftfx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(2),
+				Fx: &propertyfx.Fx{},
+			},
+		},
+		&common.SenderTest{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.batchTimeout = 0
+
+	err = vm.Bootstrapping()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = vm.Bootstrapped()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := keys[0]
+
+	createAssetTx := newAvaxCreateAssetTxWithOutputs(t, vm)
+	_, err = vm.IssueTx(createAssetTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mintPropertyFxOpTx := buildOperationTxWithOp(buildPropertyFxMintOp(createAssetTx, key, 4))
+	err = mintPropertyFxOpTx.SignPropertyFx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}})
+	assert.NoError(t, err)
+
+	txID, err := vm.IssueTx(mintPropertyFxOpTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if txID != mintPropertyFxOpTx.ID() {
+		t.Fatalf("Issue Tx returned wrong TxID")
+	}
+	ctx.Lock.Unlock()
+
+	msg := <-issuer
+	if msg != common.PendingTxs {
+		t.Fatalf("Wrong message")
+	}
+	ctx.Lock.Lock()
+
+	if txs := vm.PendingTxs(); len(txs) != 2 {
+		t.Fatalf("Should have returned %d tx(s)", 1)
+	}
+
+	reply := api.GetTxReply{}
+	s := &Service{vm: vm}
+	err = s.GetTx(nil, &api.GetTxArgs{
+		TxID:     txID,
+		Encoding: formatting.JSON,
+	}, &reply)
+	assert.NoError(t, err)
+
+	assert.Equal(t, reply.Encoding, formatting.JSON)
+	jsonTxBytes, err := json2.Marshal(reply.Tx)
+	assert.NoError(t, err)
+	jsonString := string(jsonTxBytes)
+
+	// ensure memo is in hex
+	assert.Contains(t, jsonString, "\"memo\":\"0x\"")
+	// contains the address in the right format
+	assert.Contains(t, jsonString, "\"mintOutput\":{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"]")
+
+	// contains the fxID
+	assert.Contains(t, jsonString, "\"assetID\":\"2MDgrsBHMRsEPa4D4NA1Bo1pjkVLUK173S3dd9BgT2nCJNiDuS\",\"inputIDs\":[{\"txID\":\"2MDgrsBHMRsEPa4D4NA1Bo1pjkVLUK173S3dd9BgT2nCJNiDuS\",\"outputIndex\":4}],\"fxID\":\"2mcwQKiD8VEspmMJpL1dc7okQQ5dDVAWeCBZ7FWBFAbxpv3t7w\"")
+	assert.Contains(t, jsonString, "\"credentials\":[{\"fxID\":\"2mcwQKiD8VEspmMJpL1dc7okQQ5dDVAWeCBZ7FWBFAbxpv3t7w\",\"credential\":{\"signatures\":[\"0xa3a00a03d3f1551ff696d6c0abdde73ae7002cd6dcce1c37d720de3b7ed80757411c9698cd9681a0fa55ca685904ca87056a3b8abc858a8ac08f45483b32a80201\"]}}]")
+}
+
+func TestServiceGetTxJSON_OperationTxWithPropertyFxMintOpMultiple(t *testing.T) {
+	vm := &VM{}
+	ctx := NewContext(t)
+	ctx.Lock.Lock()
+	defer func() {
+		if err := vm.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		ctx.Lock.Unlock()
+	}()
+
+	genesisBytes := BuildGenesisTest(t)
+	issuer := make(chan common.Message, 1)
+	err := vm.Initialize(
+		ctx,
+		manager.NewMemDB(version.DefaultVersion1_0_0),
+		genesisBytes,
+		nil,
+		nil,
+		issuer,
+		[]*common.Fx{
+			{
+				ID: ids.Empty.Prefix(0),
+				Fx: &secp256k1fx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(1),
+				Fx: &nftfx.Fx{},
+			},
+			{
+				ID: ids.Empty.Prefix(2),
+				Fx: &propertyfx.Fx{},
+			},
+		},
+		&common.SenderTest{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.batchTimeout = 0
+
+	err = vm.Bootstrapping()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = vm.Bootstrapped()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := keys[0]
+
+	createAssetTx := newAvaxCreateAssetTxWithOutputs(t, vm)
+	_, err = vm.IssueTx(createAssetTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	op1 := buildPropertyFxMintOp(createAssetTx, key, 4)
+	op2 := buildPropertyFxMintOp(createAssetTx, key, 5)
+	mintPropertyFxOpTx := buildOperationTxWithOp(op1, op2)
+
+	err = mintPropertyFxOpTx.SignPropertyFx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}, {key}})
+	assert.NoError(t, err)
+
+	txID, err := vm.IssueTx(mintPropertyFxOpTx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if txID != mintPropertyFxOpTx.ID() {
+		t.Fatalf("Issue Tx returned wrong TxID")
+	}
+	ctx.Lock.Unlock()
+
+	msg := <-issuer
+	if msg != common.PendingTxs {
+		t.Fatalf("Wrong message")
+	}
+	ctx.Lock.Lock()
+
+	if txs := vm.PendingTxs(); len(txs) != 2 {
+		t.Fatalf("Should have returned %d tx(s)", 1)
+	}
+
+	reply := api.GetTxReply{}
+	s := &Service{vm: vm}
+	err = s.GetTx(nil, &api.GetTxArgs{
+		TxID:     txID,
+		Encoding: formatting.JSON,
+	}, &reply)
+	assert.NoError(t, err)
+
+	assert.Equal(t, reply.Encoding, formatting.JSON)
+	jsonTxBytes, err := json2.Marshal(reply.Tx)
+	assert.NoError(t, err)
+	jsonString := string(jsonTxBytes)
+
+	// contains the address in the right format
+	assert.Contains(t, jsonString, "\"mintOutput\":{\"addresses\":[\"X-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e\"]")
+
+	// contains the fxID
+	assert.Contains(t, jsonString, "\"operations\":[{\"assetID\":\"2MDgrsBHMRsEPa4D4NA1Bo1pjkVLUK173S3dd9BgT2nCJNiDuS\",\"inputIDs\":[{\"txID\":\"2MDgrsBHMRsEPa4D4NA1Bo1pjkVLUK173S3dd9BgT2nCJNiDuS\",\"outputIndex\":4}],\"fxID\":\"2mcwQKiD8VEspmMJpL1dc7okQQ5dDVAWeCBZ7FWBFAbxpv3t7w\"")
+	assert.Contains(t, jsonString, "\"credentials\":[{\"fxID\":\"2mcwQKiD8VEspmMJpL1dc7okQQ5dDVAWeCBZ7FWBFAbxpv3t7w\",\"credential\":{\"signatures\":[\"0x25b7ca14df108d4a32877bda4f10d84eda6d653c620f4c8d124265bdcf0ac91f45712b58b33f4b62a19698325a3c89adff214b77f772d9f311742860039abb5601\"]}},{\"fxID\":\"2mcwQKiD8VEspmMJpL1dc7okQQ5dDVAWeCBZ7FWBFAbxpv3t7w\",\"credential\":{\"signatures\":[\"0x25b7ca14df108d4a32877bda4f10d84eda6d653c620f4c8d124265bdcf0ac91f45712b58b33f4b62a19698325a3c89adff214b77f772d9f311742860039abb5601\"]}}]")
+}
+
+func newAvaxBaseTxWithOutputs(t *testing.T, genesisBytes []byte, vm *VM) *Tx {
+	avaxTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
+	key := keys[0]
+	tx := buildBaseTx(avaxTx, vm, key)
+	if err := tx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
+		t.Fatal(err)
+	}
+	return tx
+}
+
+func newAvaxExportTxWithOutputs(t *testing.T, genesisBytes []byte, vm *VM) *Tx {
+	avaxTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
+	key := keys[0]
+	tx := buildExportTx(avaxTx, vm, key)
+	if err := tx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
+		t.Fatal(err)
+	}
+	return tx
+}
+
+func newAvaxCreateAssetTxWithOutputs(t *testing.T, vm *VM) *Tx {
+	key := keys[0]
+	tx := buildCreateAssetTx(key)
+	if err := tx.SignSECP256K1Fx(vm.codec, nil); err != nil {
+		t.Fatal(err)
+	}
+	return tx
+}
+
+func buildBaseTx(avaxTx *Tx, vm *VM, key *crypto.PrivateKeySECP256K1R) *Tx {
+	return &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
+		NetworkID:    networkID,
+		BlockchainID: chainID,
+		Memo:         []byte{1, 2, 3, 4, 5, 6, 7, 8},
+		Ins: []*avax.TransferableInput{{
+			UTXOID: avax.UTXOID{
+				TxID:        avaxTx.ID(),
+				OutputIndex: 2,
+			},
+			Asset: avax.Asset{ID: avaxTx.ID()},
+			In: &secp256k1fx.TransferInput{
+				Amt: startBalance,
+				Input: secp256k1fx.Input{
+					SigIndices: []uint32{
+						0,
+					},
+				},
+			},
+		}},
+		Outs: []*avax.TransferableOutput{{
+			Asset: avax.Asset{ID: avaxTx.ID()},
+			Out: &secp256k1fx.TransferOutput{
+				Amt: startBalance - vm.TxFee,
+				OutputOwners: secp256k1fx.OutputOwners{
+					Threshold: 1,
+					Addrs:     []ids.ShortID{key.PublicKey().Address()},
+				},
+			},
+		}},
+	}}}
+}
+
+func buildExportTx(avaxTx *Tx, vm *VM, key *crypto.PrivateKeySECP256K1R) *Tx {
+	return &Tx{UnsignedTx: &ExportTx{
+		BaseTx: BaseTx{BaseTx: avax.BaseTx{
+			NetworkID:    networkID,
+			BlockchainID: chainID,
+			Ins: []*avax.TransferableInput{{
+				UTXOID: avax.UTXOID{
+					TxID:        avaxTx.ID(),
+					OutputIndex: 2,
+				},
+				Asset: avax.Asset{ID: avaxTx.ID()},
+				In: &secp256k1fx.TransferInput{
+					Amt:   startBalance,
+					Input: secp256k1fx.Input{SigIndices: []uint32{0}},
+				},
+			}},
+		}},
+		DestinationChain: platformChainID,
+		ExportedOuts: []*avax.TransferableOutput{{
+			Asset: avax.Asset{ID: avaxTx.ID()},
+			Out: &secp256k1fx.TransferOutput{
+				Amt: startBalance - vm.TxFee,
+				OutputOwners: secp256k1fx.OutputOwners{
+					Threshold: 1,
+					Addrs:     []ids.ShortID{key.PublicKey().Address()},
+				},
+			},
+		}},
+	}}
+}
+
+func buildCreateAssetTx(key *crypto.PrivateKeySECP256K1R) *Tx {
+	return &Tx{UnsignedTx: &CreateAssetTx{
+		BaseTx: BaseTx{BaseTx: avax.BaseTx{
+			NetworkID:    networkID,
+			BlockchainID: chainID,
+		}},
+		Name:         "Team Rocket",
+		Symbol:       "TR",
+		Denomination: 0,
+		States: []*InitialState{{
+			FxIndex: 0,
+			Outs: []verify.State{
+				&secp256k1fx.MintOutput{
+					OutputOwners: secp256k1fx.OutputOwners{
+						Threshold: 1,
+						Addrs:     []ids.ShortID{key.PublicKey().Address()},
+					},
+				}, &secp256k1fx.MintOutput{
+					OutputOwners: secp256k1fx.OutputOwners{
+						Threshold: 1,
+						Addrs:     []ids.ShortID{key.PublicKey().Address()},
+					},
+				},
+			},
+		}, {
+			FxIndex: 1,
+			Outs: []verify.State{
+				&nftfx.MintOutput{
+					GroupID: 1,
+					OutputOwners: secp256k1fx.OutputOwners{
+						Threshold: 1,
+						Addrs:     []ids.ShortID{key.PublicKey().Address()},
+					},
+				},
+				&nftfx.MintOutput{
+					GroupID: 2,
+					OutputOwners: secp256k1fx.OutputOwners{
+						Threshold: 1,
+						Addrs:     []ids.ShortID{key.PublicKey().Address()},
+					},
+				},
+			},
+		}, {
+			FxIndex: 2,
+			Outs: []verify.State{
+				&propertyfx.MintOutput{
+					OutputOwners: secp256k1fx.OutputOwners{
+						Threshold: 1,
+						Addrs:     []ids.ShortID{keys[0].PublicKey().Address()},
+					},
+				},
+				&propertyfx.MintOutput{
+					OutputOwners: secp256k1fx.OutputOwners{
+						Threshold: 1,
+						Addrs:     []ids.ShortID{keys[0].PublicKey().Address()},
+					},
+				},
+			},
+		}},
+	}}
+}
+
+func buildNFTxMintOp(createAssetTx *Tx, key *crypto.PrivateKeySECP256K1R, outputIndex, groupID uint32) *Operation {
+	return &Operation{
+		Asset: avax.Asset{ID: createAssetTx.ID()},
+		UTXOIDs: []*avax.UTXOID{{
+			TxID:        createAssetTx.ID(),
+			OutputIndex: outputIndex,
+		}},
+		Op: &nftfx.MintOperation{
+			MintInput: secp256k1fx.Input{
+				SigIndices: []uint32{0},
+			},
+			GroupID: groupID,
+			Payload: []byte{'h', 'e', 'l', 'l', 'o'},
+			Outputs: []*secp256k1fx.OutputOwners{{
+				Threshold: 1,
+				Addrs:     []ids.ShortID{key.PublicKey().Address()},
+			}},
+		},
+	}
+}
+
+func buildPropertyFxMintOp(createAssetTx *Tx, key *crypto.PrivateKeySECP256K1R, outputIndex uint32) *Operation {
+	return &Operation{
+		Asset: avax.Asset{ID: createAssetTx.ID()},
+		UTXOIDs: []*avax.UTXOID{{
+			TxID:        createAssetTx.ID(),
+			OutputIndex: outputIndex,
+		}},
+		Op: &propertyfx.MintOperation{
+			MintInput: secp256k1fx.Input{
+				SigIndices: []uint32{0},
+			},
+			MintOutput: propertyfx.MintOutput{OutputOwners: secp256k1fx.OutputOwners{
+				Threshold: 1,
+				Addrs: []ids.ShortID{
+					key.PublicKey().Address(),
+				},
+			}},
+		},
+	}
+}
+
+func buildSecpMintOp(createAssetTx *Tx, key *crypto.PrivateKeySECP256K1R, outputIndex uint32) *Operation {
+	return &Operation{
+		Asset: avax.Asset{ID: createAssetTx.ID()},
+		UTXOIDs: []*avax.UTXOID{{
+			TxID:        createAssetTx.ID(),
+			OutputIndex: outputIndex,
+		}},
+		Op: &secp256k1fx.MintOperation{
+			MintInput: secp256k1fx.Input{
+				SigIndices: []uint32{0},
+			},
+			MintOutput: secp256k1fx.MintOutput{
+				OutputOwners: secp256k1fx.OutputOwners{
+					Threshold: 1,
+					Addrs: []ids.ShortID{
+						key.PublicKey().Address(),
+					},
+				},
+			},
+			TransferOutput: secp256k1fx.TransferOutput{
+				Amt: 1,
+				OutputOwners: secp256k1fx.OutputOwners{
+					Locktime:  0,
+					Threshold: 1,
+					Addrs:     []ids.ShortID{key.PublicKey().Address()},
+				},
+			},
+		},
+	}
+}
+
+func buildOperationTxWithOp(op ...*Operation) *Tx {
+	return &Tx{UnsignedTx: &OperationTx{
+		BaseTx: BaseTx{BaseTx: avax.BaseTx{
+			NetworkID:    networkID,
+			BlockchainID: chainID,
+		}},
+		Ops: op,
+	}}
 }
 
 func TestServiceGetNilTx(t *testing.T) {
-	_, vm, s, _ := setup(t)
+	_, vm, s, _, _ := setup(t, true)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
@@ -326,13 +1759,13 @@ func TestServiceGetNilTx(t *testing.T) {
 		vm.ctx.Lock.Unlock()
 	}()
 
-	reply := api.FormattedTx{}
+	reply := api.GetTxReply{}
 	err := s.GetTx(nil, &api.GetTxArgs{}, &reply)
 	assert.Error(t, err, "Nil TxID should have returned an error")
 }
 
 func TestServiceGetUnknownTx(t *testing.T) {
-	_, vm, s, _ := setup(t)
+	_, vm, s, _, _ := setup(t, true)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
@@ -340,13 +1773,13 @@ func TestServiceGetUnknownTx(t *testing.T) {
 		vm.ctx.Lock.Unlock()
 	}()
 
-	reply := api.FormattedTx{}
+	reply := api.GetTxReply{}
 	err := s.GetTx(nil, &api.GetTxArgs{TxID: ids.Empty}, &reply)
 	assert.Error(t, err, "Unknown TxID should have returned an error")
 }
 
 func TestServiceGetUTXOs(t *testing.T) {
-	_, vm, s, m := setup(t)
+	_, vm, s, m, _ := setup(t, true)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
@@ -360,7 +1793,7 @@ func TestServiceGetUTXOs(t *testing.T) {
 	numUTXOs := 10
 	// Put a bunch of UTXOs
 	for i := 0; i < numUTXOs; i++ {
-		if err := vm.state.FundUTXO(&avax.UTXO{
+		utxo := &avax.UTXO{
 			UTXOID: avax.UTXOID{
 				TxID: ids.GenerateTestID(),
 			},
@@ -372,7 +1805,8 @@ func TestServiceGetUTXOs(t *testing.T) {
 					Addrs:     []ids.ShortID{rawAddr},
 				},
 			},
-		}); err != nil {
+		}
+		if err := vm.state.PutUTXO(utxo.InputID(), utxo); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -395,12 +1829,13 @@ func TestServiceGetUTXOs(t *testing.T) {
 			},
 		}
 
-		utxoBytes, err := vm.codec.Marshal(utxo)
+		utxoBytes, err := vm.codec.Marshal(codecVersion, utxo)
 		if err != nil {
 			t.Fatal(err)
 		}
+		utxoID := utxo.InputID()
 		elems[i] = &atomic.Element{
-			Key:   utxo.InputID().Bytes(),
+			Key:   utxoID[:],
 			Value: utxoBytes,
 			Traits: [][]byte{
 				rawAddr.Bytes(),
@@ -408,7 +1843,7 @@ func TestServiceGetUTXOs(t *testing.T) {
 		}
 	}
 
-	if err := sm.Put(vm.ctx.ChainID, elems); err != nil {
+	if err := sm.Apply(map[ids.ID]*atomic.Requests{vm.ctx.ChainID: {PutRequests: elems}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -434,66 +1869,66 @@ func TestServiceGetUTXOs(t *testing.T) {
 		label     string
 		count     int
 		shouldErr bool
-		args      *GetUTXOsArgs
+		args      *api.GetUTXOsArgs
 	}{
 		{
 			label:     "invalid address: ''",
 			shouldErr: true,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{""},
 			},
 		},
 		{
 			label:     "invalid address: '-'",
 			shouldErr: true,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{"-"},
 			},
 		},
 		{
 			label:     "invalid address: 'foo'",
 			shouldErr: true,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{"foo"},
 			},
 		},
 		{
 			label:     "invalid address: 'foo-bar'",
 			shouldErr: true,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{"foo-bar"},
 			},
 		},
 		{
 			label:     "invalid address: '<ChainID>'",
 			shouldErr: true,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{vm.ctx.ChainID.String()},
 			},
 		},
 		{
 			label:     "invalid address: '<ChainID>-'",
 			shouldErr: true,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{fmt.Sprintf("%s-", vm.ctx.ChainID.String())},
 			},
 		},
 		{
 			label:     "invalid address: '<Unknown ID>-<addr>'",
 			shouldErr: true,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{unknownChainAddr},
 			},
 		},
 		{
 			label:     "no addresses",
 			shouldErr: true,
-			args:      &GetUTXOsArgs{},
+			args:      &api.GetUTXOsArgs{},
 		},
 		{
 			label: "get all X-chain UTXOs",
 			count: numUTXOs,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{
 					xAddr,
 				},
@@ -502,7 +1937,7 @@ func TestServiceGetUTXOs(t *testing.T) {
 		{
 			label: "get one X-chain UTXO",
 			count: 1,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{
 					xAddr,
 				},
@@ -512,7 +1947,7 @@ func TestServiceGetUTXOs(t *testing.T) {
 		{
 			label: "limit greater than number of UTXOs",
 			count: numUTXOs,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{
 					xAddr,
 				},
@@ -522,7 +1957,7 @@ func TestServiceGetUTXOs(t *testing.T) {
 		{
 			label: "no utxos to return",
 			count: 0,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{
 					xEmptyAddr,
 				},
@@ -531,7 +1966,7 @@ func TestServiceGetUTXOs(t *testing.T) {
 		{
 			label: "multiple address with utxos",
 			count: numUTXOs,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{
 					xEmptyAddr,
 					xAddr,
@@ -541,7 +1976,7 @@ func TestServiceGetUTXOs(t *testing.T) {
 		{
 			label: "get all P-chain UTXOs",
 			count: numUTXOs,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{
 					xAddr,
 				},
@@ -552,7 +1987,7 @@ func TestServiceGetUTXOs(t *testing.T) {
 			label:     "invalid source chain ID",
 			shouldErr: true,
 			count:     numUTXOs,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{
 					xAddr,
 				},
@@ -562,7 +1997,7 @@ func TestServiceGetUTXOs(t *testing.T) {
 		{
 			label: "get all P-chain UTXOs",
 			count: numUTXOs,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{
 					xAddr,
 				},
@@ -572,7 +2007,7 @@ func TestServiceGetUTXOs(t *testing.T) {
 		{
 			label:     "get UTXOs from multiple chains",
 			shouldErr: true,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{
 					xAddr,
 					pAddr,
@@ -582,7 +2017,7 @@ func TestServiceGetUTXOs(t *testing.T) {
 		{
 			label:     "get UTXOs for an address on a different chain",
 			shouldErr: true,
-			args: &GetUTXOsArgs{
+			args: &api.GetUTXOsArgs{
 				Addresses: []string{
 					pAddr,
 				},
@@ -591,7 +2026,7 @@ func TestServiceGetUTXOs(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.label, func(t *testing.T) {
-			reply := &GetUTXOsReply{}
+			reply := &api.GetUTXOsReply{}
 			err := s.GetUTXOs(nil, test.args, reply)
 			if err != nil {
 				if !test.shouldErr {
@@ -610,15 +2045,13 @@ func TestServiceGetUTXOs(t *testing.T) {
 }
 
 func TestGetAssetDescription(t *testing.T) {
-	genesisBytes, vm, s, _ := setup(t)
+	_, vm, s, _, genesisTx := setup(t, true)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
 		}
 		vm.ctx.Lock.Unlock()
 	}()
-
-	genesisTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
 
 	avaxAssetID := genesisTx.ID()
 
@@ -639,15 +2072,13 @@ func TestGetAssetDescription(t *testing.T) {
 }
 
 func TestGetBalance(t *testing.T) {
-	genesisBytes, vm, s, _ := setup(t)
+	_, vm, s, _, genesisTx := setup(t, true)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
 		}
 		vm.ctx.Lock.Unlock()
 	}()
-
-	genesisTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
 
 	avaxAssetID := genesisTx.ID()
 
@@ -670,280 +2101,296 @@ func TestGetBalance(t *testing.T) {
 }
 
 func TestCreateFixedCapAsset(t *testing.T) {
-	_, vm, s, _ := setupWithKeys(t)
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, vm, s, _, _ := setupWithKeys(t, tc.avaxAsset)
+			defer func() {
+				if err := vm.Shutdown(); err != nil {
+					t.Fatal(err)
+				}
+				vm.ctx.Lock.Unlock()
+			}()
 
-	reply := AssetIDChangeAddr{}
-	addrStr, err := vm.FormatLocalAddress(keys[0].PublicKey().Address())
-	if err != nil {
-		t.Fatal(err)
-	}
+			reply := AssetIDChangeAddr{}
+			addrStr, err := vm.FormatLocalAddress(keys[0].PublicKey().Address())
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	changeAddrStr, err := vm.FormatLocalAddress(testChangeAddr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, fromAddrsStr := sampleAddrs(t, vm, addrs)
+			changeAddrStr, err := vm.FormatLocalAddress(testChangeAddr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, fromAddrsStr := sampleAddrs(t, vm, addrs)
 
-	err = s.CreateFixedCapAsset(nil, &CreateFixedCapAssetArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass: api.UserPass{
-				Username: username,
-				Password: password,
-			},
-			JSONFromAddrs:  api.JSONFromAddrs{From: fromAddrsStr},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddrStr},
-		},
-		Name:         "testAsset",
-		Symbol:       "TEST",
-		Denomination: 1,
-		InitialHolders: []*Holder{{
-			Amount:  123456789,
-			Address: addrStr,
-		}},
-	}, &reply)
-	if err != nil {
-		t.Fatal(err)
-	} else if reply.ChangeAddr != changeAddrStr {
-		t.Fatalf("expected change address %s but got %s", changeAddrStr, reply.ChangeAddr)
+			err = s.CreateFixedCapAsset(nil, &CreateAssetArgs{
+				JSONSpendHeader: api.JSONSpendHeader{
+					UserPass: api.UserPass{
+						Username: username,
+						Password: password,
+					},
+					JSONFromAddrs:  api.JSONFromAddrs{From: fromAddrsStr},
+					JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddrStr},
+				},
+				Name:         "testAsset",
+				Symbol:       "TEST",
+				Denomination: 1,
+				InitialHolders: []*Holder{{
+					Amount:  123456789,
+					Address: addrStr,
+				}},
+			}, &reply)
+			if err != nil {
+				t.Fatal(err)
+			} else if reply.ChangeAddr != changeAddrStr {
+				t.Fatalf("expected change address %s but got %s", changeAddrStr, reply.ChangeAddr)
+			}
+		})
 	}
 }
 
 func TestCreateVariableCapAsset(t *testing.T) {
-	_, vm, s, _ := setupWithKeys(t)
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, vm, s, _, _ := setupWithKeys(t, tc.avaxAsset)
+			defer func() {
+				if err := vm.Shutdown(); err != nil {
+					t.Fatal(err)
+				}
+				vm.ctx.Lock.Unlock()
+			}()
 
-	reply := AssetIDChangeAddr{}
-	addrStr, err := vm.FormatLocalAddress(keys[0].PublicKey().Address())
-	if err != nil {
-		t.Fatal(err)
-	}
-	changeAddrStr, err := vm.FormatLocalAddress(testChangeAddr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, fromAddrsStr := sampleAddrs(t, vm, addrs)
+			reply := AssetIDChangeAddr{}
+			minterAddrStr, err := vm.FormatLocalAddress(keys[0].PublicKey().Address())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, fromAddrsStr := sampleAddrs(t, vm, addrs)
+			changeAddrStr := fromAddrsStr[0]
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	err = s.CreateVariableCapAsset(nil, &CreateVariableCapAssetArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass: api.UserPass{
-				Username: username,
-				Password: password,
-			},
-			JSONFromAddrs:  api.JSONFromAddrs{From: fromAddrsStr},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddrStr},
-		},
-		Name:   "test asset",
-		Symbol: "TEST",
-		MinterSets: []Owners{
-			{
-				Threshold: 1,
-				Minters: []string{
-					addrStr,
+			err = s.CreateVariableCapAsset(nil, &CreateAssetArgs{
+				JSONSpendHeader: api.JSONSpendHeader{
+					UserPass: api.UserPass{
+						Username: username,
+						Password: password,
+					},
+					JSONFromAddrs:  api.JSONFromAddrs{From: fromAddrsStr},
+					JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddrStr},
 				},
-			},
-		},
-	}, &reply)
-	if err != nil {
-		t.Fatal(err)
-	} else if reply.ChangeAddr != changeAddrStr {
-		t.Fatalf("expected change address %s but got %s", changeAddrStr, reply.ChangeAddr)
-	}
+				Name:   "test asset",
+				Symbol: "TEST",
+				MinterSets: []Owners{
+					{
+						Threshold: 1,
+						Minters: []string{
+							minterAddrStr,
+						},
+					},
+				},
+			}, &reply)
+			if err != nil {
+				t.Fatal(err)
+			} else if reply.ChangeAddr != changeAddrStr {
+				t.Fatalf("expected change address %s but got %s", changeAddrStr, reply.ChangeAddr)
+			}
 
-	createAssetTx := UniqueTx{
-		vm:   vm,
-		txID: reply.AssetID,
-	}
-	if status := createAssetTx.Status(); status != choices.Processing {
-		t.Fatalf("CreateVariableCapAssetTx status should have been Processing, but was %s", status)
-	}
-	if err := createAssetTx.Accept(); err != nil {
-		t.Fatalf("Failed to accept CreateVariableCapAssetTx due to: %s", err)
-	}
+			createAssetTx := UniqueTx{
+				vm:   vm,
+				txID: reply.AssetID,
+			}
+			if status := createAssetTx.Status(); status != choices.Processing {
+				t.Fatalf("CreateVariableCapAssetTx status should have been Processing, but was %s", status)
+			}
+			if err := createAssetTx.Accept(); err != nil {
+				t.Fatalf("Failed to accept CreateVariableCapAssetTx due to: %s", err)
+			}
 
-	createdAssetID := reply.AssetID.String()
-	// Test minting of the created variable cap asset
-	mintArgs := &MintArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass: api.UserPass{
-				Username: username,
-				Password: password,
-			},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddrStr},
-		},
-		Amount:  200,
-		AssetID: createdAssetID,
-		To:      addrStr,
-	}
-	mintReply := &api.JSONTxIDChangeAddr{}
-	if err := s.Mint(nil, mintArgs, mintReply); err != nil {
-		t.Fatalf("Failed to mint variable cap asset due to: %s", err)
-	} else if mintReply.ChangeAddr != changeAddrStr {
-		t.Fatalf("expected change address %s but got %s", changeAddrStr, mintReply.ChangeAddr)
-	}
+			createdAssetID := reply.AssetID.String()
+			// Test minting of the created variable cap asset
+			mintArgs := &MintArgs{
+				JSONSpendHeader: api.JSONSpendHeader{
+					UserPass: api.UserPass{
+						Username: username,
+						Password: password,
+					},
+					JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddrStr},
+				},
+				Amount:  200,
+				AssetID: createdAssetID,
+				To:      minterAddrStr, // Send newly minted tokens to this address
+			}
+			mintReply := &api.JSONTxIDChangeAddr{}
+			if err := s.Mint(nil, mintArgs, mintReply); err != nil {
+				t.Fatalf("Failed to mint variable cap asset due to: %s", err)
+			} else if mintReply.ChangeAddr != changeAddrStr {
+				t.Fatalf("expected change address %s but got %s", changeAddrStr, mintReply.ChangeAddr)
+			}
 
-	mintTx := UniqueTx{
-		vm:   vm,
-		txID: mintReply.TxID,
-	}
+			mintTx := UniqueTx{
+				vm:   vm,
+				txID: mintReply.TxID,
+			}
 
-	if status := mintTx.Status(); status != choices.Processing {
-		t.Fatalf("MintTx status should have been Processing, but was %s", status)
-	}
-	if err := mintTx.Accept(); err != nil {
-		t.Fatalf("Failed to accept MintTx due to: %s", err)
-	}
+			if status := mintTx.Status(); status != choices.Processing {
+				t.Fatalf("MintTx status should have been Processing, but was %s", status)
+			}
+			if err := mintTx.Accept(); err != nil {
+				t.Fatalf("Failed to accept MintTx due to: %s", err)
+			}
 
-	sendArgs := &SendArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass: api.UserPass{
-				Username: username,
-				Password: password,
-			},
-			JSONFromAddrs:  api.JSONFromAddrs{From: fromAddrsStr},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddrStr},
-		},
-		SendOutput: SendOutput{
-			Amount:  200,
-			AssetID: createdAssetID,
-			To:      addrStr,
-		},
-	}
-	sendReply := &api.JSONTxIDChangeAddr{}
-	if err := s.Send(nil, sendArgs, sendReply); err != nil {
-		t.Fatalf("Failed to send newly minted variable cap asset due to: %s", err)
-	} else if sendReply.ChangeAddr != changeAddrStr {
-		t.Fatalf("expected change address to be %s but got %s", changeAddrStr, sendReply.ChangeAddr)
+			sendArgs := &SendArgs{
+				JSONSpendHeader: api.JSONSpendHeader{
+					UserPass: api.UserPass{
+						Username: username,
+						Password: password,
+					},
+					JSONFromAddrs:  api.JSONFromAddrs{From: []string{minterAddrStr}},
+					JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddrStr},
+				},
+				SendOutput: SendOutput{
+					Amount:  200,
+					AssetID: createdAssetID,
+					To:      fromAddrsStr[0],
+				},
+			}
+			sendReply := &api.JSONTxIDChangeAddr{}
+			if err := s.Send(nil, sendArgs, sendReply); err != nil {
+				t.Fatalf("Failed to send newly minted variable cap asset due to: %s", err)
+			} else if sendReply.ChangeAddr != changeAddrStr {
+				t.Fatalf("expected change address to be %s but got %s", changeAddrStr, sendReply.ChangeAddr)
+			}
+		})
 	}
 }
 
 func TestNFTWorkflow(t *testing.T) {
-	_, vm, s, _ := setupWithKeys(t)
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, vm, s, _, _ := setupWithKeys(t, tc.avaxAsset)
+			defer func() {
+				if err := vm.Shutdown(); err != nil {
+					t.Fatal(err)
+				}
+				vm.ctx.Lock.Unlock()
+			}()
 
-	fromAddrs, fromAddrsStr := sampleAddrs(t, vm, addrs)
+			fromAddrs, fromAddrsStr := sampleAddrs(t, vm, addrs)
 
-	// Test minting of the created variable cap asset
-	addrStr, err := vm.FormatLocalAddress(keys[0].PublicKey().Address())
-	if err != nil {
-		t.Fatal(err)
-	}
+			// Test minting of the created variable cap asset
+			addrStr, err := vm.FormatLocalAddress(keys[0].PublicKey().Address())
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	createArgs := &CreateNFTAssetArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass: api.UserPass{
-				Username: username,
-				Password: password,
-			},
-			JSONFromAddrs:  api.JSONFromAddrs{From: fromAddrsStr},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: fromAddrsStr[0]},
-		},
-		Name:   "BIG COIN",
-		Symbol: "COIN",
-		MinterSets: []Owners{
-			{
-				Threshold: 1,
-				Minters: []string{
-					addrStr,
+			createArgs := &CreateNFTAssetArgs{
+				JSONSpendHeader: api.JSONSpendHeader{
+					UserPass: api.UserPass{
+						Username: username,
+						Password: password,
+					},
+					JSONFromAddrs:  api.JSONFromAddrs{From: fromAddrsStr},
+					JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: fromAddrsStr[0]},
 				},
-			},
-		},
-	}
-	createReply := &AssetIDChangeAddr{}
-	if err := s.CreateNFTAsset(nil, createArgs, createReply); err != nil {
-		t.Fatalf("Failed to mint variable cap asset due to: %s", err)
-	} else if createReply.ChangeAddr != fromAddrsStr[0] {
-		t.Fatalf("expected change address to be %s but got %s", fromAddrsStr[0], createReply.ChangeAddr)
-	}
+				Name:   "BIG COIN",
+				Symbol: "COIN",
+				MinterSets: []Owners{
+					{
+						Threshold: 1,
+						Minters: []string{
+							addrStr,
+						},
+					},
+				},
+			}
+			createReply := &AssetIDChangeAddr{}
+			if err := s.CreateNFTAsset(nil, createArgs, createReply); err != nil {
+				t.Fatalf("Failed to mint variable cap asset due to: %s", err)
+			} else if createReply.ChangeAddr != fromAddrsStr[0] {
+				t.Fatalf("expected change address to be %s but got %s", fromAddrsStr[0], createReply.ChangeAddr)
+			}
 
-	assetID := createReply.AssetID
-	createNFTTx := UniqueTx{
-		vm:   vm,
-		txID: createReply.AssetID,
-	}
-	// Accept the transaction so that we can Mint NFTs for the test
-	if createNFTTx.Status() != choices.Processing {
-		t.Fatalf("CreateNFTTx should have been processing after creating the NFT")
-	}
-	if err := createNFTTx.Accept(); err != nil {
-		t.Fatalf("Failed to accept CreateNFT transaction: %s", err)
-	} else if err := verifyTxFeeDeducted(t, s, fromAddrs, 1); err != nil {
-		t.Fatal(err)
-	}
+			assetID := createReply.AssetID
+			createNFTTx := UniqueTx{
+				vm:   vm,
+				txID: createReply.AssetID,
+			}
+			// Accept the transaction so that we can Mint NFTs for the test
+			if createNFTTx.Status() != choices.Processing {
+				t.Fatalf("CreateNFTTx should have been processing after creating the NFT")
+			}
+			if err := createNFTTx.Accept(); err != nil {
+				t.Fatalf("Failed to accept CreateNFT transaction: %s", err)
+			} else if err := verifyTxFeeDeducted(t, s, fromAddrs, 1); err != nil {
+				t.Fatal(err)
+			}
 
-	mintArgs := &MintNFTArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass: api.UserPass{
-				Username: username,
-				Password: password,
-			},
-			JSONFromAddrs:  api.JSONFromAddrs{},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: fromAddrsStr[0]},
-		},
-		AssetID:  assetID.String(),
-		Payload:  formatting.Hex{Bytes: []byte{1, 2, 3, 4, 5}}.String(),
-		To:       addrStr,
-		Encoding: formatting.HexEncoding,
-	}
-	mintReply := &api.JSONTxIDChangeAddr{}
+			payload, err := formatting.EncodeWithChecksum(formatting.Hex, []byte{1, 2, 3, 4, 5})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mintArgs := &MintNFTArgs{
+				JSONSpendHeader: api.JSONSpendHeader{
+					UserPass: api.UserPass{
+						Username: username,
+						Password: password,
+					},
+					JSONFromAddrs:  api.JSONFromAddrs{},
+					JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: fromAddrsStr[0]},
+				},
+				AssetID:  assetID.String(),
+				Payload:  payload,
+				To:       addrStr,
+				Encoding: formatting.Hex,
+			}
+			mintReply := &api.JSONTxIDChangeAddr{}
 
-	if err := s.MintNFT(nil, mintArgs, mintReply); err != nil {
-		t.Fatalf("MintNFT returned an error: %s", err)
-	} else if createReply.ChangeAddr != fromAddrsStr[0] {
-		t.Fatalf("expected change address to be %s but got %s", fromAddrsStr[0], mintReply.ChangeAddr)
-	}
+			if err := s.MintNFT(nil, mintArgs, mintReply); err != nil {
+				t.Fatalf("MintNFT returned an error: %s", err)
+			} else if createReply.ChangeAddr != fromAddrsStr[0] {
+				t.Fatalf("expected change address to be %s but got %s", fromAddrsStr[0], mintReply.ChangeAddr)
+			}
 
-	mintNFTTx := UniqueTx{
-		vm:   vm,
-		txID: mintReply.TxID,
-	}
-	if mintNFTTx.Status() != choices.Processing {
-		t.Fatal("MintNFTTx should have been processing after minting the NFT")
-	}
+			mintNFTTx := UniqueTx{
+				vm:   vm,
+				txID: mintReply.TxID,
+			}
+			if mintNFTTx.Status() != choices.Processing {
+				t.Fatal("MintNFTTx should have been processing after minting the NFT")
+			}
 
-	// Accept the transaction so that we can send the newly minted NFT
-	if err := mintNFTTx.Accept(); err != nil {
-		t.Fatalf("Failed to accept MintNFTTx: %s", err)
-	}
+			// Accept the transaction so that we can send the newly minted NFT
+			if err := mintNFTTx.Accept(); err != nil {
+				t.Fatalf("Failed to accept MintNFTTx: %s", err)
+			}
 
-	sendArgs := &SendNFTArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass: api.UserPass{
-				Username: username,
-				Password: password,
-			},
-			JSONFromAddrs:  api.JSONFromAddrs{},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: fromAddrsStr[0]},
-		},
-		AssetID: assetID.String(),
-		GroupID: 0,
-		To:      addrStr,
-	}
-	sendReply := &api.JSONTxIDChangeAddr{}
-	if err := s.SendNFT(nil, sendArgs, sendReply); err != nil {
-		t.Fatalf("Failed to send NFT due to: %s", err)
-	} else if sendReply.ChangeAddr != fromAddrsStr[0] {
-		t.Fatalf("expected change address to be %s but got %s", fromAddrsStr[0], sendReply.ChangeAddr)
+			sendArgs := &SendNFTArgs{
+				JSONSpendHeader: api.JSONSpendHeader{
+					UserPass: api.UserPass{
+						Username: username,
+						Password: password,
+					},
+					JSONFromAddrs:  api.JSONFromAddrs{},
+					JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: fromAddrsStr[0]},
+				},
+				AssetID: assetID.String(),
+				GroupID: 0,
+				To:      addrStr,
+			}
+			sendReply := &api.JSONTxIDChangeAddr{}
+			if err := s.SendNFT(nil, sendArgs, sendReply); err != nil {
+				t.Fatalf("Failed to send NFT due to: %s", err)
+			} else if sendReply.ChangeAddr != fromAddrsStr[0] {
+				t.Fatalf("expected change address to be %s but got %s", fromAddrsStr[0], sendReply.ChangeAddr)
+			}
+		})
 	}
 }
 
 func TestImportExportKey(t *testing.T) {
-	_, vm, s, _ := setup(t)
+	_, vm, s, _, _ := setup(t, true)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
@@ -958,13 +2405,16 @@ func TestImportExportKey(t *testing.T) {
 	}
 	sk := skIntf.(*crypto.PrivateKeySECP256K1R)
 
-	formattedKey := formatting.CB58{Bytes: sk.Bytes()}
+	privKeyStr, err := formatting.EncodeWithChecksum(formatting.CB58, sk.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
 	importArgs := &ImportKeyArgs{
 		UserPass: api.UserPass{
 			Username: username,
 			Password: password,
 		},
-		PrivateKey: constants.SecretKeyPrefix + formatting.CB58{Bytes: sk.Bytes()}.String(),
+		PrivateKey: constants.SecretKeyPrefix + privKeyStr,
 	}
 	importReply := &api.JSONAddress{}
 	if err = s.ImportKey(nil, importArgs, importReply); err != nil {
@@ -991,17 +2441,17 @@ func TestImportExportKey(t *testing.T) {
 		t.Fatalf("ExportKeyReply private key: %s mssing secret key prefix: %s", exportReply.PrivateKey, constants.SecretKeyPrefix)
 	}
 
-	exportedKey := formatting.CB58{}
-	if err := exportedKey.FromString(strings.TrimPrefix(exportReply.PrivateKey, constants.SecretKeyPrefix)); err != nil {
+	parsedKeyBytes, err := formatting.Decode(formatting.CB58, strings.TrimPrefix(exportReply.PrivateKey, constants.SecretKeyPrefix))
+	if err != nil {
 		t.Fatal("Failed to parse exported private key")
 	}
-	if !bytes.Equal(exportedKey.Bytes, formattedKey.Bytes) {
+	if !bytes.Equal(sk.Bytes(), parsedKeyBytes) {
 		t.Fatal("Unexpected key was found in ExportKeyReply")
 	}
 }
 
 func TestImportAVMKeyNoDuplicates(t *testing.T) {
-	_, vm, s, _ := setup(t)
+	_, vm, s, _, _ := setup(t, true)
 	ctx := vm.ctx
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
@@ -1016,13 +2466,16 @@ func TestImportAVMKeyNoDuplicates(t *testing.T) {
 		t.Fatalf("problem generating private key: %s", err)
 	}
 	sk := skIntf.(*crypto.PrivateKeySECP256K1R)
-
+	privKeyStr, err := formatting.EncodeWithChecksum(formatting.CB58, sk.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
 	args := ImportKeyArgs{
 		UserPass: api.UserPass{
 			Username: username,
 			Password: password,
 		},
-		PrivateKey: constants.SecretKeyPrefix + formatting.CB58{Bytes: sk.Bytes()}.String(),
+		PrivateKey: constants.SecretKeyPrefix + privKeyStr,
 	}
 	reply := api.JSONAddress{}
 	if err = s.ImportKey(nil, &args, &reply); err != nil {
@@ -1066,7 +2519,7 @@ func TestImportAVMKeyNoDuplicates(t *testing.T) {
 }
 
 func TestSend(t *testing.T) {
-	genesisBytes, vm, s, _ := setupWithKeys(t)
+	_, vm, s, _, genesisTx := setupWithKeys(t, true)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
@@ -1074,7 +2527,6 @@ func TestSend(t *testing.T) {
 		vm.ctx.Lock.Unlock()
 	}()
 
-	genesisTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
 	assetID := genesisTx.ID()
 	addr := keys[0].PublicKey().Address()
 
@@ -1116,80 +2568,83 @@ func TestSend(t *testing.T) {
 		t.Fatalf("Expected to find 1 pending tx after send, but found %d", len(pendingTxs))
 	}
 
-	if !reply.TxID.Equals(pendingTxs[0].ID()) {
+	if reply.TxID != pendingTxs[0].ID() {
 		t.Fatal("Transaction ID returned by Send does not match the transaction found in vm's pending transactions")
 	}
 }
 
 func TestSendMultiple(t *testing.T) {
-	genesisBytes, vm, s, _ := setupWithKeys(t)
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, vm, s, _, genesisTx := setupWithKeys(t, tc.avaxAsset)
+			defer func() {
+				if err := vm.Shutdown(); err != nil {
+					t.Fatal(err)
+				}
+				vm.ctx.Lock.Unlock()
+			}()
 
-	genesisTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
-	assetID := genesisTx.ID()
-	addr := keys[0].PublicKey().Address()
+			assetID := genesisTx.ID()
+			addr := keys[0].PublicKey().Address()
 
-	addrStr, err := vm.FormatLocalAddress(addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	changeAddrStr, err := vm.FormatLocalAddress(testChangeAddr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, fromAddrsStr := sampleAddrs(t, vm, addrs)
+			addrStr, err := vm.FormatLocalAddress(addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changeAddrStr, err := vm.FormatLocalAddress(testChangeAddr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, fromAddrsStr := sampleAddrs(t, vm, addrs)
 
-	args := &SendMultipleArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass: api.UserPass{
-				Username: username,
-				Password: password,
-			},
-			JSONFromAddrs:  api.JSONFromAddrs{From: fromAddrsStr},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddrStr},
-		},
-		Outputs: []SendOutput{
-			{
-				Amount:  500,
-				AssetID: assetID.String(),
-				To:      addrStr,
-			},
-			{
-				Amount:  1000,
-				AssetID: assetID.String(),
-				To:      addrStr,
-			},
-		},
-	}
-	reply := &api.JSONTxIDChangeAddr{}
-	vm.timer.Cancel()
-	if err := s.SendMultiple(nil, args, reply); err != nil {
-		t.Fatalf("Failed to send transaction: %s", err)
-	} else if reply.ChangeAddr != changeAddrStr {
-		t.Fatalf("expected change address to be %s but got %s", changeAddrStr, reply.ChangeAddr)
-	}
+			args := &SendMultipleArgs{
+				JSONSpendHeader: api.JSONSpendHeader{
+					UserPass: api.UserPass{
+						Username: username,
+						Password: password,
+					},
+					JSONFromAddrs:  api.JSONFromAddrs{From: fromAddrsStr},
+					JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddrStr},
+				},
+				Outputs: []SendOutput{
+					{
+						Amount:  500,
+						AssetID: assetID.String(),
+						To:      addrStr,
+					},
+					{
+						Amount:  1000,
+						AssetID: assetID.String(),
+						To:      addrStr,
+					},
+				},
+			}
+			reply := &api.JSONTxIDChangeAddr{}
+			vm.timer.Cancel()
+			if err := s.SendMultiple(nil, args, reply); err != nil {
+				t.Fatalf("Failed to send transaction: %s", err)
+			} else if reply.ChangeAddr != changeAddrStr {
+				t.Fatalf("expected change address to be %s but got %s", changeAddrStr, reply.ChangeAddr)
+			}
 
-	pendingTxs := vm.txs
-	if len(pendingTxs) != 1 {
-		t.Fatalf("Expected to find 1 pending tx after send, but found %d", len(pendingTxs))
-	}
+			pendingTxs := vm.txs
+			if len(pendingTxs) != 1 {
+				t.Fatalf("Expected to find 1 pending tx after send, but found %d", len(pendingTxs))
+			}
 
-	if !reply.TxID.Equals(pendingTxs[0].ID()) {
-		t.Fatal("Transaction ID returned by SendMultiple does not match the transaction found in vm's pending transactions")
-	}
+			if reply.TxID != pendingTxs[0].ID() {
+				t.Fatal("Transaction ID returned by SendMultiple does not match the transaction found in vm's pending transactions")
+			}
 
-	if _, err = vm.GetTx(reply.TxID); err != nil {
-		t.Fatalf("Failed to retrieve created transaction: %s", err)
+			if _, err = vm.GetTx(reply.TxID); err != nil {
+				t.Fatalf("Failed to retrieve created transaction: %s", err)
+			}
+		})
 	}
 }
 
 func TestCreateAndListAddresses(t *testing.T) {
-	_, vm, s, _ := setup(t)
+	_, vm, s, _, _ := setup(t, true)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
@@ -1227,60 +2682,63 @@ func TestCreateAndListAddresses(t *testing.T) {
 	t.Fatalf("Failed to find newly created address among %d addresses", len(listReply.Addresses))
 }
 
-func TestImportAVAX(t *testing.T) {
-	genesisBytes, vm, s, m := setupWithKeys(t)
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
-	genesisTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
-	assetID := genesisTx.ID()
-	addr0 := keys[0].PublicKey().Address()
+func TestImport(t *testing.T) {
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, vm, s, m, genesisTx := setupWithKeys(t, tc.avaxAsset)
+			defer func() {
+				if err := vm.Shutdown(); err != nil {
+					t.Fatal(err)
+				}
+				vm.ctx.Lock.Unlock()
+			}()
+			assetID := genesisTx.ID()
+			addr0 := keys[0].PublicKey().Address()
 
-	// Must set AVAX assetID to be the correct asset since only AVAX can be imported
-	utxo := &avax.UTXO{
-		UTXOID: avax.UTXOID{TxID: ids.Empty},
-		Asset:  avax.Asset{ID: assetID},
-		Out: &secp256k1fx.TransferOutput{
-			Amt: 7,
-			OutputOwners: secp256k1fx.OutputOwners{
-				Threshold: 1,
-				Addrs:     []ids.ShortID{addr0},
-			},
-		},
-	}
-	utxoBytes, err := vm.codec.Marshal(utxo)
-	if err != nil {
-		t.Fatal(err)
-	}
+			utxo := &avax.UTXO{
+				UTXOID: avax.UTXOID{TxID: ids.Empty},
+				Asset:  avax.Asset{ID: assetID},
+				Out: &secp256k1fx.TransferOutput{
+					Amt: 7,
+					OutputOwners: secp256k1fx.OutputOwners{
+						Threshold: 1,
+						Addrs:     []ids.ShortID{addr0},
+					},
+				},
+			}
+			utxoBytes, err := vm.codec.Marshal(codecVersion, utxo)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	peerSharedMemory := m.NewSharedMemory(platformChainID)
-	if err := peerSharedMemory.Put(vm.ctx.ChainID, []*atomic.Element{{
-		Key:   utxo.InputID().Bytes(),
-		Value: utxoBytes,
-		Traits: [][]byte{
-			addr0.Bytes(),
-		},
-	}}); err != nil {
-		t.Fatal(err)
-	}
+			peerSharedMemory := m.NewSharedMemory(platformChainID)
+			utxoID := utxo.InputID()
+			if err := peerSharedMemory.Apply(map[ids.ID]*atomic.Requests{vm.ctx.ChainID: {PutRequests: []*atomic.Element{{
+				Key:   utxoID[:],
+				Value: utxoBytes,
+				Traits: [][]byte{
+					addr0.Bytes(),
+				},
+			}}}}); err != nil {
+				t.Fatal(err)
+			}
 
-	addrStr, err := vm.FormatLocalAddress(keys[0].PublicKey().Address())
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := &ImportArgs{
-		UserPass: api.UserPass{
-			Username: username,
-			Password: password,
-		},
-		SourceChain: "P",
-		To:          addrStr,
-	}
-	reply := &api.JSONTxID{}
-	if err := s.ImportAVAX(nil, args, reply); err != nil {
-		t.Fatalf("Failed to import AVAX due to %s", err)
+			addrStr, err := vm.FormatLocalAddress(keys[0].PublicKey().Address())
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := &ImportArgs{
+				UserPass: api.UserPass{
+					Username: username,
+					Password: password,
+				},
+				SourceChain: "P",
+				To:          addrStr,
+			}
+			reply := &api.JSONTxID{}
+			if err := s.Import(nil, args, reply); err != nil {
+				t.Fatalf("Failed to import AVAX due to %s", err)
+			}
+		})
 	}
 }

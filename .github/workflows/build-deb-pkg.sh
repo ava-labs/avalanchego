@@ -14,11 +14,12 @@ OK=`cp ./build/avalanchego $AVALANCHE_BUILD_BIN_DIR`
 if [[ $OK -ne 0 ]]; then
   exit $OK;
 fi
-OK=`cp ./build/plugins/evm $AVALANCHE_LIB_DIR`
+OK=`cp -r ./build/plugins $AVALANCHE_LIB_DIR`
 if [[ $OK -ne 0 ]]; then
   exit $OK;
 fi
-OK=`cp $TEMPLATE/control $DEBIAN_CONF`
+
+OK=`cp $TEMPLATE/control $DEBIAN_CONF/control`
 if [[ $OK -ne 0 ]]; then
   exit $OK;
 fi
@@ -28,9 +29,12 @@ cd $PKG_ROOT
 echo "Tag: $TAG"
 VER=$TAG
 if [[ $TAG =~ ^v ]]; then
-  VER=$(echo $TAG | cut -d'v' -f 2)
+  VER=$(echo $TAG | tr -d 'v')
 fi
 NEW_VERSION_STRING="Version: $VER"
+NEW_ARCH_STRING="Architecture: $ARCH"
 sed -i "s/Version.*/$NEW_VERSION_STRING/g" debian/DEBIAN/control
-dpkg-deb --build debian avalanchego-linux_$TAG.deb
-aws s3 cp avalanchego-linux_$TAG.deb s3://$BUCKET/linux/
+sed -i "s/Architecture.*/$NEW_ARCH_STRING/g" debian/DEBIAN/control
+dpkg-deb --build debian avalanchego-$TAG-$ARCH.deb
+aws s3 cp avalanchego-$TAG-$ARCH.deb s3://${BUCKET}/linux/debs/ubuntu/$RELEASE/$ARCH/
+rm -rf $PKG_ROOT

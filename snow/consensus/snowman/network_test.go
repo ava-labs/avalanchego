@@ -41,7 +41,7 @@ func (n *Network) Initialize(params snowball.Parameters, numColors int) {
 			IDV:     ids.Empty.Prefix(uint64(rand.Int63())),
 			StatusV: choices.Processing,
 		},
-		ParentV: Genesis,
+		ParentV: Genesis.IDV,
 		HeightV: 0,
 	})
 
@@ -53,7 +53,7 @@ func (n *Network) Initialize(params snowball.Parameters, numColors int) {
 				IDV:     ids.Empty.Prefix(uint64(rand.Int63())),
 				StatusV: choices.Processing,
 			},
-			ParentV: dependency,
+			ParentV: dependency.IDV,
 			HeightV: dependency.HeightV + 1,
 		})
 	}
@@ -61,14 +61,14 @@ func (n *Network) Initialize(params snowball.Parameters, numColors int) {
 
 func (n *Network) AddNode(sm Consensus) error {
 	n.params.Metrics = prometheus.NewRegistry()
-	if err := sm.Initialize(snow.DefaultContextTest(), n.params, Genesis.ID()); err != nil {
+	if err := sm.Initialize(snow.DefaultContextTest(), n.params, Genesis.ID(), Genesis.Height()); err != nil {
 		return err
 	}
 
 	n.shuffleColors()
-	deps := map[[32]byte]Block{}
+	deps := map[ids.ID]ids.ID{}
 	for _, blk := range n.colors {
-		myDep, found := deps[blk.ParentV.ID().Key()]
+		myDep, found := deps[blk.ParentV]
 		if !found {
 			myDep = blk.Parent()
 		}
@@ -85,7 +85,7 @@ func (n *Network) AddNode(sm Consensus) error {
 		if err := sm.Add(myVtx); err != nil {
 			return err
 		}
-		deps[myVtx.ID().Key()] = myDep
+		deps[myVtx.ID()] = myDep
 	}
 	n.nodes = append(n.nodes, sm)
 	n.running = append(n.running, sm)
@@ -131,7 +131,7 @@ func (n *Network) Agreement() bool {
 	}
 	pref := n.nodes[0].Preference()
 	for _, node := range n.nodes {
-		if !pref.Equals(node.Preference()) {
+		if pref != node.Preference() {
 			return false
 		}
 	}

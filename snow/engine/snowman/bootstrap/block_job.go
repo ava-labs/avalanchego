@@ -17,6 +17,8 @@ import (
 	"github.com/ava-labs/avalanchego/utils/logging"
 )
 
+var errMissingDependenciesOnAccept = errors.New("attempting to accept a block with missing dependencies")
+
 type parser struct {
 	log                     logging.Logger
 	numAccepted, numDropped prometheus.Counter
@@ -29,35 +31,49 @@ func (p *parser) Parse(blkBytes []byte) (queue.Job, error) {
 		return nil, err
 	}
 	return &blockJob{
+		parser:      p,
 		log:         p.log,
 		numAccepted: p.numAccepted,
 		numDropped:  p.numDropped,
 		blk:         blk,
+		vm:          p.vm,
 	}, nil
 }
 
 type blockJob struct {
+	parser                  *parser
 	log                     logging.Logger
 	numAccepted, numDropped prometheus.Counter
 	blk                     snowman.Block
+	vm                      block.Getter
 }
 
 func (b *blockJob) ID() ids.ID { return b.blk.ID() }
 func (b *blockJob) MissingDependencies() (ids.Set, error) {
 	missing := ids.Set{}
-	if parent := b.blk.Parent(); parent.Status() != choices.Accepted {
-		missing.Add(parent.ID())
+	parentID := b.blk.Parent()
+	if parent, err := b.vm.GetBlock(parentID); err != nil || parent.Status() != choices.Accepted {
+		missing.Add(parentID)
 	}
 	return missing, nil
 }
+
+func (b *blockJob) HasMissingDependencies() (bool, error) {
+	parentID := b.blk.Parent()
+	if parent, err := b.vm.GetBlock(parentID); err != nil || parent.Status() != choices.Accepted {
+		return true, nil
+	}
+	return false, nil
+}
+
 func (b *blockJob) Execute() error {
-	deps, err := b.MissingDependencies()
+	hasMissingDeps, err := b.HasMissingDependencies()
 	if err != nil {
 		return err
 	}
-	if deps.Len() != 0 {
+	if hasMissingDeps {
 		b.numDropped.Inc()
-		return errors.New("attempting to accept a block with missing dependencies")
+		return errMissingDependenciesOnAccept
 	}
 	status := b.blk.Status()
 	switch status {
@@ -65,15 +81,16 @@ func (b *blockJob) Execute() error {
 		b.numDropped.Inc()
 		return fmt.Errorf("attempting to execute block with status %s", status)
 	case choices.Processing:
+		blkID := b.blk.ID()
 		if err := b.blk.Verify(); err != nil {
-			return fmt.Errorf("block %s failed verification during bootstrapping due to: %w",
-				b.blk.ID(), err)
+			b.log.Error("block %s failed verification during bootstrapping due to %s", blkID, err)
+			return fmt.Errorf("failed to verify block in bootstrapping: %w", err)
 		}
 
 		b.numAccepted.Inc()
+		b.log.Trace("accepting block %s in bootstrapping", blkID)
 		if err := b.blk.Accept(); err != nil {
-			b.log.Debug("block %s failed to accept during bootstrapping due to %s",
-				b.blk.ID(), err)
+			b.log.Debug("block %s failed to accept during bootstrapping due to %s", blkID, err)
 			return fmt.Errorf("failed to accept block in bootstrapping: %w", err)
 		}
 	}

@@ -14,7 +14,7 @@ type voter struct {
 	t         *Transitive
 	vdr       ids.ShortID
 	requestID uint32
-	response  ids.Set
+	response  []ids.ID
 	deps      ids.Set
 }
 
@@ -34,24 +34,31 @@ func (v *voter) Update() {
 		return
 	}
 
-	results, finished := v.t.polls.Vote(v.requestID, v.vdr, v.response.List())
-	if !finished {
+	results := v.t.polls.Vote(v.requestID, v.vdr, v.response)
+	if len(results) == 0 {
 		return
 	}
-	results, err := v.bubbleVotes(results)
-	if err != nil {
-		v.t.errs.Add(err)
-		return
-	}
-
-	v.t.Ctx.Log.Debug("Finishing poll with:\n%s", &results)
-	if err := v.t.Consensus.RecordPoll(results); err != nil {
-		v.t.errs.Add(err)
-		return
+	for _, result := range results {
+		_, err := v.bubbleVotes(result)
+		if err != nil {
+			v.t.errs.Add(err)
+			return
+		}
 	}
 
-	txs := []snowstorm.Tx(nil)
-	for _, orphanID := range v.t.Consensus.Orphans().List() {
+	for _, result := range results {
+		result := result
+
+		v.t.Ctx.Log.Debug("Finishing poll with:\n%s", &result)
+		if err := v.t.Consensus.RecordPoll(result); err != nil {
+			v.t.errs.Add(err)
+			return
+		}
+	}
+
+	orphans := v.t.Consensus.Orphans()
+	txs := make([]snowstorm.Tx, 0, orphans.Len())
+	for orphanID := range orphans {
 		if tx, err := v.t.VM.GetTx(orphanID); err == nil {
 			txs = append(txs, tx)
 		} else {
@@ -61,7 +68,7 @@ func (v *voter) Update() {
 	if len(txs) > 0 {
 		v.t.Ctx.Log.Debug("Re-issuing %d transactions", len(txs))
 	}
-	if err := v.t.batch(txs, true /*=force*/, false /*empty*/); err != nil {
+	if _, err := v.t.batch(txs, true /*=force*/, false /*empty*/, false /*=limit*/); err != nil {
 		v.t.errs.Add(err)
 		return
 	}
@@ -72,18 +79,19 @@ func (v *voter) Update() {
 	}
 
 	v.t.Ctx.Log.Debug("Avalanche engine can't quiesce")
-	v.t.errs.Add(v.t.repoll())
+	v.t.repoll()
 }
 
 func (v *voter) bubbleVotes(votes ids.UniqueBag) (ids.UniqueBag, error) {
-	bubbledVotes := ids.UniqueBag{}
 	vertexHeap := vertex.NewHeap()
-	for _, vote := range votes.List() {
-		vtx, err := v.t.Manager.GetVertex(vote)
+	for vote, set := range votes {
+		vtx, err := v.t.Manager.GetVtx(vote)
 		if err != nil {
+			v.t.Ctx.Log.Debug("Dropping %d vote(s) for %s because we failed to fetch the vertex",
+				set.Len(), vote)
+			votes.RemoveSet(vote)
 			continue
 		}
-
 		vertexHeap.Push(vtx)
 	}
 
@@ -94,37 +102,34 @@ func (v *voter) bubbleVotes(votes ids.UniqueBag) (ids.UniqueBag, error) {
 		status := vtx.Status()
 
 		if !status.Fetched() {
-			v.t.Ctx.Log.Verbo("Dropping %d vote(s) for %s because the vertex is unknown",
+			v.t.Ctx.Log.Debug("Dropping %d vote(s) for %s because the vertex is unknown",
 				set.Len(), vtxID)
-			bubbledVotes.RemoveSet(vtx.ID())
+			votes.RemoveSet(vtxID)
 			continue
 		}
 
 		if status.Decided() {
-			v.t.Ctx.Log.Verbo("Dropping %d vote(s) for %s because the vertex is decided",
-				set.Len(), vtxID)
-			bubbledVotes.RemoveSet(vtx.ID())
+			v.t.Ctx.Log.Verbo("Dropping %d vote(s) for %s because the vertex is decided as %s",
+				set.Len(), vtxID, status)
+			votes.RemoveSet(vtxID)
 			continue
 		}
 
-		if v.t.Consensus.VertexIssued(vtx) {
-			v.t.Ctx.Log.Verbo("Applying %d vote(s) for %s", set.Len(), vtx.ID())
-			bubbledVotes.UnionSet(vtx.ID(), set)
-		} else {
+		if !v.t.Consensus.VertexIssued(vtx) {
 			v.t.Ctx.Log.Verbo("Bubbling %d vote(s) for %s because the vertex isn't issued",
-				set.Len(), vtx.ID())
-			bubbledVotes.RemoveSet(vtx.ID()) // Remove votes for this vertex because it hasn't been issued
+				set.Len(), vtxID)
+			votes.RemoveSet(vtxID) // Remove votes for this vertex because it hasn't been issued
 
 			parents, err := vtx.Parents()
 			if err != nil {
-				return bubbledVotes, err
+				return votes, err
 			}
 			for _, parentVtx := range parents {
-				bubbledVotes.UnionSet(parentVtx.ID(), set)
+				votes.UnionSet(parentVtx.ID(), set)
 				vertexHeap.Push(parentVtx)
 			}
 		}
 	}
 
-	return bubbledVotes, nil
+	return votes, nil
 }

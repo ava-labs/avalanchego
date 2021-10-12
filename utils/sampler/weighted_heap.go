@@ -29,10 +29,11 @@ type weightedHeap struct {
 }
 
 func (s *weightedHeap) Initialize(weights []uint64) error {
-	if len(weights) > len(s.heap) {
-		s.heap = make([]weightedHeapElement, len(weights))
+	numWeights := len(weights)
+	if numWeights <= cap(s.heap) {
+		s.heap = s.heap[:numWeights]
 	} else {
-		s.heap = s.heap[:len(weights)]
+		s.heap = make([]weightedHeapElement, numWeights)
 	}
 	for i, weight := range weights {
 		s.heap[i] = weightedHeapElement{
@@ -92,14 +93,26 @@ func (s *weightedHeap) Sample(value uint64) (int, error) {
 type innerSortWeightedHeap []weightedHeapElement
 
 func (lst innerSortWeightedHeap) Less(i, j int) bool {
-	return lst[i].weight > lst[j].weight
+	// By accounting for the initial index of the weights, this results in a
+	// stable sort. We do this rather than using `sort.Stable` because of the
+	// reported change in performance of the sort used.
+	if lst[i].weight > lst[j].weight {
+		return true
+	}
+	if lst[i].weight < lst[j].weight {
+		return false
+	}
+	return lst[i].index < lst[j].index
 }
+
 func (lst innerSortWeightedHeap) Len() int {
 	return len(lst)
 }
+
 func (lst innerSortWeightedHeap) Swap(i, j int) {
 	lst[j], lst[i] = lst[i], lst[j]
 }
+
 func sortWeightedHeap(heap []weightedHeapElement) {
 	sort.Sort(innerSortWeightedHeap(heap))
 }

@@ -8,11 +8,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
-
 	"github.com/ava-labs/avalanchego/api/keystore"
 	"github.com/ava-labs/avalanchego/chains/atomic"
-	"github.com/ava-labs/avalanchego/database/memdb"
+	"github.com/ava-labs/avalanchego/database/manager"
 	"github.com/ava-labs/avalanchego/database/mockdb"
 	"github.com/ava-labs/avalanchego/database/prefixdb"
 	"github.com/ava-labs/avalanchego/ids"
@@ -24,30 +22,35 @@ import (
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/units"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
+	"github.com/ava-labs/avalanchego/version"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
 	"github.com/ava-labs/avalanchego/vms/dilithium4fx"
 	"github.com/ava-labs/avalanchego/vms/nftfx"
 	"github.com/ava-labs/avalanchego/vms/propertyfx"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
+	"github.com/stretchr/testify/assert"
 )
 
-var networkID uint32 = 10
-var chainID = ids.NewID([32]byte{5, 4, 3, 2, 1})
-var platformChainID = ids.Empty.Prefix(0)
-var testTxFee = uint64(1000)
-var startBalance = uint64(50000)
+var (
+	networkID       uint32 = 10
+	chainID                = ids.ID{5, 4, 3, 2, 1}
+	platformChainID        = ids.Empty.Prefix(0)
+	testTxFee              = uint64(1000)
+	startBalance           = uint64(50000)
 
-var keys []*crypto.PrivateKeySECP256K1R
-var qKeys []*crypto.PrivateKeyDILITHIUM4
-var addrs []ids.ShortID // addrs[i] corresponds to keys[i]
+	keys  []*crypto.PrivateKeySECP256K1R
+	qKeys []*crypto.PrivateKeyDILITHIUM4
+	addrs []ids.ShortID // addrs[i] corresponds to keys[i]
 
-var assetID = ids.NewID([32]byte{1, 2, 3})
-var username = "bobby"
-var password = "StrnasfqewiurPasswdn56d" // #nosec G101
+	assetID        = ids.ID{1, 2, 3}
+	username       = "bobby"
+	password       = "StrnasfqewiurPasswdn56d" // #nosec G101
+	feeAssetName   = "TEST"
+	otherAssetName = "OTHER"
+)
 
 func init() {
-	cb58 := formatting.CB58{}
 	factory := crypto.FactorySECP256K1R{}
 	qFactory := crypto.FactoryDILITHIUM4{}
 
@@ -56,8 +59,8 @@ func init() {
 		"2MMvUMsxx6zsHSNXJdFD8yc5XkancvwyKPwpw4xUK3TCGDuNBY",
 		"cxb7KpGWhDMALTjNNSJ7UQkkomPesyWAPUaWRGdyeBNzR6f35",
 	} {
-		_ = cb58.FromString(key)
-		pk, _ := factory.ToPrivateKey(cb58.Bytes)
+		keyBytes, _ := formatting.Decode(formatting.CB58, key)
+		pk, _ := factory.ToPrivateKey(keyBytes)
 		keys = append(keys, pk.(*crypto.PrivateKeySECP256K1R))
 		addrs = append(addrs, pk.PublicKey().Address())
 	}
@@ -74,20 +77,20 @@ func init() {
 }
 
 type snLookup struct {
-	chainsToSubnet map[[32]byte]ids.ID
+	chainsToSubnet map[ids.ID]ids.ID
 }
 
 func (sn *snLookup) SubnetID(chainID ids.ID) (ids.ID, error) {
-	subnetID, ok := sn.chainsToSubnet[chainID.Key()]
+	subnetID, ok := sn.chainsToSubnet[chainID]
 	if !ok {
 		return ids.ID{}, errors.New("")
 	}
 	return subnetID, nil
 }
 
-func NewContext(t *testing.T) *snow.Context {
-	genesisBytes := BuildGenesisTest(t)
-	tx := GetAVAXTxFromGenesisTest(genesisBytes, t)
+func NewContext(tb testing.TB) *snow.Context {
+	genesisBytes := BuildGenesisTest(tb)
+	tx := GetAVAXTxFromGenesisTest(genesisBytes, tb)
 
 	ctx := snow.DefaultContextTest()
 	ctx.NetworkID = networkID
@@ -104,200 +107,273 @@ func NewContext(t *testing.T) *snow.Context {
 		aliaser.Alias(platformChainID, platformChainID.String()),
 	)
 	if errs.Errored() {
-		t.Fatal(errs.Err)
+		tb.Fatal(errs.Err)
 	}
 
 	sn := &snLookup{
-		chainsToSubnet: make(map[[32]byte]ids.ID),
+		chainsToSubnet: make(map[ids.ID]ids.ID),
 	}
-	sn.chainsToSubnet[chainID.Key()] = ctx.SubnetID
-	sn.chainsToSubnet[platformChainID.Key()] = ctx.SubnetID
+	sn.chainsToSubnet[chainID] = ctx.SubnetID
+	sn.chainsToSubnet[platformChainID] = ctx.SubnetID
 	ctx.SNLookup = sn
 	return ctx
 }
 
 // Returns:
-//   1) tx in genesis that creates AVAX
+//   1) tx in genesis that creates asset
 //   2) the index of the output
-func GetAVAXTxFromGenesisTest(genesisBytes []byte, t *testing.T) *Tx {
-	c := setupCodec()
+func GetCreateTxFromGenesisTest(tb testing.TB, genesisBytes []byte, assetName string) *Tx {
+	_, c := setupCodec()
 	genesis := Genesis{}
-	if err := c.Unmarshal(genesisBytes, &genesis); err != nil {
-		t.Fatal(err)
+	if _, err := c.Unmarshal(genesisBytes, &genesis); err != nil {
+		tb.Fatal(err)
 	}
 
 	if len(genesis.Txs) == 0 {
-		t.Fatal("genesis tx didn't have any txs")
+		tb.Fatal("genesis tx didn't have any txs")
 	}
 
-	var avaxTx *GenesisAsset
+	var assetTx *GenesisAsset
 	for _, tx := range genesis.Txs {
-		if tx.Name == "AVAX" {
-			avaxTx = tx
+		if tx.Name == assetName {
+			assetTx = tx
 			break
 		}
 	}
-	if avaxTx == nil {
-		t.Fatal("there is no AVAX tx")
+	if assetTx == nil {
+		tb.Fatal("there is no create tx")
 	}
 
 	tx := Tx{
-		UnsignedTx: &avaxTx.CreateAssetTx,
+		UnsignedTx: &assetTx.CreateAssetTx,
 	}
 	if err := tx.SignSECP256K1Fx(c, nil); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 
 	return &tx
 }
 
-func BuildGenesisTest(t *testing.T) []byte {
-	ss, err := CreateStaticService(formatting.HexEncoding)
-	if err != nil {
-		t.Fatalf("Failed to create static service due to: %s", err)
-	}
+func GetAVAXTxFromGenesisTest(genesisBytes []byte, tb testing.TB) *Tx {
+	return GetCreateTxFromGenesisTest(tb, genesisBytes, "AVAX")
+}
 
+// BuildGenesisTest is the common Genesis builder for most tests
+func BuildGenesisTest(tb testing.TB) []byte {
 	addr0Str, _ := formatting.FormatBech32(testHRP, addrs[0].Bytes())
 	addr1Str, _ := formatting.FormatBech32(testHRP, addrs[1].Bytes())
 	addr2Str, _ := formatting.FormatBech32(testHRP, addrs[2].Bytes())
 
-	args := BuildGenesisArgs{GenesisData: map[string]AssetDefinition{
-		"asset1": {
-			Name:   "AVAX",
-			Symbol: "SYMB",
-			InitialState: map[string][]interface{}{
-				"fixedCap": {
-					Holder{
-						Amount:  json.Uint64(startBalance),
-						Address: addr0Str,
-					},
-					Holder{
-						Amount:  json.Uint64(startBalance),
-						Address: addr1Str,
-					},
-					Holder{
-						Amount:  json.Uint64(startBalance),
-						Address: addr2Str,
-					},
-				},
-			},
-		},
-		"asset2": {
-			Name:   "myVarCapAsset",
-			Symbol: "MVCA",
-			InitialState: map[string][]interface{}{
-				"variableCap": {
-					Owners{
-						Threshold: 1,
-						Minters: []string{
-							addr0Str,
-							addr1Str,
+	defaultArgs := &BuildGenesisArgs{
+		Encoding: formatting.Hex,
+		GenesisData: map[string]AssetDefinition{
+			"asset1": {
+				Name:   "AVAX",
+				Symbol: "SYMB",
+				InitialState: map[string][]interface{}{
+					"fixedCap": {
+						Holder{
+							Amount:  json.Uint64(startBalance),
+							Address: addr0Str,
 						},
-					},
-					Owners{
-						Threshold: 2,
-						Minters: []string{
-							addr0Str,
-							addr1Str,
-							addr2Str,
+						Holder{
+							Amount:  json.Uint64(startBalance),
+							Address: addr1Str,
+						},
+						Holder{
+							Amount:  json.Uint64(startBalance),
+							Address: addr2Str,
 						},
 					},
 				},
 			},
-		},
-		"asset3": {
-			Name: "myOtherVarCapAsset",
-			InitialState: map[string][]interface{}{
-				"variableCap": {
-					Owners{
-						Threshold: 1,
-						Minters: []string{
-							addr0Str,
+			"asset2": {
+				Name:   "myVarCapAsset",
+				Symbol: "MVCA",
+				InitialState: map[string][]interface{}{
+					"variableCap": {
+						Owners{
+							Threshold: 1,
+							Minters: []string{
+								addr0Str,
+								addr1Str,
+							},
+						},
+						Owners{
+							Threshold: 2,
+							Minters: []string{
+								addr0Str,
+								addr1Str,
+								addr2Str,
+							},
+						},
+					},
+				},
+			},
+			"asset3": {
+				Name: "myOtherVarCapAsset",
+				InitialState: map[string][]interface{}{
+					"variableCap": {
+						Owners{
+							Threshold: 1,
+							Minters: []string{
+								addr0Str,
+							},
 						},
 					},
 				},
 			},
 		},
-	}}
-	reply := BuildGenesisReply{}
-	err = ss.BuildGenesis(nil, &args, &reply)
-	if err != nil {
-		t.Fatal(err)
 	}
 
-	hex := formatting.Hex{}
-	if err := hex.FromString(reply.Bytes); err != nil {
-		t.Fatal(err)
-	}
-
-	return hex.Bytes
+	return BuildGenesisTestWithArgs(tb, defaultArgs)
 }
 
-func GenesisVM(t *testing.T) ([]byte, chan common.Message, *VM, *atomic.Memory) {
-	genesisBytes := BuildGenesisTest(t)
-	ctx := NewContext(t)
+// BuildGenesisTestWithArgs allows building the genesis while injecting different starting points (args)
+func BuildGenesisTestWithArgs(tb testing.TB, args *BuildGenesisArgs) []byte {
+	ss := CreateStaticService()
 
-	baseDB := memdb.New()
+	reply := BuildGenesisReply{}
+	err := ss.BuildGenesis(nil, args, &reply)
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	b, err := formatting.Decode(reply.Encoding, reply.Bytes)
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	return b
+}
+
+func GenesisVM(tb testing.TB) ([]byte, chan common.Message, *VM, *atomic.Memory) {
+	return GenesisVMWithArgs(tb, nil, nil)
+}
+
+func GenesisVMWithArgs(tb testing.TB, additionalFxs []*common.Fx, args *BuildGenesisArgs) ([]byte, chan common.Message, *VM, *atomic.Memory) {
+	var genesisBytes []byte
+
+	if args != nil {
+		genesisBytes = BuildGenesisTestWithArgs(tb, args)
+	} else {
+		genesisBytes = BuildGenesisTest(tb)
+	}
+
+	ctx := NewContext(tb)
+
+	baseDBManager := manager.NewMemDB(version.DefaultVersion1_0_0)
 
 	m := &atomic.Memory{}
-	m.Initialize(logging.NoLog{}, prefixdb.New([]byte{0}, baseDB))
+	err := m.Initialize(logging.NoLog{}, prefixdb.New([]byte{0}, baseDBManager.Current().Database))
+	if err != nil {
+		tb.Fatal(err)
+	}
 	ctx.SharedMemory = m.NewSharedMemory(ctx.ChainID)
 
 	// NB: this lock is intentionally left locked when this function returns.
 	// The caller of this function is responsible for unlocking.
 	ctx.Lock.Lock()
 
-	userKeystore := keystore.CreateTestKeystore()
-	if err := userKeystore.AddUser(username, password); err != nil {
-		t.Fatal(err)
+	userKeystore, err := keystore.CreateTestKeystore()
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if err := userKeystore.CreateUser(username, password); err != nil {
+		tb.Fatal(err)
 	}
 	ctx.Keystore = userKeystore.NewBlockchainKeyStore(ctx.ChainID)
 
 	issuer := make(chan common.Message, 1)
-	vm := &VM{
-		txFee:         testTxFee,
-		creationTxFee: testTxFee,
+	vm := &VM{Factory: Factory{
+		TxFee:            testTxFee,
+		CreateAssetTxFee: testTxFee,
+	}}
+	configBytes, err := BuildAvmConfigBytes(Config{IndexTransactions: true})
+	if err != nil {
+		tb.Fatal("should not have caused error in creating avm config bytes")
 	}
-	err := vm.Initialize(
+	err = vm.Initialize(
 		ctx,
-		prefixdb.New([]byte{1}, baseDB),
+		baseDBManager.NewPrefixDBManager([]byte{1}),
 		genesisBytes,
+		nil,
+		configBytes,
 		issuer,
-		[]*common.Fx{
-			{
-				ID: ids.Empty,
-				Fx: &secp256k1fx.Fx{},
+		append(
+			[]*common.Fx{
+				{
+					ID: ids.Empty,
+					Fx: &secp256k1fx.Fx{},
+				},
+				{
+					ID: nftfx.ID,
+					Fx: &nftfx.Fx{},
+				},
+				{
+					ID: dilithium4fx.ID,
+					Fx: &dilithium4fx.Fx{},
+				},
 			},
-			{
-				ID: nftfx.ID,
-				Fx: &nftfx.Fx{},
-			},
-			{
-				ID: dilithium4fx.ID,
-				Fx: &dilithium4fx.Fx{},
-			},
-		},
+			additionalFxs...,
+		),
+		nil,
 	)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	vm.batchTimeout = 0
 
 	if err := vm.Bootstrapping(); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 
 	if err := vm.Bootstrapped(); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 
 	return genesisBytes, issuer, vm, m
 }
 
 func NewTx(t *testing.T, genesisBytes []byte, vm *VM) *Tx {
-	avaxTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
+	return NewTxWithAsset(t, genesisBytes, vm, "AVAX")
+}
+
+func NewTxWithAsset(t *testing.T, genesisBytes []byte, vm *VM, assetName string) *Tx {
+	createTx := GetCreateTxFromGenesisTest(t, genesisBytes, assetName)
 
 	newTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
+		NetworkID:    networkID,
+		BlockchainID: chainID,
+		Ins: []*avax.TransferableInput{{
+			UTXOID: avax.UTXOID{
+				TxID:        createTx.ID(),
+				OutputIndex: 2,
+			},
+			Asset: avax.Asset{ID: createTx.ID()},
+			In: &secp256k1fx.TransferInput{
+				Amt: startBalance,
+				Input: secp256k1fx.Input{
+					SigIndices: []uint32{
+						0,
+					},
+				},
+			},
+		}},
+	}}}
+	if err := newTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{keys[0]}}); err != nil {
+		t.Fatal(err)
+	}
+	return newTx
+}
+
+func setupIssueTx(t testing.TB) (chan common.Message, *VM, *snow.Context, []*Tx) {
+	genesisBytes, issuer, vm, _ := GenesisVM(t)
+	ctx := vm.ctx
+
+	avaxTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
+	key := keys[0]
+	firstTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID,
 		BlockchainID: chainID,
 		Ins: []*avax.TransferableInput{{
@@ -315,11 +391,54 @@ func NewTx(t *testing.T, genesisBytes []byte, vm *VM) *Tx {
 				},
 			},
 		}},
+		Outs: []*avax.TransferableOutput{{
+			Asset: avax.Asset{ID: avaxTx.ID()},
+			Out: &secp256k1fx.TransferOutput{
+				Amt: startBalance - vm.TxFee,
+				OutputOwners: secp256k1fx.OutputOwners{
+					Threshold: 1,
+					Addrs:     []ids.ShortID{key.PublicKey().Address()},
+				},
+			},
+		}},
 	}}}
-	if err := newTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{keys[0]}}); err != nil {
+	if err := firstTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
 		t.Fatal(err)
 	}
-	return newTx
+
+	secondTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
+		NetworkID:    networkID,
+		BlockchainID: chainID,
+		Ins: []*avax.TransferableInput{{
+			UTXOID: avax.UTXOID{
+				TxID:        avaxTx.ID(),
+				OutputIndex: 2,
+			},
+			Asset: avax.Asset{ID: avaxTx.ID()},
+			In: &secp256k1fx.TransferInput{
+				Amt: startBalance,
+				Input: secp256k1fx.Input{
+					SigIndices: []uint32{
+						0,
+					},
+				},
+			},
+		}},
+		Outs: []*avax.TransferableOutput{{
+			Asset: avax.Asset{ID: avaxTx.ID()},
+			Out: &secp256k1fx.TransferOutput{
+				Amt: 1,
+				OutputOwners: secp256k1fx.OutputOwners{
+					Threshold: 1,
+					Addrs:     []ids.ShortID{key.PublicKey().Address()},
+				},
+			},
+		}},
+	}}}
+	if err := secondTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
+		t.Fatal(err)
+	}
+	return issuer, vm, ctx, []*Tx{avaxTx, firstTx, secondTx}
 }
 
 func TestTxSerialization(t *testing.T) {
@@ -450,7 +569,7 @@ func TestTxSerialization(t *testing.T) {
 		Denomination: 0,
 		States: []*InitialState{
 			{
-				FxID: 0,
+				FxIndex: 0,
 				Outs: []verify.State{
 					&secp256k1fx.MintOutput{
 						OutputOwners: secp256k1fx.OutputOwners{
@@ -478,7 +597,7 @@ func TestTxSerialization(t *testing.T) {
 		})
 	}
 
-	c := setupCodec()
+	_, c := setupCodec()
 	if err := tx.SignSECP256K1Fx(c, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -501,11 +620,14 @@ func TestInvalidGenesis(t *testing.T) {
 	}()
 
 	err := vm.Initialize(
-		/*context=*/ ctx,
-		/*db=*/ memdb.New(),
-		/*genesisState=*/ nil,
-		/*engineMessenger=*/ make(chan common.Message, 1),
-		/*fxs=*/ nil,
+		ctx, // context
+		manager.NewMemDB(version.DefaultVersion1_0_0), // dbManager
+		nil,                          // genesisState
+		nil,                          // upgradeBytes
+		nil,                          // configBytes
+		make(chan common.Message, 1), // engineMessenger
+		nil,                          // fxs
+		nil,                          // AppSender
 	)
 	if err == nil {
 		t.Fatalf("Should have errored due to an invalid genesis")
@@ -525,13 +647,16 @@ func TestInvalidFx(t *testing.T) {
 
 	genesisBytes := BuildGenesisTest(t)
 	err := vm.Initialize(
-		/*context=*/ ctx,
-		/*db=*/ memdb.New(),
-		/*genesisState=*/ genesisBytes,
-		/*engineMessenger=*/ make(chan common.Message, 1),
-		/*fxs=*/ []*common.Fx{
+		ctx, // context
+		manager.NewMemDB(version.DefaultVersion1_0_0), // dbManager
+		genesisBytes,                 // genesisState
+		nil,                          // upgradeBytes
+		nil,                          // configBytes
+		make(chan common.Message, 1), // engineMessenger
+		[]*common.Fx{ // fxs
 			nil,
 		},
+		nil,
 	)
 	if err == nil {
 		t.Fatalf("Should have errored due to an invalid interface")
@@ -551,11 +676,13 @@ func TestFxInitializationFailure(t *testing.T) {
 
 	genesisBytes := BuildGenesisTest(t)
 	err := vm.Initialize(
-		/*context=*/ ctx,
-		/*db=*/ memdb.New(),
-		/*genesisState=*/ genesisBytes,
-		/*engineMessenger=*/ make(chan common.Message, 1),
-		/*fxs=*/ []*common.Fx{{
+		ctx, // context
+		manager.NewMemDB(version.DefaultVersion1_0_0), // dbManager
+		genesisBytes,                 // genesisState
+		nil,                          // upgradeBytes
+		nil,                          // configBytes
+		make(chan common.Message, 1), // engineMessenger
+		[]*common.Fx{{ // fxs
 			ID: ids.Empty,
 			Fx: &FxTest{
 				InitializeF: func(interface{}) error {
@@ -563,6 +690,7 @@ func TestFxInitializationFailure(t *testing.T) {
 				},
 			},
 		}},
+		nil,
 	)
 	if err == nil {
 		t.Fatalf("Should have errored due to an invalid fx initialization")
@@ -585,7 +713,7 @@ func TestIssueTx(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !txID.Equals(newTx.ID()) {
+	if txID != newTx.ID() {
 		t.Fatalf("Issue Tx returned wrong TxID")
 	}
 	ctx.Lock.Unlock()
@@ -613,20 +741,71 @@ func TestGenesisGetUTXOs(t *testing.T) {
 
 	addrsSet := ids.ShortSet{}
 	addrsSet.Add(addrs[0])
-	utxos, _, _, err := vm.GetUTXOs(addrsSet, ids.ShortEmpty, ids.Empty, -1)
+
+	utxos, _, _, err := vm.getPaginatedUTXOs(addrsSet, ids.ShortEmpty, ids.Empty, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(utxos) != 4 {
+		t.Fatalf("Wrong number of utxos. Expected (%d) returned (%d)", 4, len(utxos))
+	}
 
+	utxos, err = vm.getAllUTXOs(addrsSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(utxos) != 4 {
+		t.Fatalf("Wrong number of utxos. Expected (%d) returned (%d)", 4, len(utxos))
+	}
+
+	utxos, _, _, err = vm.getPaginatedUTXOs(addrsSet, ids.ShortEmpty, ids.Empty, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(utxos) != 4 {
 		t.Fatalf("Wrong number of utxos. Expected (%d) returned (%d)", 4, len(utxos))
 	}
 }
 
-// Test issuing a transaction that consumes a currently pending UTXO. The
-// transaction should be issued successfully.
-func TestIssueDependentTx(t *testing.T) {
-	genesisBytes, issuer, vm, _ := GenesisVM(t)
+// TestGenesisGetPaginatedUTXOs tests
+// - Pagination when the total UTXOs exceed maxUTXOsToFetch (1024)
+// - Fetching all UTXOs when they exceed maxUTXOsToFetch (1024)
+func TestGenesisGetPaginatedUTXOs(t *testing.T) {
+	addr0Str, _ := formatting.FormatBech32(testHRP, addrs[0].Bytes())
+	addr1Str, _ := formatting.FormatBech32(testHRP, addrs[1].Bytes())
+	addr2Str, _ := formatting.FormatBech32(testHRP, addrs[2].Bytes())
+
+	// Create a starting point of 3000 UTXOs on different addresses
+	utxoCount := 2345
+	holder := map[string][]interface{}{}
+	for i := 0; i < utxoCount; i++ {
+		holder["fixedCap"] = append(holder["fixedCap"],
+			Holder{
+				Amount:  json.Uint64(startBalance),
+				Address: addr0Str,
+			},
+			Holder{
+				Amount:  json.Uint64(startBalance),
+				Address: addr1Str,
+			},
+			Holder{
+				Amount:  json.Uint64(startBalance),
+				Address: addr2Str,
+			})
+	}
+
+	// Inject them in the Genesis build
+	genesisArgs := &BuildGenesisArgs{
+		Encoding: formatting.Hex,
+		GenesisData: map[string]AssetDefinition{
+			"asset1": {
+				Name:         "AVAX",
+				Symbol:       "SYMB",
+				InitialState: holder,
+			},
+		},
+	}
+	_, _, vm, _ := GenesisVMWithArgs(t, nil, genesisArgs)
 	ctx := vm.ctx
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
@@ -635,67 +814,60 @@ func TestIssueDependentTx(t *testing.T) {
 		ctx.Lock.Unlock()
 	}()
 
-	avaxTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
+	addrsSet := ids.ShortSet{}
+	addrsSet.Add(addrs[0], addrs[1])
 
-	key := keys[0]
+	var (
+		fetchedUTXOs []*avax.UTXO
+		err          error
+	)
 
-	firstTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
-		NetworkID:    networkID,
-		BlockchainID: chainID,
-		Ins: []*avax.TransferableInput{{
-			UTXOID: avax.UTXOID{
-				TxID:        avaxTx.ID(),
-				OutputIndex: 2,
-			},
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			In: &secp256k1fx.TransferInput{
-				Amt: startBalance,
-				Input: secp256k1fx.Input{
-					SigIndices: []uint32{
-						0,
-					},
-				},
-			},
-		}},
-		Outs: []*avax.TransferableOutput{{
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			Out: &secp256k1fx.TransferOutput{
-				Amt: startBalance - vm.txFee,
-				OutputOwners: secp256k1fx.OutputOwners{
-					Threshold: 1,
-					Addrs:     []ids.ShortID{key.PublicKey().Address()},
-				},
-			},
-		}},
-	}}}
-	if err := firstTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
+	lastAddr := ids.ShortEmpty
+	lastIdx := ids.Empty
+
+	var totalUTXOs []*avax.UTXO
+	for i := 0; i <= 3; i++ {
+		fetchedUTXOs, lastAddr, lastIdx, err = vm.getPaginatedUTXOs(addrsSet, lastAddr, lastIdx, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if len(fetchedUTXOs) == utxoCount {
+			t.Fatalf("Wrong number of utxos. Should be Paginated. Expected (%d) returned (%d)", maxUTXOsToFetch, len(fetchedUTXOs))
+		}
+		totalUTXOs = append(totalUTXOs, fetchedUTXOs...)
+	}
+
+	if len(totalUTXOs) != 4*maxUTXOsToFetch {
+		t.Fatalf("Wrong number of utxos. Should have paginated through all. Expected (%d) returned (%d)", 4*maxUTXOsToFetch, len(totalUTXOs))
+	}
+
+	// Fetch all UTXOs
+	notPaginatedUTXOs, err := vm.getAllUTXOs(addrsSet)
+	if err != nil {
 		t.Fatal(err)
 	}
+
+	if len(notPaginatedUTXOs) != 2*utxoCount {
+		t.Fatalf("Wrong number of utxos. Expected (%d) returned (%d)", 2*utxoCount, len(notPaginatedUTXOs))
+	}
+}
+
+// Test issuing a transaction that consumes a currently pending UTXO. The
+// transaction should be issued successfully.
+func TestIssueDependentTx(t *testing.T) {
+	issuer, vm, ctx, txs := setupIssueTx(t)
+	defer func() {
+		if err := vm.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		ctx.Lock.Unlock()
+	}()
+
+	firstTx := txs[1]
+	secondTx := txs[2]
 
 	if _, err := vm.IssueTx(firstTx.Bytes()); err != nil {
-		t.Fatal(err)
-	}
-
-	secondTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
-		NetworkID:    networkID,
-		BlockchainID: chainID,
-		Ins: []*avax.TransferableInput{{
-			UTXOID: avax.UTXOID{
-				TxID:        firstTx.ID(),
-				OutputIndex: 0,
-			},
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			In: &secp256k1fx.TransferInput{
-				Amt: startBalance - vm.txFee,
-				Input: secp256k1fx.Input{
-					SigIndices: []uint32{
-						0,
-					},
-				},
-			},
-		}},
-	}}}
-	if err := secondTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -731,8 +903,10 @@ func TestIssueNFT(t *testing.T) {
 	issuer := make(chan common.Message, 1)
 	err := vm.Initialize(
 		ctx,
-		memdb.New(),
+		manager.NewMemDB(version.DefaultVersion1_0_0),
 		genesisBytes,
+		nil,
+		nil,
 		issuer,
 		[]*common.Fx{
 			{
@@ -744,6 +918,7 @@ func TestIssueNFT(t *testing.T) {
 				Fx: &nftfx.Fx{},
 			},
 		},
+		nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -769,7 +944,7 @@ func TestIssueNFT(t *testing.T) {
 		Symbol:       "TR",
 		Denomination: 0,
 		States: []*InitialState{{
-			FxID: 1,
+			FxIndex: 1,
 			Outs: []verify.State{
 				&nftfx.MintOutput{
 					GroupID: 1,
@@ -847,8 +1022,8 @@ func TestIssueNFT(t *testing.T) {
 				},
 			}},
 		},
-		Creds: []verify.Verifiable{
-			&nftfx.Credential{},
+		Creds: []*FxCredential{
+			{Verifiable: &nftfx.Credential{}},
 		},
 	}
 	if err := transferNFTTx.SignNFTFx(vm.codec, nil); err != nil {
@@ -876,8 +1051,10 @@ func TestIssueProperty(t *testing.T) {
 	issuer := make(chan common.Message, 1)
 	err := vm.Initialize(
 		ctx,
-		memdb.New(),
+		manager.NewMemDB(version.DefaultVersion1_0_0),
 		genesisBytes,
+		nil,
+		nil,
 		issuer,
 		[]*common.Fx{
 			{
@@ -893,6 +1070,7 @@ func TestIssueProperty(t *testing.T) {
 				Fx: &propertyfx.Fx{},
 			},
 		},
+		nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -918,7 +1096,7 @@ func TestIssueProperty(t *testing.T) {
 		Symbol:       "TR",
 		Denomination: 0,
 		States: []*InitialState{{
-			FxID: 2,
+			FxIndex: 2,
 			Outs: []verify.State{
 				&propertyfx.MintOutput{
 					OutputOwners: secp256k1fx.OutputOwners{
@@ -963,7 +1141,7 @@ func TestIssueProperty(t *testing.T) {
 		}},
 	}}
 
-	unsignedBytes, err := vm.codec.Marshal(&mintPropertyTx.UnsignedTx)
+	unsignedBytes, err := vm.codec.Marshal(codecVersion, &mintPropertyTx.UnsignedTx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -976,13 +1154,17 @@ func TestIssueProperty(t *testing.T) {
 	fixedSig := [crypto.SECP256K1RSigLen]byte{}
 	copy(fixedSig[:], sig)
 
-	mintPropertyTx.Creds = append(mintPropertyTx.Creds, &propertyfx.Credential{Credential: secp256k1fx.Credential{
-		Sigs: [][crypto.SECP256K1RSigLen]byte{
-			fixedSig,
-		}},
+	mintPropertyTx.Creds = append(mintPropertyTx.Creds, &FxCredential{
+		Verifiable: &propertyfx.Credential{
+			Credential: secp256k1fx.Credential{
+				Sigs: [][crypto.SECP256K1RSigLen]byte{
+					fixedSig,
+				},
+			},
+		},
 	})
 
-	signedBytes, err := vm.codec.Marshal(mintPropertyTx)
+	signedBytes, err := vm.codec.Marshal(codecVersion, mintPropertyTx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1007,13 +1189,13 @@ func TestIssueProperty(t *testing.T) {
 		}},
 	}}
 
-	burnPropertyTx.Creds = append(burnPropertyTx.Creds, &propertyfx.Credential{})
+	burnPropertyTx.Creds = append(burnPropertyTx.Creds, &FxCredential{Verifiable: &propertyfx.Credential{}})
 
-	unsignedBytes, err = vm.codec.Marshal(burnPropertyTx.UnsignedTx)
+	unsignedBytes, err = vm.codec.Marshal(codecVersion, burnPropertyTx.UnsignedTx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	signedBytes, err = vm.codec.Marshal(burnPropertyTx)
+	signedBytes, err = vm.codec.Marshal(codecVersion, burnPropertyTx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1022,6 +1204,156 @@ func TestIssueProperty(t *testing.T) {
 	if _, err = vm.IssueTx(burnPropertyTx.Bytes()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func setupTxFeeAssets(t *testing.T) ([]byte, chan common.Message, *VM, *atomic.Memory) {
+	addr0Str, _ := formatting.FormatBech32(testHRP, addrs[0].Bytes())
+	addr1Str, _ := formatting.FormatBech32(testHRP, addrs[1].Bytes())
+	addr2Str, _ := formatting.FormatBech32(testHRP, addrs[2].Bytes())
+	assetAlias := "asset1"
+	customArgs := &BuildGenesisArgs{
+		Encoding: formatting.Hex,
+		GenesisData: map[string]AssetDefinition{
+			assetAlias: {
+				Name:   feeAssetName,
+				Symbol: "TST",
+				InitialState: map[string][]interface{}{
+					"fixedCap": {
+						Holder{
+							Amount:  json.Uint64(startBalance),
+							Address: addr0Str,
+						},
+						Holder{
+							Amount:  json.Uint64(startBalance),
+							Address: addr1Str,
+						},
+						Holder{
+							Amount:  json.Uint64(startBalance),
+							Address: addr2Str,
+						},
+					},
+				},
+			},
+			"asset2": {
+				Name:   otherAssetName,
+				Symbol: "OTH",
+				InitialState: map[string][]interface{}{
+					"fixedCap": {
+						Holder{
+							Amount:  json.Uint64(startBalance),
+							Address: addr0Str,
+						},
+						Holder{
+							Amount:  json.Uint64(startBalance),
+							Address: addr1Str,
+						},
+						Holder{
+							Amount:  json.Uint64(startBalance),
+							Address: addr2Str,
+						},
+					},
+				},
+			},
+		},
+	}
+	genesisBytes, issuer, vm, m := GenesisVMWithArgs(t, nil, customArgs)
+	expectedID, err := vm.Aliaser.Lookup(assetAlias)
+	assert.NoError(t, err)
+	assert.Equal(t, expectedID, vm.feeAssetID)
+	return genesisBytes, issuer, vm, m
+}
+
+func TestIssueTxWithFeeAsset(t *testing.T) {
+	genesisBytes, issuer, vm, _ := setupTxFeeAssets(t)
+	ctx := vm.ctx
+	defer func() {
+		err := vm.Shutdown()
+		assert.NoError(t, err)
+		ctx.Lock.Unlock()
+	}()
+	// send first asset
+	newTx := NewTxWithAsset(t, genesisBytes, vm, feeAssetName)
+
+	txID, err := vm.IssueTx(newTx.Bytes())
+	assert.NoError(t, err)
+	assert.Equal(t, txID, newTx.ID())
+
+	ctx.Lock.Unlock()
+
+	msg := <-issuer
+	assert.Equal(t, msg, common.PendingTxs)
+
+	ctx.Lock.Lock()
+	assert.Len(t, vm.PendingTxs(), 1)
+	t.Log(vm.PendingTxs())
+}
+
+func TestIssueTxWithAnotherAsset(t *testing.T) {
+	genesisBytes, issuer, vm, _ := setupTxFeeAssets(t)
+	ctx := vm.ctx
+	defer func() {
+		err := vm.Shutdown()
+		assert.NoError(t, err)
+		ctx.Lock.Unlock()
+	}()
+
+	// send second asset
+	feeAssetCreateTx := GetCreateTxFromGenesisTest(t, genesisBytes, feeAssetName)
+	createTx := GetCreateTxFromGenesisTest(t, genesisBytes, otherAssetName)
+
+	newTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
+		NetworkID:    networkID,
+		BlockchainID: chainID,
+		Ins: []*avax.TransferableInput{
+			// fee asset
+			{
+				UTXOID: avax.UTXOID{
+					TxID:        feeAssetCreateTx.ID(),
+					OutputIndex: 2,
+				},
+				Asset: avax.Asset{ID: feeAssetCreateTx.ID()},
+				In: &secp256k1fx.TransferInput{
+					Amt: startBalance,
+					Input: secp256k1fx.Input{
+						SigIndices: []uint32{
+							0,
+						},
+					},
+				},
+			},
+			// issued asset
+			{
+				UTXOID: avax.UTXOID{
+					TxID:        createTx.ID(),
+					OutputIndex: 2,
+				},
+				Asset: avax.Asset{ID: createTx.ID()},
+				In: &secp256k1fx.TransferInput{
+					Amt: startBalance,
+					Input: secp256k1fx.Input{
+						SigIndices: []uint32{
+							0,
+						},
+					},
+				},
+			},
+		},
+	}}}
+	if err := newTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{keys[0]}, {keys[0]}}); err != nil {
+		t.Fatal(err)
+	}
+
+	txID, err := vm.IssueTx(newTx.Bytes())
+	assert.NoError(t, err)
+	assert.Equal(t, txID, newTx.ID())
+
+	ctx.Lock.Unlock()
+
+	msg := <-issuer
+	assert.Equal(t, msg, common.PendingTxs)
+
+	ctx.Lock.Lock()
+	assert.Len(t, vm.PendingTxs(), 1)
 }
 
 func TestVMFormat(t *testing.T) {
@@ -1074,8 +1406,8 @@ func TestTxCached(t *testing.T) {
 		*called = true
 		return nil, errors.New("")
 	}
-	vm.state.state.DB = db
-	vm.state.state.Cache.Flush()
+
+	vm.state.(*state).TxState = NewTxState(prefixdb.New([]byte("tx"), db), vm.genesisCodec)
 
 	_, err = vm.ParseTx(txBytes)
 	assert.NoError(t, err)
@@ -1105,9 +1437,11 @@ func TestTxNotCached(t *testing.T) {
 		return nil, errors.New("")
 	}
 	db.OnPut = func([]byte, []byte) error { return nil }
-	vm.state.state.DB = db
-	vm.state.uniqueTx.Flush()
-	vm.state.state.Cache.Flush()
+
+	s := vm.state.(*state)
+	s.TxState = NewTxState(prefixdb.New(txStatePrefix, db), vm.genesisCodec)
+	s.StatusState = avax.NewStatusState(prefixdb.New(statusStatePrefix, db))
+	s.uniqueTxs.Flush()
 
 	_, err = vm.ParseTx(txBytes)
 	assert.NoError(t, err)
@@ -1115,83 +1449,15 @@ func TestTxNotCached(t *testing.T) {
 }
 
 func TestTxVerifyAfterIssueTx(t *testing.T) {
-	genesisBytes, issuer, vm, _ := GenesisVM(t)
-	ctx := vm.ctx
+	issuer, vm, ctx, issueTxs := setupIssueTx(t)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
 		}
 		ctx.Lock.Unlock()
 	}()
-
-	avaxTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
-	key := keys[0]
-	firstTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
-		NetworkID:    networkID,
-		BlockchainID: chainID,
-		Ins: []*avax.TransferableInput{{
-			UTXOID: avax.UTXOID{
-				TxID:        avaxTx.ID(),
-				OutputIndex: 2,
-			},
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			In: &secp256k1fx.TransferInput{
-				Amt: startBalance,
-				Input: secp256k1fx.Input{
-					SigIndices: []uint32{
-						0,
-					},
-				},
-			},
-		}},
-		Outs: []*avax.TransferableOutput{{
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			Out: &secp256k1fx.TransferOutput{
-				Amt: startBalance - vm.txFee,
-				OutputOwners: secp256k1fx.OutputOwners{
-					Threshold: 1,
-					Addrs:     []ids.ShortID{key.PublicKey().Address()},
-				},
-			},
-		}},
-	}}}
-	if err := firstTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
-		t.Fatal(err)
-	}
-
-	secondTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
-		NetworkID:    networkID,
-		BlockchainID: chainID,
-		Ins: []*avax.TransferableInput{{
-			UTXOID: avax.UTXOID{
-				TxID:        avaxTx.ID(),
-				OutputIndex: 2,
-			},
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			In: &secp256k1fx.TransferInput{
-				Amt: startBalance,
-				Input: secp256k1fx.Input{
-					SigIndices: []uint32{
-						0,
-					},
-				},
-			},
-		}},
-		Outs: []*avax.TransferableOutput{{
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			Out: &secp256k1fx.TransferOutput{
-				Amt: 1,
-				OutputOwners: secp256k1fx.OutputOwners{
-					Threshold: 1,
-					Addrs:     []ids.ShortID{key.PublicKey().Address()},
-				},
-			},
-		}},
-	}}}
-	if err := secondTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
-		t.Fatal(err)
-	}
-
+	firstTx := issueTxs[1]
+	secondTx := issueTxs[2]
 	parsedSecondTx, err := vm.ParseTx(secondTx.Bytes())
 	if err != nil {
 		t.Fatal(err)
@@ -1224,83 +1490,16 @@ func TestTxVerifyAfterIssueTx(t *testing.T) {
 	}
 }
 
-func TestTxVerifyAfterGetTx(t *testing.T) {
-	genesisBytes, _, vm, _ := GenesisVM(t)
-	ctx := vm.ctx
+func TestTxVerifyAfterGet(t *testing.T) {
+	_, vm, ctx, issueTxs := setupIssueTx(t)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
 		}
 		ctx.Lock.Unlock()
 	}()
-
-	avaxTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
-	key := keys[0]
-	firstTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
-		NetworkID:    networkID,
-		BlockchainID: chainID,
-		Ins: []*avax.TransferableInput{{
-			UTXOID: avax.UTXOID{
-				TxID:        avaxTx.ID(),
-				OutputIndex: 2,
-			},
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			In: &secp256k1fx.TransferInput{
-				Amt: startBalance,
-				Input: secp256k1fx.Input{
-					SigIndices: []uint32{
-						0,
-					},
-				},
-			},
-		}},
-		Outs: []*avax.TransferableOutput{{
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			Out: &secp256k1fx.TransferOutput{
-				Amt: startBalance - vm.txFee,
-				OutputOwners: secp256k1fx.OutputOwners{
-					Threshold: 1,
-					Addrs:     []ids.ShortID{key.PublicKey().Address()},
-				},
-			},
-		}},
-	}}}
-	if err := firstTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
-		t.Fatal(err)
-	}
-
-	secondTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
-		NetworkID:    networkID,
-		BlockchainID: chainID,
-		Ins: []*avax.TransferableInput{{
-			UTXOID: avax.UTXOID{
-				TxID:        avaxTx.ID(),
-				OutputIndex: 2,
-			},
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			In: &secp256k1fx.TransferInput{
-				Amt: startBalance,
-				Input: secp256k1fx.Input{
-					SigIndices: []uint32{
-						0,
-					},
-				},
-			},
-		}},
-		Outs: []*avax.TransferableOutput{{
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			Out: &secp256k1fx.TransferOutput{
-				Amt: 1,
-				OutputOwners: secp256k1fx.OutputOwners{
-					Threshold: 1,
-					Addrs:     []ids.ShortID{key.PublicKey().Address()},
-				},
-			},
-		}},
-	}}}
-	if err := secondTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
-		t.Fatal(err)
-	}
+	firstTx := issueTxs[1]
+	secondTx := issueTxs[2]
 
 	parsedSecondTx, err := vm.ParseTx(secondTx.Bytes())
 	if err != nil {
@@ -1325,50 +1524,17 @@ func TestTxVerifyAfterGetTx(t *testing.T) {
 }
 
 func TestTxVerifyAfterVerifyAncestorTx(t *testing.T) {
-	genesisBytes, _, vm, _ := GenesisVM(t)
-	ctx := vm.ctx
+	_, vm, ctx, issueTxs := setupIssueTx(t)
 	defer func() {
 		if err := vm.Shutdown(); err != nil {
 			t.Fatal(err)
 		}
 		ctx.Lock.Unlock()
 	}()
-
-	avaxTx := GetAVAXTxFromGenesisTest(genesisBytes, t)
+	avaxTx := issueTxs[0]
+	firstTx := issueTxs[1]
+	secondTx := issueTxs[2]
 	key := keys[0]
-	firstTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
-		NetworkID:    networkID,
-		BlockchainID: chainID,
-		Ins: []*avax.TransferableInput{{
-			UTXOID: avax.UTXOID{
-				TxID:        avaxTx.ID(),
-				OutputIndex: 2,
-			},
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			In: &secp256k1fx.TransferInput{
-				Amt: startBalance,
-				Input: secp256k1fx.Input{
-					SigIndices: []uint32{
-						0,
-					},
-				},
-			},
-		}},
-		Outs: []*avax.TransferableOutput{{
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			Out: &secp256k1fx.TransferOutput{
-				Amt: startBalance - vm.txFee,
-				OutputOwners: secp256k1fx.OutputOwners{
-					Threshold: 1,
-					Addrs:     []ids.ShortID{key.PublicKey().Address()},
-				},
-			},
-		}},
-	}}}
-	if err := firstTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
-		t.Fatal(err)
-	}
-
 	firstTxDescendant := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
 		NetworkID:    networkID,
 		BlockchainID: chainID,
@@ -1379,7 +1545,7 @@ func TestTxVerifyAfterVerifyAncestorTx(t *testing.T) {
 			},
 			Asset: avax.Asset{ID: avaxTx.ID()},
 			In: &secp256k1fx.TransferInput{
-				Amt: startBalance - vm.txFee,
+				Amt: startBalance - vm.TxFee,
 				Input: secp256k1fx.Input{
 					SigIndices: []uint32{
 						0,
@@ -1390,7 +1556,7 @@ func TestTxVerifyAfterVerifyAncestorTx(t *testing.T) {
 		Outs: []*avax.TransferableOutput{{
 			Asset: avax.Asset{ID: avaxTx.ID()},
 			Out: &secp256k1fx.TransferOutput{
-				Amt: startBalance - 2*vm.txFee,
+				Amt: startBalance - 2*vm.TxFee,
 				OutputOwners: secp256k1fx.OutputOwners{
 					Threshold: 1,
 					Addrs:     []ids.ShortID{key.PublicKey().Address()},
@@ -1399,39 +1565,6 @@ func TestTxVerifyAfterVerifyAncestorTx(t *testing.T) {
 		}},
 	}}}
 	if err := firstTxDescendant.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
-		t.Fatal(err)
-	}
-
-	secondTx := &Tx{UnsignedTx: &BaseTx{BaseTx: avax.BaseTx{
-		NetworkID:    networkID,
-		BlockchainID: chainID,
-		Ins: []*avax.TransferableInput{{
-			UTXOID: avax.UTXOID{
-				TxID:        avaxTx.ID(),
-				OutputIndex: 2,
-			},
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			In: &secp256k1fx.TransferInput{
-				Amt: startBalance,
-				Input: secp256k1fx.Input{
-					SigIndices: []uint32{
-						0,
-					},
-				},
-			},
-		}},
-		Outs: []*avax.TransferableOutput{{
-			Asset: avax.Asset{ID: avaxTx.ID()},
-			Out: &secp256k1fx.TransferOutput{
-				Amt: 1,
-				OutputOwners: secp256k1fx.OutputOwners{
-					Threshold: 1,
-					Addrs:     []ids.ShortID{key.PublicKey().Address()},
-				},
-			},
-		}},
-	}}}
-	if err := secondTx.SignSECP256K1Fx(vm.codec, [][]*crypto.PrivateKeySECP256K1R{{key}}); err != nil {
 		t.Fatal(err)
 	}
 

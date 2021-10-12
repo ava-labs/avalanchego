@@ -8,9 +8,10 @@ import (
 	"errors"
 	"sort"
 
+	"github.com/ava-labs/avalanchego/codec"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/utils"
-	"github.com/ava-labs/avalanchego/utils/codec"
 	"github.com/ava-labs/avalanchego/utils/crypto"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
 )
@@ -27,9 +28,17 @@ var (
 
 // Amounter is a data structure that has an amount of something associated with it
 type Amounter interface {
+	snow.ContextInitializable
 	// Amount returns how much value this element represents of the asset in its
 	// transaction.
 	Amount() uint64
+}
+
+// Coster is a data structure that has a cost associated with it
+type Coster interface {
+	// Cost returns how much this element costs to be included in its
+	// transaction.
+	Cost() (uint64, error)
 }
 
 // TransferableIn is the interface a feature extension must provide to transfer
@@ -37,20 +46,26 @@ type Amounter interface {
 type TransferableIn interface {
 	verify.Verifiable
 	Amounter
+	Coster
 }
 
 // TransferableOut is the interface a feature extension must provide to transfer
 // value between features extensions.
 type TransferableOut interface {
+	snow.ContextInitializable
 	verify.State
 	Amounter
 }
 
-// TransferableOutput ...
 type TransferableOutput struct {
 	Asset `serialize:"true"`
+	// FxID has serialize false because we don't want this to be encoded in bytes
+	FxID ids.ID          `serialize:"false" json:"fxID"`
+	Out  TransferableOut `serialize:"true" json:"output"`
+}
 
-	Out TransferableOut `serialize:"true" json:"output"`
+func (out *TransferableOutput) InitCtx(ctx *snow.Context) {
+	out.Out.InitCtx(ctx)
 }
 
 // Output returns the feature extension output that this Output is using.
@@ -70,7 +85,7 @@ func (out *TransferableOutput) Verify() error {
 
 type innerSortTransferableOutputs struct {
 	outs  []*TransferableOutput
-	codec codec.Codec
+	codec codec.Manager
 }
 
 func (outs *innerSortTransferableOutputs) Less(i, j int) bool {
@@ -80,18 +95,18 @@ func (outs *innerSortTransferableOutputs) Less(i, j int) bool {
 	iAssetID := iOut.AssetID()
 	jAssetID := jOut.AssetID()
 
-	switch bytes.Compare(iAssetID.Bytes(), jAssetID.Bytes()) {
+	switch bytes.Compare(iAssetID[:], jAssetID[:]) {
 	case -1:
 		return true
 	case 1:
 		return false
 	}
 
-	iBytes, err := outs.codec.Marshal(&iOut.Out)
+	iBytes, err := outs.codec.Marshal(codecVersion, &iOut.Out)
 	if err != nil {
 		return false
 	}
-	jBytes, err := outs.codec.Marshal(&jOut.Out)
+	jBytes, err := outs.codec.Marshal(codecVersion, &jOut.Out)
 	if err != nil {
 		return false
 	}
@@ -101,21 +116,21 @@ func (outs *innerSortTransferableOutputs) Len() int      { return len(outs.outs)
 func (outs *innerSortTransferableOutputs) Swap(i, j int) { o := outs.outs; o[j], o[i] = o[i], o[j] }
 
 // SortTransferableOutputs sorts output objects
-func SortTransferableOutputs(outs []*TransferableOutput, c codec.Codec) {
+func SortTransferableOutputs(outs []*TransferableOutput, c codec.Manager) {
 	sort.Sort(&innerSortTransferableOutputs{outs: outs, codec: c})
 }
 
 // IsSortedTransferableOutputs returns true if output objects are sorted
-func IsSortedTransferableOutputs(outs []*TransferableOutput, c codec.Codec) bool {
+func IsSortedTransferableOutputs(outs []*TransferableOutput, c codec.Manager) bool {
 	return sort.IsSorted(&innerSortTransferableOutputs{outs: outs, codec: c})
 }
 
-// TransferableInput ...
 type TransferableInput struct {
 	UTXOID `serialize:"true"`
 	Asset  `serialize:"true"`
-
-	In TransferableIn `serialize:"true" json:"input"`
+	// FxID has serialize false because we don't want this to be encoded in bytes
+	FxID ids.ID         `serialize:"false" json:"fxID"`
+	In   TransferableIn `serialize:"true" json:"input"`
 }
 
 // Input returns the feature extension input that this Input is using.
@@ -139,7 +154,7 @@ func (ins innerSortTransferableInputs) Less(i, j int) bool {
 	iID, iIndex := ins[i].InputSource()
 	jID, jIndex := ins[j].InputSource()
 
-	switch bytes.Compare(iID.Bytes(), jID.Bytes()) {
+	switch bytes.Compare(iID[:], jID[:]) {
 	case -1:
 		return true
 	case 0:
@@ -151,10 +166,8 @@ func (ins innerSortTransferableInputs) Less(i, j int) bool {
 func (ins innerSortTransferableInputs) Len() int      { return len(ins) }
 func (ins innerSortTransferableInputs) Swap(i, j int) { ins[j], ins[i] = ins[i], ins[j] }
 
-// SortTransferableInputs ...
 func SortTransferableInputs(ins []*TransferableInput) { sort.Sort(innerSortTransferableInputs(ins)) }
 
-// IsSortedAndUniqueTransferableInputs ...
 func IsSortedAndUniqueTransferableInputs(ins []*TransferableInput) bool {
 	return utils.IsSortedAndUnique(innerSortTransferableInputs(ins))
 }
@@ -168,7 +181,7 @@ func (ins *innerSortTransferableInputsWithSigners) Less(i, j int) bool {
 	iID, iIndex := ins.ins[i].InputSource()
 	jID, jIndex := ins.ins[j].InputSource()
 
-	switch bytes.Compare(iID.Bytes(), jID.Bytes()) {
+	switch bytes.Compare(iID[:], jID[:]) {
 	case -1:
 		return true
 	case 0:
@@ -202,7 +215,7 @@ func VerifyTx(
 	feeAssetID ids.ID,
 	allIns [][]*TransferableInput,
 	allOuts [][]*TransferableOutput,
-	c codec.Codec,
+	c codec.Manager,
 ) error {
 	fc := NewFlowChecker()
 

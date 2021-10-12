@@ -9,11 +9,8 @@ import (
 	"github.com/ava-labs/avalanchego/utils/wrappers"
 )
 
-var (
-	errUnknownStatus = errors.New("unknown status")
-)
+var errUnknownStatus = errors.New("unknown status")
 
-// Status ...
 type Status uint32
 
 // List of possible status values
@@ -28,7 +25,6 @@ const (
 	Accepted
 )
 
-// MarshalJSON ...
 func (s Status) MarshalJSON() ([]byte, error) {
 	if err := s.Valid(); err != nil {
 		return nil, err
@@ -36,7 +32,6 @@ func (s Status) MarshalJSON() ([]byte, error) {
 	return []byte("\"" + s.String() + "\""), nil
 }
 
-// UnmarshalJSON ...
 func (s *Status) UnmarshalJSON(b []byte) error {
 	str := string(b)
 	if str == "null" {
@@ -67,7 +62,7 @@ func (s Status) Fetched() bool {
 	}
 }
 
-// Decided returns true if the status is Rejected or Executed.
+// Decided returns true if the status is Rejected or Accepted.
 func (s Status) Decided() bool {
 	switch s {
 	case Rejected, Accepted:

@@ -8,8 +8,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/prometheus/client_golang/prometheus"
-
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/choices"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowball"
@@ -18,13 +16,14 @@ import (
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/assert"
 )
 
 var (
 	errUnknownBlock = errors.New("unknown block")
 	errUnknownBytes = errors.New("unknown bytes")
-
-	Genesis = ids.GenerateTestID()
+	Genesis         = ids.GenerateTestID()
 )
 
 func setup(t *testing.T) (ids.ShortID, validators.Set, *common.SenderTest, *block.TestVM, *Transitive, snowman.Block) {
@@ -56,17 +55,19 @@ func setup(t *testing.T) (ids.ShortID, validators.Set, *common.SenderTest, *bloc
 		StatusV: choices.Accepted,
 	}}
 
-	vm.LastAcceptedF = gBlk.ID
-	sender.CantGetAcceptedFrontier = false
+	vm.LastAcceptedF = func() (ids.ID, error) { return gBlk.ID(), nil }
+	sender.CantSendGetAcceptedFrontier = false
 
 	vm.CantBootstrapping = false
 	vm.CantBootstrapped = false
 
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		if !blkID.Equals(gBlk.ID()) {
-			t.Fatalf("Wrong block requested")
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		default:
+			return nil, errUnknownBlock
 		}
-		return gBlk, nil
 	}
 
 	te := &Transitive{}
@@ -79,7 +80,7 @@ func setup(t *testing.T) (ids.ShortID, validators.Set, *common.SenderTest, *bloc
 
 	vm.GetBlockF = nil
 	vm.LastAcceptedF = nil
-	sender.CantGetAcceptedFrontier = true
+	sender.CantSendGetAcceptedFrontier = true
 
 	return vdr, vals, sender, vm, te, gBlk
 }
@@ -98,9 +99,9 @@ func TestEngineShutdown(t *testing.T) {
 }
 
 func TestEngineAdd(t *testing.T) {
-	vdr, _, sender, vm, te, _ := setup(t)
+	vdr, _, sender, vm, te, gBlk := setup(t)
 
-	if !te.Ctx.ChainID.Equals(ids.Empty) {
+	if te.Ctx.ChainID != ids.Empty {
 		t.Fatalf("Wrong chain ID")
 	}
 
@@ -113,23 +114,23 @@ func TestEngineAdd(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: parent,
+		ParentV: parent.IDV,
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
 
 	asked := new(bool)
 	reqID := new(uint32)
-	sender.GetF = func(inVdr ids.ShortID, requestID uint32, blkID ids.ID) {
+	sender.SendGetF = func(inVdr ids.ShortID, requestID uint32, blkID ids.ID) {
 		*reqID = requestID
 		if *asked {
 			t.Fatalf("Asked multiple times")
 		}
 		*asked = true
-		if !vdr.Equals(inVdr) {
+		if vdr != inVdr {
 			t.Fatalf("Asking wrong validator for block")
 		}
-		if !blkID.Equals(blk.Parent().ID()) {
+		if blkID != blk.Parent() {
 			t.Fatalf("Asking for wrong block")
 		}
 	}
@@ -139,6 +140,17 @@ func TestEngineAdd(t *testing.T) {
 			t.Fatalf("Wrong bytes")
 		}
 		return blk, nil
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case parent.ID():
+			return parent, nil
+		default:
+			return nil, errUnknownBlock
+		}
 	}
 
 	if err := te.Put(vdr, 0, blk.ID(), blk.Bytes()); err != nil {
@@ -157,7 +169,7 @@ func TestEngineAdd(t *testing.T) {
 
 	vm.ParseBlockF = func(b []byte) (snowman.Block, error) { return nil, errUnknownBytes }
 
-	if err := te.Put(vdr, *reqID, blk.Parent().ID(), nil); err != nil {
+	if err := te.Put(vdr, *reqID, blk.Parent(), nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -176,35 +188,35 @@ func TestEngineQuery(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
 
 	blocked := new(bool)
+
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		if *blocked {
-			t.Fatalf("Sent multiple requests")
-		}
 		*blocked = true
-		if !blkID.Equals(blk.ID()) {
-			t.Fatalf("Wrong block requested")
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		default:
+			return nil, errUnknownBlock
 		}
-		return nil, errUnknownBlock
 	}
 
 	asked := new(bool)
 	getRequestID := new(uint32)
-	sender.GetF = func(inVdr ids.ShortID, requestID uint32, blkID ids.ID) {
+	sender.SendGetF = func(inVdr ids.ShortID, requestID uint32, blkID ids.ID) {
 		if *asked {
 			t.Fatalf("Asked multiple times")
 		}
 		*asked = true
 		*getRequestID = requestID
-		if !vdr.Equals(inVdr) {
+		if vdr != inVdr {
 			t.Fatalf("Asking wrong validator for block")
 		}
-		if !blk.ID().Equals(blkID) {
+		if blk.ID() != blkID && gBlk.ID() != blkID {
 			t.Fatalf("Asking for wrong block")
 		}
 	}
@@ -221,7 +233,7 @@ func TestEngineQuery(t *testing.T) {
 
 	queried := new(bool)
 	queryRequestID := new(uint32)
-	sender.PushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
+	sender.SendPushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
 		if *queried {
 			t.Fatalf("Asked multiple times")
 		}
@@ -232,13 +244,13 @@ func TestEngineQuery(t *testing.T) {
 		if !inVdrs.Equals(vdrSet) {
 			t.Fatalf("Asking wrong validator for preference")
 		}
-		if !blk.ID().Equals(blkID) {
+		if blk.ID() != blkID {
 			t.Fatalf("Asking for wrong block")
 		}
 	}
 
 	chitted := new(bool)
-	sender.ChitsF = func(inVdr ids.ShortID, requestID uint32, prefSet ids.Set) {
+	sender.SendChitsF = func(inVdr ids.ShortID, requestID uint32, prefSet []ids.ID) {
 		if *chitted {
 			t.Fatalf("Sent multiple chits")
 		}
@@ -246,10 +258,10 @@ func TestEngineQuery(t *testing.T) {
 		if requestID != 15 {
 			t.Fatalf("Wrong request ID")
 		}
-		if prefSet.Len() != 1 {
+		if len(prefSet) != 1 {
 			t.Fatal("Should only be one vote")
 		}
-		if !blk.ID().Equals(prefSet.List()[0]) {
+		if blk.ID() != prefSet[0] {
 			t.Fatalf("Wrong chits block")
 		}
 	}
@@ -277,16 +289,16 @@ func TestEngineQuery(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: blk,
+		ParentV: blk.IDV,
 		HeightV: 2,
 		BytesV:  []byte{5, 4, 3, 2, 1, 9},
 	}
 
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		switch {
-		case blkID.Equals(blk.ID()):
-			return blk, nil
-		case blkID.Equals(blk1.ID()):
+		switch blkID {
+		case blk.ID():
+			return nil, errUnknownBlock
+		case blk1.ID():
 			return nil, errUnknownBlock
 		}
 		t.Fatalf("Wrong block requested")
@@ -294,27 +306,25 @@ func TestEngineQuery(t *testing.T) {
 	}
 
 	*asked = false
-	sender.GetF = func(inVdr ids.ShortID, requestID uint32, blkID ids.ID) {
+	sender.SendGetF = func(inVdr ids.ShortID, requestID uint32, blkID ids.ID) {
 		if *asked {
 			t.Fatalf("Asked multiple times")
 		}
 		*asked = true
 		*getRequestID = requestID
-		if !vdr.Equals(inVdr) {
+		if vdr != inVdr {
 			t.Fatalf("Asking wrong validator for block")
 		}
-		if !blk1.ID().Equals(blkID) {
+		if blk1.ID() != blkID {
 			t.Fatalf("Asking for wrong block")
 		}
 	}
-	blkSet := ids.Set{}
-	blkSet.Add(blk1.ID())
-	if err := te.Chits(vdr, *queryRequestID, blkSet); err != nil {
+	if err := te.Chits(vdr, *queryRequestID, []ids.ID{blk1.ID()}); err != nil {
 		t.Fatal(err)
 	}
 
 	*queried = false
-	sender.PushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
+	sender.SendPushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
 		if *queried {
 			t.Fatalf("Asked multiple times")
 		}
@@ -325,7 +335,7 @@ func TestEngineQuery(t *testing.T) {
 		if !inVdrs.Equals(vdrSet) {
 			t.Fatalf("Asking wrong validator for preference")
 		}
-		if !blkID.Equals(blk1.ID()) {
+		if blkID != blk1.ID() {
 			t.Fatalf("Asking for wrong block")
 		}
 	}
@@ -336,10 +346,10 @@ func TestEngineQuery(t *testing.T) {
 		}
 
 		vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-			switch {
-			case blkID.Equals(blk.ID()):
+			switch blkID {
+			case blk.ID():
 				return blk, nil
-			case blkID.Equals(blk1.ID()):
+			case blk1.ID():
 				return blk1, nil
 			}
 			t.Fatalf("Wrong block requested")
@@ -374,12 +384,15 @@ func TestEngineMultipleQuery(t *testing.T) {
 	config := DefaultConfig()
 
 	config.Params = snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 3,
-		Alpha:             2,
-		BetaVirtuous:      1,
-		BetaRogue:         2,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     3,
+		Alpha:                 2,
+		BetaVirtuous:          1,
+		BetaRogue:             2,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
 
 	vals := validators.NewSet()
@@ -417,13 +430,13 @@ func TestEngineMultipleQuery(t *testing.T) {
 		StatusV: choices.Accepted,
 	}}
 
-	vm.LastAcceptedF = gBlk.ID
-	sender.CantGetAcceptedFrontier = false
+	vm.LastAcceptedF = func() (ids.ID, error) { return gBlk.ID(), nil }
+	sender.CantSendGetAcceptedFrontier = false
 
 	vm.CantBootstrapping = false
 	vm.CantBootstrapped = false
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		if !blkID.Equals(gBlk.ID()) {
+		if blkID != gBlk.ID() {
 			t.Fatalf("Wrong block requested")
 		}
 		return gBlk, nil
@@ -439,21 +452,21 @@ func TestEngineMultipleQuery(t *testing.T) {
 
 	vm.GetBlockF = nil
 	vm.LastAcceptedF = nil
-	sender.CantGetAcceptedFrontier = true
+	sender.CantSendGetAcceptedFrontier = true
 
 	blk0 := &snowman.TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.IDV,
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
 
 	queried := new(bool)
 	queryRequestID := new(uint32)
-	sender.PushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
+	sender.SendPushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
 		if *queried {
 			t.Fatalf("Asked multiple times")
 		}
@@ -464,8 +477,17 @@ func TestEngineMultipleQuery(t *testing.T) {
 		if !inVdrs.Equals(vdrSet) {
 			t.Fatalf("Asking wrong validator for preference")
 		}
-		if !blk0.ID().Equals(blkID) {
+		if blk0.ID() != blkID {
 			t.Fatalf("Asking for wrong block")
+		}
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		default:
+			return nil, errUnknownBlock
 		}
 	}
 
@@ -478,18 +500,18 @@ func TestEngineMultipleQuery(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: blk0,
+		ParentV: blk0.IDV,
 		HeightV: 2,
 		BytesV:  []byte{2},
 	}
 
 	vm.GetBlockF = func(id ids.ID) (snowman.Block, error) {
-		switch {
-		case id.Equals(gBlk.ID()):
+		switch id {
+		case gBlk.ID():
 			return gBlk, nil
-		case id.Equals(blk0.ID()):
+		case blk0.ID():
 			return blk0, nil
-		case id.Equals(blk1.ID()):
+		case blk1.ID():
 			return nil, errUnknownBlock
 		}
 		t.Fatalf("Unknown block")
@@ -498,21 +520,20 @@ func TestEngineMultipleQuery(t *testing.T) {
 
 	asked := new(bool)
 	getRequestID := new(uint32)
-	sender.GetF = func(inVdr ids.ShortID, requestID uint32, blkID ids.ID) {
+	sender.SendGetF = func(inVdr ids.ShortID, requestID uint32, blkID ids.ID) {
 		if *asked {
 			t.Fatalf("Asked multiple times")
 		}
 		*asked = true
 		*getRequestID = requestID
-		if !vdr0.Equals(inVdr) {
+		if vdr0 != inVdr {
 			t.Fatalf("Asking wrong validator for block")
 		}
-		if !blk1.ID().Equals(blkID) {
+		if blk1.ID() != blkID {
 			t.Fatalf("Asking for wrong block")
 		}
 	}
-	blkSet := ids.Set{}
-	blkSet.Add(blk1.ID())
+	blkSet := []ids.ID{blk1.ID()}
 	if err := te.Chits(vdr0, *queryRequestID, blkSet); err != nil {
 		t.Fatal(err)
 	}
@@ -523,9 +544,9 @@ func TestEngineMultipleQuery(t *testing.T) {
 	vm.ParseBlockF = func(b []byte) (snowman.Block, error) {
 		vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
 			switch {
-			case blkID.Equals(blk0.ID()):
+			case blkID == blk0.ID():
 				return blk0, nil
-			case blkID.Equals(blk1.ID()):
+			case blkID == blk1.ID():
 				return blk1, nil
 			}
 			t.Fatalf("Wrong block requested")
@@ -537,7 +558,7 @@ func TestEngineMultipleQuery(t *testing.T) {
 
 	*queried = false
 	secondQueryRequestID := new(uint32)
-	sender.PushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
+	sender.SendPushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
 		if *queried {
 			t.Fatalf("Asked multiple times")
 		}
@@ -548,7 +569,7 @@ func TestEngineMultipleQuery(t *testing.T) {
 		if !inVdrs.Equals(vdrSet) {
 			t.Fatalf("Asking wrong validator for preference")
 		}
-		if !blk1.ID().Equals(blkID) {
+		if blk1.ID() != blkID {
 			t.Fatalf("Asking for wrong block")
 		}
 	}
@@ -557,8 +578,7 @@ func TestEngineMultipleQuery(t *testing.T) {
 	}
 
 	// Should be dropped because the query was already filled
-	blkSet = ids.Set{}
-	blkSet.Add(blk0.ID())
+	blkSet = []ids.ID{blk0.ID()}
 	if err := te.Chits(vdr2, *queryRequestID, blkSet); err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +592,7 @@ func TestEngineMultipleQuery(t *testing.T) {
 }
 
 func TestEngineBlockedIssue(t *testing.T) {
-	_, _, sender, _, te, gBlk := setup(t)
+	_, _, sender, vm, te, gBlk := setup(t)
 
 	sender.Default(false)
 
@@ -581,7 +601,7 @@ func TestEngineBlockedIssue(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Unknown,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
@@ -590,9 +610,21 @@ func TestEngineBlockedIssue(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: blk0,
+		ParentV: blk0.IDV,
 		HeightV: 2,
 		BytesV:  []byte{2},
+	}
+
+	sender.SendGetF = func(ids.ShortID, uint32, ids.ID) {}
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case blk0.ID():
+			return blk0, nil
+		default:
+			return nil, errUnknownBlock
+		}
 	}
 
 	if err := te.issue(blk1); err != nil {
@@ -604,13 +636,13 @@ func TestEngineBlockedIssue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !blk1.ID().Equals(te.Consensus.Preference()) {
+	if blk1.ID() != te.Consensus.Preference() {
 		t.Fatalf("Should have issued blk1")
 	}
 }
 
 func TestEngineAbandonResponse(t *testing.T) {
-	vdr, _, sender, _, te, gBlk := setup(t)
+	vdr, _, sender, vm, te, gBlk := setup(t)
 
 	sender.Default(false)
 
@@ -619,9 +651,20 @@ func TestEngineAbandonResponse(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Unknown,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{1},
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch {
+		case blkID == gBlk.ID():
+			return gBlk, nil
+		case blkID == blk.ID():
+			return nil, errUnknownBlock
+		}
+		t.Fatalf("Wrong block requested")
+		return nil, errUnknownBlock
 	}
 
 	if err := te.issue(blk); err != nil {
@@ -642,7 +685,7 @@ func TestEngineFetchBlock(t *testing.T) {
 	sender.Default(false)
 
 	vm.GetBlockF = func(id ids.ID) (snowman.Block, error) {
-		if id.Equals(gBlk.ID()) {
+		if id == gBlk.ID() {
 			return gBlk, nil
 		}
 		t.Fatalf("Unknown block")
@@ -650,14 +693,14 @@ func TestEngineFetchBlock(t *testing.T) {
 	}
 
 	added := new(bool)
-	sender.PutF = func(inVdr ids.ShortID, requestID uint32, blkID ids.ID, blk []byte) {
-		if !vdr.Equals(inVdr) {
+	sender.SendPutF = func(inVdr ids.ShortID, requestID uint32, blkID ids.ID, blk []byte) {
+		if vdr != inVdr {
 			t.Fatalf("Wrong validator")
 		}
 		if requestID != 123 {
 			t.Fatalf("Wrong request id")
 		}
-		if !gBlk.ID().Equals(blkID) {
+		if gBlk.ID() != blkID {
 			t.Fatalf("Wrong blockID")
 		}
 		*added = true
@@ -682,7 +725,7 @@ func TestEnginePushQuery(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
@@ -694,37 +737,39 @@ func TestEnginePushQuery(t *testing.T) {
 		return nil, errUnknownBytes
 	}
 
-	vm.GetBlockF = func(id ids.ID) (snowman.Block, error) {
-		if id.Equals(blk.ID()) {
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case blk.ID():
 			return blk, nil
+		default:
+			return nil, errUnknownBlock
 		}
-		t.Fatal(errUnknownBytes)
-		panic(errUnknownBytes)
 	}
 
 	chitted := new(bool)
-	sender.ChitsF = func(inVdr ids.ShortID, requestID uint32, votes ids.Set) {
+	sender.SendChitsF = func(inVdr ids.ShortID, requestID uint32, votes []ids.ID) {
 		if *chitted {
 			t.Fatalf("Sent chit multiple times")
 		}
 		*chitted = true
-		if !inVdr.Equals(vdr) {
+		if inVdr != vdr {
 			t.Fatalf("Asking wrong validator for preference")
 		}
 		if requestID != 20 {
 			t.Fatalf("Wrong request id")
 		}
-		if votes.Len() != 1 {
+		if len(votes) != 1 {
 			t.Fatal("votes should only have one element")
 		}
-		vote := votes.List()[0]
-		if !blk.ID().Equals(vote) {
+		if blk.ID() != votes[0] {
 			t.Fatalf("Asking for wrong block")
 		}
 	}
 
 	queried := new(bool)
-	sender.PushQueryF = func(inVdrs ids.ShortSet, _ uint32, blkID ids.ID, blkBytes []byte) {
+	sender.SendPushQueryF = func(inVdrs ids.ShortSet, _ uint32, blkID ids.ID, blkBytes []byte) {
 		if *queried {
 			t.Fatalf("Asked multiple times")
 		}
@@ -734,7 +779,7 @@ func TestEnginePushQuery(t *testing.T) {
 		if !inVdrs.Equals(vdrSet) {
 			t.Fatalf("Asking wrong validator for preference")
 		}
-		if !blk.ID().Equals(blkID) {
+		if blk.ID() != blkID {
 			t.Fatalf("Asking for wrong block")
 		}
 	}
@@ -761,13 +806,22 @@ func TestEngineBuildBlock(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
 
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		default:
+			return nil, errUnknownBlock
+		}
+	}
+
 	queried := new(bool)
-	sender.PushQueryF = func(inVdrs ids.ShortSet, _ uint32, blkID ids.ID, blkBytes []byte) {
+	sender.SendPushQueryF = func(inVdrs ids.ShortSet, _ uint32, blkID ids.ID, blkBytes []byte) {
 		if *queried {
 			t.Fatalf("Asked multiple times")
 		}
@@ -795,7 +849,7 @@ func TestEngineRepoll(t *testing.T) {
 	sender.Default(true)
 
 	queried := new(bool)
-	sender.PullQueryF = func(inVdrs ids.ShortSet, _ uint32, blkID ids.ID) {
+	sender.SendPullQueryF = func(inVdrs ids.ShortSet, _ uint32, blkID ids.ID) {
 		if *queried {
 			t.Fatalf("Asked multiple times")
 		}
@@ -818,12 +872,15 @@ func TestVoteCanceling(t *testing.T) {
 	config := DefaultConfig()
 
 	config.Params = snowball.Parameters{
-		Metrics:           prometheus.NewRegistry(),
-		K:                 3,
-		Alpha:             2,
-		BetaVirtuous:      1,
-		BetaRogue:         2,
-		ConcurrentRepolls: 1,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     3,
+		Alpha:                 2,
+		BetaVirtuous:          1,
+		BetaRogue:             2,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
 
 	vals := validators.NewSet()
@@ -861,17 +918,17 @@ func TestVoteCanceling(t *testing.T) {
 		StatusV: choices.Accepted,
 	}}
 
-	vm.LastAcceptedF = gBlk.ID
+	vm.LastAcceptedF = func() (ids.ID, error) { return gBlk.ID(), nil }
 	vm.GetBlockF = func(id ids.ID) (snowman.Block, error) {
-		switch {
-		case id.Equals(gBlk.ID()):
+		switch id {
+		case gBlk.ID():
 			return gBlk, nil
 		default:
 			t.Fatalf("Loaded unknown block")
 			panic("Should have failed")
 		}
 	}
-	sender.CantGetAcceptedFrontier = false
+	sender.CantSendGetAcceptedFrontier = false
 
 	vm.CantBootstrapping = false
 	vm.CantBootstrapped = false
@@ -885,21 +942,21 @@ func TestVoteCanceling(t *testing.T) {
 	vm.CantBootstrapped = false
 
 	vm.LastAcceptedF = nil
-	sender.CantGetAcceptedFrontier = true
+	sender.CantSendGetAcceptedFrontier = true
 
 	blk := &snowman.TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.IDV,
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
 
 	queried := new(bool)
 	queryRequestID := new(uint32)
-	sender.PushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
+	sender.SendPushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
 		if *queried {
 			t.Fatalf("Asked multiple times")
 		}
@@ -910,7 +967,7 @@ func TestVoteCanceling(t *testing.T) {
 		if !inVdrs.Equals(vdrSet) {
 			t.Fatalf("Asking wrong validator for preference")
 		}
-		if !blk.ID().Equals(blkID) {
+		if blk.ID() != blkID {
 			t.Fatalf("Asking for wrong block")
 		}
 	}
@@ -932,7 +989,7 @@ func TestVoteCanceling(t *testing.T) {
 	}
 
 	repolled := new(bool)
-	sender.PullQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID) {
+	sender.SendPullQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID) {
 		*repolled = true
 	}
 	if err := te.QueryFailed(vdr1, *queryRequestID); err != nil {
@@ -952,7 +1009,7 @@ func TestEngineNoQuery(t *testing.T) {
 	config.Sender = sender
 
 	sender.Default(true)
-	sender.CantGetAcceptedFrontier = false
+	sender.CantSendGetAcceptedFrontier = false
 
 	gBlk := &snowman.TestBlock{TestDecidable: choices.TestDecidable{
 		IDV:     ids.GenerateTestID(),
@@ -961,10 +1018,10 @@ func TestEngineNoQuery(t *testing.T) {
 
 	vm := &block.TestVM{}
 	vm.T = t
-	vm.LastAcceptedF = gBlk.ID
+	vm.LastAcceptedF = func() (ids.ID, error) { return gBlk.ID(), nil }
 
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		if blkID.Equals(gBlk.ID()) {
+		if blkID == gBlk.ID() {
 			return gBlk, nil
 		}
 		return nil, errUnknownBlock
@@ -981,7 +1038,7 @@ func TestEngineNoQuery(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.IDV,
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
@@ -999,7 +1056,7 @@ func TestEngineNoRepollQuery(t *testing.T) {
 	config.Sender = sender
 
 	sender.Default(true)
-	sender.CantGetAcceptedFrontier = false
+	sender.CantSendGetAcceptedFrontier = false
 
 	gBlk := &snowman.TestBlock{TestDecidable: choices.TestDecidable{
 		IDV:     ids.GenerateTestID(),
@@ -1008,10 +1065,10 @@ func TestEngineNoRepollQuery(t *testing.T) {
 
 	vm := &block.TestVM{}
 	vm.T = t
-	vm.LastAcceptedF = gBlk.ID
+	vm.LastAcceptedF = func() (ids.ID, error) { return gBlk.ID(), nil }
 
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		if blkID.Equals(gBlk.ID()) {
+		if blkID == gBlk.ID() {
 			return gBlk, nil
 		}
 		return nil, errUnknownBlock
@@ -1034,8 +1091,8 @@ func TestEngineAbandonQuery(t *testing.T) {
 	blkID := ids.GenerateTestID()
 
 	vm.GetBlockF = func(id ids.ID) (snowman.Block, error) {
-		switch {
-		case id.Equals(blkID):
+		switch id {
+		case blkID:
 			return nil, errUnknownBlock
 		default:
 			t.Fatalf("Loaded unknown block")
@@ -1044,7 +1101,7 @@ func TestEngineAbandonQuery(t *testing.T) {
 	}
 
 	reqID := new(uint32)
-	sender.GetF = func(_ ids.ShortID, requestID uint32, _ ids.ID) {
+	sender.SendGetF = func(_ ids.ShortID, requestID uint32, _ ids.ID) {
 		*reqID = requestID
 	}
 
@@ -1055,6 +1112,8 @@ func TestEngineAbandonQuery(t *testing.T) {
 	if len(te.blocked) != 1 {
 		t.Fatalf("Should have blocked on request")
 	}
+
+	sender.CantSendChits = false
 
 	if err := te.GetFailed(vdr, *reqID); err != nil {
 		t.Fatal(err)
@@ -1075,12 +1134,23 @@ func TestEngineAbandonChit(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
 
-	sender.CantPushQuery = false
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case blk.ID():
+			return nil, errUnknownBlock
+		}
+		t.Fatalf("Wrong block requested")
+		return nil, errUnknownBlock
+	}
+
+	sender.CantSendPushQuery = false
 
 	if err := te.issue(blk); err != nil {
 		t.Fatal(err)
@@ -1088,8 +1158,8 @@ func TestEngineAbandonChit(t *testing.T) {
 
 	fakeBlkID := ids.GenerateTestID()
 	vm.GetBlockF = func(id ids.ID) (snowman.Block, error) {
-		switch {
-		case id.Equals(fakeBlkID):
+		switch id {
+		case fakeBlkID:
 			return nil, errUnknownBlock
 		default:
 			t.Fatalf("Loaded unknown block")
@@ -1098,13 +1168,11 @@ func TestEngineAbandonChit(t *testing.T) {
 	}
 
 	reqID := new(uint32)
-	sender.GetF = func(_ ids.ShortID, requestID uint32, _ ids.ID) {
+	sender.SendGetF = func(_ ids.ShortID, requestID uint32, _ ids.ID) {
 		*reqID = requestID
 	}
 
-	fakeBlkIDSet := ids.Set{}
-	fakeBlkIDSet.Add(fakeBlkID)
-	if err := te.Chits(vdr, 0, fakeBlkIDSet); err != nil {
+	if err := te.Chits(vdr, 0, []ids.ID{fakeBlkID}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1131,7 +1199,7 @@ func TestEngineBlockingChitRequest(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Unknown,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
@@ -1140,7 +1208,7 @@ func TestEngineBlockingChitRequest(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: missingBlk,
+		ParentV: missingBlk.IDV,
 		HeightV: 2,
 		BytesV:  []byte{2},
 	}
@@ -1149,14 +1217,23 @@ func TestEngineBlockingChitRequest(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: parentBlk,
+		ParentV: parentBlk.IDV,
 		HeightV: 3,
 		BytesV:  []byte{3},
 	}
 
-	if err := te.issue(parentBlk); err != nil {
-		t.Fatal(err)
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case blockingBlk.ID():
+			return blockingBlk, nil
+		default:
+			return nil, errUnknownBlock
+		}
 	}
+
+	sender.SendGetF = func(ids.ShortID, uint32, ids.ID) {}
 
 	vm.ParseBlockF = func(b []byte) (snowman.Block, error) {
 		switch {
@@ -1167,14 +1244,9 @@ func TestEngineBlockingChitRequest(t *testing.T) {
 			panic("Should have failed")
 		}
 	}
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		switch {
-		case blkID.Equals(blockingBlk.ID()):
-			return blockingBlk, nil
-		default:
-			t.Fatalf("Loaded unknown block")
-			panic("Should have failed")
-		}
+
+	if err := te.issue(parentBlk); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := te.PushQuery(vdr, 0, blockingBlk.ID(), blockingBlk.Bytes()); err != nil {
@@ -1185,8 +1257,8 @@ func TestEngineBlockingChitRequest(t *testing.T) {
 		t.Fatalf("Both inserts should be blocking in addition to the chit request")
 	}
 
-	sender.CantPushQuery = false
-	sender.CantChits = false
+	sender.CantSendPushQuery = false
+	sender.CantSendChits = false
 
 	missingBlk.StatusV = choices.Processing
 	if err := te.issue(missingBlk); err != nil {
@@ -1208,7 +1280,7 @@ func TestEngineBlockingChitResponse(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
@@ -1217,7 +1289,7 @@ func TestEngineBlockingChitResponse(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Unknown,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{2},
 	}
@@ -1226,9 +1298,20 @@ func TestEngineBlockingChitResponse(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: missingBlk,
+		ParentV: missingBlk.IDV,
 		HeightV: 2,
 		BytesV:  []byte{3},
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case blockingBlk.ID():
+			return blockingBlk, nil
+		default:
+			return nil, errUnknownBlock
+		}
 	}
 
 	if err := te.issue(blockingBlk); err != nil {
@@ -1236,14 +1319,14 @@ func TestEngineBlockingChitResponse(t *testing.T) {
 	}
 
 	queryRequestID := new(uint32)
-	sender.PushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
+	sender.SendPushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
 		*queryRequestID = requestID
 		vdrSet := ids.ShortSet{}
 		vdrSet.Add(vdr)
 		if !inVdrs.Equals(vdrSet) {
 			t.Fatalf("Asking wrong validator for preference")
 		}
-		if !blkID.Equals(issuedBlk.ID()) {
+		if blkID != issuedBlk.ID() {
 			t.Fatalf("Asking for wrong block")
 		}
 	}
@@ -1252,27 +1335,15 @@ func TestEngineBlockingChitResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		switch {
-		case blkID.Equals(blockingBlk.ID()):
-			return blockingBlk, nil
-		default:
-			t.Fatalf("Loaded unknown block")
-			panic("Should have failed")
-		}
-	}
-	blockingBlkIDSet := ids.Set{}
-	blockingBlkIDSet.Add(blockingBlk.ID())
-	if err := te.Chits(vdr, *queryRequestID, blockingBlkIDSet); err != nil {
+	sender.SendPushQueryF = nil
+	sender.CantSendPushQuery = false
+
+	if err := te.Chits(vdr, *queryRequestID, []ids.ID{blockingBlk.ID()}); err != nil {
 		t.Fatal(err)
 	}
 
-	if len(te.blocked) != 2 {
-		t.Fatalf("The insert and the chit should be blocking")
-	}
-
-	sender.PushQueryF = nil
-	sender.CantPushQuery = false
+	assert.Len(t, te.blocked, 2)
+	sender.CantSendPullQuery = false
 
 	missingBlk.StatusV = choices.Processing
 	if err := te.issue(missingBlk); err != nil {
@@ -1290,7 +1361,7 @@ func TestEngineRetryFetch(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Unknown,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
@@ -1298,7 +1369,7 @@ func TestEngineRetryFetch(t *testing.T) {
 	vm.CantGetBlock = false
 
 	reqID := new(uint32)
-	sender.GetF = func(_ ids.ShortID, requestID uint32, _ ids.ID) {
+	sender.SendGetF = func(_ ids.ShortID, requestID uint32, _ ids.ID) {
 		*reqID = requestID
 	}
 
@@ -1307,7 +1378,8 @@ func TestEngineRetryFetch(t *testing.T) {
 	}
 
 	vm.CantGetBlock = true
-	sender.GetF = nil
+	sender.SendGetF = nil
+	sender.CantSendChits = false
 
 	if err := te.GetFailed(vdr, *reqID); err != nil {
 		t.Fatal(err)
@@ -1316,7 +1388,7 @@ func TestEngineRetryFetch(t *testing.T) {
 	vm.CantGetBlock = false
 
 	called := new(bool)
-	sender.GetF = func(ids.ShortID, uint32, ids.ID) {
+	sender.SendGetF = func(ids.ShortID, uint32, ids.ID) {
 		*called = true
 	}
 
@@ -1325,7 +1397,7 @@ func TestEngineRetryFetch(t *testing.T) {
 	}
 
 	vm.CantGetBlock = true
-	sender.GetF = nil
+	sender.SendGetF = nil
 
 	if !*called {
 		t.Fatalf("Should have requested the block again")
@@ -1342,7 +1414,7 @@ func TestEngineUndeclaredDependencyDeadlock(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
@@ -1351,49 +1423,46 @@ func TestEngineUndeclaredDependencyDeadlock(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: validBlk,
+		ParentV: validBlk.IDV,
 		HeightV: 2,
 		VerifyV: errors.New(""),
 		BytesV:  []byte{2},
 	}
 
-	validBlkID := validBlk.ID()
 	invalidBlkID := invalidBlk.ID()
 
 	reqID := new(uint32)
-	sender.PushQueryF = func(_ ids.ShortSet, requestID uint32, _ ids.ID, _ []byte) {
+	sender.SendPushQueryF = func(_ ids.ShortSet, requestID uint32, _ ids.ID, _ []byte) {
 		*reqID = requestID
 	}
+	sender.SendPullQueryF = func(_ ids.ShortSet, requestID uint32, _ ids.ID) {}
 
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case validBlk.ID():
+			return validBlk, nil
+		case invalidBlk.ID():
+			return invalidBlk, nil
+		default:
+			return nil, errUnknownBlock
+		}
+	}
 	if err := te.issue(validBlk); err != nil {
 		t.Fatal(err)
 	}
-
-	sender.PushQueryF = nil
-
+	sender.SendPushQueryF = nil
 	if err := te.issue(invalidBlk); err != nil {
 		t.Fatal(err)
 	}
 
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		switch {
-		case blkID.Equals(validBlkID):
-			return validBlk, nil
-		case blkID.Equals(invalidBlkID):
-			return invalidBlk, nil
-		}
-		return nil, errUnknownBlock
-	}
-
-	votes := ids.Set{}
-	votes.Add(invalidBlkID)
-	if err := te.Chits(vdr, *reqID, votes); err != nil {
+	if err := te.Chits(vdr, *reqID, []ids.ID{invalidBlkID}); err != nil {
 		t.Fatal(err)
 	}
 
-	vm.GetBlockF = nil
-
 	if status := validBlk.Status(); status != choices.Accepted {
+		t.Log(status)
 		t.Fatalf("Should have bubbled invalid votes to the valid parent")
 	}
 }
@@ -1401,9 +1470,9 @@ func TestEngineUndeclaredDependencyDeadlock(t *testing.T) {
 func TestEngineGossip(t *testing.T) {
 	_, _, sender, vm, te, gBlk := setup(t)
 
-	vm.LastAcceptedF = gBlk.ID
+	vm.LastAcceptedF = func() (ids.ID, error) { return gBlk.ID(), nil }
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		if blkID.Equals(gBlk.ID()) {
+		if blkID == gBlk.ID() {
 			return gBlk, nil
 		}
 		t.Fatal(errUnknownBlock)
@@ -1411,9 +1480,9 @@ func TestEngineGossip(t *testing.T) {
 	}
 
 	called := new(bool)
-	sender.GossipF = func(blkID ids.ID, blkBytes []byte) {
+	sender.SendGossipF = func(blkID ids.ID, blkBytes []byte) {
 		*called = true
-		if !blkID.Equals(gBlk.ID()) {
+		if blkID != gBlk.ID() {
 			t.Fatal(errUnknownBlock)
 		}
 		if !bytes.Equal(blkBytes, gBlk.Bytes()) {
@@ -1445,7 +1514,7 @@ func TestEngineInvalidBlockIgnoredFromUnexpectedPeer(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Unknown,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
@@ -1454,7 +1523,7 @@ func TestEngineInvalidBlockIgnoredFromUnexpectedPeer(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: missingBlk,
+		ParentV: missingBlk.IDV,
 		HeightV: 2,
 		BytesV:  []byte{2},
 	}
@@ -1469,23 +1538,26 @@ func TestEngineInvalidBlockIgnoredFromUnexpectedPeer(t *testing.T) {
 	}
 
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		if !*parsed {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case pendingBlk.ID():
+			if !*parsed {
+				return nil, errUnknownBlock
+			}
+			return pendingBlk, nil
+		default:
 			return nil, errUnknownBlock
 		}
-
-		if blkID.Equals(pendingBlk.ID()) {
-			return pendingBlk, nil
-		}
-		return nil, errUnknownBlock
 	}
 
 	reqID := new(uint32)
-	sender.GetF = func(reqVdr ids.ShortID, requestID uint32, blkID ids.ID) {
+	sender.SendGetF = func(reqVdr ids.ShortID, requestID uint32, blkID ids.ID) {
 		*reqID = requestID
-		if !reqVdr.Equals(vdr) {
+		if reqVdr != vdr {
 			t.Fatalf("Wrong validator requested")
 		}
-		if !blkID.Equals(missingBlk.ID()) {
+		if blkID != missingBlk.ID() {
 			t.Fatalf("Wrong block requested")
 		}
 	}
@@ -1507,17 +1579,20 @@ func TestEngineInvalidBlockIgnoredFromUnexpectedPeer(t *testing.T) {
 		return nil, errUnknownBlock
 	}
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		if !*parsed {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case missingBlk.ID():
+			if !*parsed {
+				return nil, errUnknownBlock
+			}
+			return missingBlk, nil
+		default:
 			return nil, errUnknownBlock
 		}
-
-		if blkID.Equals(missingBlk.ID()) {
-			return missingBlk, nil
-		}
-		return nil, errUnknownBlock
 	}
-	sender.CantPushQuery = false
-	sender.CantChits = false
+	sender.CantSendPushQuery = false
+	sender.CantSendChits = false
 
 	missingBlk.StatusV = choices.Processing
 
@@ -1526,7 +1601,7 @@ func TestEngineInvalidBlockIgnoredFromUnexpectedPeer(t *testing.T) {
 	}
 
 	pref := te.Consensus.Preference()
-	if !pref.Equals(pendingBlk.ID()) {
+	if pref != pendingBlk.ID() {
 		t.Fatalf("Shouldn't have abandoned the pending block")
 	}
 }
@@ -1541,7 +1616,7 @@ func TestEnginePushQueryRequestIDConflict(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Unknown,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.ID(),
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
@@ -1550,7 +1625,7 @@ func TestEnginePushQueryRequestIDConflict(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: missingBlk,
+		ParentV: missingBlk.IDV,
 		HeightV: 2,
 		BytesV:  []byte{2},
 	}
@@ -1567,23 +1642,26 @@ func TestEnginePushQueryRequestIDConflict(t *testing.T) {
 	}
 
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		if !*parsed {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case pendingBlk.ID():
+			if !*parsed {
+				return nil, errUnknownBlock
+			}
+			return pendingBlk, nil
+		default:
 			return nil, errUnknownBlock
 		}
-
-		if blkID.Equals(pendingBlk.ID()) {
-			return pendingBlk, nil
-		}
-		return nil, errUnknownBlock
 	}
 
 	reqID := new(uint32)
-	sender.GetF = func(reqVdr ids.ShortID, requestID uint32, blkID ids.ID) {
+	sender.SendGetF = func(reqVdr ids.ShortID, requestID uint32, blkID ids.ID) {
 		*reqID = requestID
-		if !reqVdr.Equals(vdr) {
+		if reqVdr != vdr {
 			t.Fatalf("Wrong validator requested")
 		}
-		if !blkID.Equals(missingBlk.ID()) {
+		if blkID != missingBlk.ID() {
 			t.Fatalf("Wrong block requested")
 		}
 	}
@@ -1592,8 +1670,8 @@ func TestEnginePushQueryRequestIDConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sender.GetF = nil
-	sender.CantGet = false
+	sender.SendGetF = nil
+	sender.CantSendGet = false
 
 	if err := te.PushQuery(vdr, *reqID, randomBlkID, []byte{3}); err != nil {
 		t.Fatal(err)
@@ -1608,24 +1686,27 @@ func TestEnginePushQueryRequestIDConflict(t *testing.T) {
 		return nil, errUnknownBlock
 	}
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		if !*parsed {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case missingBlk.ID():
+			if !*parsed {
+				return nil, errUnknownBlock
+			}
+			return missingBlk, nil
+		default:
 			return nil, errUnknownBlock
 		}
-
-		if blkID.Equals(missingBlk.ID()) {
-			return missingBlk, nil
-		}
-		return nil, errUnknownBlock
 	}
-	sender.CantPushQuery = false
-	sender.CantChits = false
+	sender.CantSendPushQuery = false
+	sender.CantSendChits = false
 
 	if err := te.Put(vdr, *reqID, missingBlk.ID(), missingBlk.Bytes()); err != nil {
 		t.Fatal(err)
 	}
 
 	pref := te.Consensus.Preference()
-	if !pref.Equals(pendingBlk.ID()) {
+	if pref != pendingBlk.ID() {
 		t.Fatalf("Shouldn't have abandoned the pending block")
 	}
 }
@@ -1661,14 +1742,14 @@ func TestEngineAggressivePolling(t *testing.T) {
 		StatusV: choices.Accepted,
 	}}
 
-	vm.LastAcceptedF = gBlk.ID
-	sender.CantGetAcceptedFrontier = false
+	vm.LastAcceptedF = func() (ids.ID, error) { return gBlk.ID(), nil }
+	sender.CantSendGetAcceptedFrontier = false
 
 	vm.CantBootstrapping = false
 	vm.CantBootstrapped = false
 
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		if !blkID.Equals(gBlk.ID()) {
+		if blkID != gBlk.ID() {
 			t.Fatalf("Wrong block requested")
 		}
 		return gBlk, nil
@@ -1684,7 +1765,7 @@ func TestEngineAggressivePolling(t *testing.T) {
 
 	vm.GetBlockF = nil
 	vm.LastAcceptedF = nil
-	sender.CantGetAcceptedFrontier = true
+	sender.CantSendGetAcceptedFrontier = true
 
 	sender.Default(true)
 
@@ -1693,7 +1774,7 @@ func TestEngineAggressivePolling(t *testing.T) {
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.IDV,
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
@@ -1708,21 +1789,24 @@ func TestEngineAggressivePolling(t *testing.T) {
 	}
 
 	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		if !*parsed {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case pendingBlk.ID():
+			if !*parsed {
+				return nil, errUnknownBlock
+			}
+			return pendingBlk, nil
+		default:
 			return nil, errUnknownBlock
 		}
-
-		if blkID.Equals(pendingBlk.ID()) {
-			return pendingBlk, nil
-		}
-		return nil, errUnknownBlock
 	}
 
 	numPushed := new(int)
-	sender.PushQueryF = func(_ ids.ShortSet, _ uint32, _ ids.ID, _ []byte) { *numPushed++ }
+	sender.SendPushQueryF = func(_ ids.ShortSet, _ uint32, _ ids.ID, _ []byte) { *numPushed++ }
 
 	numPulled := new(int)
-	sender.PullQueryF = func(_ ids.ShortSet, _ uint32, _ ids.ID) { *numPulled++ }
+	sender.SendPullQueryF = func(_ ids.ShortSet, _ uint32, _ ids.ID) { *numPulled++ }
 
 	if err := te.Put(vdr, 0, pendingBlk.ID(), pendingBlk.Bytes()); err != nil {
 		t.Fatal(err)
@@ -1741,11 +1825,15 @@ func TestEngineDoubleChit(t *testing.T) {
 	config := DefaultConfig()
 
 	config.Params = snowball.Parameters{
-		Metrics:      prometheus.NewRegistry(),
-		K:            2,
-		Alpha:        2,
-		BetaVirtuous: 1,
-		BetaRogue:    2,
+		Metrics:               prometheus.NewRegistry(),
+		K:                     2,
+		Alpha:                 2,
+		BetaVirtuous:          1,
+		BetaRogue:             2,
+		ConcurrentRepolls:     1,
+		OptimalProcessing:     1,
+		MaxOutstandingItems:   1,
+		MaxItemProcessingTime: 1,
 	}
 
 	vals := validators.NewSet()
@@ -1779,11 +1867,11 @@ func TestEngineDoubleChit(t *testing.T) {
 		StatusV: choices.Accepted,
 	}}
 
-	vm.LastAcceptedF = gBlk.ID
-	sender.CantGetAcceptedFrontier = false
+	vm.LastAcceptedF = func() (ids.ID, error) { return gBlk.ID(), nil }
+	sender.CantSendGetAcceptedFrontier = false
 
 	vm.GetBlockF = func(id ids.ID) (snowman.Block, error) {
-		if id.Equals(gBlk.ID()) {
+		if id == gBlk.ID() {
 			return gBlk, nil
 		}
 		t.Fatalf("Unknown block")
@@ -1802,21 +1890,21 @@ func TestEngineDoubleChit(t *testing.T) {
 	vm.CantBootstrapped = true
 
 	vm.LastAcceptedF = nil
-	sender.CantGetAcceptedFrontier = true
+	sender.CantSendGetAcceptedFrontier = true
 
 	blk := &snowman.TestBlock{
 		TestDecidable: choices.TestDecidable{
 			IDV:     ids.GenerateTestID(),
 			StatusV: choices.Processing,
 		},
-		ParentV: gBlk,
+		ParentV: gBlk.IDV,
 		HeightV: 1,
 		BytesV:  []byte{1},
 	}
 
 	queried := new(bool)
 	queryRequestID := new(uint32)
-	sender.PushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
+	sender.SendPushQueryF = func(inVdrs ids.ShortSet, requestID uint32, blkID ids.ID, blkBytes []byte) {
 		if *queried {
 			t.Fatalf("Asked multiple times")
 		}
@@ -1827,7 +1915,7 @@ func TestEngineDoubleChit(t *testing.T) {
 		if !inVdrs.Equals(vdrSet) {
 			t.Fatalf("Asking wrong validator for preference")
 		}
-		if !blk.ID().Equals(blkID) {
+		if blk.ID() != blkID {
 			t.Fatalf("Asking for wrong block")
 		}
 	}
@@ -1837,18 +1925,17 @@ func TestEngineDoubleChit(t *testing.T) {
 	}
 
 	vm.GetBlockF = func(id ids.ID) (snowman.Block, error) {
-		switch {
-		case id.Equals(gBlk.ID()):
+		switch id {
+		case gBlk.ID():
 			return gBlk, nil
-		case id.Equals(blk.ID()):
+		case blk.ID():
 			return blk, nil
 		}
 		t.Fatalf("Unknown block")
 		panic("Should have errored")
 	}
 
-	blkSet := ids.Set{}
-	blkSet.Add(blk.ID())
+	blkSet := []ids.ID{blk.ID()}
 
 	if status := blk.Status(); status != choices.Processing {
 		t.Fatalf("Wrong status: %s ; expected: %s", status, choices.Processing)
@@ -1876,5 +1963,659 @@ func TestEngineDoubleChit(t *testing.T) {
 
 	if status := blk.Status(); status != choices.Accepted {
 		t.Fatalf("Wrong status: %s ; expected: %s", status, choices.Accepted)
+	}
+}
+
+func TestEngineBuildBlockLimit(t *testing.T) {
+	config := DefaultConfig()
+	config.Params.K = 1
+	config.Params.Alpha = 1
+	config.Params.OptimalProcessing = 1
+
+	vals := validators.NewSet()
+	config.Validators = vals
+
+	vdr := ids.GenerateTestShortID()
+	if err := vals.AddWeight(vdr, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	sender := &common.SenderTest{}
+	sender.T = t
+	config.Sender = sender
+
+	sender.Default(true)
+
+	vm := &block.TestVM{}
+	vm.T = t
+	config.VM = vm
+
+	vm.Default(true)
+	vm.CantSetPreference = false
+
+	gBlk := &snowman.TestBlock{TestDecidable: choices.TestDecidable{
+		IDV:     Genesis,
+		StatusV: choices.Accepted,
+	}}
+
+	vm.LastAcceptedF = func() (ids.ID, error) { return gBlk.ID(), nil }
+	sender.CantSendGetAcceptedFrontier = false
+
+	vm.CantBootstrapping = false
+	vm.CantBootstrapped = false
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		if blkID != gBlk.ID() {
+			t.Fatalf("Wrong block requested")
+		}
+		return gBlk, nil
+	}
+
+	te := &Transitive{}
+	if err := te.Initialize(config); err != nil {
+		t.Fatal(err)
+	}
+
+	vm.CantBootstrapping = true
+	vm.CantBootstrapped = true
+
+	vm.GetBlockF = nil
+	vm.LastAcceptedF = nil
+	sender.CantSendGetAcceptedFrontier = true
+
+	sender.Default(true)
+
+	blk0 := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: gBlk.IDV,
+		HeightV: 1,
+		BytesV:  []byte{1},
+	}
+	blk1 := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: blk0.IDV,
+		HeightV: 2,
+		BytesV:  []byte{2},
+	}
+	blks := []snowman.Block{blk0, blk1}
+
+	var (
+		queried bool
+		reqID   uint32
+	)
+	sender.SendPushQueryF = func(inVdrs ids.ShortSet, rID uint32, blkID ids.ID, blkBytes []byte) {
+		reqID = rID
+		if queried {
+			t.Fatalf("Asked multiple times")
+		}
+		queried = true
+		vdrSet := ids.ShortSet{}
+		vdrSet.Add(vdr)
+		if !inVdrs.Equals(vdrSet) {
+			t.Fatalf("Asking wrong validator for preference")
+		}
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		default:
+			return nil, errUnknownBlock
+		}
+	}
+
+	blkToReturn := 0
+	vm.BuildBlockF = func() (snowman.Block, error) {
+		if blkToReturn >= len(blks) {
+			t.Fatalf("Built too many blocks")
+		}
+		blk := blks[blkToReturn]
+		blkToReturn++
+		return blk, nil
+	}
+	if err := te.Notify(common.PendingTxs); err != nil {
+		t.Fatal(err)
+	}
+
+	if !queried {
+		t.Fatalf("Should have sent a query to the peer")
+	}
+
+	queried = false
+	if err := te.Notify(common.PendingTxs); err != nil {
+		t.Fatal(err)
+	}
+
+	if queried {
+		t.Fatalf("Shouldn't have sent a query to the peer")
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case blk0.ID():
+			return blk0, nil
+		default:
+			return nil, errUnknownBlock
+		}
+	}
+
+	if err := te.Chits(vdr, reqID, []ids.ID{blk0.ID()}); err != nil {
+		t.Fatal(err)
+	}
+
+	if !queried {
+		t.Fatalf("Should have sent a query to the peer")
+	}
+}
+
+func TestEngineReceiveNewRejectedBlock(t *testing.T) {
+	vdr, _, sender, vm, te, gBlk := setup(t)
+
+	acceptedBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: gBlk.ID(),
+		HeightV: 1,
+		BytesV:  []byte{1},
+	}
+	rejectedBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Unknown,
+		},
+		ParentV: gBlk.ID(),
+		HeightV: 1,
+		BytesV:  []byte{2},
+	}
+	pendingBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: rejectedBlk.IDV,
+		HeightV: 2,
+		BytesV:  []byte{3},
+	}
+
+	vm.ParseBlockF = func(b []byte) (snowman.Block, error) {
+		switch {
+		case bytes.Equal(b, acceptedBlk.Bytes()):
+			return acceptedBlk, nil
+		case bytes.Equal(b, rejectedBlk.Bytes()):
+			return rejectedBlk, nil
+		case bytes.Equal(b, pendingBlk.Bytes()):
+			return pendingBlk, nil
+		default:
+			t.Fatalf("Unknown block bytes")
+			return nil, nil
+		}
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case acceptedBlk.ID():
+			return acceptedBlk, nil
+		default:
+			return nil, errUnknownBlock
+		}
+	}
+
+	var (
+		asked bool
+		reqID uint32
+	)
+	sender.SendPushQueryF = func(_ ids.ShortSet, rID uint32, _ ids.ID, blkBytes []byte) {
+		asked = true
+		reqID = rID
+	}
+
+	if err := te.Put(vdr, 0, acceptedBlk.ID(), acceptedBlk.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !asked {
+		t.Fatalf("Didn't query for the new block")
+	}
+
+	if err := te.Chits(vdr, reqID, []ids.ID{acceptedBlk.ID()}); err != nil {
+		t.Fatal(err)
+	}
+
+	sender.SendPushQueryF = nil
+	asked = false
+
+	sender.SendGetF = func(_ ids.ShortID, rID uint32, _ ids.ID) {
+		asked = true
+		reqID = rID
+	}
+
+	if err := te.Put(vdr, 0, pendingBlk.ID(), pendingBlk.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !asked {
+		t.Fatalf("Didn't request the missing block")
+	}
+
+	rejectedBlk.StatusV = choices.Rejected
+
+	if err := te.Put(vdr, reqID, rejectedBlk.ID(), rejectedBlk.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+
+	if te.blkReqs.Len() != 0 {
+		t.Fatalf("Should have finished all requests")
+	}
+}
+
+func TestEngineRejectionAmplification(t *testing.T) {
+	vdr, _, sender, vm, te, gBlk := setup(t)
+
+	acceptedBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: gBlk.ID(),
+		HeightV: 1,
+		BytesV:  []byte{1},
+	}
+	rejectedBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Unknown,
+		},
+		ParentV: gBlk.ID(),
+		HeightV: 1,
+		BytesV:  []byte{2},
+	}
+	pendingBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: rejectedBlk.IDV,
+		HeightV: 2,
+		BytesV:  []byte{3},
+	}
+
+	vm.ParseBlockF = func(b []byte) (snowman.Block, error) {
+		switch {
+		case bytes.Equal(b, acceptedBlk.Bytes()):
+			return acceptedBlk, nil
+		case bytes.Equal(b, rejectedBlk.Bytes()):
+			return rejectedBlk, nil
+		case bytes.Equal(b, pendingBlk.Bytes()):
+			return pendingBlk, nil
+		default:
+			t.Fatalf("Unknown block bytes")
+			return nil, nil
+		}
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case acceptedBlk.ID():
+			return acceptedBlk, nil
+		default:
+			return nil, errUnknownBlock
+		}
+	}
+
+	var (
+		queried bool
+		reqID   uint32
+	)
+	sender.SendPushQueryF = func(_ ids.ShortSet, rID uint32, _ ids.ID, blkBytes []byte) {
+		queried = true
+		reqID = rID
+	}
+
+	if err := te.Put(vdr, 0, acceptedBlk.ID(), acceptedBlk.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !queried {
+		t.Fatalf("Didn't query for the new block")
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case acceptedBlk.ID():
+			return acceptedBlk, nil
+		default:
+			return nil, errUnknownBlock
+		}
+	}
+
+	if err := te.Chits(vdr, reqID, []ids.ID{acceptedBlk.ID()}); err != nil {
+		t.Fatal(err)
+	}
+
+	if !te.Consensus.Finalized() {
+		t.Fatalf("Should have finalized the consensus instance")
+	}
+
+	queried = false
+	var asked bool
+	sender.SendPushQueryF = func(_ ids.ShortSet, rID uint32, _ ids.ID, blkBytes []byte) {
+		queried = true
+	}
+	sender.SendGetF = func(_ ids.ShortID, rID uint32, blkID ids.ID) {
+		asked = true
+		reqID = rID
+
+		if blkID != rejectedBlk.ID() {
+			t.Fatalf("requested %s but should have requested %s", blkID, rejectedBlk.ID())
+		}
+	}
+
+	if err := te.Put(vdr, 0, pendingBlk.ID(), pendingBlk.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+
+	if queried {
+		t.Fatalf("Queried for the pending block")
+	}
+	if !asked {
+		t.Fatalf("Should have asked for the missing block")
+	}
+
+	rejectedBlk.StatusV = choices.Processing
+	if err := te.Put(vdr, reqID, rejectedBlk.ID(), rejectedBlk.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+
+	if queried {
+		t.Fatalf("Queried for the rejected block")
+	}
+}
+
+// Test that the node will not issue a block into consensus that it knows will
+// be rejected because the parent is rejected.
+func TestEngineTransitiveRejectionAmplificationDueToRejectedParent(t *testing.T) {
+	vdr, _, sender, vm, te, gBlk := setup(t)
+
+	acceptedBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: gBlk.ID(),
+		HeightV: 1,
+		BytesV:  []byte{1},
+	}
+	rejectedBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Rejected,
+		},
+		ParentV: gBlk.ID(),
+		HeightV: 1,
+		BytesV:  []byte{2},
+	}
+	pendingBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			RejectV: errors.New("shouldn't have issued to consensus"),
+			StatusV: choices.Processing,
+		},
+		ParentV: rejectedBlk.IDV,
+		HeightV: 2,
+		BytesV:  []byte{3},
+	}
+
+	vm.ParseBlockF = func(b []byte) (snowman.Block, error) {
+		switch {
+		case bytes.Equal(b, acceptedBlk.Bytes()):
+			return acceptedBlk, nil
+		case bytes.Equal(b, rejectedBlk.Bytes()):
+			return rejectedBlk, nil
+		case bytes.Equal(b, pendingBlk.Bytes()):
+			return pendingBlk, nil
+		default:
+			t.Fatalf("Unknown block bytes")
+			return nil, nil
+		}
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case acceptedBlk.ID():
+			return acceptedBlk, nil
+		case rejectedBlk.ID():
+			return rejectedBlk, nil
+		default:
+			return nil, errUnknownBlock
+		}
+	}
+
+	var (
+		queried bool
+		reqID   uint32
+	)
+	sender.SendPushQueryF = func(_ ids.ShortSet, rID uint32, _ ids.ID, blkBytes []byte) {
+		queried = true
+		reqID = rID
+	}
+
+	if err := te.Put(vdr, 0, acceptedBlk.ID(), acceptedBlk.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !queried {
+		t.Fatalf("Didn't query for the new block")
+	}
+
+	if err := te.Chits(vdr, reqID, []ids.ID{acceptedBlk.ID()}); err != nil {
+		t.Fatal(err)
+	}
+
+	if !te.Consensus.Finalized() {
+		t.Fatalf("Should have finalized the consensus instance")
+	}
+
+	if err := te.Put(vdr, 0, pendingBlk.ID(), pendingBlk.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !te.Consensus.Finalized() {
+		t.Fatalf("Should have finalized the consensus instance")
+	}
+
+	if te.pending.Len() != 0 {
+		t.Fatalf("Shouldn't have any pending blocks")
+	}
+}
+
+// Test that the node will not issue a block into consensus that it knows will
+// be rejected because the parent is failing verification.
+func TestEngineTransitiveRejectionAmplificationDueToInvalidParent(t *testing.T) {
+	vdr, _, sender, vm, te, gBlk := setup(t)
+
+	acceptedBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: gBlk.ID(),
+		HeightV: 1,
+		BytesV:  []byte{1},
+	}
+	rejectedBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: gBlk.ID(),
+		HeightV: 1,
+		VerifyV: errors.New("invalid"),
+		BytesV:  []byte{2},
+	}
+	pendingBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			RejectV: errors.New("shouldn't have issued to consensus"),
+			StatusV: choices.Processing,
+		},
+		ParentV: rejectedBlk.IDV,
+		HeightV: 2,
+		BytesV:  []byte{3},
+	}
+
+	vm.ParseBlockF = func(b []byte) (snowman.Block, error) {
+		switch {
+		case bytes.Equal(b, acceptedBlk.Bytes()):
+			return acceptedBlk, nil
+		case bytes.Equal(b, rejectedBlk.Bytes()):
+			return rejectedBlk, nil
+		case bytes.Equal(b, pendingBlk.Bytes()):
+			return pendingBlk, nil
+		default:
+			t.Fatalf("Unknown block bytes")
+			return nil, nil
+		}
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		default:
+			return nil, errUnknownBlock
+		}
+	}
+
+	var (
+		queried bool
+		reqID   uint32
+	)
+	sender.SendPushQueryF = func(_ ids.ShortSet, rID uint32, _ ids.ID, blkBytes []byte) {
+		queried = true
+		reqID = rID
+	}
+
+	if err := te.Put(vdr, 0, acceptedBlk.ID(), acceptedBlk.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !queried {
+		t.Fatalf("Didn't query for the new block")
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		case rejectedBlk.ID():
+			return rejectedBlk, nil
+		case acceptedBlk.ID():
+			return acceptedBlk, nil
+		default:
+			return nil, errUnknownBlock
+		}
+	}
+
+	if err := te.Chits(vdr, reqID, []ids.ID{acceptedBlk.ID()}); err != nil {
+		t.Fatal(err)
+	}
+
+	if !te.Consensus.Finalized() {
+		t.Fatalf("Should have finalized the consensus instance")
+	}
+
+	if err := te.Put(vdr, 0, pendingBlk.ID(), pendingBlk.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !te.Consensus.Finalized() {
+		t.Fatalf("Should have finalized the consensus instance")
+	}
+
+	if te.pending.Len() != 0 {
+		t.Fatalf("Shouldn't have any pending blocks")
+	}
+}
+
+// Test that the node will not gossip a block that isn't preferred.
+func TestEngineNonPreferredAmplification(t *testing.T) {
+	vdr, _, sender, vm, te, gBlk := setup(t)
+
+	preferredBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: gBlk.ID(),
+		HeightV: 1,
+		BytesV:  []byte{1},
+	}
+	nonPreferredBlk := &snowman.TestBlock{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.GenerateTestID(),
+			StatusV: choices.Processing,
+		},
+		ParentV: gBlk.ID(),
+		HeightV: 1,
+		BytesV:  []byte{2},
+	}
+
+	vm.ParseBlockF = func(b []byte) (snowman.Block, error) {
+		switch {
+		case bytes.Equal(b, preferredBlk.Bytes()):
+			return preferredBlk, nil
+		case bytes.Equal(b, nonPreferredBlk.Bytes()):
+			return nonPreferredBlk, nil
+		default:
+			t.Fatalf("Unknown block bytes")
+			return nil, nil
+		}
+	}
+
+	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
+		switch blkID {
+		case gBlk.ID():
+			return gBlk, nil
+		default:
+			return nil, errUnknownBlock
+		}
+	}
+
+	sender.SendPushQueryF = func(_ ids.ShortSet, _ uint32, blkID ids.ID, _ []byte) {
+		if blkID == nonPreferredBlk.ID() {
+			t.Fatalf("gossiped non-preferred block")
+		}
+	}
+	sender.SendPullQueryF = func(_ ids.ShortSet, _ uint32, blkID ids.ID) {
+		if blkID == nonPreferredBlk.ID() {
+			t.Fatalf("gossiped non-preferred block")
+		}
+	}
+
+	if err := te.Put(vdr, 0, preferredBlk.ID(), preferredBlk.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := te.Put(vdr, 0, nonPreferredBlk.ID(), nonPreferredBlk.Bytes()); err != nil {
+		t.Fatal(err)
 	}
 }

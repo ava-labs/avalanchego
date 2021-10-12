@@ -3,17 +3,22 @@
 
 package logging
 
-// NoFactory ...
 type NoFactory struct{}
 
-// Make ...
-func (NoFactory) Make() (Logger, error) { return NoLog{}, nil }
+func (NoFactory) Make(string) (Logger, error) { return NoLog{}, nil }
 
-// MakeChain ...
-func (NoFactory) MakeChain(string, string) (Logger, error) { return NoLog{}, nil }
+func (NoFactory) MakeChain(string) (Logger, error) { return NoLog{}, nil }
 
-// MakeSubdir ...
-func (NoFactory) MakeSubdir(string) (Logger, error) { return NoLog{}, nil }
+func (NoFactory) MakeChainChild(string, string) (Logger, error) { return NoLog{}, nil }
 
-// Close ...
 func (NoFactory) Close() {}
+
+func (NoFactory) SetLogLevel(name string, level Level) error { return nil }
+
+func (NoFactory) SetDisplayLevel(name string, level Level) error { return nil }
+
+func (NoFactory) GetLogLevel(name string) (Level, error) { return Off, nil }
+
+func (NoFactory) GetDisplayLevel(name string) (Level, error) { return Off, nil }
+
+func (NoFactory) GetLoggerNames() []string { return nil }
