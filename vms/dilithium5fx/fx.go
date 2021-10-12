@@ -16,13 +16,9 @@ import (
 var (
 	errWrongVMType                    = errors.New("wrong vm type")
 	errWrongTxType                    = errors.New("wrong tx type")
-	errWrongOpType                    = errors.New("wrong operation type")
 	errWrongUTXOType                  = errors.New("wrong utxo type")
 	errWrongInputType                 = errors.New("wrong input type")
 	errWrongCredentialType            = errors.New("wrong credential type")
-	errWrongOwnerType                 = errors.New("wrong owner type")
-	errWrongNumberOfUTXOs             = errors.New("wrong number of utxos for the operation")
-	errWrongMintCreated               = errors.New("wrong mint output created from the operation")
 	errTimelocked                     = errors.New("output is time locked")
 	errTooManySigners                 = errors.New("input has more signers than expected")
 	errTooFewSigners                  = errors.New("input has less signers than expected")
