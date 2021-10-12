@@ -19,7 +19,7 @@ const (
 	RSAPSS
 	ED25519
 	SECP256K1
-	DILITHIUM4
+	DILITHIUM5
 )
 
 var (
@@ -44,7 +44,7 @@ func init() {
 		RSAPSS:     &FactoryRSAPSS{},
 		ED25519:    &FactoryED25519{},
 		SECP256K1:  &FactorySECP256K1R{},
-		DILITHIUM4: &FactoryDILITHIUM4{},
+		DILITHIUM5: &FactoryDILITHIUM5{},
 	}
 	for _, f := range factories {
 		fKeys := []PublicKey{}
@@ -105,9 +105,9 @@ func BenchmarkSECP256k1Verify(b *testing.B) {
 	}
 }
 
-// BenchmarkDILITHIUM4Verify runs the benchmark with DILITHIUM4 keys
-func BenchmarkDILITHIUM4Verify(b *testing.B) {
+// BenchmarkDILITHIUM5Verify runs the benchmark with DILITHIUM5 keys
+func BenchmarkDILITHIUM5Verify(b *testing.B) {
 	for n := 0; n < b.N; n++ {
-		verify(DILITHIUM4)
+		verify(DILITHIUM5)
 	}
 }

@@ -1,21 +1,22 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// (c) 2019-2021, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
-package dilithium4fx
+package dilithium5fx
 
 import (
 	"errors"
+
+	"github.com/ava-labs/avalanchego/snow"
 )
 
-var (
-	errNoValueInput = errors.New("input has no value")
-)
+var errNoValueInput = errors.New("input has no value")
 
-// TransferInput ...
 type TransferInput struct {
 	Amt   uint64 `serialize:"true" json:"amount"`
 	Input `serialize:"true"`
 }
+
+func (in *TransferInput) InitCtx(*snow.Context) {}
 
 // Amount returns the quantity of the asset this input produces
 func (in *TransferInput) Amount() uint64 { return in.Amt }
