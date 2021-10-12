@@ -15,7 +15,7 @@ import (
 	"github.com/ava-labs/avalanchego/version"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
-	"github.com/ava-labs/avalanchego/vms/dilithium4fx"
+	"github.com/ava-labs/avalanchego/vms/dilithium5fx"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 )
 
@@ -153,7 +153,7 @@ func TestQSafeBaseTxSerialization(t *testing.T) {
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 		// fxID:
 		0x00, 0x00, 0x00, 0x0b,
-		// dilithium4 Transferable Output:
+		// dilithium5 Transferable Output:
 		// amount:
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0x39,
 		// locktime:
@@ -163,9 +163,9 @@ func TestQSafeBaseTxSerialization(t *testing.T) {
 		// number of addresses
 		0x00, 0x00, 0x00, 0x01,
 		// address[0]
-		0x10, 0x45, 0x9e, 0x6a, 0x29, 0xea, 0xc0, 0x3a,
-		0xa9, 0x4f, 0x69, 0x63, 0xaa, 0xef, 0xe3, 0x04,
-		0xa8, 0x0f, 0xc0, 0x3f,
+		0xb5, 0xef, 0x37, 0x6b, 0xb0, 0xd6, 0xe1, 0x03,
+		0xd4, 0x38, 0x16, 0xd5, 0x5c, 0x84, 0x6f, 0xea,
+		0x78, 0xa8, 0x37, 0x7f,
 		// number of inputs:
 		0x00, 0x00, 0x00, 0x01,
 		// txID:
@@ -201,9 +201,9 @@ func TestQSafeBaseTxSerialization(t *testing.T) {
 		BlockchainID: chainID,
 		Outs: []*avax.TransferableOutput{{
 			Asset: avax.Asset{ID: assetID},
-			Out: &dilithium4fx.TransferOutput{
+			Out: &dilithium5fx.TransferOutput{
 				Amt: 12345,
-				OutputOwners: dilithium4fx.OutputOwners{
+				OutputOwners: dilithium5fx.OutputOwners{
 					Threshold: 1,
 					Addrs:     []ids.ShortID{qKeys[0].PublicKey().Address()},
 				},
@@ -211,18 +211,18 @@ func TestQSafeBaseTxSerialization(t *testing.T) {
 		}},
 		Ins: []*avax.TransferableInput{{
 			UTXOID: avax.UTXOID{
-				TxID: ids.NewID([32]byte{
+				TxID: ids.ID{
 					0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
 					0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0,
 					0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 					0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
-				}),
+				},
 				OutputIndex: 1,
 			},
 			Asset: avax.Asset{ID: assetID},
-			In: &dilithium4fx.TransferInput{
+			In: &dilithium5fx.TransferInput{
 				Amt: 54321,
-				Input: dilithium4fx.Input{
+				Input: dilithium5fx.Input{
 					SigIndices: []uint32{2},
 				},
 			},
@@ -230,8 +230,8 @@ func TestQSafeBaseTxSerialization(t *testing.T) {
 		Memo: []byte{0x00, 0x01, 0x02, 0x03},
 	}}}
 
-	c := setupCodec()
-	if err := tx.SignDILITHIUM4Fx(c, nil); err != nil {
+	_, c := setupCodec()
+	if err := tx.SignDILITHIUM5Fx(c, nil); err != nil {
 		t.Fatal(err)
 	}
 

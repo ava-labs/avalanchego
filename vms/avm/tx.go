@@ -14,7 +14,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/hashing"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
-	"github.com/ava-labs/avalanchego/vms/dilithium4fx"
+	"github.com/ava-labs/avalanchego/vms/dilithium5fx"
 	"github.com/ava-labs/avalanchego/vms/nftfx"
 	"github.com/ava-labs/avalanchego/vms/propertyfx"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
@@ -179,16 +179,16 @@ func (t *Tx) SignPropertyFx(c codec.Manager, signers [][]*crypto.PrivateKeySECP2
 	return nil
 }
 
-func (t *Tx) SignDILITHIUM4Fx(c codec.Codec, signers [][]*crypto.PrivateKeyDILITHIUM4) error {
-	unsignedBytes, err := c.Marshal(&t.UnsignedTx)
+func (t *Tx) SignDILITHIUM5Fx(c codec.Manager, signers [][]*crypto.PrivateKeyDILITHIUM5) error {
+	unsignedBytes, err := c.Marshal(codecVersion, &t.UnsignedTx)
 	if err != nil {
 		return fmt.Errorf("problem creating transaction: %w", err)
 	}
 
 	hash := hashing.ComputeHash256(unsignedBytes)
 	for _, keys := range signers {
-		cred := &dilithium4fx.Credential{
-			Sigs: make([]dilithium4fx.CredTuple, len(keys)),
+		cred := &dilithium5fx.Credential{
+			Sigs: make([]dilithium5fx.CredTuple, len(keys)),
 		}
 		for i, key := range keys {
 			sig, err := key.SignHash(hash)
@@ -198,10 +198,10 @@ func (t *Tx) SignDILITHIUM4Fx(c codec.Codec, signers [][]*crypto.PrivateKeyDILIT
 			copy(cred.Sigs[i].Sig[:], sig)
 			copy(cred.Sigs[i].PubKey[:], key.PublicKey().Bytes())
 		}
-		t.Creds = append(t.Creds, cred)
+		t.Creds = append(t.Creds, &FxCredential{Verifiable: cred})
 	}
 
-	signedBytes, err := c.Marshal(t)
+	signedBytes, err := c.Marshal(codecVersion, t)
 	if err != nil {
 		return fmt.Errorf("problem creating transaction: %w", err)
 	}

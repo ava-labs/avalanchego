@@ -25,7 +25,7 @@ import (
 	"github.com/ava-labs/avalanchego/version"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
-	"github.com/ava-labs/avalanchego/vms/dilithium4fx"
+	"github.com/ava-labs/avalanchego/vms/dilithium5fx"
 	"github.com/ava-labs/avalanchego/vms/nftfx"
 	"github.com/ava-labs/avalanchego/vms/propertyfx"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
@@ -40,7 +40,7 @@ var (
 	startBalance           = uint64(50000)
 
 	keys  []*crypto.PrivateKeySECP256K1R
-	qKeys []*crypto.PrivateKeyDILITHIUM4
+	qKeys []*crypto.PrivateKeyDILITHIUM5
 	addrs []ids.ShortID // addrs[i] corresponds to keys[i]
 
 	assetID        = ids.ID{1, 2, 3}
@@ -52,7 +52,7 @@ var (
 
 func init() {
 	factory := crypto.FactorySECP256K1R{}
-	qFactory := crypto.FactoryDILITHIUM4{}
+	qFactory := crypto.FactoryDILITHIUM5{}
 
 	for _, key := range []string{
 		"24jUJ9vZexUM6expyMcT48LBx27k1m7xpraoV62oSQAHdziao5",
@@ -70,9 +70,9 @@ func init() {
 		"5EBcEieQziooYp8qD6N1NiifdJb4d8rXwfHf8745XcdgkEwdu",
 		"RoKX3EbhTSH1YkCvKSpbu9ggb3GZT7ytdeKvkTSVK95Y8YcyJ",
 	} {
-		_ = cb58.FromString(key)
-		_, pk := qFactory.NewKeyFromSeed(cb58.Bytes)
-		qKeys = append(qKeys, pk.(*crypto.PrivateKeyDILITHIUM4))
+		keyBytes, _ := formatting.Decode(formatting.CB58, key)
+		_, pk := qFactory.NewKeyFromSeed(keyBytes)
+		qKeys = append(qKeys, pk.(*crypto.PrivateKeyDILITHIUM5))
 	}
 }
 
@@ -311,8 +311,8 @@ func GenesisVMWithArgs(tb testing.TB, additionalFxs []*common.Fx, args *BuildGen
 					Fx: &nftfx.Fx{},
 				},
 				{
-					ID: dilithium4fx.ID,
-					Fx: &dilithium4fx.Fx{},
+					ID: dilithium5fx.ID,
+					Fx: &dilithium5fx.Fx{},
 				},
 			},
 			additionalFxs...,
