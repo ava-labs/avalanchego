@@ -19,13 +19,13 @@ import (
 	"github.com/ava-labs/libevm/triedb"
 	"github.com/holiman/uint256"
 
-	"github.com/ava-labs/avalanchego/graft/coreth/precompile/contracts/warp"
 	"github.com/ava-labs/avalanchego/graft/evm/acp226"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/cparams"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/libevm/customtypes"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/dynamic"
+	"github.com/ava-labs/avalanchego/vms/evm/imp/warp/message"
 
 	ethparams "github.com/ava-labs/libevm/params"
 )
@@ -347,7 +347,7 @@ func (g *genesis) writeState(db ethdb.Database, tdb *triedb.Database) (common.Ha
 	// state needs to reflect that or the precompile would never be marked as
 	// active.
 	if c := cparams.GetExtra(g.Config); c.IsActive(upgrade.Durango, g.Timestamp) {
-		activatePrecompile(statedb, warp.ContractAddress)
+		activatePrecompile(statedb, message.ContractAddress)
 	}
 
 	const deleteEmptyObjects = true

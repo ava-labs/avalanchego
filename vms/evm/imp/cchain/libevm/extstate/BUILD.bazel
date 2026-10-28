@@ -15,7 +15,6 @@ go_library(
         "//upgrade",
         "//vms/evm/imp/cchain/cparams",
         "//vms/evm/imp/cchain/libevm/customtypes",
-        "//vms/evm/imp/cchain/warp",
         "//vms/evm/imp/warp/message",
         "@com_github_ava_labs_libevm//common",
         "@com_github_ava_labs_libevm//core/state",
@@ -32,7 +31,6 @@ go_test(
     srcs = ["statedb_test.go"],
     deps = [
         ":extstate",
-        "//graft/coreth/precompile/contracts/warp",
         "//vms/evm/imp/cchain/cchaintest",
         "//vms/evm/imp/cchain/cparams",
         "//vms/evm/imp/cchain/libevm",
