@@ -8,10 +8,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/ava-labs/avalanchego/graft/evm/predicate"
 	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/dynamic"
+	"github.com/ava-labs/avalanchego/vms/evm/imp/warp/message"
 
 	ethtypes "github.com/ava-labs/libevm/core/types"
 )
@@ -20,7 +20,7 @@ import (
 // caching them on h. If the field is empty, or cannot be parsed, nil is
 // returned. The [ethtypes.Header.Extra] field MUST be the same for each call
 // to a given header.
-func PredicateResults(h *ethtypes.Header, u upgrade.Upgrade) predicate.BlockResults {
+func PredicateResults(h *ethtypes.Header, u upgrade.Upgrade) message.BlockResults {
 	predicateBytes := predicateBytesFromExtra(u, h.Extra)
 	if len(predicateBytes) == 0 {
 		return nil
@@ -32,7 +32,7 @@ func PredicateResults(h *ethtypes.Header, u upgrade.Upgrade) predicate.BlockResu
 	}
 
 	// results were already verified for canonical execution
-	results, _ := predicate.ParseBlockResults(predicateBytes)
+	results, _ := message.ParseBlockResults(predicateBytes)
 	cache.Store(&results)
 	return results
 }
