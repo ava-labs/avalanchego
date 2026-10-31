@@ -12,9 +12,14 @@
 
 - The `db-dir` and `chain-data-dir` flags are deprecated. Instead, use `data-dir`, which contains both `db/` and `chainData/` as subdirectories.
 
+### Metrics
+
+- Added `avalanche_snowman_num_decided_gets_skipped`, the number of block requests Snowman did not send because a `Put` had already shown the block to be decided.
+
 ### Fixes
 
 - Fixed Snowman delaying polls after a failed query by requesting the peer's last accepted block when that block is at or below the local last accepted height.
+- Fixed Snowman requesting a block again after a `Put` had shown it to be decided. The IDs of the 1024 most recent such blocks are remembered.
 
 ## [v1.15.4](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.4)
 
