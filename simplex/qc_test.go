@@ -4,28 +4,29 @@
 package simplex
 
 import (
+	"cmp"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/utils/crypto/bls"
-	"github.com/ava-labs/avalanchego/utils/set"
+
+	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 )
 
-// TestQCDuplicateSigners tests verification fails if the
-// same signer signs multiple times.
+// TestQCDuplicateSigners tests that signatures from the same signer are
+// not double counted when aggregating.
 func TestQCDuplicateSigners(t *testing.T) {
 	configs := newNetworkConfigs(t, 4)
 	quorum := common.Quorum(len(configs))
 	msg := []byte("Begin at the beginning, and go on till you come to the end: then stop")
 
-	signer, verifier, err := NewBLSAuth(configs[0])
+	signer, verifier, err := NewAuth(configs[0])
 	require.NoError(t, err)
 	sig, err := signer.Sign(msg)
 	require.NoError(t, err)
-	require.NoError(t, verifier.VerifySignature(msg, sig, configs[0].Ctx.NodeID[:]))
+	require.NoError(t, verifier.VerifySignature(msg, sig, configs[0].Params.InitialValidators[0].PublicKey))
 
 	signatures := make([]common.Signature, 0, quorum)
 	for range quorum {
@@ -35,24 +36,15 @@ func TestQCDuplicateSigners(t *testing.T) {
 		})
 	}
 
-	// aggregate the signatures into a quorum certificate
-	signatureAggregator := SignatureAggregator{verifier: &verifier}
-	qc, err := signatureAggregator.Aggregate(signatures)
-	require.NoError(t, err)
-
-	err = qc.Verify(msg, nil)
-	require.ErrorIs(t, err, errDuplicateSigner)
+	// A single signer repeated quorum times is still a single signer.
+	_, err = newTestSignatureAggregator(configs[0]).Aggregate(signatures)
+	require.ErrorIs(t, err, errUnexpectedSigners)
 }
 
 func TestQCDeserializerInvalidBytes(t *testing.T) {
 	config := newEngineConfig(t, 2)
 
-	_, verifier, err := NewBLSAuth(config)
-	require.NoError(t, err)
-	deserializer := QCDeserializer{verifier: &verifier}
-
-	sig, err := config.SignBLS([]byte("message2Sign"))
-	require.NoError(t, err)
+	deserializer := newTestQCDeserializer(config)
 
 	tests := []struct {
 		name  string
@@ -63,29 +55,6 @@ func TestQCDeserializerInvalidBytes(t *testing.T) {
 			name:  "qc bytes too short",
 			input: make([]byte, 10),
 			err:   errFailedToParseQC,
-		},
-		{
-			name: "invalid bitset",
-			input: func() []byte {
-				sigBytes := bls.SignatureToBytes(sig)
-				canotoQC := &canotoQC{
-					Sig:     [bls.SignatureLen]byte(sigBytes),
-					Signers: []byte{0, 1, 2, 3},
-				}
-				return canotoQC.MarshalCanoto()
-			}(),
-			err: errInvalidBitSet,
-		},
-		{
-			name: "invalid qc signer bytes",
-			input: func() []byte {
-				canotoQC := &canotoQC{
-					Sig:     [bls.SignatureLen]byte{},
-					Signers: []byte{0, 1, 2, 3},
-				}
-				return canotoQC.MarshalCanoto()
-			}(),
-			err: errFailedToParseSignature,
 		},
 	}
 
@@ -103,12 +72,12 @@ func TestSignatureAggregation(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		signers     []common.Signature
+		signatures  []common.Signature
 		expectError error
 	}{
 		{
 			name: "invalid signature bytes",
-			signers: []common.Signature{
+			signatures: []common.Signature{
 				{Signer: common.NodeIDFromAvalancheID(configs[0].Ctx.NodeID), Value: []byte("invalid signature")},
 				{Signer: common.NodeIDFromAvalancheID(configs[1].Ctx.NodeID), Value: []byte("another invalid signature")},
 				{Signer: common.NodeIDFromAvalancheID(configs[2].Ctx.NodeID), Value: []byte("another invalid signature")},
@@ -117,10 +86,10 @@ func TestSignatureAggregation(t *testing.T) {
 		},
 		{
 			name: "excess signatures",
-			signers: func() []common.Signature {
+			signatures: func() []common.Signature {
 				sigs := make([]common.Signature, 0, 4)
 				for _, config := range configs {
-					signer, _, err := NewBLSAuth(config)
+					signer, _, err := NewAuth(config)
 					require.NoError(t, err)
 					sig, err := signer.Sign(msg)
 					require.NoError(t, err)
@@ -128,14 +97,14 @@ func TestSignatureAggregation(t *testing.T) {
 				}
 				return sigs
 			}(),
-			expectError: nil, // should succeed, but only use the first 3 signatures
+			expectError: nil,
 		},
 		{
 			name: "insufficient signatures",
-			signers: func() []common.Signature {
+			signatures: func() []common.Signature {
 				sigs := make([]common.Signature, 0, 2)
 				for i, config := range configs {
-					signer, _, err := NewBLSAuth(config)
+					signer, _, err := NewAuth(config)
 					require.NoError(t, err)
 					if i < 2 {
 						sig, err := signer.Sign(msg)
@@ -149,12 +118,12 @@ func TestSignatureAggregation(t *testing.T) {
 		},
 		{
 			name: "not in membership set",
-			signers: func() []common.Signature {
-				sigs := make([]common.Signature, 0, 3)
+			signatures: func() []common.Signature {
+				sigs := make([]common.Signature, 0, 4)
 				for i, config := range configs {
-					signer, _, err := NewBLSAuth(config)
+					signer, _, err := NewAuth(config)
 					require.NoError(t, err)
-					if i < 2 {
+					if i < 3 {
 						sig, err := signer.Sign(msg)
 						require.NoError(t, err)
 						sigs = append(sigs, common.Signature{Signer: common.NodeIDFromAvalancheID(config.Ctx.NodeID), Value: sig})
@@ -163,7 +132,7 @@ func TestSignatureAggregation(t *testing.T) {
 
 				// add a signature from a node not in the membership set
 				newConfig := newNetworkConfigs(t, 4)
-				signer, _, err := NewBLSAuth(newConfig[0])
+				signer, _, err := NewAuth(newConfig[0])
 				require.NoError(t, err)
 				sig, err := signer.Sign(msg)
 				require.NoError(t, err)
@@ -177,27 +146,26 @@ func TestSignatureAggregation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, verifier, err := NewBLSAuth(configs[0])
-			require.NoError(t, err)
-			signatureAggregator := SignatureAggregator{verifier: &verifier}
-			qc, err := signatureAggregator.Aggregate(tt.signers)
+			signatureAggregator := newTestSignatureAggregator(configs[0])
+			qc, err := signatureAggregator.Aggregate(tt.signatures)
 			require.ErrorIs(t, err, tt.expectError)
 
 			// verify the quorum certificate
 			if tt.expectError == nil {
-				require.Len(t, qc.Signers(), common.Quorum(len(configs)))
-				require.NoError(t, qc.Verify(msg, nil))
+				// every distinct signature is included, there is no truncation to a quorum
+				require.Len(t, qc.Signers(), len(tt.signatures))
+				validators := testValidators(configs[0])
+				require.NoError(t, qc.Verify(msg, validators))
 
-				d := QCDeserializer{verifier: &verifier}
+				d := newTestQCDeserializer(configs[0])
 				// try to deserialize the quorum certificate
 				deserializedQC, err := d.DeserializeQuorumCertificate(qc.Bytes())
 				require.NoError(t, err)
 
-				for _, signer := range qc.Signers() {
-					require.Contains(t, deserializedQC.Signers(), signer)
-				}
+				require.Equal(t, qc.Signers(), deserializedQC.Signers())
 				require.Equal(t, qc.Bytes(), deserializedQC.Bytes())
-				require.NoError(t, deserializedQC.Verify(msg, nil))
+				require.Len(t, qc.Bytes(), qc.Size())
+				require.NoError(t, deserializedQC.Verify(msg, validators))
 			}
 		})
 	}
@@ -210,7 +178,7 @@ func TestQCVerifyWithWrongMessage(t *testing.T) {
 	sigs := make([]common.Signature, 0, len(configs))
 
 	for i := range 3 {
-		signer, _, err := NewBLSAuth(configs[i])
+		signer, _, err := NewAuth(configs[i])
 		require.NoError(t, err)
 		sig, err := signer.Sign(originalMsg)
 		require.NoError(t, err)
@@ -220,132 +188,169 @@ func TestQCVerifyWithWrongMessage(t *testing.T) {
 		})
 	}
 
-	_, verifier, err := NewBLSAuth(configs[0])
+	qc, err := newTestSignatureAggregator(configs[0]).Aggregate(sigs)
 	require.NoError(t, err)
-	signatureAggregator := SignatureAggregator{verifier: &verifier}
-	qc, err := signatureAggregator.Aggregate(sigs)
-	require.NoError(t, err)
+
+	validators := testValidators(configs[0])
 
 	// Verify with original message should succeed
-	require.NoError(t, qc.Verify(originalMsg, nil))
+	require.NoError(t, qc.Verify(originalMsg, validators))
 
 	// Verify with wrong message should fail
-	err = qc.Verify(wrongMsg, nil)
+	err = qc.Verify(wrongMsg, validators)
 	require.ErrorIs(t, err, errSignatureVerificationFailed)
 }
 
-func TestIsQuorum(t *testing.T) {
+func TestQCVerify(t *testing.T) {
 	configs := newNetworkConfigs(t, 4)
-	_, verifier, err := NewBLSAuth(configs[0])
-	require.NoError(t, err)
-	aggregator := SignatureAggregator{verifier: &verifier}
+	msg := []byte("msg")
+	validators := testValidators(configs[0])
+	deserializer := newTestQCDeserializer(configs[0])
 
-	nodeIDs := make([]common.NodeID, len(configs))
-	for i, config := range configs {
-		nodeIDs[i] = common.NodeIDFromAvalancheID(config.Ctx.NodeID)
-	}
-	unknownNodeID := ids.GenerateTestNodeID()
+	var fullQC canotoQC
+	require.NoError(t, fullQC.UnmarshalCanoto(buildQCWithBytes(t, configs, msg)))
+	sigs := fullQC.Signatures
 
-	tests := []struct {
+	heavy := func(nodes common.Nodes, _ []metadata.EncodedSignature) { nodes[3].Weight = 97 }
+
+	for _, tt := range []struct {
 		name     string
-		nodes    []common.NodeID
-		expected bool
+		signers  []int
+		numNodes int // nodes to verify against, defaults to all
+		modify   func(nodes common.Nodes, sigs []metadata.EncodedSignature)
+		err      error
 	}{
+		{name: "valid", signers: []int{0, 1, 2}},
+		{name: "below quorum", signers: []int{0, 1}, err: errUnexpectedSigners},
+		{name: "heavy signer reaches quorum alone", signers: []int{3}, modify: heavy},
+		{name: "light signers below weighted quorum", signers: []int{0, 1, 2}, modify: heavy, err: errUnexpectedSigners},
+		{name: "no signatures", signers: []int{}, err: errUnexpectedSigners},
+		{name: "signer outside of the validator set", signers: []int{0, 1, 2}, numNodes: 2, err: errSignerNotFound},
+		{name: "duplicate signer counted towards quorum", signers: []int{0, 0, 1}, err: errUnexpectedSigners},
 		{
-			name:     "below quorum",
-			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1]},
-			expected: false,
+			name:    "one invalid signature",
+			signers: []int{0, 1, 2},
+			modify:  func(_ common.Nodes, sigs []metadata.EncodedSignature) { sigs[0].Bytes = sigs[1].Bytes },
+			err:     errSignatureVerificationFailed,
 		},
 		{
-			name:     "exact quorum",
-			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1], nodeIDs[2]},
-			expected: true,
+			name:    "invalid public key",
+			signers: []int{0, 1, 2},
+			modify:  func(nodes common.Nodes, _ []metadata.EncodedSignature) { nodes[0].PK = []byte{1, 2, 3} },
+			err:     errInvalidPK,
 		},
 		{
-			name:     "unknown node",
-			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1], common.NodeIDFromAvalancheID(unknownNodeID)},
-			expected: false,
+			name:    "signature type does not match key type",
+			signers: []int{0, 1, 2},
+			modify:  func(_ common.Nodes, sigs []metadata.EncodedSignature) { sigs[0].Type = 99 },
+			err:     errInvalidSignature,
 		},
-		{
-			name:     "duplicates still meet quorum",
-			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[0], nodeIDs[1], nodeIDs[2]},
-			expected: true,
-		},
-		{
-			name:     "duplicates do not meet quorum",
-			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[0], nodeIDs[1]},
-			expected: false,
-		},
-	}
-
-	for _, tt := range tests {
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.expected, aggregator.IsQuorum(tt.nodes))
+			nodes := slices.Clone(validators[:cmp.Or(tt.numNodes, len(validators))])
+			var signerSigs []metadata.EncodedSignature
+			for _, i := range tt.signers {
+				signerSigs = append(signerSigs, sigs[i])
+			}
+			if tt.modify != nil {
+				tt.modify(nodes, signerSigs)
+			}
+
+			qcBytes := (&canotoQC{Signatures: signerSigs}).MarshalCanoto()
+			qc, err := deserializer.DeserializeQuorumCertificate(qcBytes)
+			require.NoError(t, err)
+			require.ErrorIs(t, qc.Verify(msg, nodes), tt.err)
 		})
 	}
 }
 
-func TestFilterNodes(t *testing.T) {
-	nodeID1 := ids.GenerateTestNodeID()
-	nodeID2 := ids.GenerateTestNodeID()
-	tests := []struct {
-		name          string
-		indices       set.Bits
-		nodes         []ids.NodeID
-		expectedNodes []ids.NodeID
-		expectedErr   error
+// TestVerifyAggregatedBLSSignatures tests QC.Verify when all signatures are BLS,
+// in which case the signatures are aggregated and verified against the aggregated public key.
+func TestVerifyAggregatedBLSSignatures(t *testing.T) {
+	configs := newNetworkConfigs(t, 4)
+	msg := []byte("msg")
+	validators := testValidators(configs[0])
+	deserializer := newTestQCDeserializer(configs[0])
+
+	var qc, otherQC canotoQC
+	require.NoError(t, qc.UnmarshalCanoto(buildQCWithBytes(t, configs, msg)))
+	require.NoError(t, otherQC.UnmarshalCanoto(buildQCWithBytes(t, configs, []byte("other msg"))))
+
+	// setPK replaces the public key of the node that produced the given signature.
+	setPK := func(nodes common.Nodes, sig metadata.EncodedSignature, pk metadata.EncodedPublicKey) {
+		for i := range nodes {
+			if nodes[i].Id == sig.NodeID.ToNodeID() {
+				nodes[i].PK = pk.MarshalCanoto()
+			}
+		}
+	}
+
+	for _, tt := range []struct {
+		name   string
+		modify func(nodes common.Nodes, sigs []metadata.EncodedSignature)
+		err    error
 	}{
 		{
-			name:          "empty",
-			indices:       set.NewBits(),
-			nodes:         []ids.NodeID{},
-			expectedNodes: []ids.NodeID{},
-			expectedErr:   nil,
+			name: "valid",
 		},
 		{
-			name:        "unknown node",
-			indices:     set.NewBits(2),
-			nodes:       []ids.NodeID{nodeID1, nodeID2},
-			expectedErr: errNodeNotFound,
-		},
-		{
-			name:          "two filtered out",
-			indices:       set.NewBits(),
-			nodes:         []ids.NodeID{nodeID1, nodeID2},
-			expectedNodes: []ids.NodeID{},
-			expectedErr:   nil,
-		},
-		{
-			name:    "one filtered out",
-			indices: set.NewBits(1),
-			nodes:   []ids.NodeID{nodeID1, nodeID2},
-			expectedNodes: []ids.NodeID{
-				nodeID2,
+			name: "signature over a different message",
+			modify: func(_ common.Nodes, sigs []metadata.EncodedSignature) {
+				sigs[0].Bytes = otherQC.Signatures[0].Bytes
 			},
-			expectedErr: nil,
+			err: errSignatureVerificationFailed,
 		},
 		{
-			name:    "none filtered out",
-			indices: set.NewBits(0, 1),
-			nodes:   []ids.NodeID{nodeID1, nodeID2},
-			expectedNodes: []ids.NodeID{
-				nodeID1,
-				nodeID2,
+			name: "public key is not BLS",
+			modify: func(nodes common.Nodes, sigs []metadata.EncodedSignature) {
+				setPK(nodes, sigs[0], metadata.EncodedPublicKey{Type: 99, Bytes: []byte{1, 2, 3}})
 			},
-			expectedErr: nil,
+			err: errInvalidSignature,
 		},
-	}
-
-	for _, tt := range tests {
+		{
+			name: "malformed public key",
+			modify: func(nodes common.Nodes, sigs []metadata.EncodedSignature) {
+				setPK(nodes, sigs[0], metadata.EncodedPublicKey{Type: metadata.KeyTypeBLS, Bytes: []byte{1, 2, 3}})
+			},
+			err: errInvalidPK,
+		},
+		{
+			name: "malformed signature",
+			modify: func(_ common.Nodes, sigs []metadata.EncodedSignature) {
+				sigs[0].Bytes = []byte{1, 2, 3}
+			},
+			err: errFailedToParseSignature,
+		},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			require := require.New(t)
-
-			nodes, err := filterNodes(tt.indices, tt.nodes)
-			require.ErrorIs(err, tt.expectedErr)
-			if tt.expectedErr != nil {
-				return
+			nodes := slices.Clone(validators)
+			sigs := slices.Clone(qc.Signatures)
+			if tt.modify != nil {
+				tt.modify(nodes, sigs)
 			}
-			require.Equal(tt.expectedNodes, nodes)
+
+			qcBytes := (&canotoQC{Signatures: sigs}).MarshalCanoto()
+			qc, err := deserializer.DeserializeQuorumCertificate(qcBytes)
+			require.NoError(t, err)
+			require.ErrorIs(t, qc.Verify(msg, nodes), tt.err)
 		})
 	}
+}
+
+func FuzzQCDeserializeAndVerify(f *testing.F) {
+	configs := newConfigsForQC(f)
+	msg := []byte("fuzz qc message")
+	validators := testValidators(configs[0])
+	deserializer := newTestQCDeserializer(configs[0])
+	f.Add(buildQCWithBytes(f, configs, msg))
+
+	f.Fuzz(func(t *testing.T, qcBytes []byte) {
+		qc, err := deserializer.DeserializeQuorumCertificate(qcBytes)
+		if err != nil {
+			return
+		}
+		// A successfully parsed QC must re-serialize to the same bytes, so QCs are not malleable.
+		require.Equal(t, qcBytes, qc.Bytes())
+		_ = qc.Verify(msg, validators)
+	})
 }

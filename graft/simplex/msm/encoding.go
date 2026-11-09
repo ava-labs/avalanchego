@@ -275,8 +275,7 @@ func (c *AggregatedMembership) Equals(members []NodePKMapping) bool {
 }
 
 type NextEpochApprovals struct {
-	NodeIDs   []byte `canoto:"bytes,1"`
-	Signature []byte `canoto:"bytes,2"`
+	Signatures []EncodedSignature `canoto:"repeated value,1"`
 
 	canotoData canotoData_NextEpochApprovals
 }
@@ -286,11 +285,11 @@ func (nea *NextEpochApprovals) Clone() *NextEpochApprovals {
 		return nil
 	}
 	cloned := &NextEpochApprovals{
-		NodeIDs:   make([]byte, len(nea.NodeIDs)),
-		Signature: make([]byte, len(nea.Signature)),
+		Signatures: make([]EncodedSignature, len(nea.Signatures)),
 	}
-	copy(cloned.NodeIDs, nea.NodeIDs)
-	copy(cloned.Signature, nea.Signature)
+	for i, sig := range nea.Signatures {
+		cloned.Signatures[i] = sig.Clone()
+	}
 	return cloned
 }
 
@@ -301,10 +300,9 @@ func (nea *NextEpochApprovals) Equals(other *NextEpochApprovals) bool {
 	if nea == nil || other == nil {
 		return false
 	}
-	if !bytes.Equal(nea.NodeIDs, other.NodeIDs) {
-		return false
-	}
-	if !bytes.Equal(nea.Signature, other.Signature) {
+	if !slices.EqualFunc(nea.Signatures, other.Signatures, func(a, b EncodedSignature) bool {
+		return a.Equals(b)
+	}) {
 		return false
 	}
 	return true
@@ -312,10 +310,19 @@ func (nea *NextEpochApprovals) Equals(other *NextEpochApprovals) bool {
 
 type NodePKMappings []NodePKMapping
 
-func (nbms NodePKMappings) Nodes() common.Nodes {
-	nodeWeights := make(common.Nodes, len(nbms))
-	for i := range nbms {
-		nbm := &nbms[i]
+func (nms NodePKMappings) PublicKeys() []common.PublicKeyBytes {
+	publicKeys := make([]common.PublicKeyBytes, len(nms))
+	for i := range nms {
+		nm := &nms[i]
+		publicKeys[i] = nm.PubKey
+	}
+	return publicKeys
+}
+
+func (nms NodePKMappings) Nodes() common.Nodes {
+	nodeWeights := make(common.Nodes, len(nms))
+	for i := range nms {
+		nbm := &nms[i]
 		nodeWeights[i] = common.Node{
 			Id:     nbm.NodeID.ToNodeID(),
 			Weight: nbm.Weight,
@@ -326,50 +333,58 @@ func (nbms NodePKMappings) Nodes() common.Nodes {
 }
 
 // NodeIDs returns the NodeIDs of the mappings.
-func (nbms NodePKMappings) NodeIDs() []common.NodeID {
-	nodeIDs := make([]common.NodeID, len(nbms))
-	for i := range nbms {
-		nodeIDs[i] = nbms[i].NodeID.ToNodeID()
+func (nms NodePKMappings) NodeIDs() []common.NodeID {
+	nodeIDs := make([]common.NodeID, len(nms))
+	for i := range nms {
+		nodeIDs[i] = nms[i].NodeID.ToNodeID()
 	}
 	return nodeIDs
 }
 
-// IndexByNodeID returns a mapping from NodeID to the validator's index in the set,
-// which is the position used by approval bitmasks.
-func (nbms NodePKMappings) IndexByNodeID() map[common.NodeID]int {
-	result := make(map[common.NodeID]int, len(nbms))
-	for i := range nbms {
-		result[nbms[i].NodeID.ToNodeID()] = i
+func (nms NodePKMappings) PublicKeysByNodeID() map[common.NodeID]common.PublicKeyBytes {
+	result := make(map[common.NodeID]common.PublicKeyBytes, len(nms))
+	for i := range nms {
+		result[nms[i].NodeID.ToNodeID()] = nms[i].PubKey
 	}
 	return result
 }
 
-func (nbms NodePKMappings) SelectSubset(bitmask set.Bits) []common.NodeID {
-	nodeIDs := make([]common.NodeID, 0, len(nbms))
-	for i := range nbms {
+// IndexByNodeID returns a mapping from NodeID to the validator's index in the set,
+// which is the position used by approval bitmasks.
+func (nms NodePKMappings) IndexByNodeID() map[common.NodeID]int {
+	result := make(map[common.NodeID]int, len(nms))
+	for i := range nms {
+		result[nms[i].NodeID.ToNodeID()] = i
+	}
+	return result
+}
+
+func (nms NodePKMappings) SelectSubset(bitmask set.Bits) common.NodeIDs {
+	nodeIDs := make(common.NodeIDs, 0, len(nms))
+	for i := range nms {
 		if !bitmask.Contains(i) {
 			continue
 		}
-		nodeIDs = append(nodeIDs, nbms[i].NodeID.ToNodeID())
+		nodeIDs = append(nodeIDs, nms[i].NodeID.ToNodeID())
 	}
 
 	return nodeIDs
 }
 
-func (nbms NodePKMappings) Clone() NodePKMappings {
-	cloned := make(NodePKMappings, len(nbms))
-	for i := range nbms {
-		cloned[i] = nbms[i].Clone()
+func (nms NodePKMappings) Clone() NodePKMappings {
+	cloned := make(NodePKMappings, len(nms))
+	for i := range nms {
+		cloned[i] = nms[i].Clone()
 	}
 	return cloned
 }
 
-func (nbms NodePKMappings) Equal(other NodePKMappings) bool {
-	if len(nbms) != len(other) {
+func (nms NodePKMappings) Equal(other NodePKMappings) bool {
+	if len(nms) != len(other) {
 		return false
 	}
 
-	nbmsClone := nbms.Clone()
+	nbmsClone := nms.Clone()
 	otherClone := other.Clone()
 
 	slices.SortFunc(nbmsClone, func(a, b NodePKMapping) int {
@@ -463,6 +478,71 @@ func (ai *AuxiliaryInfoBatch) Equal(a *AuxiliaryInfoBatch) bool {
 	return true
 }
 
+// EncodedSignature is a representation of a signature.
+// It includes the node ID of the signer and the signature itself as EncodedCryptoMaterial,
+// which contains the type of the signature and the signature bytes.
+type EncodedSignature struct {
+	NodeID                EncodedNodeID `canoto:"value,1"`
+	EncodedCryptoMaterial `canoto:"value,2"`
+
+	canotoData canotoData_EncodedSignature
+}
+
+// Clone returns a deep copy of the EncodedSignature without the cached serialization data.
+func (sig *EncodedSignature) Clone() EncodedSignature {
+	return EncodedSignature{
+		NodeID: sig.NodeID.Clone(),
+		EncodedCryptoMaterial: EncodedCryptoMaterial{
+			Type:  sig.Type,
+			Bytes: slices.Clone(sig.Bytes),
+		},
+	}
+}
+
+// Equals returns whether both signatures hold the same signer, type and bytes.
+// It must be used instead of == because == also compares the cached serialization data.
+func (sig *EncodedSignature) Equals(other EncodedSignature) bool {
+	return sig.NodeID.Equals(other.NodeID) && sig.Type == other.Type && bytes.Equal(sig.Bytes, other.Bytes)
+}
+
+type EncodedSignatures []EncodedSignature
+
+func (sig EncodedSignatures) Signers() EncodedNodeIDs {
+	result := make([]EncodedNodeID, 0, len(sig))
+	for _, s := range sig {
+		result = append(result, s.NodeID)
+	}
+	return result
+}
+
+type KeyType uint8
+
+const (
+	KeyTypeUndefined KeyType = iota
+	KeyTypeBLS
+)
+
+// EncodedCryptoMaterial is a generic representation of cryptographic material (e.g., public keys, signatures).
+type EncodedCryptoMaterial struct {
+	// Type is the type of the key or signature.
+	Type  KeyType `canoto:"uint,1"`
+	Bytes []byte  `canoto:"bytes,2"`
+
+	canotoData canotoData_EncodedCryptoMaterial
+}
+
+// EncodedPublicKey is a representation of a public key.
+type EncodedPublicKey EncodedCryptoMaterial
+
+func (pk *EncodedPublicKey) UnmarshalCanoto(bytes []byte) error {
+	return (*EncodedCryptoMaterial)(pk).UnmarshalCanoto(bytes)
+}
+
+func (pk *EncodedPublicKey) MarshalCanoto() []byte {
+	cm := EncodedCryptoMaterial(*pk)
+	return cm.MarshalCanoto()
+}
+
 type EncodedNodeID struct {
 	ShortID ids.ShortID `canoto:"fixed bytes,1"`
 	LongID  [32]byte    `canoto:"fixed bytes,2"`
@@ -503,4 +583,24 @@ func (nodeID *EncodedNodeID) Clone() EncodedNodeID {
 		ShortID: nodeID.ShortID,
 		LongID:  nodeID.LongID,
 	}
+}
+
+type EncodedNodeIDs []EncodedNodeID
+
+// Contains returns true if all node IDs in nodeIDs2 are present in nodeIDs.
+func (nodeIDs EncodedNodeIDs) Contains(nodeIDs2 EncodedNodeIDs) bool {
+	// It doesn't hold that there exists some n2 in nodeIDs2 that isn't found in nodeIDs.
+	return !slices.ContainsFunc(nodeIDs2, func(n2 EncodedNodeID) bool {
+		return !slices.ContainsFunc(nodeIDs, func(n EncodedNodeID) bool {
+			return n.Equals(n2)
+		})
+	})
+}
+
+func (nodeIDs EncodedNodeIDs) ToNodeIDs() common.NodeIDs {
+	result := make(common.NodeIDs, 0, len(nodeIDs))
+	for _, n := range nodeIDs {
+		result = append(result, n.ToNodeID())
+	}
+	return result
 }

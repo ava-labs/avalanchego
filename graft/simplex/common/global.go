@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils/set"
 )
 
 var errLongNodeID = errors.New("long node IDs cannot be converted to an avalanchego node ID")
@@ -82,6 +83,20 @@ func (nodes NodeIDs) Remove(targetNode NodeID) []NodeID {
 		}
 	}
 	return nodes
+}
+
+// Deduplicate returns the node IDs without duplicates, keeping the first occurrence of each node ID.
+func (nodes NodeIDs) Deduplicate() NodeIDs {
+	var res NodeIDs
+	uniqueNodes := set.NewSet[NodeID](len(nodes))
+	for _, node := range nodes {
+		if uniqueNodes.Contains(node) {
+			continue
+		}
+		uniqueNodes.Add(node)
+		res = append(res, node)
+	}
+	return res
 }
 
 func (nodes NodeIDs) IndexOf(id NodeID) int {

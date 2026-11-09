@@ -15,36 +15,16 @@ import (
 )
 
 func TestPoS(t *testing.T) {
-	weights := map[int]uint64{
-		1: 2,
-		2: 2,
-		3: 5,
-		4: 1,
-	}
-
 	nodes := ShortIDs(4)
 
-	posSigAggregatorCreator := func(_ []common.Node) common.SignatureAggregator {
-		return &testutil.TestSignatureAggregator{
-			IsQuorumFunc: func(signatures []common.NodeID) bool {
-				var totalWeight uint64
-				for _, signer := range signatures {
-					totalWeight += weights[int(signer.ShortID[0])]
-				}
-				return totalWeight > 6
-			},
-			AboveByzantineThresholdFunc: func(signatures []common.NodeID) bool {
-				var totalWeight uint64
-				for _, signer := range signatures {
-					totalWeight += weights[int(signer.ShortID[0])]
-				}
-				return totalWeight > 3
-			},
-		}
-	}
-	testConf := &testutil.TestNodeConfig{SigAggregatorCreator: posSigAggregatorCreator, ReplicationEnabled: true}
-
-	net := testutil.NewControlledNetwork(t, nodes)
+	// The total weight is 10, so a quorum needs a weight of 7.
+	net := testutil.NewControlledNetworkWithWeights(t, common.Nodes{
+		{Id: nodes[0], Weight: 2},
+		{Id: nodes[1], Weight: 2},
+		{Id: nodes[2], Weight: 5},
+		{Id: nodes[3], Weight: 1},
+	})
+	testConf := &testutil.TestNodeConfig{ReplicationEnabled: true}
 	testutil.NewControlledSimplexNode(t, nodes[0], net, testConf)
 	testutil.NewControlledSimplexNode(t, nodes[1], net, testConf)
 	testutil.NewControlledSimplexNode(t, nodes[2], net, testConf)
@@ -117,10 +97,12 @@ func TestPoS(t *testing.T) {
 	net.Connect(nodes[0])
 	net.Connect(nodes[3])
 
-	// Have the nodes advance to round 14 where the leader is 2.
-
-	for net.Instances[1].E.Metadata().Round != 14 && net.Instances[2].E.Metadata().Round != 14 {
+	// Have the second and third nodes advance until the next block is committed.
+	// Which rounds get skipped depends on which leaders are blacklisted by then, so we trigger
+	// the block builder of every node, and only the leader of the current round builds a block.
+	for net.Instances[1].Storage.NumBlocks() < 10 || net.Instances[2].Storage.NumBlocks() < 10 {
 		for _, n := range net.Instances {
+			n.TriggerNewBlock()
 			if n.E.ID == nodes[0] || n.E.ID == nodes[3] {
 				continue
 			}
@@ -131,41 +113,59 @@ func TestPoS(t *testing.T) {
 		time.Sleep(time.Millisecond * 100)
 	}
 
-	net.TriggerLeaderBlockBuilder(14)
+	// Ensure all nodes including those that were offline, now caught up with the latest block.
 	for _, n := range net.Instances {
-		if n.E.ID == nodes[0] || n.E.ID == nodes[3] {
-			continue
-		}
 		n.Storage.WaitForBlockCommit(9)
 	}
 
-	// Ensure all nodes including those that were offline, now caught up with the latest round.
-	for _, n := range net.Instances {
-		testutil.WaitToEnterRound(t, n.E, 15)
-	}
-
-	// Now, disconnect the node with the highest stake (node 3) and observe the network is stuck
+	// Now, disconnect the node with the highest stake (node 3) and observe the network is stuck:
+	// the rest of the nodes carry a weight of 5, while a quorum needs a weight of 7.
 	net.Disconnect(nodes[2])
-	net.TriggerLeaderBlockBuilder(15)
 
-	timedOut := make(map[int]struct{})
-
-	for len(timedOut) < 3 {
+	// Wait for the rest of the nodes to time out on the round they are stuck in.
+	// The third node may have voted before it was disconnected, so the rest of the nodes
+	// may still complete the round they were in, but not the rounds that follow it.
+	// The leader of the round may be blacklisted, in which case it neither proposes a block
+	// nor votes to skip its own round, so we only wait for the other nodes to time out.
+	stuckRounds := make(map[int]uint64)
+	for len(stuckRounds) < 3 {
 		for i, n := range net.Instances {
 			if n.E.ID == nodes[2] {
 				continue
 			}
+			n.TriggerNewBlock()
 			n.BlockShouldBeBuilt()
 			n.AdvanceTime(n.E.MaxProposalWait / 4)
-			if n.WAL.ContainsEmptyVote(15) {
-				timedOut[i] = struct{}{}
+			round := n.E.Metadata().Round
+			if n.E.ID == simplex.LeaderForRound(nodes, round) || n.WAL.ContainsEmptyVote(round) {
+				stuckRounds[i] = round
 			}
 		}
 		time.Sleep(time.Millisecond * 100)
 	}
 
-	for _, n := range net.Instances {
-		require.False(t, n.WAL.ContainsEmptyNotarization(15))
+	committedBlocks := make(map[int]uint64)
+	for i, n := range net.Instances {
+		committedBlocks[i] = n.Storage.NumBlocks()
 	}
 
+	// Keep advancing time, and ensure no node makes progress.
+	for range 10 {
+		for i, n := range net.Instances {
+			if n.E.ID == nodes[2] {
+				continue
+			}
+			n.AdvanceTime(n.E.MaxProposalWait / 4)
+			require.Equal(t, stuckRounds[i], n.E.Metadata().Round)
+			require.Equal(t, committedBlocks[i], n.Storage.NumBlocks())
+		}
+		time.Sleep(time.Millisecond * 100)
+	}
+
+	for i, n := range net.Instances {
+		if n.E.ID == nodes[2] {
+			continue
+		}
+		require.False(t, n.WAL.ContainsEmptyNotarization(stuckRounds[i]))
+	}
 }

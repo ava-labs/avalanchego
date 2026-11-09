@@ -171,8 +171,14 @@ func (tc *testChain) signatureAggregatorCreator(nodes []common.Node) common.Sign
 	return countSignatureAggregatorCreator(nodes)
 }
 
+// byzantineThreshold returns how many of n equally weighted validators hold more than a third of the stake,
+// which is what [common.AboveByzantineThreshold] requires.
+func byzantineThreshold(n int) int {
+	return n/3 + 1
+}
+
 // countSignatureAggregatorCreator creates a SignatureAggregator that counts the signers belonging to nodes,
-// and requires a quorum of them for IsQuorum, and F+1 of them to exceed the Byzantine threshold.
+// and requires a quorum of them for IsQuorum, and more than a third of them to exceed the Byzantine threshold.
 func countSignatureAggregatorCreator(nodes []common.Node) common.SignatureAggregator {
 	// countMembers counts the signers that belong to nodes.
 	countMembers := func(signatures []common.NodeID) int {
@@ -195,7 +201,7 @@ func countSignatureAggregatorCreator(nodes []common.Node) common.SignatureAggreg
 			return countMembers(signatures) >= common.Quorum(len(nodes))
 		},
 		AboveByzantineThresholdFunc: func(signatures []common.NodeID) bool {
-			return countMembers(signatures) >= common.F(len(nodes))+1
+			return countMembers(signatures) >= byzantineThreshold(len(nodes))
 		},
 		N: len(nodes),
 	}
