@@ -101,7 +101,7 @@ func TestRecoverFromNotarization(t *testing.T) {
 	ctx := context.Background()
 	nodes := ShortIDs(4)
 	quorum := Quorum(len(nodes))
-	sigAggregrator := &testutil.TestSignatureAggregator{N: 4}
+	sigAggregrator := &testutil.TestSignatureAggregator{}
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 
 	e, err := NewEpoch(conf)
@@ -155,7 +155,7 @@ func TestRecoverFromWalWithStorage(t *testing.T) {
 	ctx := context.Background()
 	nodes := ShortIDs(4)
 	quorum := Quorum(len(nodes))
-	sigAggregrator := &testutil.TestSignatureAggregator{N: 4}
+	sigAggregrator := &testutil.TestSignatureAggregator{}
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 
 	indexedBlock := testutil.NewTestBlock(ProtocolMetadata{Seq: 0, Round: 0, Epoch: 0}, emptyBlacklist)
@@ -249,7 +249,7 @@ func TestWalCreatedProperly(t *testing.T) {
 	records, err = e.WAL.ReadAll()
 	require.NoError(t, err)
 	require.Len(t, records, 2)
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	expectedNotarizationRecord, err := testutil.NewNotarizationRecord(conf.Logger, sigAggr, block, nodes[0:quorum])
 	require.NoError(t, err)
 	require.Equal(t, expectedNotarizationRecord, records[1])
@@ -323,7 +323,7 @@ func TestWalWritesBlockRecord(t *testing.T) {
 func TestWalWritesFinalization(t *testing.T) {
 	ctx := context.Background()
 	bb := testutil.NewTestBlockBuilder()
-	sigAggregrator := &testutil.TestSignatureAggregator{N: 4}
+	sigAggregrator := &testutil.TestSignatureAggregator{}
 	nodes := ShortIDs(4)
 	quorum := Quorum(len(nodes))
 	conf, wal, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
@@ -423,7 +423,7 @@ func TestRecoverFromMultipleNotarizations(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(e.Stop)
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 
 	protocolMetadata := e.Metadata()
 	firstBlock, ok := bb.BuildBlock(ctx, protocolMetadata, emptyBlacklist)
@@ -505,7 +505,7 @@ func TestRecoveryBlocksIndexed(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, wal.Append(record))
 
-	sigAggr := conf.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := conf.SignatureAggregator
 	firstNotarizationRecord, err := testutil.NewNotarizationRecord(conf.Logger, sigAggr, firstBlock, nodes[0:quorum])
 	require.NoError(t, err)
 	require.NoError(t, wal.Append(firstNotarizationRecord))
@@ -735,7 +735,7 @@ func TestWalRecoveryTriggersEmptyVoteTimeout(t *testing.T) {
 	require.NoError(t, wal.Append(blockRecord))
 
 	// lets add some notarizations
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarizationRecord, err := testutil.NewNotarizationRecord(conf.Logger, sigAggr, block, nodes[0:quorum])
 	require.NoError(t, err)
 
@@ -841,7 +841,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				blockRecord, err := BlockRecord(block.BlockHeader(), bBytes)
 				require.NoError(t, err)
 
-				notarizationRecord, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block, nodes[0:quorum])
+				notarizationRecord, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregator, block, nodes[0:quorum])
 				require.NoError(t, err)
 
 				return [][]byte{blockRecord, notarizationRecord}
@@ -860,7 +860,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				blockRecord1, err := BlockRecord(block1.BlockHeader(), bBytes1)
 				require.NoError(t, err)
 
-				_, finalizationRecord1 := testutil.NewFinalizationRecord(t, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block1, nodes[0:quorum])
+				_, finalizationRecord1 := testutil.NewFinalizationRecord(t, conf.SignatureAggregator, block1, nodes[0:quorum])
 
 				// Create empty notarization for round 0
 				emptyNotarization0 := testutil.NewEmptyNotarization(nodes[0:quorum], 0)
@@ -881,7 +881,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				bBytes0 := block0.Bytes()
 				blockRecord0, err := BlockRecord(block0.BlockHeader(), bBytes0)
 				require.NoError(t, err)
-				notarizationRecord0, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block0, nodes[0:quorum])
+				notarizationRecord0, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregator, block0, nodes[0:quorum])
 				require.NoError(t, err)
 
 				block1, ok := bb.BuildBlock(ctx, ProtocolMetadata{Round: 1, Epoch: 0, Seq: 1}, emptyBlacklist)
@@ -890,7 +890,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				require.NoError(t, err)
 				blockRecord1, err := BlockRecord(block1.BlockHeader(), bBytes1)
 				require.NoError(t, err)
-				notarizationRecord1, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block1, nodes[0:quorum])
+				notarizationRecord1, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregator, block1, nodes[0:quorum])
 				require.NoError(t, err)
 
 				block2, ok := bb.BuildBlock(ctx, ProtocolMetadata{Round: 2, Epoch: 0, Seq: 2}, emptyBlacklist)
@@ -899,7 +899,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				require.NoError(t, err)
 				blockRecord2, err := BlockRecord(block2.BlockHeader(), bBytes2)
 				require.NoError(t, err)
-				notarizationRecord2, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block2, nodes[0:quorum])
+				notarizationRecord2, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregator, block2, nodes[0:quorum])
 				require.NoError(t, err)
 
 				// Create empty notarization for round 3
@@ -926,7 +926,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				bBytes3 := block3.Bytes()
 				blockRecord3, err := BlockRecord(block3.BlockHeader(), bBytes3)
 				require.NoError(t, err)
-				_, finalizationRecord3 := testutil.NewFinalizationRecord(t, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block3, nodes[0:quorum])
+				_, finalizationRecord3 := testutil.NewFinalizationRecord(t, conf.SignatureAggregator, block3, nodes[0:quorum])
 
 				// Create empty notarization for round 2
 				emptyNotarization2 := testutil.NewEmptyNotarization(nodes[0:quorum], 2)
@@ -939,7 +939,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				bBytes1 := block1.Bytes()
 				blockRecord1, err := BlockRecord(block1.BlockHeader(), bBytes1)
 				require.NoError(t, err)
-				notarizationRecord1, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block1, nodes[0:quorum])
+				notarizationRecord1, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregator, block1, nodes[0:quorum])
 				require.NoError(t, err)
 
 				// Return in reverse order
@@ -961,7 +961,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				bBytes0 := block0.Bytes()
 				blockRecord0, err := BlockRecord(block0.BlockHeader(), bBytes0)
 				require.NoError(t, err)
-				notarizationRecord0, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block0, nodes[0:quorum])
+				notarizationRecord0, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregator, block0, nodes[0:quorum])
 				require.NoError(t, err)
 
 				// Create finalization for round 10 (highest)
@@ -971,7 +971,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				require.NoError(t, err)
 				blockRecord10, err := BlockRecord(block10.BlockHeader(), bBytes10)
 				require.NoError(t, err)
-				_, finalizationRecord10 := testutil.NewFinalizationRecord(t, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block10, nodes[0:quorum])
+				_, finalizationRecord10 := testutil.NewFinalizationRecord(t, conf.SignatureAggregator, block10, nodes[0:quorum])
 
 				// Create empty notarization for round 5
 				emptyNotarization5 := testutil.NewEmptyNotarization(nodes[0:quorum], 5)
@@ -997,10 +997,10 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				blockRecord2, err := BlockRecord(block2.BlockHeader(), bBytes2)
 				require.NoError(t, err)
 
-				notarizationRecord2, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block2, nodes[0:quorum])
+				notarizationRecord2, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregator, block2, nodes[0:quorum])
 				require.NoError(t, err)
 
-				_, finalizationRecord2 := testutil.NewFinalizationRecord(t, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block2, nodes[0:quorum])
+				_, finalizationRecord2 := testutil.NewFinalizationRecord(t, conf.SignatureAggregator, block2, nodes[0:quorum])
 
 				// All records for same round
 				return [][]byte{

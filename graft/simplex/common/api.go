@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"golang.org/x/exp/constraints"
 )
 
 type Logger interface {
@@ -170,20 +171,9 @@ type QCDeserializer interface {
 
 // SignatureAggregator aggregates signatures into a QuorumCertificate
 type SignatureAggregator interface {
-	// Aggregate aggregates several signatures into a QuorumCertificate
-	Aggregate([]Signature) (QuorumCertificate, error)
-
-	// AppendSignatures appends signatures to an existing signature.
-	// If the existing signature is empty, it just aggregates the given signatures.
-	AppendSignatures(SignatureBytes, ...SignatureBytes) (SignatureBytes, error)
-
-	// IsQuorum returns true if the given signers constitute a quorum.
-	// In the case of PoA, this means at least a quorum of the nodes are given.
-	// In the case of PoS, this means at least two thirds of the st.
-	IsQuorum([]NodeID) bool
-
-	// AboveByzantineThreshold returns true if the given signers constitute a set that includes at least one non Byzantine node.
-	AboveByzantineThreshold([]NodeID) bool
+	// Aggregate aggregates several signatures into a QuorumCertificate.
+	// The signers are expected to be a quorum of the given nodes.
+	Aggregate(signatures []Signature, nodes Nodes) (QuorumCertificate, error)
 }
 
 // Nodes is a list of Node elements.
@@ -267,7 +257,8 @@ func SortNodes(nodes Nodes) {
 	})
 }
 
-func Quorum(n int) int {
+func Quorum[N constraints.Integer](n N) N {
+	// TODO: This implementation currently can overflow, the overflow is fixed in https://github.com/ava-labs/avalanchego/pull/6511
 	f := (n - 1) / 3
 	// Obtained from the equation:
 	// Quorum * 2 = N + F + 1
@@ -277,9 +268,6 @@ func Quorum(n int) int {
 func F(n int) int {
 	return (n - 1) / 3
 }
-
-// SignatureAggregatorCreator creates a SignatureAggregator from a list of nodes and their weights.
-type SignatureAggregatorCreator func([]Node) SignatureAggregator
 
 type VerifyOptions func(*VerifyConfig)
 

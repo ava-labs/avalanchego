@@ -201,10 +201,6 @@ func UpdateEpochConfig(epochConfig *simplex.EpochConfig, testConfig *TestNodeCon
 		epochConfig.Comm = testConfig.Comm
 	}
 
-	if testConfig.SigAggregatorCreator != nil {
-		epochConfig.SignatureAggregatorCreator = testConfig.SigAggregatorCreator
-	}
-
 	if testConfig.BlockBuilder != nil {
 		epochConfig.BlockBuilder = testConfig.BlockBuilder
 	}
@@ -243,7 +239,6 @@ type TestNodeConfig struct {
 	// optional
 	InitialStorage       []common.VerifiedFinalizedBlock
 	Comm                 common.Communication
-	SigAggregatorCreator common.SignatureAggregatorCreator
 	ReplicationEnabled   bool
 	BlockBuilder         *TestControlledBlockBuilder
 	MaxBlacklistedRounds uint16
