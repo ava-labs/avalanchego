@@ -30,8 +30,8 @@ type Config struct {
 	// In the case of a crash, Simplex uses the WAL to recover its state and resume consensus.
 	WAL common.WriteAheadLog
 
-	// SignBLS is the signing function used for this node to sign messages.
-	SignBLS SignFunc
+	// Sign is the signing function used for this node to sign messages.
+	Sign SignFunc
 
 	// Parameters passed in by the subnet configuration
 	Params *simplexparams.Parameters

@@ -9,7 +9,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/asn1"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"maps"
@@ -26,6 +26,8 @@ import (
 var (
 	testSK *ecdsa.PrivateKey
 	testPK *ecdsa.PublicKey
+
+	errInvalidTestSignature = errors.New("invalid signature")
 )
 
 func init() {
@@ -126,27 +128,18 @@ type signatureVerifier struct {
 	err error
 }
 
-func (sv *signatureVerifier) VerifySignature(message []byte, signature common.SignatureBytes, _ common.PublicKeyBytes) error {
+// VerifySignature verifies against publicKey if it is a PKIX encoded ECDSA key, and against testPK otherwise.
+func (sv *signatureVerifier) VerifySignature(message []byte, signature common.SignatureBytes, publicKey common.PublicKeyBytes) error {
 	if sv.err != nil {
 		return sv.err
 	}
-	if ecdsa.VerifyASN1(testPK, message, signature) {
-		return nil
+	pk := testPK
+	if parsed, err := x509.ParsePKIXPublicKey(publicKey); err == nil {
+		pk = parsed.(*ecdsa.PublicKey)
 	}
-
-	// Maybe it's an aggregated signature?
-	var aggSig aggregatedSignature
-	_, err := asn1.Unmarshal(signature, &aggSig)
-	if err != nil {
-		return fmt.Errorf("invalid signature format: %w", err)
+	if !ecdsa.VerifyASN1(pk, message, signature) {
+		return errInvalidTestSignature
 	}
-
-	for _, sig := range aggSig.Signatures {
-		if !ecdsa.VerifyASN1(testPK, message, sig) {
-			return fmt.Errorf("invalid signature in aggregate")
-		}
-	}
-
 	return nil
 }
 
@@ -155,30 +148,8 @@ type signatureAggregator struct {
 	totalWeight    uint64
 }
 
-type aggregatedSignature struct {
-	Signatures [][]byte
-}
-
 func (sv *signatureAggregator) Aggregate([]common.Signature) (common.QuorumCertificate, error) {
 	panic("unused in tests")
-}
-
-func (sv *signatureAggregator) AppendSignatures(existing common.SignatureBytes, sigs ...common.SignatureBytes) (common.SignatureBytes, error) {
-	all := make([][]byte, 0, len(sigs)+1)
-	for _, sig := range sigs {
-		all = append(all, sig)
-	}
-	if len(existing) > 0 {
-		// existing is itself a marshaled aggregate from a previous round. Flatten it into the
-		// component signatures instead of nesting the blob, so the aggregate stays a single level
-		// of individual signatures that signatureVerifier can validate one by one.
-		var prev aggregatedSignature
-		if _, err := asn1.Unmarshal(existing, &prev); err != nil {
-			return nil, err
-		}
-		all = append(all, prev.Signatures...)
-	}
-	return asn1.Marshal(aggregatedSignature{Signatures: all})
 }
 
 func (sv *signatureAggregator) IsQuorum(signers []common.NodeID) bool {
@@ -228,16 +199,6 @@ func (vsr *validatorSetRetriever) getValidatorSet(height uint64) (NodePKMappings
 		}
 	}
 	return vsr.result, vsr.err
-}
-
-type keyAggregator struct{}
-
-func (ka *keyAggregator) AggregateKeys(keys ...common.PublicKeyBytes) (common.PublicKeyBytes, error) {
-	aggregated := make(common.PublicKeyBytes, 0)
-	for _, key := range keys {
-		aggregated = append(aggregated, key...)
-	}
-	return aggregated, nil
 }
 
 var (
@@ -354,7 +315,6 @@ type testConfig struct {
 	blockStore            blockStore
 	signatureVerifier     signatureVerifier
 	blockBuilder          bb
-	keyAggregator         keyAggregator
 	validatorSetRetriever validatorSetRetriever
 }
 
@@ -401,7 +361,6 @@ func newStateMachineWithLogger(tb testing.TB, logger common.Logger) (*StateMachi
 		SignatureVerifier:               &testConfig.signatureVerifier,
 		SignatureAggregatorCreator:      newSignatureAggregatorCreator(),
 		BlockBuilder:                    &testConfig.blockBuilder,
-		KeyAggregator:                   &testConfig.keyAggregator,
 		GetPChainHeightForProposing: func() uint64 {
 			return 100
 		},
@@ -451,39 +410,11 @@ func (concatAggregator) Aggregate([]common.Signature) (common.QuorumCertificate,
 	panic("unused in tests")
 }
 
-func (concatAggregator) AppendSignatures(existing common.SignatureBytes, sigs ...common.SignatureBytes) (common.SignatureBytes, error) {
-	var result common.SignatureBytes
-	for _, sig := range sigs {
-		result = append(result, sig...)
-	}
-	return append(result, existing...), nil
-}
-
 func (concatAggregator) IsQuorum([]common.NodeID) bool {
 	return false
 }
 
 func (concatAggregator) AboveByzantineThreshold([]common.NodeID) bool {
-	return false
-}
-
-type failingAggregator struct{}
-
-func (failingAggregator) Aggregate([]common.Signature) (common.QuorumCertificate, error) {
-	panic("unused in tests")
-}
-
-var errTestAggregationFailed = errors.New("aggregation failed")
-
-func (failingAggregator) AppendSignatures(common.SignatureBytes, ...common.SignatureBytes) (common.SignatureBytes, error) {
-	return nil, errTestAggregationFailed
-}
-
-func (failingAggregator) IsQuorum([]common.NodeID) bool {
-	return false
-}
-
-func (failingAggregator) AboveByzantineThreshold([]common.NodeID) bool {
 	return false
 }
 

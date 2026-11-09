@@ -5,8 +5,11 @@ package metadata
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"math"
@@ -776,8 +779,6 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 				ICMEpochInfo: testCase.firstBlockICMEpochInfo,
 			}}, nil)
 
-			aggr := &signatureAggregator{}
-
 			// ----- Step 1: Build zero epoch block (first simplex block) -----
 			tc.blockBuilder.Block = nextBlock(1)
 			md := common.ProtocolMetadata{
@@ -883,8 +884,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 
 			// node1 is at index 0 in validatorSet2 → bitmask bit 0 → {1}
 			bitmask := []byte{1}
-			sig, err := aggr.AppendSignatures(nil, sig1)
-			require.NoError(t, err)
+			sigs := [][]byte{sig1}
 
 			currentTime = startTime.Add(time.Second + 4*time.Millisecond)
 			tc.blockBuilder.Block = nextBlock(4)
@@ -902,8 +902,8 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 						PrevVMBlockSeq:            baseSeq + 3,
 						NextPChainReferenceHeight: pChainHeight2,
 						NextEpochApprovals: &NextEpochApprovals{
-							NodeIDs:   bitmask,
-							Signature: sig,
+							NodeIDs:    bitmask,
+							Signatures: sigs,
 						},
 					},
 					ICMEpochInfo: icmEpoch2,
@@ -923,8 +923,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 			})
 
 			// node2 is at index 1 → bitmask bits 0,1 → {3}
-			sig, err = aggr.AppendSignatures(sig, sig2)
-			require.NoError(t, err)
+			sigs = append(sigs, sig2)
 			bitmask = []byte{3}
 
 			currentTime = startTime.Add(time.Second + 5*time.Millisecond)
@@ -943,8 +942,8 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 						PrevVMBlockSeq:            baseSeq + 4,
 						NextPChainReferenceHeight: pChainHeight2,
 						NextEpochApprovals: &NextEpochApprovals{
-							NodeIDs:   bitmask,
-							Signature: sig,
+							NodeIDs:    bitmask,
+							Signatures: sigs,
 						},
 					},
 					ICMEpochInfo: icmEpoch2,
@@ -964,8 +963,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 			})
 
 			// node3 is at index 2 → bitmask bits 0,1,2 → {7}
-			sig6, err := aggr.AppendSignatures(sig, sig3)
-			require.NoError(t, err)
+			sigs = append(sigs, sig3)
 			bitmask = []byte{7}
 
 			currentTime = startTime.Add(time.Second + 6*time.Millisecond)
@@ -991,8 +989,8 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 							},
 						},
 						NextEpochApprovals: &NextEpochApprovals{
-							NodeIDs:   bitmask,
-							Signature: sig6,
+							NodeIDs:    bitmask,
+							Signatures: sigs,
 						},
 					},
 					ICMEpochInfo: icmEpoch2,
@@ -1639,11 +1637,11 @@ func TestComputeNewApproverSignaturesAndSigners(t *testing.T) {
 
 	t.Run("duplicate peer with already-approved node does not double-aggregate", func(t *testing.T) {
 		// node0 is already in the previous approvals (bit 0 set). A duplicate peer
-		// entry for node0 must not append node0's signature to the new aggregate
-		// (the prior aggregate already covers it via prevApprovals.Signature).
+		// entry for node0 must not append node0's signature to the new signatures
+		// (the prior signatures already cover it via prevApprovals.Signatures).
 		prevApprovals := &NextEpochApprovals{
-			NodeIDs:   []byte{1}, // bit 0
-			Signature: []byte("existing"),
+			NodeIDs:    []byte{1}, // bit 0
+			Signatures: [][]byte{[]byte("existing")},
 		}
 		oldApproving := set.BitsFromBytes([]byte{1})
 
@@ -1652,12 +1650,12 @@ func TestComputeNewApproverSignaturesAndSigners(t *testing.T) {
 			{NodeID: node0, Signature: []byte("sig0")},
 		}
 
-		aggSig, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, concatAggregator{}, logger)
+		sigs, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, logger)
 		require.NoError(t, err)
 		require.True(t, newApproving.Contains(0))
 		require.Equal(t, 1, newApproving.Len())
-		// Only the existing aggregate should remain; node0's sig is already covered by it.
-		require.Equal(t, []byte("existing"), aggSig)
+		// Only the existing signature should remain; node0's sig is already covered by it.
+		require.Equal(t, [][]byte{[]byte("existing")}, sigs)
 	})
 
 	t.Run("nil approvals", func(t *testing.T) {
@@ -1668,8 +1666,8 @@ func TestComputeNewApproverSignaturesAndSigners(t *testing.T) {
 			{NodeID: node1, Signature: []byte("sig1")},
 		}
 
-		_, _, err := computeNewApproverSignaturesAndSigners(nil, peers, oldApproving, nodeID2Index, concatAggregator{}, logger)
-		require.Error(t, err)
+		_, _, err := computeNewApproverSignaturesAndSigners(nil, peers, oldApproving, nodeID2Index, logger)
+		require.ErrorIs(t, err, errEmptyNextEpochApprovals)
 	})
 
 	t.Run("new approvals with no previous", func(t *testing.T) {
@@ -1677,22 +1675,23 @@ func TestComputeNewApproverSignaturesAndSigners(t *testing.T) {
 		oldApproving := set.BitsFromBytes(nil)
 
 		peers := ValidatorSetApprovals{
-			{NodeID: node0, Signature: []byte("sig0")},
 			{NodeID: node1, Signature: []byte("sig1")},
+			{NodeID: node0, Signature: []byte("sig0")},
 		}
 
-		aggSig, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, concatAggregator{}, logger)
+		sigs, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, logger)
 		require.NoError(t, err)
 		require.True(t, newApproving.Contains(0))
 		require.True(t, newApproving.Contains(1))
 		require.False(t, newApproving.Contains(2))
-		require.Equal(t, []byte("sig0sig1"), aggSig)
+		// The signatures are ordered by the indices of the approving nodes (nodeID2Index), not by their order in peers.
+		require.Equal(t, [][]byte{[]byte("sig0"), []byte("sig1")}, sigs)
 	})
 
 	t.Run("new approvals added to existing", func(t *testing.T) {
 		prevApprovals := &NextEpochApprovals{
-			NodeIDs:   []byte{1}, // bit 0
-			Signature: []byte("existing"),
+			NodeIDs:    []byte{1}, // bit 0
+			Signatures: [][]byte{[]byte("existing")},
 		}
 		oldApproving := set.BitsFromBytes([]byte{1}) // node0 already approved
 
@@ -1700,25 +1699,43 @@ func TestComputeNewApproverSignaturesAndSigners(t *testing.T) {
 			{NodeID: node2, Signature: []byte("sig2")},
 		}
 
-		aggSig, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, concatAggregator{}, logger)
+		sigs, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, logger)
 		require.NoError(t, err)
 		require.True(t, newApproving.Contains(0))  // preserved from old
 		require.True(t, newApproving.Contains(2))  // newly added
 		require.False(t, newApproving.Contains(1)) // not approved
-		require.Equal(t, []byte("sig2existing"), aggSig)
+		require.Equal(t, [][]byte{[]byte("existing"), []byte("sig2")}, sigs)
+	})
+
+	t.Run("new approval with a lower index than existing is placed first", func(t *testing.T) {
+		prevApprovals := &NextEpochApprovals{
+			NodeIDs:    []byte{4}, // bit 2
+			Signatures: [][]byte{[]byte("existing")},
+		}
+		oldApproving := set.BitsFromBytes([]byte{4}) // node2 already approved
+
+		peers := ValidatorSetApprovals{
+			{NodeID: node0, Signature: []byte("sig0")},
+		}
+
+		sigs, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, logger)
+		require.NoError(t, err)
+		require.True(t, newApproving.Contains(0))
+		require.True(t, newApproving.Contains(2))
+		require.Equal(t, [][]byte{[]byte("sig0"), []byte("existing")}, sigs)
 	})
 
 	t.Run("no new approvals with existing signature", func(t *testing.T) {
 		prevApprovals := &NextEpochApprovals{
-			NodeIDs:   []byte{1},
-			Signature: []byte("existing"),
+			NodeIDs:    []byte{1},
+			Signatures: [][]byte{[]byte("existing")},
 		}
 		oldApproving := set.BitsFromBytes([]byte{1})
 
-		aggSig, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, nil, oldApproving, nodeID2Index, concatAggregator{}, logger)
+		sigs, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, nil, oldApproving, nodeID2Index, logger)
 		require.NoError(t, err)
 		require.True(t, newApproving.Contains(0))
-		require.Equal(t, []byte("existing"), aggSig)
+		require.Equal(t, [][]byte{[]byte("existing")}, sigs)
 	})
 
 	t.Run("peer not in validator set is skipped", func(t *testing.T) {
@@ -1731,22 +1748,22 @@ func TestComputeNewApproverSignaturesAndSigners(t *testing.T) {
 			{NodeID: node0, Signature: []byte("sig0")},
 		}
 
-		aggSig, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, concatAggregator{}, logger)
+		sigs, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, logger)
 		require.NoError(t, err)
 		require.True(t, newApproving.Contains(0))
 		require.Equal(t, 1, newApproving.Len())
-		require.Equal(t, []byte("sig0"), aggSig)
+		require.Equal(t, [][]byte{[]byte("sig0")}, sigs)
 	})
 
-	t.Run("aggregation error propagated", func(t *testing.T) {
-		prevApprovals := &NextEpochApprovals{}
-		oldApproving := set.BitsFromBytes(nil)
-		peers := ValidatorSetApprovals{
-			{NodeID: node0, Signature: []byte("sig0")},
+	t.Run("existing signatures do not match existing approvers", func(t *testing.T) {
+		prevApprovals := &NextEpochApprovals{
+			NodeIDs:    []byte{3}, // bits 0 and 1
+			Signatures: [][]byte{[]byte("existing")},
 		}
+		oldApproving := set.BitsFromBytes([]byte{3})
 
-		_, _, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, failingAggregator{}, logger)
-		require.ErrorIs(t, err, errTestAggregationFailed)
+		_, _, err := computeNewApproverSignaturesAndSigners(prevApprovals, nil, oldApproving, nodeID2Index, logger)
+		require.ErrorIs(t, err, errApprovalsSignatureCountMismatch)
 	})
 }
 
@@ -1763,9 +1780,7 @@ func TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds(t *testing.T
 	// (the builder only collects approvals once the aux info history is ready).
 	sm.AuxiliaryInfoApp = &noopTestAuxInfoApp{}
 
-	// Use concatAggregator so that AppendSignatures(existing) with zero new
-	// signatures returns `existing` verbatim. This makes signature equality
-	// a direct witness that no new signature was aggregated in.
+	// Use concatAggregator so that a single approval is never a quorum.
 	sm.SignatureAggregatorCreator = func(_ []common.Node) common.SignatureAggregator {
 		return concatAggregator{}
 	}
@@ -1808,7 +1823,7 @@ func TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds(t *testing.T
 		"first block in collecting-approvals state must carry NextEpochApprovals")
 
 	firstNodeIDs := block1.Metadata.SimplexEpochInfo.NextEpochApprovals.NodeIDs
-	firstSig := block1.Metadata.SimplexEpochInfo.NextEpochApprovals.Signature
+	firstSig := block1.Metadata.SimplexEpochInfo.NextEpochApprovals.Signatures
 	require.Equal(t, []byte{1}, firstNodeIDs, "only MyNodeID (bit 0) should be set after the first round")
 	require.NotEmpty(t, firstSig)
 
@@ -1826,10 +1841,9 @@ func TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds(t *testing.T
 	// prior NextEpochApprovals — the approver set must not have grown.
 	require.Equal(t, firstNodeIDs, block2.Metadata.SimplexEpochInfo.NextEpochApprovals.NodeIDs,
 		"approver bitmask must be unchanged after a second self-sign with no peer approvals")
-	// And with concatAggregator, AppendSignatures(existing) returns existing
-	// when no new signatures were aggregated, so the bytes must match exactly.
-	require.Equal(t, firstSig, block2.Metadata.SimplexEpochInfo.NextEpochApprovals.Signature,
-		"aggregated signature must be unchanged when no new approvals were aggregated")
+	// The existing signatures are carried over as is when no new approvals were added.
+	require.Equal(t, firstSig, block2.Metadata.SimplexEpochInfo.NextEpochApprovals.Signatures,
+		"signatures must be unchanged when no new approvals were added")
 }
 
 func TestVerifyCollectingApprovalsNotReady(t *testing.T) {
@@ -1889,7 +1903,7 @@ func TestVerifyCollectingApprovalsNotReady(t *testing.T) {
 		// neither auxiliary info (nil batch) nor approvals.
 		require.Nil(t, block.Metadata.AuxiliaryInfoBatch)
 		require.Empty(t, block.Metadata.SimplexEpochInfo.NextEpochApprovals.NodeIDs)
-		require.Empty(t, block.Metadata.SimplexEpochInfo.NextEpochApprovals.Signature)
+		require.Empty(t, block.Metadata.SimplexEpochInfo.NextEpochApprovals.Signatures)
 
 		require.NoError(t, sm.VerifyBlock(context.Background(), block))
 	})
@@ -1910,8 +1924,8 @@ func TestVerifyCollectingApprovalsNotReady(t *testing.T) {
 		sm, tc, parent := newSM(t)
 		block := build(t, sm, tc, parent)
 		block.Metadata.SimplexEpochInfo.NextEpochApprovals = &NextEpochApprovals{
-			NodeIDs:   []byte{1},
-			Signature: []byte("sig"),
+			NodeIDs:    []byte{1},
+			Signatures: [][]byte{[]byte("sig")},
 		}
 
 		err := sm.verifyCollectingApprovalsBlock(context.Background(), &parent, block, parentSeq)
@@ -2033,8 +2047,11 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 	// of the final auxiliary info history, which is sha256 of the last vote (vote2).
 	wantSigned, err := assembleApprovalToBeSigned(nextPChainRefHeight, sha256.Sum256(vote2))
 	require.NoError(t, err)
-	require.NoError(t, (&signatureVerifier{}).VerifySignature(wantSigned, approvals(block3).Signature, nil),
-		"NextEpochApprovals signature must verify against P-chain height 200 and the digest of vote2")
+	require.NotEmpty(t, approvals(block3).Signatures)
+	for _, signature := range approvals(block3).Signatures {
+		require.NoError(t, (&signatureVerifier{}).VerifySignature(wantSigned, signature, nil),
+			"NextEpochApprovals signatures must verify against P-chain height 200 and the digest of vote2")
+	}
 
 	// block4: built on the empty-Info block3 while still collecting approvals (1/3 is below
 	// quorum). Its PrevAuxInfoSeq must SKIP the empty block3 and point at block2 (parentSeq+2),
@@ -2767,6 +2784,64 @@ func TestGetCurrentValidatorSet(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, testCase.expected, got)
+		})
+	}
+}
+
+func TestVerifyNextEpochApprovalsSignature(t *testing.T) {
+	sm := &StateMachine{Config: &Config{SignatureVerifier: &signatureVerifier{}}}
+	prevMD := StateMachineMetadata{SimplexEpochInfo: SimplexEpochInfo{NextPChainReferenceHeight: 100}}
+	toBeSigned, err := assembleApprovalToBeSigned(100, common.Digest{})
+	require.NoError(t, err)
+
+	// Each validator has its own key, so a signature verifies only against its own validator's key.
+	validators := make(NodePKMappings, 3)
+	sigs := make([][]byte, len(validators))
+	for i := range validators {
+		sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		validators[i].PubKey, err = x509.MarshalPKIXPublicKey(&sk.PublicKey)
+		require.NoError(t, err)
+		sigs[i], err = ecdsa.SignASN1(rand.Reader, sk, toBeSigned)
+		require.NoError(t, err)
+	}
+
+	for _, tt := range []struct {
+		name       string
+		bitmask    []byte
+		signatures [][]byte
+		err        error
+	}{
+		{
+			name:       "signatures ordered by approver index",
+			bitmask:    []byte{0b101},
+			signatures: [][]byte{sigs[0], sigs[2]},
+		},
+		{
+			name:       "signatures out of order",
+			bitmask:    []byte{0b101},
+			signatures: [][]byte{sigs[2], sigs[0]},
+			err:        errInvalidTestSignature,
+		},
+		{
+			name:       "fewer signatures than approvers",
+			bitmask:    []byte{0b101},
+			signatures: [][]byte{sigs[0]},
+			err:        errApprovalsSignatureCountMismatch,
+		},
+		{
+			name:       "more signatures than approvers",
+			bitmask:    []byte{0b101},
+			signatures: [][]byte{sigs[0], sigs[2], sigs[1]},
+			err:        errApprovalsSignatureCountMismatch,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			nextMD := StateMachineMetadata{SimplexEpochInfo: SimplexEpochInfo{
+				NextEpochApprovals: &NextEpochApprovals{NodeIDs: tt.bitmask, Signatures: tt.signatures},
+			}}
+			err := sm.verifyNextEpochApprovalsSignature(prevMD, nextMD, validators, common.Digest{})
+			require.ErrorIs(t, err, tt.err)
 		})
 	}
 }

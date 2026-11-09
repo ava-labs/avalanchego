@@ -36,7 +36,7 @@ func makeValidators(n int) NodePKMappings {
 // no approval and are ignored when keys are aggregated and when the subset is selected --
 // but they are free for a proposer to add and make every other node carry the width.
 func TestAggregatePubKeysForBitmaskRejectsWideBitmask(t *testing.T) {
-	sm := &StateMachine{Config: &Config{KeyAggregator: &keyAggregator{}}}
+	sm := &StateMachine{Config: &Config{}}
 	validators := makeValidators(4)
 
 	// Every validator approving is the widest legitimate bitmask.
@@ -44,9 +44,9 @@ func TestAggregatePubKeysForBitmaskRejectsWideBitmask(t *testing.T) {
 	for i := range validators {
 		all.Add(i)
 	}
-	aggPK, err := sm.aggregatePubKeysForBitmask(all.Bytes(), validators)
+	publicKeys, err := sm.aggregatePubKeysForBitmask(all.Bytes(), validators)
 	require.NoError(t, err)
-	require.Equal(t, []byte{1, 2, 3, 4}, aggPK)
+	require.Equal(t, validators.PublicKeys(), publicKeys)
 
 	// One bit past the end of the validator set.
 	tooWide := set.BitsFromBytes(all.Bytes())
@@ -84,6 +84,20 @@ func TestApprovalStoreHandleApproval(t *testing.T) {
 			sigErr:     errors.New("bad sig"),
 			approvals: []common.ValidatorSetApproval{
 				{NodeID: makeNodeID(1), PChainHeight: 1, Signature: signApproval(1, common.Digest{})},
+			},
+		},
+		{
+			name:       "approval signed over a different P-chain height is dropped",
+			validators: 3,
+			approvals: []common.ValidatorSetApproval{
+				{NodeID: makeNodeID(1), PChainHeight: 7, Signature: signApproval(8, common.Digest{})},
+			},
+		},
+		{
+			name:       "approval signed over a different aux info digest is dropped",
+			validators: 3,
+			approvals: []common.ValidatorSetApproval{
+				{NodeID: makeNodeID(1), PChainHeight: 7, AuxInfoDigest: common.Digest{0xAA}, Signature: signApproval(7, common.Digest{0xBB})},
 			},
 		},
 		{

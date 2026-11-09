@@ -1532,11 +1532,11 @@ func (c *AggregatedMembership) AppendCanoto(w canoto.Writer) canoto.Writer {
 }
 
 const (
-	canotoNumber_NextEpochApprovals__NodeIDs   = 1
-	canotoNumber_NextEpochApprovals__Signature = 2
+	canotoNumber_NextEpochApprovals__NodeIDs    = 1
+	canotoNumber_NextEpochApprovals__Signatures = 2
 
-	canotoTag_NextEpochApprovals__NodeIDs   = "\x0a" // canoto.Tag(canotoNumber_NextEpochApprovals__NodeIDs, canoto.Len)
-	canotoTag_NextEpochApprovals__Signature = "\x12" // canoto.Tag(canotoNumber_NextEpochApprovals__Signature, canoto.Len)
+	canotoTag_NextEpochApprovals__NodeIDs    = "\x0a" // canoto.Tag(canotoNumber_NextEpochApprovals__NodeIDs, canoto.Len)
+	canotoTag_NextEpochApprovals__Signatures = "\x12" // canoto.Tag(canotoNumber_NextEpochApprovals__Signatures, canoto.Len)
 )
 
 type canotoData_NextEpochApprovals struct {
@@ -1556,8 +1556,9 @@ func (*NextEpochApprovals) DescribeCanoto(...reflect.Type) *canoto.Spec {
 				TypeBytes:   true,
 			},
 			{
-				FieldNumber: canotoNumber_NextEpochApprovals__Signature,
-				Name:        "Signature",
+				FieldNumber: canotoNumber_NextEpochApprovals__Signatures,
+				Name:        "Signatures",
+				Repeated:    true,
 				OneOf:       "",
 				TypeBytes:   true,
 			},
@@ -1611,16 +1612,41 @@ func (c *NextEpochApprovals) UnmarshalCanotoFrom(r canoto.Reader) (canoto.Unmars
 			if len(c.NodeIDs) == 0 {
 				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
 			}
-		case canotoNumber_NextEpochApprovals__Signature:
+		case canotoNumber_NextEpochApprovals__Signatures:
 			if wireType != canoto.Len {
 				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
 			}
 
-			if err := canoto.ReadBytes(&r, &c.Signature); err != nil {
+			// Skip the first entry because we have already stripped the tag.
+			remainingBytes := r.B
+			if err := canoto.SkipBytes(&r); err != nil {
 				return canoto.UnmarshalResult{}, err
 			}
-			if len(c.Signature) == 0 {
-				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
+
+			// Count the number of additional entries after the first entry.
+			countMinus1, err := canoto.CountBytes(r.B, canotoTag_NextEpochApprovals__Signatures)
+			if err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			if err := canoto.MakeSlice(&r, &c.Signatures, countMinus1+1); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			field := c.Signatures
+
+			// Read the first entry manually because the tag is already
+			// stripped.
+			r.B = remainingBytes
+			if err := canoto.ReadBytes(&r, &field[0]); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+
+			// Read the rest of the entries, stripping the tag each time.
+			field = field[1:]
+			for i := range field {
+				r.B = r.B[len(canotoTag_NextEpochApprovals__Signatures):]
+				if err := canoto.ReadBytes(&r, &field[i]); err != nil {
+					return canoto.UnmarshalResult{}, err
+				}
 			}
 		default:
 			return canoto.UnmarshalResult{}, canoto.ErrUnknownField
@@ -1638,8 +1664,8 @@ func (c *NextEpochApprovals) CacheCanoto() {
 	if len(c.NodeIDs) != 0 {
 		size += uint64(len(canotoTag_NextEpochApprovals__NodeIDs)) + canoto.SizeBytes(c.NodeIDs)
 	}
-	if len(c.Signature) != 0 {
-		size += uint64(len(canotoTag_NextEpochApprovals__Signature)) + canoto.SizeBytes(c.Signature)
+	for _, v := range c.Signatures {
+		size += uint64(len(canotoTag_NextEpochApprovals__Signatures)) + canoto.SizeBytes(v)
 	}
 	canoto.CacheUint64(&c.canotoData.size, size)
 }
@@ -1689,9 +1715,9 @@ func (c *NextEpochApprovals) AppendCanoto(w canoto.Writer) canoto.Writer {
 		canoto.Append(&w, canotoTag_NextEpochApprovals__NodeIDs)
 		canoto.AppendBytes(&w, c.NodeIDs)
 	}
-	if len(c.Signature) != 0 {
-		canoto.Append(&w, canotoTag_NextEpochApprovals__Signature)
-		canoto.AppendBytes(&w, c.Signature)
+	for _, v := range c.Signatures {
+		canoto.Append(&w, canotoTag_NextEpochApprovals__Signatures)
+		canoto.AppendBytes(&w, v)
 	}
 	return w
 }
