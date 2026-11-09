@@ -275,8 +275,8 @@ func (c *AggregatedMembership) Equals(members []NodePKMapping) bool {
 }
 
 type NextEpochApprovals struct {
-	NodeIDs   []byte `canoto:"bytes,1"`
-	Signature []byte `canoto:"bytes,2"`
+	NodeIDs    []byte   `canoto:"bytes,1"`
+	Signatures [][]byte `canoto:"repeated bytes,2"`
 
 	canotoData canotoData_NextEpochApprovals
 }
@@ -286,11 +286,13 @@ func (nea *NextEpochApprovals) Clone() *NextEpochApprovals {
 		return nil
 	}
 	cloned := &NextEpochApprovals{
-		NodeIDs:   make([]byte, len(nea.NodeIDs)),
-		Signature: make([]byte, len(nea.Signature)),
+		NodeIDs:    make([]byte, len(nea.NodeIDs)),
+		Signatures: make([][]byte, len(nea.Signatures)),
 	}
 	copy(cloned.NodeIDs, nea.NodeIDs)
-	copy(cloned.Signature, nea.Signature)
+	for i, sig := range nea.Signatures {
+		cloned.Signatures[i] = slices.Clone(sig)
+	}
 	return cloned
 }
 
@@ -304,7 +306,7 @@ func (nea *NextEpochApprovals) Equals(other *NextEpochApprovals) bool {
 	if !bytes.Equal(nea.NodeIDs, other.NodeIDs) {
 		return false
 	}
-	if !bytes.Equal(nea.Signature, other.Signature) {
+	if !slices.EqualFunc(nea.Signatures, other.Signatures, bytes.Equal) {
 		return false
 	}
 	return true
@@ -312,10 +314,19 @@ func (nea *NextEpochApprovals) Equals(other *NextEpochApprovals) bool {
 
 type NodePKMappings []NodePKMapping
 
-func (nbms NodePKMappings) Nodes() common.Nodes {
-	nodeWeights := make(common.Nodes, len(nbms))
-	for i := range nbms {
-		nbm := &nbms[i]
+func (nms NodePKMappings) PublicKeys() []common.PublicKeyBytes {
+	publicKeys := make([]common.PublicKeyBytes, len(nms))
+	for i := range nms {
+		nm := &nms[i]
+		publicKeys[i] = nm.PubKey
+	}
+	return publicKeys
+}
+
+func (nms NodePKMappings) Nodes() common.Nodes {
+	nodeWeights := make(common.Nodes, len(nms))
+	for i := range nms {
+		nbm := &nms[i]
 		nodeWeights[i] = common.Node{
 			Id:     nbm.NodeID.ToNodeID(),
 			Weight: nbm.Weight,
@@ -326,50 +337,50 @@ func (nbms NodePKMappings) Nodes() common.Nodes {
 }
 
 // NodeIDs returns the NodeIDs of the mappings.
-func (nbms NodePKMappings) NodeIDs() []common.NodeID {
-	nodeIDs := make([]common.NodeID, len(nbms))
-	for i := range nbms {
-		nodeIDs[i] = nbms[i].NodeID.ToNodeID()
+func (nms NodePKMappings) NodeIDs() []common.NodeID {
+	nodeIDs := make([]common.NodeID, len(nms))
+	for i := range nms {
+		nodeIDs[i] = nms[i].NodeID.ToNodeID()
 	}
 	return nodeIDs
 }
 
 // IndexByNodeID returns a mapping from NodeID to the validator's index in the set,
 // which is the position used by approval bitmasks.
-func (nbms NodePKMappings) IndexByNodeID() map[common.NodeID]int {
-	result := make(map[common.NodeID]int, len(nbms))
-	for i := range nbms {
-		result[nbms[i].NodeID.ToNodeID()] = i
+func (nms NodePKMappings) IndexByNodeID() map[common.NodeID]int {
+	result := make(map[common.NodeID]int, len(nms))
+	for i := range nms {
+		result[nms[i].NodeID.ToNodeID()] = i
 	}
 	return result
 }
 
-func (nbms NodePKMappings) SelectSubset(bitmask set.Bits) []common.NodeID {
-	nodeIDs := make([]common.NodeID, 0, len(nbms))
-	for i := range nbms {
+func (nms NodePKMappings) SelectSubset(bitmask set.Bits) []common.NodeID {
+	nodeIDs := make([]common.NodeID, 0, len(nms))
+	for i := range nms {
 		if !bitmask.Contains(i) {
 			continue
 		}
-		nodeIDs = append(nodeIDs, nbms[i].NodeID.ToNodeID())
+		nodeIDs = append(nodeIDs, nms[i].NodeID.ToNodeID())
 	}
 
 	return nodeIDs
 }
 
-func (nbms NodePKMappings) Clone() NodePKMappings {
-	cloned := make(NodePKMappings, len(nbms))
-	for i := range nbms {
-		cloned[i] = nbms[i].Clone()
+func (nms NodePKMappings) Clone() NodePKMappings {
+	cloned := make(NodePKMappings, len(nms))
+	for i := range nms {
+		cloned[i] = nms[i].Clone()
 	}
 	return cloned
 }
 
-func (nbms NodePKMappings) Equal(other NodePKMappings) bool {
-	if len(nbms) != len(other) {
+func (nms NodePKMappings) Equal(other NodePKMappings) bool {
+	if len(nms) != len(other) {
 		return false
 	}
 
-	nbmsClone := nbms.Clone()
+	nbmsClone := nms.Clone()
 	otherClone := other.Clone()
 
 	slices.SortFunc(nbmsClone, func(a, b NodePKMapping) int {
