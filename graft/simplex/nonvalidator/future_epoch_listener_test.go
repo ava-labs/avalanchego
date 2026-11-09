@@ -60,7 +60,7 @@ func newTestFutureEpochListener(t *testing.T) *triggeredListener {
 	tl := &triggeredListener{sender: &recordingSender{}}
 	tl.FutureEpochListener = NewFutureEpochListener(testutil.MakeLogger(t, 1), tl.sender, listenerEpoch,
 		func() common.Nodes { return listenerValidators },
-		countSignatureAggregatorCreator,
+		newTestSignatureAggregator,
 		func(qr *common.QuorumRound) { tl.triggered = append(tl.triggered, qr) })
 	return tl
 }
@@ -125,8 +125,8 @@ func TestFutureEpochListenerRequestsSealingBlock(t *testing.T) {
 	}
 }
 
-// TestFutureEpochListenerThreshold asserts onSealingBlock fires once per sealing block after f+1
-// validators of the latest set report it, and never for a sealing block at or below our epoch.
+// TestFutureEpochListenerThreshold asserts onSealingBlock fires once per sealing block after more than a third
+// of the validators of the latest set report it, and never for a sealing block at or below our epoch.
 func TestFutureEpochListenerThreshold(t *testing.T) {
 	nonValidator := ShortID(9)
 
@@ -231,7 +231,7 @@ func TestFutureEpochListenerThreshold(t *testing.T) {
 
 // TestFutureEpochListenerMultipleResponses asserts a threshold can be reached partway through
 // a response carrying many quorum rounds. Each validator's later sealing block replaces its earlier one,
-// so only the highest sealing block reaches f+1 and triggers.
+// so only the highest sealing block reaches the threshold and triggers.
 func TestFutureEpochListenerMultipleResponses(t *testing.T) {
 	l := newTestFutureEpochListener(t)
 

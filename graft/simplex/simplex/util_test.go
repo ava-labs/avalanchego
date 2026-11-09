@@ -141,7 +141,7 @@ func TestVerifyQC(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			isQuorum := func(signers []NodeID) bool {
+			isQuorum := func(signers NodeIDs, validators Nodes) bool {
 				return len(signers) >= tt.quorumSize
 			}
 			if tt.msgInvalid {
@@ -374,7 +374,7 @@ func TestBatchSequences(t *testing.T) {
 }
 
 func TestNodeIDsFromVotes(t *testing.T) {
-	nodes := ShortIDs(5)
+	nodes := NodeIDs(ShortIDs(5))
 	votes := make([]*Vote, len(nodes))
 	for i, n := range nodes {
 		votes[i] = &Vote{Signature: Signature{Signer: n}}
