@@ -139,20 +139,20 @@ func TestSimplexEpochInfoEqual(t *testing.T) {
 		{
 			name: "with NextEpochApprovals equal",
 			a: &SimplexEpochInfo{
-				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
+				NextEpochApprovals: &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 3, 4)}},
 			},
 			b: &SimplexEpochInfo{
-				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
+				NextEpochApprovals: &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 3, 4)}},
 			},
 			expected: true,
 		},
 		{
 			name: "with NextEpochApprovals different",
 			a: &SimplexEpochInfo{
-				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
+				NextEpochApprovals: &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 3, 4)}},
 			},
 			b: &SimplexEpochInfo{
-				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{5, 6}, Signature: []byte{7, 8}},
+				NextEpochApprovals: &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(5, 7, 8)}},
 			},
 			expected: false,
 		},
@@ -328,20 +328,20 @@ func TestNextEpochApprovalsEquals(t *testing.T) {
 		},
 		{
 			name:     "equal",
-			a:        &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
-			b:        &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
+			a:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 3, 4)}},
+			b:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 3, 4)}},
 			expected: true,
 		},
 		{
-			name:     "different NodeIDs",
-			a:        &NextEpochApprovals{NodeIDs: []byte{1}},
-			b:        &NextEpochApprovals{NodeIDs: []byte{2}},
+			name:     "different signers",
+			a:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 9)}},
+			b:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(2, 9)}},
 			expected: false,
 		},
 		{
 			name:     "different Signature",
-			a:        &NextEpochApprovals{Signature: []byte{1}},
-			b:        &NextEpochApprovals{Signature: []byte{2}},
+			a:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 1)}},
+			b:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 2)}},
 			expected: false,
 		},
 	}

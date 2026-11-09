@@ -275,7 +275,7 @@ func TestCollectedQuorumRound(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			voters := tt.qr.Block.SealingBlockInfo().ValidatorSet
 			// votes required to confirm the epoch.
-			threshold := common.F(len(voters)) + 1
+			threshold := byzantineThreshold(len(voters))
 			require.GreaterOrEqual(t, len(voters), threshold, "need at least threshold validators to vote with")
 			e := newEpochReplicator(testutil.MakeLogger(t, 1), func() common.Nodes {
 				return voters
@@ -361,7 +361,7 @@ func TestCollectedSealingBlockInfoWeightedByStake(t *testing.T) {
 		reports    []report
 	}{
 		{
-			name:       "F+1 low-stake reporters are not enough",
+			name:       "more than a third of the validators holding little stake are not enough",
 			validators: weightedNodes(100, 100, 100, 100, 1, 1, 1),
 			reports: []report{
 				{from: 5, header: sealingBlock},

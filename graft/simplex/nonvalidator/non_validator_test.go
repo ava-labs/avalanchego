@@ -676,7 +676,7 @@ func TestNonValidator_CallsTransition(t *testing.T) {
 					},
 				}
 
-				threshold := common.F(len(joinedSet)) + 1
+				threshold := byzantineThreshold(len(joinedSet))
 				msgs := make([]*messageInfo, 0, threshold+8)
 				for i := 0; i < threshold; i++ {
 					msgs = append(msgs, &messageInfo{msg: qrMsg, from: joinedSet.NodeIDs()[i]})
@@ -1104,7 +1104,7 @@ func TestNonValidatorRejectsQuorumRoundFromNonValidator(t *testing.T) {
 		return common.QuorumRound{Block: block, Finalization: &fin}
 	}
 
-	threshold := common.F(len(validators)) + 1
+	threshold := byzantineThreshold(len(validators))
 
 	tests := []struct {
 		name string
@@ -1155,7 +1155,7 @@ func TestNonValidatorRejectsQuorumRoundFromNonValidator(t *testing.T) {
 
 			qr := makeZeroBlockQR(tt.epochSet)
 
-			// Deliver f+1 quorum rounds, each from a distinct sender, all vouching
+			// Deliver a threshold of quorum rounds, each from a distinct sender, all vouching
 			// for the same sealing block.
 			for i := 0; i < threshold; i++ {
 				require.NoError(t, nv.HandleMessage(&common.Message{
@@ -1219,7 +1219,7 @@ func TestNonValidator_EpochReplicationGatesMessages(t *testing.T) {
 			Data: []common.QuorumRound{{Block: b3, Finalization: &f3}},
 		},
 	}
-	threshold := common.F(len(testNodes)) + 1
+	threshold := byzantineThreshold(len(testNodes))
 	for i := 0; i < threshold-1; i++ {
 		require.NoError(t, nv.HandleMessage(qrMsg, testNodes.NodeIDs()[i]))
 	}
@@ -1280,7 +1280,7 @@ func TestNonValidator_EpochReplicationWalksHashChain(t *testing.T) {
 	require.NoError(t, err)
 	defer nv.Stop()
 
-	threshold := common.F(len(tc.nodes())) + 1
+	threshold := byzantineThreshold(len(tc.nodes()))
 	for i := 0; i < threshold; i++ {
 		require.NoError(t, nv.HandleMessage(sealingResponse(tc, 20), tc.nodes().NodeIDs()[i]))
 	}
@@ -1319,7 +1319,7 @@ func TestNonValidator_EpochReplicationIgnoresSealingBlockOffChain(t *testing.T) 
 	require.NoError(t, err)
 	defer nv.Stop()
 
-	threshold := common.F(len(tc.nodes())) + 1
+	threshold := byzantineThreshold(len(tc.nodes()))
 	for i := 0; i < threshold; i++ {
 		require.NoError(t, nv.HandleMessage(sealingResponse(tc, 20), tc.nodes().NodeIDs()[i]))
 	}
@@ -1358,7 +1358,7 @@ func TestNonValidator_EpochReplicationRetriesSealingBlock(t *testing.T) {
 	require.NoError(t, err)
 	defer nv.Stop()
 
-	threshold := common.F(len(tc.nodes())) + 1
+	threshold := byzantineThreshold(len(tc.nodes()))
 	for i := 0; i < threshold; i++ {
 		require.NoError(t, nv.HandleMessage(sealingResponse(tc, 20), tc.nodes().NodeIDs()[i]))
 	}
@@ -1452,7 +1452,7 @@ func TestNonValidator_EpochReplicationLatestKnownEpoch(t *testing.T) {
 		},
 	}
 
-	threshold := common.F(len(testNodes)) + 1
+	threshold := byzantineThreshold(len(testNodes))
 	for i := 0; i < threshold; i++ {
 		require.NoError(t, nv.HandleMessage(qrMsg, testNodes.NodeIDs()[i]))
 	}
@@ -1495,7 +1495,7 @@ func TestNonValidator_EpochThenSequenceReplication(t *testing.T) {
 	defer nv.Stop()
 
 	validators := tc.nodes().NodeIDs()
-	threshold := common.F(len(validators)) + 1
+	threshold := byzantineThreshold(len(validators))
 
 	// a threshold of nodes send sealing block 10
 	for _, id := range validators[:threshold] {
@@ -1847,11 +1847,13 @@ func TestNonValidatorRoutesReplicationRequestsToValidators(t *testing.T) {
 	require.NoError(t, err)
 	defer nv.Stop()
 
-	// With 4 validators, F+1 = 2 reports of the same sealing block are enough to accept it.
+	// With 6 validators, 3 reports of the same sealing block are more than a third, which is enough to accept it.
 	validators := tc.nodes()
-	require.Equal(t, 2, common.F(len(validators))+1)
-	honestValidator := validators[0].Id
-	byzantineValidator := validators[1].Id
+	threshold := byzantineThreshold(len(validators))
+	require.Equal(t, 3, threshold)
+	honestValidators := validators.NodeIDs()[:threshold-1]
+	honestValidator := honestValidators[0]
+	byzantineValidator := validators[threshold-1].Id
 
 	// The Byzantine validator builds its response from the genuine sealing block 10, but swaps the finalization's QC
 	// for one signed only by a node that doesn't exist.
@@ -1868,9 +1870,11 @@ func TestNonValidatorRoutesReplicationRequestsToValidators(t *testing.T) {
 		Data: []common.QuorumRound{{Block: sealingBlock10.(common.Block), Finalization: &forgedFinalization}},
 	}}
 
-	// The honest validator reports sealing block 10 first. The Byzantine validator's report is the second one, which reaches
+	// The honest validators report sealing block 10 first. The Byzantine validator's report is the last one, which reaches
 	// the threshold, so its forged finalization is the one stored with the sealing block.
-	require.NoError(t, nv.HandleMessage(sealingResponse(tc, 10), honestValidator))
+	for _, id := range honestValidators {
+		require.NoError(t, nv.HandleMessage(sealingResponse(tc, 10), id))
+	}
 	require.NoError(t, nv.HandleMessage(forgedResponse, byzantineValidator))
 
 	// The non-validator walks the hash chain back from sealing block 10 and requests the previous sealing block, seq 5.
@@ -1895,7 +1899,7 @@ func TestNonValidatorRoutesReplicationRequestsToValidators(t *testing.T) {
 }
 
 // TestNonValidatorRejectsEpochForgedByLowStakeValidators reproduces https://github.com/ava-labs/Simplex/issues/664.
-// F(n)+1 validators holding a negligible share of the stake report a sealing block that names
+// More than a third of the validators, holding a negligible share of the stake, report a sealing block that names
 // a validator set made only of themselves. The non-validator must not adopt that epoch,
 // nor index the blocks the forged validator set finalizes.
 func TestNonValidatorRejectsEpochForgedByLowStakeValidators(t *testing.T) {
@@ -1911,7 +1915,7 @@ func TestNonValidatorRejectsEpochForgedByLowStakeValidators(t *testing.T) {
 		{Id: ShortID(7), Weight: 1},
 	}
 	validators := append(slices.Clone(honest), attackers...)
-	require.Len(t, attackers, common.F(len(validators))+1)
+	require.Len(t, attackers, byzantineThreshold(len(validators)))
 
 	// seq 0 is genesis, seq 1 opens epoch 1 with every validator, and seq 2 is finalized in epoch 1.
 	tc := newSeededChain(t, validators, 2)

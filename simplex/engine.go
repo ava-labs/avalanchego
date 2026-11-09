@@ -65,7 +65,7 @@ func NewEngine(ctx context.Context, config *Config) (*Engine, error) {
 		return nil, errNilSimplexParameters
 	}
 
-	signer, verifier, err := NewBLSAuth(config)
+	signer, verifier, err := NewAuth(config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create BLS auth: %w", err)
 	}
@@ -73,13 +73,14 @@ func NewEngine(ctx context.Context, config *Config) (*Engine, error) {
 	return newEngineWithSignerVerifier(ctx, config, signer, verifier)
 }
 
-func newEngineWithSignerVerifier(ctx context.Context, config *Config, _ BLSSigner, verifier BLSVerifier) (*Engine, error) {
+func newEngineWithSignerVerifier(ctx context.Context, config *Config, _ Signer, _ Verifier) (*Engine, error) {
 	if config.Params == nil {
 		return nil, errNilSimplexParameters
 	}
 
 	qcDeserializer := &QCDeserializer{
-		verifier: &verifier,
+		chainID:   config.Ctx.ChainID,
+		networkID: config.Ctx.NetworkID,
 	}
 
 	bt := newBlockTracker(config.VM)
