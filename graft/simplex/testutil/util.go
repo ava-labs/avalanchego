@@ -120,7 +120,7 @@ type testQCDeserializer struct {
 	t *testing.T
 }
 
-func (t *testQCDeserializer) DeserializeQuorumCertificate(bytes []byte) (common.QuorumCertificate, error) {
+func (t *testQCDeserializer) DeserializeQuorumCertificate(bytes []byte, _ common.NodeIDs) (common.QuorumCertificate, error) {
 	qc, err := DeserializeTestQC(bytes)
 	require.NoError(t.t, err)
 	return qc, nil
@@ -131,17 +131,6 @@ type TestSignatureAggregator struct {
 	N                           int
 	IsQuorumFunc                func(signatures []common.NodeID) bool
 	AboveByzantineThresholdFunc func(signatures []common.NodeID) bool
-}
-
-func (t *TestSignatureAggregator) AppendSignatures(existing common.SignatureBytes, sigs ...common.SignatureBytes) (common.SignatureBytes, error) {
-	if t.Err != nil {
-		return nil, t.Err
-	}
-	result := append([]byte{}, existing...)
-	for _, s := range sigs {
-		result = append(result, s...)
-	}
-	return result, nil
 }
 
 func (t *TestSignatureAggregator) Aggregate(signatures []common.Signature) (common.QuorumCertificate, error) {

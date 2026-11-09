@@ -80,6 +80,7 @@ var (
 	errSealingBlockSeqUnset              = errors.New("cannot build epoch sealed block: sealing block sequence is 0 or undefined")
 	errEmptyNextEpochApprovals           = errors.New("next epoch approvals are empty")
 	errApprovalsBitmaskTooWide           = errors.New("approvals bitmask is wider than the validator set")
+	errApprovalsSignatureCountMismatch   = errors.New("number of approval signatures does not match number of approving nodes")
 	errPChainReferenceHeightMismatch     = errors.New("unexpected P-chain reference height")
 	errPChainReferenceHeightDecreased    = errors.New("p-chain reference height is decreasing")
 	errValidatorSetUnchanged             = errors.New("validator set unchanged; next P-chain reference height should not have advanced")
@@ -114,11 +115,6 @@ type ICMEpochInput struct {
 
 // ICMEpochTransition computes the next ICM epoch given the current upgrade configuration and epoch input.
 type ICMEpochTransition func(ICMEpochInput) ICMEpochInfo
-
-// KeyAggregator combines multiple public keys into a single aggregated public key.
-type KeyAggregator interface {
-	AggregateKeys(keys ...common.PublicKeyBytes) (common.PublicKeyBytes, error)
-}
 
 // ValidatorSetRetriever retrieves the validator set at a given P-chain height.
 type ValidatorSetRetriever func(pChainHeight uint64) (NodePKMappings, error)
@@ -196,8 +192,6 @@ type Config struct {
 	GetBlock BlockRetriever
 	// SignatureAggregatorCreator creates a new SignatureAggregator for aggregating validator signatures for epoch transitions.
 	SignatureAggregatorCreator common.SignatureAggregatorCreator
-	// KeyAggregator aggregates public keys from validators.
-	KeyAggregator KeyAggregator
 	// SignatureVerifier verifies signatures from validators, such as their approvals for epoch transitions.
 	SignatureVerifier common.SignatureVerifier
 	// PChainProgressListener listens for changes in the P-chain height to trigger block building or epoch transitions.
@@ -1153,7 +1147,7 @@ func (sm *StateMachine) verifyCollectingApprovalsBlock(ctx context.Context, pare
 
 	// If the Auxiliary info is ready for epoch change, the block builder should at least include its own approval in the block it builds,
 	// so we should have some approvals in the proposed block.
-	if newApprovals == nil || len(newApprovals.NodeIDs) == 0 || len(newApprovals.Signature) == 0 {
+	if newApprovals == nil || len(newApprovals.NodeIDs) == 0 || len(newApprovals.Signatures) == 0 {
 		if isAuxInfoReady {
 			return errEmptyNextEpochApprovals
 		}
@@ -1162,7 +1156,7 @@ func (sm *StateMachine) verifyCollectingApprovalsBlock(ctx context.Context, pare
 	// If we aren't ready for epoch transition, we cannot collect approvals just yet.
 	// So just make an empty NextEpochApprovals.
 	if !isAuxInfoReady {
-		if newApprovals != nil && (len(newApprovals.NodeIDs) > 0 || len(newApprovals.Signature) > 0) {
+		if newApprovals != nil && (len(newApprovals.NodeIDs) > 0 || len(newApprovals.Signatures) > 0) {
 			return fmt.Errorf("expected no approvals when auxiliary info is not ready for epoch transition, but got some")
 		}
 		newSimplexEpochInfo := computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock, prevBlockSeq, &approvals{})
@@ -1173,8 +1167,8 @@ func (sm *StateMachine) verifyCollectingApprovalsBlock(ctx context.Context, pare
 	}
 
 	newSimplexEpochInfo := computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock, prevBlockSeq, &approvals{
-		nodeIDs:   newApprovals.NodeIDs,
-		signature: newApprovals.Signature,
+		nodeIDs:    newApprovals.NodeIDs,
+		signatures: newApprovals.Signatures,
 	})
 
 	err = sm.verifyNextEpochApprovalsSignature(parentBlock.Metadata, nextBlock.Metadata, validators, auxInfoDigest)
@@ -1210,10 +1204,10 @@ func (sm *StateMachine) verifyNextEpochApprovalsSignature(prevMD StateMachineMet
 	next := nextMD.SimplexEpochInfo
 
 	// First figure out which validators are approving the next epoch by looking at the bitmask of approving nodes,
-	// and then aggregate their public keys together to verify the signature.
+	// and then verify each signature against the public key of its corresponding approving node.
 
 	nodeIDsBitmask := next.NextEpochApprovals.NodeIDs
-	aggPK, err := sm.aggregatePubKeysForBitmask(nodeIDsBitmask, validators)
+	publicKeysOfBitmask, err := sm.aggregatePubKeysForBitmask(nodeIDsBitmask, validators)
 	if err != nil {
 		return err
 	}
@@ -1225,8 +1219,17 @@ func (sm *StateMachine) verifyNextEpochApprovalsSignature(prevMD StateMachineMet
 		return err
 	}
 
-	if err := sm.SignatureVerifier.VerifySignature(toBeSigned, next.NextEpochApprovals.Signature, aggPK); err != nil {
-		return fmt.Errorf("failed to verify signature: %w", err)
+	signatures := next.NextEpochApprovals.Signatures
+	if len(signatures) != len(publicKeysOfBitmask) {
+		return fmt.Errorf("%w: %d signatures but %d approving nodes", errApprovalsSignatureCountMismatch, len(signatures), len(publicKeysOfBitmask))
+	}
+
+	// The signatures should be ordered according to the indices of the approving nodes in the bitmask,
+	// otherwise the signature will not verify.
+	for i, signature := range signatures {
+		if err := sm.SignatureVerifier.VerifySignature(toBeSigned, signature, publicKeysOfBitmask[i]); err != nil {
+			return fmt.Errorf("failed to verify signature: %w", err)
+		}
 	}
 	return nil
 }
@@ -1255,7 +1258,7 @@ func SignApproval(signer common.Signer, nextPChainReferenceHeight uint64, auxInf
 	return sig, nil
 }
 
-func (sm *StateMachine) aggregatePubKeysForBitmask(nodeIDsBitmask []byte, validators NodePKMappings) ([]byte, error) {
+func (sm *StateMachine) aggregatePubKeysForBitmask(nodeIDsBitmask []byte, validators NodePKMappings) ([]common.PublicKeyBytes, error) {
 	approvingNodes := set.BitsFromBytes(nodeIDsBitmask)
 
 	// Check that the bitmask is not wider than the number of validators, otherwise it would imply that some approving nodes are not in the validator set.
@@ -1265,18 +1268,14 @@ func (sm *StateMachine) aggregatePubKeysForBitmask(nodeIDsBitmask []byte, valida
 	}
 
 	publicKeys := make([]common.PublicKeyBytes, 0, len(validators))
-	for i := range validators {
+	for i, pk := range validators.PublicKeys() {
 		if !approvingNodes.Contains(i) {
 			continue
 		}
-		publicKeys = append(publicKeys, validators[i].PubKey)
+		publicKeys = append(publicKeys, pk)
 	}
 
-	aggPK, err := sm.KeyAggregator.AggregateKeys(publicKeys...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to aggregate public keys: %w", err)
-	}
-	return aggPK, nil
+	return publicKeys, nil
 }
 
 func computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock *StateMachineBlock, prevBlockSeq uint64, newApprovals *approvals) SimplexEpochInfo {
@@ -1294,9 +1293,9 @@ func computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock *StateMachin
 	if newSimplexEpochInfo.NextEpochApprovals == nil {
 		newSimplexEpochInfo.NextEpochApprovals = &NextEpochApprovals{}
 	}
-	// The node IDs and signature are aggregated across all past and present approvals.
+	// The node IDs and signatures are accumulated across all past and present approvals.
 	newSimplexEpochInfo.NextEpochApprovals.NodeIDs = newApprovals.nodeIDs
-	newSimplexEpochInfo.NextEpochApprovals.Signature = newApprovals.signature
+	newSimplexEpochInfo.NextEpochApprovals.Signatures = newApprovals.signatures
 	return newSimplexEpochInfo
 }
 
@@ -1734,41 +1733,55 @@ func computeNewApprovals(
 	approvalsFromPeers = sanitizeApprovals(approvalsFromPeers, pChainHeight, auxInfoDigest, nodeID2ValidatorIndex, oldApprovingNodes, logger)
 	logger.Debug("Sanitized approvals after filtering out invalid approvals", zap.Int("numApprovalsBefore", oldApprovalFromPeersCount), zap.Int("numApprovalsAfter", len(approvalsFromPeers)))
 
-	// Next we aggregate both previous and new approvals to compute the new aggregated signatures and the new bitmask of approving nodes.
-	aggregatedSignature, newApprovingNodes, err := computeNewApproverSignaturesAndSigners(prevNextEpochApprovals, approvalsFromPeers, oldApprovingNodes, nodeID2ValidatorIndex, sigAggr, logger)
+	// Next we combine both previous and new approvals to compute the new signatures and the new bitmask of approving nodes.
+	signatures, allApprovingNodes, err := computeNewApproverSignaturesAndSigners(prevNextEpochApprovals, approvalsFromPeers, oldApprovingNodes, nodeID2ValidatorIndex, logger)
 	if err != nil {
 		return nil, err
 	}
 
 	// we check if we have enough approvals to seal the epoch by computing the relative approval ratio,
 	// which is the ratio of the total weight of approving nodes divided by the total weight of all validators.
-	canSeal := sigAggr.IsQuorum(validators.SelectSubset(newApprovingNodes))
+	canSeal := sigAggr.IsQuorum(validators.SelectSubset(allApprovingNodes))
 
 	return &approvals{
-		canSeal:   canSeal,
-		signature: aggregatedSignature,
-		nodeIDs:   newApprovingNodes.Bytes(),
+		canSeal:    canSeal,
+		signatures: signatures,
+		nodeIDs:    allApprovingNodes.Bytes(),
 	}, nil
 }
 
-// computeNewApproverSignaturesAndSigners computes the signatures of the nodes that approve the next epoch including the previous aggregated signature,
-// and bitmask of nodes that correspond to those signatures, and aggregates all signatures together.
+// computeNewApproverSignaturesAndSigners computes the signatures of the nodes that approve the next epoch including the previous signatures,
+// and bitmask of nodes that correspond to those signatures.
+// The returned signatures are ordered according to the indices of the approving nodes in the bitmask.
 func computeNewApproverSignaturesAndSigners(
 	nextEpochApprovals *NextEpochApprovals,
 	approvalsFromPeers ValidatorSetApprovals,
 	oldApprovingNodes set.Bits,
 	nodeID2ValidatorIndex map[common.NodeID]int,
-	sigAggr common.SignatureAggregator,
 	logger common.Logger,
-) ([]byte, set.Bits, error) {
+) ([][]byte, set.Bits, error) {
 	if nextEpochApprovals == nil {
 		return nil, set.Bits{}, errEmptyNextEpochApprovals
 	}
-	// Prepare the new signatures from the new approvals that haven't approved yet and that agree with our candidate auxiliary info digest and P-Chain height.
-	newSignatures := make([]common.SignatureBytes, 0, len(approvalsFromPeers)+1)
 
-	// We will overwrite the old approving nodes with the new approving nodes, by turning on the bits for the new approvers.
-	newApprovingNodes := set.BitsFromBytes(oldApprovingNodes.Bytes())
+	// The existing signatures are ordered according to the indices of the old approving nodes in the bitmask.
+	existingSignatures := nextEpochApprovals.Signatures
+	if len(existingSignatures) != oldApprovingNodes.Len() {
+		return nil, set.Bits{}, fmt.Errorf("%w: %d signatures but %d approving nodes", errApprovalsSignatureCountMismatch, len(existingSignatures), oldApprovingNodes.Len())
+	}
+
+	signaturesByIndex := make(map[int][]byte, len(existingSignatures)+len(approvalsFromPeers))
+	var next int
+	for index := range oldApprovingNodes.BitLen() {
+		if !oldApprovingNodes.Contains(index) {
+			continue
+		}
+		signaturesByIndex[index] = existingSignatures[next]
+		next++
+	}
+
+	// Start from the old approving nodes and turn on the bits for the new approvers, so this ends up holding all approving nodes.
+	allApprovingNodes := set.BitsFromBytes(oldApprovingNodes.Bytes())
 
 	logger.Debug("Existing approving nodes bitmask before adding new approvals",
 		zap.Int("count", oldApprovingNodes.Len()))
@@ -1783,25 +1796,25 @@ func computeNewApproverSignaturesAndSigners(
 		}
 
 		// Check if the node has already approved in the past.
-		if newApprovingNodes.Contains(approvingNodeIndexOfNewApprover) {
+		if allApprovingNodes.Contains(approvingNodeIndexOfNewApprover) {
 			continue
 		}
 
 		// Turn on the bit for the new approver
-		newApprovingNodes.Add(approvingNodeIndexOfNewApprover)
-		newSignatures = append(newSignatures, approval.Signature)
+		allApprovingNodes.Add(approvingNodeIndexOfNewApprover)
+		signaturesByIndex[approvingNodeIndexOfNewApprover] = approval.Signature
 	}
 
-	// Add the existing signature into the list of signatures to aggregate
-	existingSignature := nextEpochApprovals.Signature
-
-	// Finally, we aggregate all signatures together, to compute the new aggregated signature.
-	aggregatedSignature, err := sigAggr.AppendSignatures(existingSignature, newSignatures...)
-	if err != nil {
-		return nil, set.Bits{}, fmt.Errorf("failed to aggregate signatures: %w", err)
+	// Finally, we concatenate all signatures together, ordered according to the indices of the approving nodes.
+	signatures := make([][]byte, 0, len(signaturesByIndex))
+	for index := range allApprovingNodes.BitLen() {
+		if !allApprovingNodes.Contains(index) {
+			continue
+		}
+		signatures = append(signatures, signaturesByIndex[index])
 	}
 
-	return aggregatedSignature, newApprovingNodes, nil
+	return signatures, allApprovingNodes, nil
 }
 
 // sanitizeApprovals filters out approvals that are not valid by checking if they agree with our candidate auxiliary info digest and P-Chain height,
@@ -1872,7 +1885,7 @@ func areNextEpochApprovalsSignersSupersetOfApprovalsOfPrevBlock(prev SimplexEpoc
 }
 
 type approvals struct {
-	canSeal   bool
-	nodeIDs   []byte
-	signature []byte
+	canSeal    bool
+	nodeIDs    []byte
+	signatures [][]byte
 }

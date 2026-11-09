@@ -569,7 +569,6 @@ func (i *Instance) createEpochConfig(validators common.Nodes) (*epochConfig, err
 	msm, err := metadata.NewStateMachine(&metadata.Config{
 		GetTime:                         time.Now,
 		MyNodeID:                        i.Config.ID,
-		KeyAggregator:                   i.Config.CryptoOps,
 		GetValidatorSet:                 i.Config.PlatformChain.GetValidatorSet,
 		SignatureVerifier:               i.Config.CryptoOps,
 		PChainProgressListener:          i.Config.PlatformChain,
