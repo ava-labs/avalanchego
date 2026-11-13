@@ -11,6 +11,8 @@ go_library(
     srcs = [
         "block_ext.go",
         "extra.go",
+        "gen_header_serializable_json.go",
+        "gen_header_serializable_rlp.go",
         "header_ext.go",
         "register.go",
         "state_account_ext.go",

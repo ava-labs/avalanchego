@@ -6,7 +6,6 @@ package customtypes
 import (
 	"encoding/json"
 	"math/big"
-	"reflect"
 	"testing"
 
 	"github.com/ava-labs/libevm/common"
@@ -168,47 +167,6 @@ func TestHeaderRLPNilOptionalBeforeSetOptional(t *testing.T) {
 	require.Equal(t, extra.BlockGasCost, decodedExtra.BlockGasCost, "decoded BlockGasCost")
 }
 
-func TestHeaderEncodeRLPMatchesFields(t *testing.T) {
-	t.Parallel()
-
-	_, extra := headerWithNonZeroFields()
-	for i := range len(extra.rlpFields(new(types.Header)).Optional) - 1 {
-		header, extra := headerWithNonZeroFields()
-		f := extra.rlpFields(header)
-		nilled := reflect.ValueOf(f.Optional[i]).Elem()
-		t.Run(nilled.Type().String(), func(t *testing.T) {
-			nilled.SetZero()
-			got, err := rlp.EncodeToBytes(header)
-			require.NoError(t, err, "rlp.EncodeToBytes(header)")
-
-			values := func(ptrs []any) []any {
-				var out []any
-				for _, p := range ptrs {
-					out = append(out, reflect.ValueOf(p).Elem().Interface())
-				}
-				return out
-			}
-			want, err := rlp.EncodeToBytes(&rlp.Fields{Required: values(f.Required[:]), Optional: values(f.Optional[:])})
-			require.NoError(t, err, "rlp.EncodeToBytes(rlp.Fields)")
-			require.Equalf(t, want, got, "header RLP with optional field %d nil", i)
-		})
-	}
-}
-
-func TestHeaderRLPRejectsTooFewElements(t *testing.T) {
-	t.Parallel()
-
-	err := rlp.DecodeBytes([]byte{0xc0}, new(types.Header))
-	require.ErrorIs(t, err, errTooFewHeaderFields, "rlp.DecodeBytes(empty list)")
-
-	// A header with too few elements nested in a list MUST fail the whole
-	// decode rather than being read as the end of the enclosing list, which is
-	// how libevm's slice decoder interprets a bare [rlp.EOL] from an element.
-	var uncles []*types.Header
-	err = rlp.DecodeBytes([]byte{0xc3, 0xc0, 0x30, 0x30}, &uncles)
-	require.ErrorIs(t, err, errTooFewHeaderFields, "rlp.DecodeBytes(uncles with an empty-list header)")
-}
-
 // TestHeaderRPCMarshal pins the RPC keys and value encodings: a legacy header
 // carries only extDataHash, and the latest fork carries every field.
 func TestHeaderRPCMarshal(t *testing.T) {
@@ -320,34 +278,8 @@ func TestHeaderEncodeRLPNegativeBigInt(t *testing.T) {
 	require.ErrorIs(t, err, rlp.ErrNegativeBigInt, "rlp.EncodeToBytes(header with negative Number)")
 }
 
-func TestHeaderDecodeJSONRequiredFields(t *testing.T) {
-	t.Parallel()
-
-	header, extra := legacyHeader()
-	encoded, err := json.Marshal(WithHeaderExtra(header, extra))
-	require.NoError(t, err, "json.Marshal(header)")
-
-	for _, key := range []string{"miner", "extDataHash"} {
-		for _, raw := range []json.RawMessage{nil, json.RawMessage("null")} {
-			var m map[string]json.RawMessage
-			require.NoError(t, json.Unmarshal(encoded, &m), "json.Unmarshal(header JSON)")
-			if raw == nil {
-				delete(m, key)
-			} else {
-				m[key] = raw
-			}
-			b, err := json.Marshal(m)
-			require.NoError(t, err, "json.Marshal(map)")
-			err = json.Unmarshal(b, new(types.Header))
-			require.ErrorIsf(t, err, errMissingRequiredField, "json.Unmarshal(header JSON with %q = %s)", key, raw)
-		}
-	}
-}
-
-// TestHeaderJSONGolden pins [ethtypes.Header.MarshalJSON] to the shape coreth's
-// generated codec produced, which newHeads subscribers receive: every unset
-// field is present as null. withdrawalsRoot is the one key that codec did not
-// emit; it comes from the upstream header and is always null on the C-Chain.
+// TestHeaderJSONGolden pins [ethtypes.Header.MarshalJSON], which newHeads
+// subscribers receive: every unset field is present as null.
 func TestHeaderJSONGolden(t *testing.T) {
 	t.Parallel()
 
@@ -357,16 +289,4 @@ func TestHeaderJSONGolden(t *testing.T) {
 	require.JSONEq(t, legacyHeaderJSON, string(got), "legacy header JSON")
 }
 
-const legacyHeaderJSON = `{"baseFeePerGas": null, "blobGasUsed": null, "blockGasCost": null, "difficulty": "0x1", "excessBlobGas": null, "extDataGasUsed": null, "extDataHash": "0x1500000000000000000000000000000000000000000000000000000000000000", "extraData": "0x0d0e", "gasLimit": "0x7a1200", "gasUsed": "0x5208", "hash": "0x4da4a4a88e665d575a23776ce571d70be5100d2cfe2e574bea0c66c2f86964eb", "logsBloom": "0x07000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "minDelayExcess": null, "minPriceExponent": null, "miner": "0x0300000000000000000000000000000000000000", "mixHash": "0x0e00000000000000000000000000000000000000000000000000000000000000", "nonce": "0x0f00000000000000", "number": "0x9", "parentBeaconBlockRoot": null, "parentHash": "0x0100000000000000000000000000000000000000000000000000000000000000", "receiptsRoot": "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421", "settledExcess": null, "settledGasNumerator": null, "settledGasUnix": null, "settledHeight": null, "sha3Uncles": "0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347", "stateRoot": "0x0400000000000000000000000000000000000000000000000000000000000000", "targetExponent": null, "timestamp": "0x5f5e1000", "timestampMilliseconds": null, "transactionsRoot": "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421", "withdrawalsRoot": null}`
-
-func TestHeaderRLPFieldUnexpectedType(t *testing.T) {
-	t.Parallel()
-
-	p := new(int32)
-	require.PanicsWithValue(t, "unexpected header field type *int32", func() {
-		_ = writeRLPField(rlp.NewEncoderBuffer(nil), p)
-	}, "writeRLPField(*int32)")
-	require.PanicsWithValue(t, "unexpected header field type *int32", func() {
-		_ = readRLPField(rlp.NewStream(nil, 0), p)
-	}, "readRLPField(*int32)")
-}
+const legacyHeaderJSON = `{"baseFeePerGas": null, "blobGasUsed": null, "blockGasCost": null, "difficulty": "0x1", "excessBlobGas": null, "extDataGasUsed": null, "extDataHash": "0x1500000000000000000000000000000000000000000000000000000000000000", "extraData": "0x0d0e", "gasLimit": "0x7a1200", "gasUsed": "0x5208", "hash": "0x4da4a4a88e665d575a23776ce571d70be5100d2cfe2e574bea0c66c2f86964eb", "logsBloom": "0x07000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "minDelayExcess": null, "minPriceExponent": null, "miner": "0x0300000000000000000000000000000000000000", "mixHash": "0x0e00000000000000000000000000000000000000000000000000000000000000", "nonce": "0x0f00000000000000", "number": "0x9", "parentBeaconBlockRoot": null, "parentHash": "0x0100000000000000000000000000000000000000000000000000000000000000", "receiptsRoot": "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421", "settledExcess": null, "settledGasNumerator": null, "settledGasUnix": null, "settledHeight": null, "sha3Uncles": "0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347", "stateRoot": "0x0400000000000000000000000000000000000000000000000000000000000000", "targetExponent": null, "timestamp": "0x5f5e1000", "timestampMilliseconds": null, "transactionsRoot": "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421"}`
