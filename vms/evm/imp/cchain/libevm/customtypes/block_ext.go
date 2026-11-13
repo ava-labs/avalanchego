@@ -33,7 +33,9 @@ type BlockBodyExtra struct {
 	ExtData *[]byte
 }
 
-// Copy deep-copies b; it implements [ethtypes.BlockBodyPayload].
+var _ ethtypes.BlockBodyPayload[*BlockBodyExtra] = (*BlockBodyExtra)(nil)
+
+// Copy deep-copies b.
 func (b *BlockBodyExtra) Copy() *BlockBodyExtra {
 	cpy := *b
 	if b.ExtData != nil {

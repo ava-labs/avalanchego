@@ -32,7 +32,8 @@ func TestCopyHeader(t *testing.T) {
 		{
 			name:   "no_extra_attached",
 			header: &types.Header{},
-			want:   WithHeaderExtra(copiedEmpty(), &HeaderExtra{}),
+			// The copy gets an empty extra attached.
+			want: WithHeaderExtra(copiedEmpty(), &HeaderExtra{}),
 		},
 		{
 			name:   "nil_extra",
