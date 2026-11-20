@@ -6,7 +6,10 @@ package l1s
 
 import (
 	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/vmconfig"
+	"github.com/ava-labs/avalanchego/vms/evm/saedb"
+	"github.com/ava-labs/avalanchego/vms/evm/statesync"
 )
 
 // config is the operator-supplied node configuration for L1s, decoded from the
@@ -53,4 +56,20 @@ func parseConfig(snowCtx *snow.Context, b []byte) (config, error) {
 		}
 	}
 	return c, nil
+}
+
+func (c config) stateSyncConfig(networkID uint32) statesync.Config {
+	dbCfg := c.SAEConfig(nil).DBConfig
+	summaryInterval := dbCfg.CommitInterval
+	// All nodes in production networks MUST agree which state summaries to
+	// serve to ensure the state sync engine can hit the required quorum to
+	// accept the summaries.
+	if constants.ProductionNetworkIDs.Contains(networkID) {
+		summaryInterval = saedb.DefaultCommitInterval
+	}
+	return statesync.Config{
+		DBConfig:        dbCfg,
+		SummaryInterval: summaryInterval,
+		Enabled:         c.StateSyncEnabled,
+	}
 }

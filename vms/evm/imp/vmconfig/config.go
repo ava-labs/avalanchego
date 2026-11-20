@@ -98,7 +98,6 @@ type Config struct {
 
 	// State sync
 
-	// TODO(JonathanOppenheimer): wire into L1s.
 	StateSyncEnabled bool `json:"state-sync-enabled"`
 
 	// Warp
