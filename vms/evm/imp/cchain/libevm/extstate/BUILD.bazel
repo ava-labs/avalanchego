@@ -11,9 +11,10 @@ go_library(
     srcs = ["statedb.go"],
     importpath = "github.com/ava-labs/avalanchego/vms/evm/imp/cchain/libevm/extstate",
     deps = [
-        "//graft/coreth/params",
         "//graft/coreth/precompile/contract",
         "//graft/evm/predicate",
+        "//upgrade",
+        "//vms/evm/imp/cchain/cparams",
         "//vms/evm/imp/cchain/libevm/customtypes",
         "//vms/evm/imp/cchain/warp",
         "@com_github_ava_labs_libevm//common",
@@ -31,7 +32,6 @@ go_test(
     srcs = ["statedb_test.go"],
     deps = [
         ":extstate",
-        "//graft/coreth/params",
         "//graft/coreth/precompile/contracts/warp",
         "//graft/evm/predicate",
         "//vms/evm/imp/cchain/cchaintest",
