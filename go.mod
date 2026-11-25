@@ -93,6 +93,11 @@ require (
 )
 
 require (
+	github.com/fjl/gencodec v0.1.1 // indirect
+	github.com/garslo/gogen v0.0.0-20170306192744-1d203ffc1f61 // indirect
+)
+
+require (
 	github.com/DataDog/zstd v1.5.2 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/VictoriaMetrics/fastcache v1.12.1 // indirect
@@ -207,6 +212,8 @@ require (
 
 tool (
 	github.com/StephenButtolph/canoto/canoto
+	github.com/ava-labs/libevm/rlp/rlpgen
+	github.com/fjl/gencodec
 	github.com/onsi/ginkgo/v2/ginkgo
 	go.uber.org/mock/mockgen
 )

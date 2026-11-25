@@ -267,8 +267,8 @@ func (h *HeaderSerializable) updateToExtras(extras *HeaderExtra) {
 	extras.SettledExcess = h.SettledExcess
 }
 
-// The gen_header_serializable_*.go files were generated in coreth by gencodec
-// and rlpgen. They are carried over as-is and can't be regenerated here.
+//go:generate go tool gencodec -type HeaderSerializable -field-override headerMarshaling -out gen_header_serializable_json.go
+//go:generate go tool rlpgen -type HeaderSerializable -out gen_header_serializable_rlp.go
 
 // HeaderSerializable defines the header of a block in the Ethereum blockchain,
 // as it is to be serialized into RLP and JSON. Note it must be exported so that
