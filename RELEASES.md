@@ -5,14 +5,23 @@
 ### Features
 
 - Updated the minimum Go version from `1.26.10` to `1.27.5`.
+- Added certificate-based subnet membership. A `validatorOnly` subnet can name a membership CA and admit any peer whose staking certificate chains to one of its roots, so admitting a non-validator needs no change on other nodes. See `network/membership.md`.
 
 ### APIs
 
 ### Configs
 
 - The `db-dir` and `chain-data-dir` flags are deprecated. Instead, use `data-dir`, which contains both `db/` and `chainData/` as subdirectories.
+- Added the subnet config keys `membershipCAPath`/`membershipCAContent` and `membershipCRLPath`/`membershipCRLContent`, which set a subnet's membership CA and CRL.
+- Deprecated the subnet config key `allowedNodes` in favor of a membership CA. It still works, and the node logs a warning when it is set.
+
+### Metrics
+
+- Added `avalanche_requests_dropped_unallowed`, the number of messages dropped because the sender is not allowed on the chain's subnet.
 
 ### Fixes
+
+- Fixed `--network-require-validator-to-connect` disconnecting the `allowedNodes` of tracked subnets on a node that does not validate the Primary Network. It now keeps every member of a tracked subnet connected, including peers certified by a membership CA.
 
 ## [v1.15.4](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.4)
 
