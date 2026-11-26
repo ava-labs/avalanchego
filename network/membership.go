@@ -4,9 +4,13 @@
 package network
 
 import (
+	"bytes"
+	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -17,6 +21,8 @@ import (
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/set"
 )
+
+const membershipExpiryWarning = 30 * 24 * time.Hour
 
 var _ subnets.MembershipChecker = (*membership)(nil)
 
@@ -53,9 +59,11 @@ type membership struct {
 	certMembers map[ids.NodeID]certifiedSubnets
 }
 
-// newMembership loads the membership CAs and allowedNodes of [subnetConfigs].
+// newMembership loads the membership CAs and allowedNodes of [subnetConfigs]
+// and logs what it loaded.
 func newMembership(
 	log logging.Logger,
+	tlsConfig *tls.Config,
 	subnetConfigs map[ids.ID]subnets.Config,
 ) (*membership, error) {
 	m := &membership{
@@ -64,12 +72,13 @@ func newMembership(
 		certMembers: make(map[ids.NodeID]certifiedSubnets),
 	}
 	for subnetID, config := range subnetConfigs {
-		ca, err := config.LoadMembershipCA()
+		ca, digests, err := config.LoadMembershipCA()
 		if err != nil {
 			return nil, fmt.Errorf("loading membership CA of subnet %s: %w", subnetID, err)
 		}
 		if ca != nil {
 			m.cas[subnetID] = ca
+			logLoaded(log, subnetID, ca, digests)
 		}
 
 		if config.AllowedNodes.Len() > 0 {
@@ -79,6 +88,8 @@ func newMembership(
 		}
 		m.allowedNodes.Union(config.AllowedNodes)
 	}
+
+	m.logOwnCertificate(log, tlsConfig)
 	return m, nil
 }
 
@@ -169,6 +180,88 @@ func (m *membership) IsCertified(subnetID ids.ID, nodeID ids.NodeID) bool {
 func (m *membership) isMemberOfAny(nodeID ids.NodeID) bool {
 	return m.allowedNodes.Contains(nodeID) ||
 		m.certified(nodeID).anyValidAt(time.Now())
+}
+
+// logLoaded lets an operator confirm the node read the CA and revocation lists
+// they installed: the digests match sha256sum of the files.
+func logLoaded(log logging.Logger, subnetID ids.ID, ca *subnets.MembershipCA, digests subnets.MembershipDigests) {
+	fields := []zap.Field{
+		zap.Stringer("subnetID", subnetID),
+		zap.String("sha256", hex.EncodeToString(digests.CA[:])),
+	}
+	if len(ca.CRLs()) > 0 {
+		fields = append(fields, zap.String("crlSHA256", hex.EncodeToString(digests.CRL[:])))
+	}
+	log.Info("membership CA loaded", fields...)
+	for _, list := range ca.CRLs() {
+		log.Info("membership CRL loaded",
+			zap.Stringer("subnetID", subnetID),
+			zap.Stringer("issuer", list.Issuer),
+			zap.Stringer("number", list.Number),
+			zap.Int("revoked", len(list.RevokedCertificateEntries)),
+			zap.String("thisUpdate", list.ThisUpdate.UTC().Format(time.RFC3339)),
+		)
+	}
+}
+
+// logOwnCertificate reports whether this node's own chain verifies against a
+// membership CA. It is advisory, and silent for the stock self-signed
+// certificate.
+func (m *membership) logOwnCertificate(log logging.Logger, tlsConfig *tls.Config) {
+	if len(m.cas) == 0 {
+		return
+	}
+
+	// Only the leaf was parsed when the staking certificate was loaded.
+	chain, err := x509.ParseCertificates(slices.Concat(tlsConfig.Certificates[0].Certificate...))
+	if err != nil {
+		log.Warn("staking certificate chain does not parse",
+			zap.Error(err),
+		)
+		return
+	}
+	if len(chain) == 1 && bytes.Equal(chain[0].RawIssuer, chain[0].RawSubject) {
+		return
+	}
+
+	serial := serialHex(chain[0])
+	var (
+		certified bool
+		failures  = make(map[ids.ID]error, len(m.cas))
+	)
+	for subnetID, ca := range m.cas {
+		expiresAt, err := ca.Certify(chain)
+		if err != nil {
+			failures[subnetID] = err
+			continue
+		}
+		certified = true
+		fields := []zap.Field{
+			zap.Stringer("subnetID", subnetID),
+			zap.String("serial", serial),
+			// zap.Time's log format drops the year.
+			zap.String("expiresAt", expiresAt.UTC().Format(time.RFC3339)),
+		}
+		if remaining := time.Until(expiresAt); remaining < membershipExpiryWarning {
+			log.Warn("staking certificate membership expires soon",
+				append(fields, zap.Duration("remaining", remaining))...,
+			)
+			continue
+		}
+		log.Info("staking certificate chains to membership CA", fields...)
+	}
+	// A node need not be a member of every subnet it tracks, so a failure is
+	// only worth a warning when no subnet certifies it.
+	if certified {
+		return
+	}
+	for subnetID, err := range failures {
+		log.Warn("staking certificate does not chain to the subnet's membership CA",
+			zap.Stringer("subnetID", subnetID),
+			zap.Int("chainLen", len(chain)),
+			zap.Error(err),
+		)
+	}
 }
 
 // IsCertified implements [subnets.MembershipChecker].
