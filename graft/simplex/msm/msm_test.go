@@ -122,6 +122,24 @@ func TestMSMBuildAndVerifyBlocksAfterGenesis(t *testing.T) {
 			},
 			err: errBlockDigestMismatch,
 		},
+		{
+			name: "node ID with both short and long ID",
+			md:   validMD,
+			mutateBlock: func(block *StateMachineBlock) {
+				members := block.Metadata.SimplexEpochInfo.BlockValidationDescriptor.AggregatedMembership.Members
+				members[0].NodeID.LongID = [32]byte{1}
+			},
+			err: errNodeIDWithShortAndLongID,
+		},
+		{
+			name: "node ID with both empty short and long ID",
+			md:   validMD,
+			mutateBlock: func(block *StateMachineBlock) {
+				members := block.Metadata.SimplexEpochInfo.BlockValidationDescriptor.AggregatedMembership.Members
+				members[0].NodeID.ShortID = [20]byte{}
+			},
+			err: errNodeIDWithEmptyShortAndLongID,
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			sm1, _ := newStateMachine(t)
@@ -2302,7 +2320,10 @@ func TestMSMWaitForPendingBlock(t *testing.T) {
 
 	// The current validator set is now read from a block's BlockValidationDescriptor rather than
 	// from GetValidatorSet(refHeight), so every block whose set we consult must carry one.
-	defaultSet := NodeBLSMappings{{BLSKey: []byte{1}, Weight: 1}, {BLSKey: []byte{2}, Weight: 1}}
+	defaultSet := NodeBLSMappings{
+		{BLSKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}},
+		{BLSKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
+	}
 
 	var (
 		normal     = SimplexEpochInfo{PChainReferenceHeight: 100}

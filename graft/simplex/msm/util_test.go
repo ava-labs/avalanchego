@@ -383,7 +383,8 @@ func newStateMachineWithLogger(tb testing.TB, logger common.Logger) (*StateMachi
 	var testConfig testConfig
 	testConfig.blockStore = bs
 	testConfig.validatorSetRetriever.result = NodeBLSMappings{
-		{BLSKey: []byte{1}, Weight: 1}, {BLSKey: []byte{2}, Weight: 1},
+		{BLSKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}},
+		{BLSKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
 	}
 
 	smConfig := Config{
