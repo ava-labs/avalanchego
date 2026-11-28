@@ -58,11 +58,11 @@ func (*handler) BeforeBlock(libevm.StateReader, *types.Header) struct{} {
 	return struct{}{}
 }
 
-func (h *handler) ShouldProcess(tx parallel.IndexedTx, _ struct{}) (bool, uint64) {
+func (h *handler) Schedule(tx parallel.IndexedTx, _ struct{}) (parallel.Schedule, bool) {
 	if to := tx.To(); to == nil || *to != h.addr {
-		return false, 0
+		return parallel.Schedule{}, false
 	}
-	return true, h.gas
+	return parallel.Schedule{Gas: h.gas}, true
 }
 
 func (*handler) Prefetch(_ libevm.StateReader, tx parallel.IndexedTx, _ struct{}) common.Hash {
