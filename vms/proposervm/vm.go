@@ -74,6 +74,9 @@ type VM struct {
 	setPreferenceVM block.SetPreferenceWithContextChainVM
 	batchedVM       block.BatchedChainVM
 	ssVM            block.StateSyncableVM
+	// expectedProposerVM is nil if the inner VM does not implement the
+	// interface.
+	expectedProposerVM block.ExpectedProposerChainVM
 
 	state.State
 
@@ -133,6 +136,7 @@ func New(
 	setPreferenceVM, _ := vm.(block.SetPreferenceWithContextChainVM)
 	batchedVM, _ := vm.(block.BatchedChainVM)
 	ssVM, _ := vm.(block.StateSyncableVM)
+	expectedProposerVM, _ := vm.(block.ExpectedProposerChainVM)
 	return &VM{
 		ChainVM:         vm,
 		Config:          config,
@@ -140,6 +144,8 @@ func New(
 		setPreferenceVM: setPreferenceVM,
 		batchedVM:       batchedVM,
 		ssVM:            ssVM,
+
+		expectedProposerVM: expectedProposerVM,
 	}
 }
 
@@ -381,6 +387,10 @@ func (vm *VM) SetPreference(ctx context.Context, preferred ids.ID) error {
 		return vm.ChainVM.SetPreference(ctx, preferred)
 	}
 
+	if vm.expectedProposerVM != nil {
+		vm.expectedProposerVM.SetExpectedProposerUntil(vm.expectedProposerUntil(ctx, blk))
+	}
+
 	preferredEpoch, err := blk.pChainEpoch(ctx)
 	if err != nil {
 		return err
@@ -435,6 +445,25 @@ func (vm *VM) SetPreference(ctx context.Context, preferred ids.ID) error {
 		zap.Stringer("innerBlkID", innerBlkID),
 	)
 	return nil
+}
+
+// expectedProposerUntil returns the end of the first proposer window of a child
+// of blk if this node is the expected proposer of that window. Otherwise it
+// returns the zero time.
+func (vm *VM) expectedProposerUntil(ctx context.Context, blk PostForkBlock) time.Time {
+	parentTimestamp := blk.Timestamp()
+	if !vm.Upgrades.IsDurangoActivated(parentTimestamp) {
+		return time.Time{}
+	}
+	pChainHeight, err := blk.pChainHeight(ctx)
+	if err != nil {
+		return time.Time{}
+	}
+	proposerID, err := vm.Windower.ExpectedProposer(ctx, blk.Height()+1, pChainHeight, 0)
+	if err != nil || proposerID != vm.ctx.NodeID {
+		return time.Time{}
+	}
+	return parentTimestamp.Add(proposer.WindowDuration)
 }
 
 func (vm *VM) WaitForEvent(ctx context.Context) (common.Message, error) {

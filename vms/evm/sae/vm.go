@@ -25,6 +25,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
 
+	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/p2p"
 	"github.com/ava-labs/avalanchego/network/p2p/gossip"
 	"github.com/ava-labs/avalanchego/snow"
@@ -86,6 +87,10 @@ type VM struct {
 	blockBuilder blockBuilder
 	rpcProvider  *rpc.Provider
 	newTxs       chan struct{}
+
+	// expectedProposerUntil is the end of the window in which this node is the
+	// expected proposer of the next block. See [pullWithholder].
+	expectedProposerUntil *utils.Atomic[time.Time]
 
 	// closers are closed in reverse order during [VM.Shutdown]. If a resource
 	// depends on another resource, it MUST be added AFTER the resource it
@@ -172,7 +177,8 @@ func NewVM[T hook.Transaction](
 	)
 
 	// ==========  Mempool & P2P Gossip  ==========
-	pool, mempoolClosers, err := newGossipMempool(cfg.MempoolConfig, snowCtx, network, exec, ethBlockSource(consensusCritical, db), reg)
+	expectedProposerUntil := new(utils.Atomic[time.Time])
+	pool, mempoolClosers, err := newGossipMempool(cfg.MempoolConfig, snowCtx, network, exec, ethBlockSource(consensusCritical, db), reg, expectedProposerUntil, cfg.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -243,6 +249,8 @@ func newGossipMempool(
 	exec *saexec.Executor,
 	blockSource saetypes.BlockSource,
 	reg prometheus.Registerer,
+	expectedProposerUntil *utils.Atomic[time.Time],
+	now func() time.Time,
 ) (_ *txgossip.Set, _ []io.Closer, retErr error) {
 	var closers unwind.Closers
 	defer closers.CloseIfPointsToNonNil(&retErr)
@@ -284,6 +292,7 @@ func newGossipMempool(
 	if err != nil {
 		return nil, nil, fmt.Errorf("gossip.NewSystem(...): %v", err)
 	}
+	handler = pullWithholder{handler, expectedProposerUntil, now}
 	if err := network.AddHandler(p2p.TxGossipHandlerID, handler); err != nil {
 		return nil, nil, fmt.Errorf("network.AddHandler(...): %v", err)
 	}
@@ -307,6 +316,24 @@ func newGossipMempool(
 		return nil
 	}))
 	return mempool, closers, nil
+}
+
+// pullWithholder answers pull-gossip requests with no transactions while this
+// node is the expected proposer of the next block. A transaction that only this
+// node knows about is then first seen by other nodes in the block.
+type pullWithholder struct {
+	p2p.Handler
+	until *utils.Atomic[time.Time]
+	now   func() time.Time
+}
+
+func (h pullWithholder) AppRequest(ctx context.Context, nodeID ids.NodeID, deadline time.Time, request []byte) ([]byte, *snowcommon.AppError) {
+	if h.now().Before(h.until.Get()) {
+		// The empty response parses as a pull-gossip response with no
+		// transactions.
+		return nil, nil
+	}
+	return h.Handler.AppRequest(ctx, nodeID, deadline, request)
 }
 
 // signalNewTxsToEngine subscribes to the mempool's [txpool.TxPool] to unblock
