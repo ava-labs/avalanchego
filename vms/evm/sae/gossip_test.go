@@ -4,65 +4,44 @@
 package sae
 
 import (
-	"context"
+	"math/big"
 	"testing"
 	"time"
 
+	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/core/types"
+	"github.com/ava-labs/libevm/params"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/network/p2p"
-	"github.com/ava-labs/avalanchego/network/p2p/gossip"
-	"github.com/ava-labs/avalanchego/utils"
-
-	snowcommon "github.com/ava-labs/avalanchego/snow/engine/common"
+	"github.com/ava-labs/avalanchego/vms/evm/txgossip"
 )
 
-func TestPullWithholder(t *testing.T) {
-	now := time.Unix(100, 0)
-	forwarded := []byte("forwarded")
+func TestPullGossipWithheldWhileExpectedProposer(t *testing.T) {
+	n := newNetworkedSUTs(t, 2, 0)
+	proposer, peer := n.validators[0], n.validators[1]
 
-	tests := []struct {
-		name     string
-		until    time.Time
-		withheld bool
-	}{
-		{
-			name: "not_proposer",
-		},
-		{
-			name:     "inside_window",
-			until:    now.Add(time.Millisecond),
-			withheld: true,
-		},
-		{
-			name:  "window_end",
-			until: now,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			until := new(utils.Atomic[time.Time])
-			until.Set(test.until)
-			h := pullWithholder{
-				Handler: p2p.TestHandler{
-					AppRequestF: func(context.Context, ids.NodeID, time.Time, []byte) ([]byte, *snowcommon.AppError) {
-						return forwarded, nil
-					},
-				},
-				until: until,
-				now:   func() time.Time { return now },
-			}
+	proposer.rawVM.SetExpectedProposerUntil(time.Now().Add(time.Hour))
 
-			got, appErr := h.AppRequest(t.Context(), ids.EmptyNodeID, time.Time{}, nil)
-			require.Nilf(t, appErr, "%T.AppRequest()", h)
-			if !test.withheld {
-				require.Equalf(t, forwarded, got, "%T.AppRequest()", h)
-				return
-			}
-			txs, err := gossip.ParseAppResponse(got)
-			require.NoErrorf(t, err, "gossip.ParseAppResponse(%T.AppRequest())", h)
-			require.Emptyf(t, txs, "gossip.ParseAppResponse(%T.AppRequest())", h)
-		})
+	tx := proposer.wallet.SetNonceAndSign(t, 0, &types.DynamicFeeTx{
+		To:        &common.Address{},
+		Gas:       params.TxGas,
+		GasTipCap: big.NewInt(1),
+		GasFeeCap: big.NewInt(1),
+		Value:     big.NewInt(1),
+	})
+	// Unlike [txgossip.Set.SendTx], Add doesn't push-gossip the transaction so
+	// the peer can only pull it.
+	require.NoErrorf(t, proposer.rawVM.mempool.Add(txgossip.Transaction{Transaction: tx}), "%T.Add()", proposer.rawVM.mempool)
+
+	pulled := func() bool {
+		return peer.rawVM.mempool.Has(ids.ID(tx.Hash()))
 	}
+	const tick = 100 * time.Millisecond
+	require.Neverf(t, pulled, 3*time.Second, tick, "tx %x pulled from expected proposer", tx.Hash())
+
+	proposer.rawVM.SetExpectedProposerUntil(time.Time{})
+	// Each second the peer pulls from one validator, sampled from both itself
+	// and the proposer.
+	require.Eventuallyf(t, pulled, 30*time.Second, tick, "tx %x not pulled after the proposer window", tx.Hash())
 }

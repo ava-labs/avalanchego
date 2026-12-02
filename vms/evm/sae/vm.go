@@ -25,7 +25,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
 
-	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/p2p"
 	"github.com/ava-labs/avalanchego/network/p2p/gossip"
 	"github.com/ava-labs/avalanchego/snow"
@@ -89,7 +88,7 @@ type VM struct {
 	newTxs       chan struct{}
 
 	// expectedProposerUntil is the end of the window in which this node is the
-	// expected proposer of the next block. See [pullWithholder].
+	// expected proposer of the next block. See [withholdingSet].
 	expectedProposerUntil *utils.Atomic[time.Time]
 
 	// closers are closed in reverse order during [VM.Shutdown]. If a resource
@@ -204,8 +203,9 @@ func NewVM[T hook.Transaction](
 			pool,
 			ethBlockSource(consensusCritical, db),
 		},
-		newTxs:  newTxs,
-		closers: closers,
+		newTxs:                newTxs,
+		expectedProposerUntil: expectedProposerUntil,
+		closers:               closers,
 	}
 	vm.last.settled = lastSettled
 
@@ -280,7 +280,7 @@ func newGossipMempool(
 		snowCtx.NodeID,
 		network.Network,
 		network.ValidatorPeers,
-		mempool,
+		withholdingSet{mempool, expectedProposerUntil, now},
 		txgossip.Marshaller{},
 		gossip.SystemConfig{
 			Log:           snowCtx.Log,
@@ -292,7 +292,6 @@ func newGossipMempool(
 	if err != nil {
 		return nil, nil, fmt.Errorf("gossip.NewSystem(...): %v", err)
 	}
-	handler = pullWithholder{handler, expectedProposerUntil, now}
 	if err := network.AddHandler(p2p.TxGossipHandlerID, handler); err != nil {
 		return nil, nil, fmt.Errorf("network.AddHandler(...): %v", err)
 	}
@@ -318,22 +317,20 @@ func newGossipMempool(
 	return mempool, closers, nil
 }
 
-// pullWithholder answers pull-gossip requests with no transactions while this
-// node is the expected proposer of the next block. A transaction that only this
-// node knows about is then first seen by other nodes in the block.
-type pullWithholder struct {
-	p2p.Handler
+// withholdingSet yields no transactions to pull-gossip requests while this node
+// is the expected proposer of the next block. A transaction that only this node
+// knows about is then first seen by other nodes in the block.
+type withholdingSet struct {
+	*txgossip.Set
 	until *utils.Atomic[time.Time]
 	now   func() time.Time
 }
 
-func (h pullWithholder) AppRequest(ctx context.Context, nodeID ids.NodeID, deadline time.Time, request []byte) ([]byte, *snowcommon.AppError) {
-	if h.now().Before(h.until.Get()) {
-		// The empty response parses as a pull-gossip response with no
-		// transactions.
-		return nil, nil
+func (s withholdingSet) Iterate(fn func(txgossip.Transaction) bool) {
+	if s.now().Before(s.until.Get()) {
+		return
 	}
-	return h.Handler.AppRequest(ctx, nodeID, deadline, request)
+	s.Set.Iterate(fn)
 }
 
 // signalNewTxsToEngine subscribes to the mempool's [txpool.TxPool] to unblock
