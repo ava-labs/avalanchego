@@ -6,6 +6,7 @@ package sync
 import (
 	"bytes"
 	"context"
+	"errors"
 	"math/rand"
 	"testing"
 	"testing/synctest"
@@ -20,9 +21,8 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/p2p"
-	"github.com/ava-labs/avalanchego/network/p2p/p2ptest"
-	"github.com/ava-labs/avalanchego/network/p2p/tracking"
-	"github.com/ava-labs/avalanchego/network/p2p/tracking/trackingtest"
+	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
+	"github.com/ava-labs/avalanchego/network/p2p/peertracker/peertrackertest"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/maybe"
@@ -142,30 +142,30 @@ type (
 	sut = Syncer[*proofDouble, *proofDouble]
 
 	sutConfig struct {
-		db *db
+		db DB[*proofDouble, *proofDouble]
 	}
 	sutOption = options.Option[sutConfig]
 )
 
 // withDB syncs into d rather than an empty database.
-func withDB(d *db) sutOption {
+func withDB(d DB[*proofDouble, *proofDouble]) sutOption {
 	return options.Func[sutConfig](func(c *sutConfig) {
 		c.db = d
 	})
 }
 
 // selfClient returns a client that routes back to handler.
-func selfClient(t *testing.T, ctx context.Context, handler p2p.Handler) *tracking.Client {
+func selfClient(t *testing.T, ctx context.Context, handler p2p.Handler) *peertracker.Client {
 	t.Helper()
 
-	return trackingtest.NewSelfClient(t, ctx, ids.EmptyNodeID, handler)
+	return peertrackertest.NewSelfClient(t, ctx, ids.EmptyNodeID, handler)
 }
 
 // newSUT returns a syncer targeting targetRoot that fetches through client.
 func newSUT(
 	t *testing.T,
 	targetRoot ids.ID,
-	client *tracking.Client,
+	client *peertracker.Client,
 	opts ...sutOption,
 ) *sut {
 	t.Helper()
@@ -344,6 +344,44 @@ func Test_Sync_BusyContextCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
+// failingDB fails every range proof commit after the first, which leaves the
+// rest of the range queued.
+type failingDB struct {
+	*db
+	err       error
+	committed bool
+}
+
+func (f *failingDB) CommitRangeProof(ctx context.Context, start maybe.Maybe[[]byte], end maybe.Maybe[[]byte], proof *proofDouble) (maybe.Maybe[[]byte], error) {
+	if f.committed {
+		return maybe.Nothing[[]byte](), f.err
+	}
+	f.committed = true
+	return f.db.CommitRangeProof(ctx, start, end, proof)
+}
+
+// A fatal error MUST be returned, not the cancellation it triggers.
+func TestSyncReturnsFirstFatalError(t *testing.T) {
+	// Waits for the in-flight work that outlives [Syncer.Sync].
+	synctest.Test(t, func(t *testing.T) {
+		errCommit := errors.New("commit failed")
+		response := marshalRangeProofResponse(t, &proofDouble{})
+		handler := p2p.TestHandler{
+			AppRequestF: func(context.Context, ids.NodeID, time.Time, []byte) ([]byte, *common.AppError) {
+				return response, nil
+			},
+		}
+		clientDB := &failingDB{
+			db:  &db{},
+			err: errCommit,
+		}
+
+		ctx := t.Context()
+		syncer := newSUT(t, ids.GenerateTestID(), selfClient(t, ctx, handler), withDB(clientDB))
+		require.ErrorIsf(t, syncer.Sync(ctx), errCommit, "%T.Sync()", syncer)
+	})
+}
+
 func Test_Midpoint(t *testing.T) {
 	require := require.New(t)
 
@@ -460,8 +498,8 @@ func TestSyncerShutdownDoesNotDescorePeer(t *testing.T) {
 					},
 				}
 
-				tracker := p2ptest.NewTracker(t)
-				client := trackingtest.NewSelfClientWithTracker(t, ctx, nodeID, handler, tracker)
+				tracker := peertrackertest.New(t)
+				client := peertrackertest.NewSelfClientWithTracker(t, ctx, nodeID, handler, tracker)
 
 				syncer = newSUT(t, targetRoot, client)
 
@@ -516,7 +554,7 @@ func TestSyncerScoresProofSource(t *testing.T) {
 
 				// An unusable proof is retried forever, so stop the syncer from
 				// inside the second request rather than racing it from outside.
-				tracker := p2ptest.NewTracker(t)
+				tracker := peertrackertest.New(t)
 				served := 0
 				handler := p2p.TestHandler{
 					AppRequestF: func(_ context.Context, _ ids.NodeID, _ time.Time, _ []byte) ([]byte, *common.AppError) {
@@ -540,7 +578,7 @@ func TestSyncerScoresProofSource(t *testing.T) {
 				syncer := newSUT(
 					t,
 					targetRoot,
-					trackingtest.NewSelfClientWithTracker(t, ctx, nodeID, handler, tracker),
+					peertrackertest.NewSelfClientWithTracker(t, ctx, nodeID, handler, tracker),
 				)
 
 				require.ErrorIsf(t, syncer.Sync(ctx), tt.wantErr, "%T.Sync()", syncer)
@@ -553,7 +591,7 @@ func TestSyncerScoresProofSource(t *testing.T) {
 	}
 }
 
-func responsive(tracker *p2p.PeerTracker, nodeID ids.NodeID) bool {
+func responsive(tracker *peertracker.PeerTracker, nodeID ids.NodeID) bool {
 	peers := tracker.ResponsivePeers()
 	return peers.Contains(nodeID)
 }

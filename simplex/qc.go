@@ -10,17 +10,16 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/ava-labs/simplex"
-
+	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/set"
 )
 
 var (
-	_ simplex.QuorumCertificate   = (*QC)(nil)
-	_ simplex.QCDeserializer      = (*QCDeserializer)(nil)
-	_ simplex.SignatureAggregator = (*SignatureAggregator)(nil)
+	_ common.QuorumCertificate   = (*QC)(nil)
+	_ common.QCDeserializer      = (*QCDeserializer)(nil)
+	_ common.SignatureAggregator = (*SignatureAggregator)(nil)
 
 	errFailedToParseQC       = errors.New("failed to parse quorum certificate")
 	errUnexpectedSigners     = errors.New("unexpected number of signers in quorum certificate")
@@ -47,18 +46,26 @@ type canotoQC struct {
 }
 
 // Signers returns the list of signers for the quorum certificate.
-func (qc *QC) Signers() []simplex.NodeID {
-	signers := make([]simplex.NodeID, len(qc.signers))
+func (qc *QC) Signers() []common.NodeID {
+	signers := make([]common.NodeID, len(qc.signers))
 	for i, signer := range qc.signers {
-		signers[i] = signer[:]
+		signers[i] = common.NodeIDFromAvalancheID(signer)
 	}
 
 	return signers
 }
 
+func (*QC) Size() int {
+	// TODO: implement size
+	return 0
+}
+
 // Verify checks if the quorum certificate is valid by verifying the aggregated signature against the signers' public keys.
-func (qc *QC) Verify(msg []byte) error {
-	quorum := simplex.Quorum(len(qc.verifier.nodeID2PK))
+// TODO: We updated the verify function to pass in the eligble signers, since sometimes the eligible signers are not knwon
+// when the QC is created. See https://github.com/ava-labs/simplex/issues/407. In a future, pr update the Verify function to
+// use this param properly.
+func (qc *QC) Verify(msg []byte, _ common.Nodes) error {
+	quorum := common.Quorum(len(qc.verifier.nodeID2PK))
 	if len(qc.signers) != quorum {
 		return fmt.Errorf("%w: expected %d signers but got %d", errUnexpectedSigners, quorum, len(qc.signers))
 	}
@@ -69,12 +76,12 @@ func (qc *QC) Verify(msg []byte) error {
 	// ensure signers are not double counted and are in the membership set
 	for _, signer := range qc.signers {
 		if uniqueSigners.Contains(signer) {
-			return fmt.Errorf("%w: %x", errDuplicateSigner, signer)
+			return fmt.Errorf("%w: %s", errDuplicateSigner, signer)
 		}
 
 		pk, exists := qc.verifier.nodeID2PK[signer]
 		if !exists {
-			return fmt.Errorf("%w: %x", errSignerNotFound, signer)
+			return fmt.Errorf("%w: %s", errSignerNotFound, signer)
 		}
 
 		uniqueSigners.Add(signer)
@@ -128,7 +135,7 @@ type QCDeserializer struct {
 }
 
 // DeserializeQuorumCertificate deserializes a quorum certificate from bytes.
-func (d *QCDeserializer) DeserializeQuorumCertificate(bytes []byte) (simplex.QuorumCertificate, error) {
+func (d *QCDeserializer) DeserializeQuorumCertificate(bytes []byte) (common.QuorumCertificate, error) {
 	var canotoQC canotoQC
 	if err := canotoQC.UnmarshalCanoto(bytes); err != nil {
 		return nil, fmt.Errorf("%w: %w", errFailedToParseQC, err)
@@ -159,8 +166,8 @@ type SignatureAggregator struct {
 // Aggregate aggregates the provided signatures into a quorum certificate.
 // It requires at least a quorum of signatures to succeed.
 // If any signature is from a signer not in the membership set, it returns an error.
-func (a *SignatureAggregator) Aggregate(signatures []simplex.Signature) (simplex.QuorumCertificate, error) {
-	quorumSize := simplex.Quorum(len(a.verifier.nodeID2PK))
+func (a *SignatureAggregator) Aggregate(signatures []common.Signature) (common.QuorumCertificate, error) {
+	quorumSize := common.Quorum(len(a.verifier.nodeID2PK))
 	if len(signatures) < quorumSize {
 		return nil, fmt.Errorf("%w: expected %d signatures but got %d", errUnexpectedSigners, quorumSize, len(signatures))
 	}
@@ -170,13 +177,13 @@ func (a *SignatureAggregator) Aggregate(signatures []simplex.Signature) (simplex
 	sigs := make([]*bls.Signature, 0, quorumSize)
 	for _, signature := range signatures {
 		signer := signature.Signer
-		id, err := ids.ToNodeID(signer)
+		id, err := signer.ToAvalancheID()
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", errInvalidNodeID, err)
 		}
 
 		if _, exists := a.verifier.nodeID2PK[id]; !exists {
-			return nil, fmt.Errorf("%w: %x", errSignerNotFound, signer)
+			return nil, fmt.Errorf("%w: %s", errSignerNotFound, signer)
 		}
 		sig, err := bls.SignatureFromBytes(signature.Value)
 		if err != nil {
@@ -199,20 +206,36 @@ func (a *SignatureAggregator) Aggregate(signatures []simplex.Signature) (simplex
 	}, nil
 }
 
+// AboveByzantineThreshold is not implemented yet.
+func (*SignatureAggregator) AboveByzantineThreshold([]common.NodeID) bool {
+	// TODO(yacovm): https://github.com/ava-labs/avalanchego/issues/6335
+	return false
+}
+
+// AppendSignatures appends signatures to an existing signature.
+// If the existing signature is empty, it just aggregates the given signatures.
+func (*SignatureAggregator) AppendSignatures(common.SignatureBytes, ...common.SignatureBytes) (common.SignatureBytes, error) {
+	// TODO(yacovm): https://github.com/ava-labs/avalanchego/issues/6335
+	return nil, nil
+}
+
 // IsQuorum checks if the provided nodes are a quorum of the membership set.
 // For now, this is calculated using one node = one vote, but in the future we can adjust
 // this calculation to cross reference validator weights if we want to support PoS.
-func (a *SignatureAggregator) IsQuorum(nodes []simplex.NodeID) bool {
+func (a *SignatureAggregator) IsQuorum(nodes []common.NodeID) bool {
 	uniqueNodes := set.NewSet[ids.NodeID](len(nodes))
 	for _, node := range nodes {
-		nodeID := ids.NodeID(node)
+		nodeID, err := node.ToAvalancheID()
+		if err != nil {
+			return false
+		}
 		if _, exists := a.verifier.nodeID2PK[nodeID]; !exists {
 			return false
 		}
 		uniqueNodes.Add(nodeID)
 	}
 
-	quorumSize := simplex.Quorum(len(a.verifier.nodeID2PK))
+	quorumSize := common.Quorum(len(a.verifier.nodeID2PK))
 
 	return len(uniqueNodes) >= quorumSize
 }

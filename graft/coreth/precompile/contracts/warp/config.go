@@ -8,13 +8,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/common/math"
 	"github.com/ava-labs/libevm/log"
 
-	"github.com/ava-labs/avalanchego/graft/coreth/precompile/precompileconfig"
+	"github.com/ava-labs/avalanchego/graft/evm/precompileconfig"
+	"github.com/ava-labs/avalanchego/graft/evm/predicate"
 	"github.com/ava-labs/avalanchego/utils/constants"
-	"github.com/ava-labs/avalanchego/vms/evm/predicate"
 	"github.com/ava-labs/avalanchego/vms/platformvm/warp"
 	"github.com/ava-labs/avalanchego/vms/platformvm/warp/payload"
 )
@@ -24,11 +23,7 @@ const (
 	WarpQuorumDenominator      uint64 = 100
 )
 
-var (
-	_ precompileconfig.Config     = (*Config)(nil)
-	_ precompileconfig.Predicater = (*Config)(nil)
-	_ precompileconfig.Accepter   = (*Config)(nil)
-)
+var _ precompileconfig.Predicater = (*Config)(nil)
 
 var (
 	errOverflowSignersGasCost     = errors.New("overflow calculating warp signers gas cost")
@@ -43,52 +38,12 @@ var (
 	errCannotRetrieveValidatorSet = errors.New("cannot retrieve validator set")
 )
 
-// Config implements the precompileconfig.Config interface and
-// adds specific configuration for Warp.
+// Config configures how Warp predicates are verified. The zero value uses the
+// default quorum.
 type Config struct {
-	precompileconfig.Upgrade
-	QuorumNumerator              uint64 `json:"quorumNumerator"`
-	RequirePrimaryNetworkSigners bool   `json:"requirePrimaryNetworkSigners"`
-}
-
-// NewConfig returns a config for a network upgrade at [blockTimestamp] that enables
-// Warp with the given quorum numerator.
-func NewConfig(blockTimestamp *uint64, quorumNumerator uint64, requirePrimaryNetworkSigners bool) *Config {
-	return &Config{
-		Upgrade:                      precompileconfig.Upgrade{BlockTimestamp: blockTimestamp},
-		QuorumNumerator:              quorumNumerator,
-		RequirePrimaryNetworkSigners: requirePrimaryNetworkSigners,
-	}
-}
-
-// NewDefaultConfig returns a config for a network upgrade at [blockTimestamp] that enables
-// Warp with the default quorum numerator (0 denotes using the default).
-func NewDefaultConfig(blockTimestamp *uint64) *Config {
-	return NewConfig(blockTimestamp, 0, false)
-}
-
-// Key returns the key for the Warp precompileconfig.
-// This should be the same key as used in the precompile module.
-func (*Config) Key() string { return ConfigKey }
-
-func (*Config) Accept(acceptCtx *precompileconfig.AcceptContext, blockHash common.Hash, blockNumber uint64, txHash common.Hash, logIndex int, _ []common.Hash, logData []byte) error {
-	unsignedMessage, err := UnpackSendWarpEventDataToMessage(logData)
-	if err != nil {
-		return fmt.Errorf("failed to parse warp log data into unsigned message (TxHash: %s, LogIndex: %d): %w", txHash, logIndex, err)
-	}
-	log.Debug(
-		"Accepted warp unsigned message",
-		"blockHash", blockHash,
-		"blockNumber", blockNumber,
-		"txHash", txHash,
-		"logIndex", logIndex,
-		"logData", common.Bytes2Hex(logData),
-		"warpMessageID", unsignedMessage.ID(),
-	)
-	if err := acceptCtx.Warp.AddMessage(unsignedMessage); err != nil {
-		return fmt.Errorf("failed to add warp message during accept (TxHash: %s, LogIndex: %d): %w", txHash, logIndex, err)
-	}
-	return nil
+	// QuorumNumerator of 0 uses [WarpDefaultQuorumNumerator].
+	QuorumNumerator              uint64
+	RequirePrimaryNetworkSigners bool
 }
 
 // PredicateGas returns the amount of gas necessary to verify the predicate

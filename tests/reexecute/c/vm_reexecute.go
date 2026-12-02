@@ -34,7 +34,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/perms"
 	"github.com/ava-labs/avalanchego/utils/profiler"
 	"github.com/ava-labs/avalanchego/utils/timer"
-	"github.com/ava-labs/avalanchego/vms/saevm/cchain/libevm"
+	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/libevm"
 )
 
 var (
@@ -90,7 +90,7 @@ func init() {
 
 	flag.StringVar(&blockDirArg, "block-dir", blockDirArg, "Block DB directory to read from during re-execution.")
 	flag.StringVar(&currentStateDirArg, "current-state-dir", currentStateDirArg, "Current state directory including VM DB and Chain Data Directory for re-execution.")
-	flag.Uint64Var(&startBlockArg, "start-block", 101, "Start block to begin execution (exclusive).")
+	flag.Uint64Var(&startBlockArg, "start-block", 101, "Start block to begin execution (inclusive).")
 	flag.Uint64Var(&endBlockArg, "end-block", 200, "End block to end execution (inclusive).")
 	flag.IntVar(&chanSizeArg, "chan-size", 100, "Size of the channel to use for block processing.")
 
@@ -136,7 +136,7 @@ func init() {
 func main() {
 	tc := tests.NewTestContext(tests.NewDefaultLogger("c-chain-reexecution"))
 	// SIGINT and SIGTERM cancel the context so the VM shuts down cleanly;
-	// otherwise saevm rebuilds its snapshot from scratch on the next start.
+	// otherwise the C-Chain rebuilds its snapshot from scratch on the next start.
 	tc.SetDefaultContextParent(tests.DefaultNotifyContext(0, tc.DeferCleanup))
 	defer tc.RecoverAndExit()
 
