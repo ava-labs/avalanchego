@@ -38,12 +38,12 @@ func (vm *VM) SetPreferenceWithContext(ctx context.Context, blkID ids.ID, blockC
 // SetExpectedProposerUntil forwards to the current chain if it implements
 // [smblock.ExpectedProposerChainVM].
 func (vm *VM) SetExpectedProposerUntil(until time.Time) {
-	vm.transitionLock.RLock()
-	defer vm.transitionLock.RUnlock()
-
-	if chain, ok := vm.current.chain.(smblock.ExpectedProposerChainVM); ok {
-		chain.SetExpectedProposerUntil(until)
-	}
+	_ = vm.withLocks(func() error {
+		if chain, ok := vm.current.chain.(smblock.ExpectedProposerChainVM); ok {
+			chain.SetExpectedProposerUntil(until)
+		}
+		return nil
+	})
 }
 
 func (vm *VM) WaitForEvent(ctx context.Context) (common.Message, error) {

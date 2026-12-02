@@ -318,10 +318,9 @@ func newGossipMempool(
 }
 
 // withholdingSet yields no transactions to pull-gossip requests while this node
-// is the expected proposer of the next block. A transaction that only this node
-// knows about is then first seen by other nodes in the block.
+// is the expected proposer of the next block. Push gossip is not affected.
 type withholdingSet struct {
-	*txgossip.Set
+	gossip.SystemSet[txgossip.Transaction]
 	until *utils.Atomic[time.Time]
 	now   func() time.Time
 }
@@ -330,7 +329,7 @@ func (s withholdingSet) Iterate(fn func(txgossip.Transaction) bool) {
 	if s.now().Before(s.until.Get()) {
 		return
 	}
-	s.Set.Iterate(fn)
+	s.SystemSet.Iterate(fn)
 }
 
 // signalNewTxsToEngine subscribes to the mempool's [txpool.TxPool] to unblock

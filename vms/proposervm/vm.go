@@ -384,6 +384,9 @@ func (vm *VM) SetPreference(ctx context.Context, preferred ids.ID) error {
 
 	blk, err := vm.getPostForkBlock(ctx, preferred)
 	if err != nil {
+		if vm.expectedProposerVM != nil {
+			vm.expectedProposerVM.SetExpectedProposerUntil(time.Time{})
+		}
 		return vm.ChainVM.SetPreference(ctx, preferred)
 	}
 
@@ -457,10 +460,21 @@ func (vm *VM) expectedProposerUntil(ctx context.Context, blk PostForkBlock) time
 	}
 	pChainHeight, err := blk.pChainHeight(ctx)
 	if err != nil {
+		vm.ctx.Log.Debug("failed to fetch the expected proposer",
+			zap.Error(err),
+		)
 		return time.Time{}
 	}
 	proposerID, err := vm.Windower.ExpectedProposer(ctx, blk.Height()+1, pChainHeight, 0)
-	if err != nil || proposerID != vm.ctx.NodeID {
+	if err != nil {
+		if !errors.Is(err, proposer.ErrAnyoneCanPropose) {
+			vm.ctx.Log.Debug("failed to fetch the expected proposer",
+				zap.Error(err),
+			)
+		}
+		return time.Time{}
+	}
+	if proposerID != vm.ctx.NodeID {
 		return time.Time{}
 	}
 	return parentTimestamp.Add(proposer.WindowDuration)

@@ -14,8 +14,58 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/p2p/gossip"
+	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/vms/evm/txgossip"
 )
+
+type oneTxSet struct {
+	gossip.SystemSet[txgossip.Transaction]
+}
+
+func (oneTxSet) Iterate(fn func(txgossip.Transaction) bool) {
+	fn(txgossip.Transaction{})
+}
+
+func TestWithholdingSetIterate(t *testing.T) {
+	now := time.Unix(100, 0)
+	tests := []struct {
+		name     string
+		until    time.Time
+		withheld bool
+	}{
+		{
+			name: "not_proposer",
+		},
+		{
+			name:     "inside_window",
+			until:    now.Add(time.Nanosecond),
+			withheld: true,
+		},
+		{
+			name:  "window_end",
+			until: now,
+		},
+		{
+			name:  "after_window",
+			until: now.Add(-time.Nanosecond),
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			until := new(utils.Atomic[time.Time])
+			until.Set(test.until)
+			s := withholdingSet{oneTxSet{}, until, func() time.Time { return now }}
+
+			var iterated bool
+			s.Iterate(func(txgossip.Transaction) bool {
+				iterated = true
+				return true
+			})
+			require.Equalf(t, !test.withheld, iterated, "%T.Iterate() called fn", s)
+		})
+	}
+}
 
 func TestPullGossipWithheldWhileExpectedProposer(t *testing.T) {
 	n := newNetworkedSUTs(t, 2, 0)
