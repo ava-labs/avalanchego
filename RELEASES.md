@@ -1,5 +1,11 @@
 # Release Notes
 
+## Pending
+
+### Configs
+
+- The `db-dir` and `chain-data-dir` flags are deprecated. Instead, use `data-dir`, which contains both `db/` and `chainDataDir` as subdirectories.
+
 ## [v1.15.4](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.4)
 
 ### Features
