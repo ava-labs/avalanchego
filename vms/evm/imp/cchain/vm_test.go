@@ -1750,6 +1750,54 @@ func TestWaitForEventMinDelayPacing(t *testing.T) {
 	})
 }
 
+// TestWaitForEventWithholdsPullGossip asserts that [VM.WaitForEvent] withholds
+// pull gossip until it returns.
+func TestWaitForEventWithholdsPullGossip(t *testing.T) {
+	tests := []struct {
+		name   string
+		cancel bool
+	}{
+		{
+			name: "pending_txs",
+		},
+		{
+			name:   "canceled",
+			cancel: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				key := txtest.NewKey(t)
+				timeOpt, _ := withVMTime(upgrade.InitiallyActiveTime)
+				ctx, sut := newSUT(t, withMaxAllocFor(key.EthAddress()), timeOpt, withoutRPCTransport())
+				w := newWallet(key, sut.ctx, nil)
+
+				gossipTx := toGossipTx(w.newMinimalTx(t))
+				require.NoErrorf(t, sut.gossipSet.Add(gossipTx), "%T.Add()", sut.gossipSet)
+
+				ctx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_, _ = sut.WaitForEvent(ctx)
+				}()
+
+				// Blocked on the ACP-226 minimum block delay.
+				synctest.Wait()
+				require.Truef(t, sut.withholdPullGossip.Get(), "%T.withholdPullGossip during WaitForEvent()", sut.VM)
+
+				if test.cancel {
+					cancel()
+				}
+				<-done
+				require.Falsef(t, sut.withholdPullGossip.Get(), "%T.withholdPullGossip after WaitForEvent()", sut.VM)
+			})
+		})
+	}
+}
+
 // TestEmptyBlocksDisallowed asserts that empty blocks are not allowed.
 func TestEmptyBlocksDisallowed(t *testing.T) {
 	key := txtest.NewKey(t)
