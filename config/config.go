@@ -70,10 +70,11 @@ const (
 
 var (
 	// Deprecated key --> deprecation message (i.e. which key replaces it)
-	// TODO: deprecate "BootstrapIDsKey" and "BootstrapIPsKey"
 	deprecatedKeys = map[string]string{
 		SystemTrackerRequiredAvailableDiskSpaceKey:         fmt.Sprintf("Use %s instead", SystemTrackerRequiredAvailableDiskSpacePercentageKey),
 		SystemTrackerWarningThresholdAvailableDiskSpaceKey: fmt.Sprintf("Use %s instead", SystemTrackerWarningAvailableDiskSpacePercentageKey),
+		DBPathKey:       fmt.Sprintf("Use %s instead to set all paths, and place database in {dataDir}/db", DataDirKey),
+		ChainDataDirKey: fmt.Sprintf("Use %s instead to set all paths, and place chain data in {dataDir}/chainDataDir", DataDirKey),
 	}
 
 	errConflictingACPOpinion                  = errors.New("supporting and objecting to the same ACP")
