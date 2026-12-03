@@ -4,22 +4,8 @@
 package gsharedmemory
 
 import (
-	"github.com/ava-labs/avalanchego/utils/set"
-
 	sharedmemorypb "github.com/ava-labs/avalanchego/proto/pb/sharedmemory"
 )
-
-type filteredBatch struct {
-	writes  map[string][]byte
-	deletes set.Set[string]
-}
-
-func (b *filteredBatch) Put(key []byte, value []byte) error {
-	keyStr := string(key)
-	b.deletes.Remove(keyStr)
-	b.writes[keyStr] = value
-	return nil
-}
 
 func (b *filteredBatch) Delete(key []byte) error {
 	keyStr := string(key)
