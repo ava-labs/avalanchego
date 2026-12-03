@@ -23,7 +23,6 @@ var (
 	_ block.ChainVM                         = (*blockVM)(nil)
 	_ block.BuildBlockWithContextChainVM    = (*blockVM)(nil)
 	_ block.SetPreferenceWithContextChainVM = (*blockVM)(nil)
-	_ block.ExpectedProposerChainVM         = (*blockVM)(nil)
 	_ block.BatchedChainVM                  = (*blockVM)(nil)
 	_ block.StateSyncableVM                 = (*blockVM)(nil)
 )
@@ -32,7 +31,6 @@ type blockVM struct {
 	block.ChainVM
 	buildBlockVM    block.BuildBlockWithContextChainVM
 	setPreferenceVM block.SetPreferenceWithContextChainVM
-	proposerVM      block.ExpectedProposerChainVM
 	batchedVM       block.BatchedChainVM
 	ssVM            block.StateSyncableVM
 	// ChainVM tags
@@ -69,14 +67,12 @@ type blockVM struct {
 func NewBlockVM(vm block.ChainVM, name string, tracer trace.Tracer) block.ChainVM {
 	buildBlockVM, _ := vm.(block.BuildBlockWithContextChainVM)
 	setPreferenceVM, _ := vm.(block.SetPreferenceWithContextChainVM)
-	proposerVM, _ := vm.(block.ExpectedProposerChainVM)
 	batchedVM, _ := vm.(block.BatchedChainVM)
 	ssVM, _ := vm.(block.StateSyncableVM)
 	return &blockVM{
 		ChainVM:                       vm,
 		buildBlockVM:                  buildBlockVM,
 		setPreferenceVM:               setPreferenceVM,
-		proposerVM:                    proposerVM,
 		batchedVM:                     batchedVM,
 		ssVM:                          ssVM,
 		initializeTag:                 name + ".initialize",

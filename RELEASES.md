@@ -4,7 +4,7 @@
 
 ### Features
 
-- The C-Chain responds with no transactions to EVM transaction pull gossip requests while the node is the expected proposer of the next block.
+- The C-Chain responds with no transactions to EVM transaction pull gossip requests while the node waits to build a block.
 
 ### APIs
 

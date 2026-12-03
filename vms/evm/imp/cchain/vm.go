@@ -71,6 +71,7 @@ type VM struct {
 	gossipSet *gossip.BloomSet[*gossipTx]
 
 	mode                 utils.Atomic[snow.State]
+	withholdPullGossip   utils.Atomic[bool]
 	finishInitialize     func(context.Context) error
 	finishInitializeOnce sync.Once
 	handlers             *api.MutableHTTPHandlers
@@ -196,6 +197,7 @@ func (vm *VM) Initialize(
 		}
 
 		saeConfig := userConfig.saeConfig(vm.now)
+		saeConfig.WithholdPullGossip = vm.withholdPullGossip.Get
 		tdbConfig := saeConfig.DBConfig.TrieDBConfig(snowCtx.ChainDataDir, snowCtx.Log)
 		if err := genesis.setupTrieDB(ethDB, tdbConfig); err != nil {
 			return fmt.Errorf("setting up genesis trie: %w", err)
@@ -425,6 +427,11 @@ func (vm *VM) WaitForEvent(ctx context.Context) (snowcommon.Message, error) {
 	case snow.StateSyncing:
 		return vm.Handler.WaitForEvent(ctx)
 	}
+
+	// Withholding pull gossip while waiting to build stops other validators
+	// from front-running transactions that only this node has.
+	vm.withholdPullGossip.Set(true)
+	defer vm.withholdPullGossip.Set(false)
 
 	// Pace block building on the ACP-226 minimum block delay so that the event
 	// sources are consulted when we are actually willing to build.

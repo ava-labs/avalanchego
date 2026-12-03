@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/ava-labs/libevm/core"
 	"github.com/ava-labs/libevm/core/rawdb"
@@ -32,11 +31,6 @@ func (vm *VM) SetPreference(ctx context.Context, id ids.ID, _ *block.Context) er
 	}
 	vm.preference.Store(b)
 	return nil
-}
-
-// SetExpectedProposerUntil implements [block.ExpectedProposerChainVM].
-func (vm *VM) SetExpectedProposerUntil(until time.Time) {
-	vm.expectedProposerUntil.Set(until)
 }
 
 // GetPreference returns the block the VM would currently build on top of, as

@@ -5,7 +5,6 @@ package transitionvm
 
 import (
 	"context"
-	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow"
@@ -32,17 +31,6 @@ func (vm *VM) SetPreferenceWithContext(ctx context.Context, blkID ids.ID, blockC
 	return vm.withLocks(func() error {
 		vm.preferenceSet.Set(true)
 		return vm.current.chain.SetPreferenceWithContext(ctx, blkID, blockCtx)
-	})
-}
-
-// SetExpectedProposerUntil forwards to the current chain if it implements
-// [smblock.ExpectedProposerChainVM].
-func (vm *VM) SetExpectedProposerUntil(until time.Time) {
-	_ = vm.withLocks(func() error {
-		if chain, ok := vm.current.chain.(smblock.ExpectedProposerChainVM); ok {
-			chain.SetExpectedProposerUntil(until)
-		}
-		return nil
 	})
 }
 

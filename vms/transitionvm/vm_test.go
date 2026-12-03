@@ -314,8 +314,6 @@ type fakeVM struct {
 	chainCtx            *snow.Context
 	handlers            map[string]http.Handler // handlers is returned by CreateHandlers.
 	events              chan common.Message     // events feeds WaitForEvent.
-
-	proposerUntil time.Time
 }
 
 func newFakeVM(t *testing.T, name string, state *fakeState) *fakeVM {
@@ -367,10 +365,6 @@ func (vm *fakeVM) Disconnected(_ context.Context, nodeID ids.NodeID) error {
 func (vm *fakeVM) SetState(_ context.Context, state snow.State) error {
 	vm.consensusState = state
 	return nil
-}
-
-func (vm *fakeVM) SetExpectedProposerUntil(until time.Time) {
-	vm.proposerUntil = until
 }
 
 func (vm *fakeVM) SetPreference(_ context.Context, blkID ids.ID) error {

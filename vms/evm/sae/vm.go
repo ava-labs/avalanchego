@@ -87,10 +87,6 @@ type VM struct {
 	rpcProvider  *rpc.Provider
 	newTxs       chan struct{}
 
-	// expectedProposerUntil is the end of the window in which this node is the
-	// expected proposer of the next block. See [withholdingSet].
-	expectedProposerUntil *utils.Atomic[time.Time]
-
 	// closers are closed in reverse order during [VM.Shutdown]. If a resource
 	// depends on another resource, it MUST be added AFTER the resource it
 	// depends on.
@@ -109,6 +105,9 @@ type Config struct {
 
 	// Now defaults to [time.Now] if nil
 	Now func() time.Time `json:"-"`
+	// WithholdPullGossip reports whether to respond to transaction pull gossip
+	// requests with no transactions. It defaults to never withholding if nil.
+	WithholdPullGossip func() bool `json:"-"`
 }
 
 // NewVM returns a new [VM] that is ready for use immediately upon return.
@@ -132,6 +131,9 @@ func NewVM[T hook.Transaction](
 
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.WithholdPullGossip == nil {
+		cfg.WithholdPullGossip = func() bool { return false }
 	}
 	snowCtx.Log.Info("creating VM",
 		zap.Reflect("config", cfg),
@@ -176,8 +178,7 @@ func NewVM[T hook.Transaction](
 	)
 
 	// ==========  Mempool & P2P Gossip  ==========
-	expectedProposerUntil := new(utils.Atomic[time.Time])
-	pool, mempoolClosers, err := newGossipMempool(cfg.MempoolConfig, snowCtx, network, exec, ethBlockSource(consensusCritical, db), reg, expectedProposerUntil, cfg.Now)
+	pool, mempoolClosers, err := newGossipMempool(cfg.MempoolConfig, snowCtx, network, exec, ethBlockSource(consensusCritical, db), reg, cfg.WithholdPullGossip)
 	if err != nil {
 		return nil, err
 	}
@@ -203,9 +204,8 @@ func NewVM[T hook.Transaction](
 			pool,
 			ethBlockSource(consensusCritical, db),
 		},
-		newTxs:                newTxs,
-		expectedProposerUntil: expectedProposerUntil,
-		closers:               closers,
+		newTxs:  newTxs,
+		closers: closers,
 	}
 	vm.last.settled = lastSettled
 
@@ -249,8 +249,7 @@ func newGossipMempool(
 	exec *saexec.Executor,
 	blockSource saetypes.BlockSource,
 	reg prometheus.Registerer,
-	expectedProposerUntil *utils.Atomic[time.Time],
-	now func() time.Time,
+	withholdPullGossip func() bool,
 ) (_ *txgossip.Set, _ []io.Closer, retErr error) {
 	var closers unwind.Closers
 	defer closers.CloseIfPointsToNonNil(&retErr)
@@ -280,7 +279,7 @@ func newGossipMempool(
 		snowCtx.NodeID,
 		network.Network,
 		network.ValidatorPeers,
-		withholdingSet{mempool, expectedProposerUntil, now},
+		withholdingSet{mempool, withholdPullGossip},
 		txgossip.Marshaller{},
 		gossip.SystemConfig{
 			Log:           snowCtx.Log,
@@ -317,19 +316,16 @@ func newGossipMempool(
 	return mempool, closers, nil
 }
 
-// withholdingSet yields no transactions to pull-gossip requests while this node
-// is the expected proposer of the next block. Push gossip is not affected.
+// withholdingSet yields no transactions while withhold returns true.
 type withholdingSet struct {
 	gossip.SystemSet[txgossip.Transaction]
-	until *utils.Atomic[time.Time]
-	now   func() time.Time
+	withhold func() bool
 }
 
 func (s withholdingSet) Iterate(fn func(txgossip.Transaction) bool) {
-	if s.now().Before(s.until.Get()) {
-		return
+	if !s.withhold() {
+		s.SystemSet.Iterate(fn)
 	}
-	s.SystemSet.Iterate(fn)
 }
 
 // signalNewTxsToEngine subscribes to the mempool's [txpool.TxPool] to unblock

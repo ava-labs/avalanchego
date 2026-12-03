@@ -7,7 +7,6 @@ go_library(
         "block.go",
         "block_vm.go",
         "build_block_with_context_vm.go",
-        "expected_proposer_vm.go",
         "set_preference_with_context_vm.go",
         "state_syncable_vm.go",
         "tx.go",

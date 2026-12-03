@@ -47,14 +47,12 @@ type BlockProperties interface {
 }
 
 // ChainVMWithContext is the union of [block.ChainVM],
-// [block.BuildBlockWithContextChainVM],
-// [block.SetPreferenceWithContextChainVM], and
-// [block.ExpectedProposerChainVM].
+// [block.BuildBlockWithContextChainVM], and
+// [block.SetPreferenceWithContextChainVM].
 type ChainVMWithContext interface {
 	block.ChainVM
 	block.BuildBlockWithContextChainVM
 	block.SetPreferenceWithContextChainVM
-	block.ExpectedProposerChainVM
 }
 
 // Convert transforms a generic [ChainVM] into a [chainVMWithContext]. All
@@ -112,14 +110,6 @@ func (vm adaptor[BP]) SetPreference(ctx context.Context, blkID ids.ID) error {
 
 func (vm adaptor[BP]) SetPreferenceWithContext(ctx context.Context, blkID ids.ID, blockCtx *block.Context) error {
 	return vm.ChainVM.SetPreference(ctx, blkID, blockCtx)
-}
-
-// SetExpectedProposerUntil forwards to the wrapped [ChainVM] if it implements
-// [block.ExpectedProposerChainVM].
-func (vm adaptor[BP]) SetExpectedProposerUntil(until time.Time) {
-	if chain, ok := vm.ChainVM.(block.ExpectedProposerChainVM); ok {
-		chain.SetExpectedProposerUntil(until)
-	}
 }
 
 // Verify calls VerifyBlock(b) on the [ChainVM] that created b.

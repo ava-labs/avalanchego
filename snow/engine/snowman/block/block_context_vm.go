@@ -7,7 +7,6 @@ package block
 
 import (
 	"context"
-	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
@@ -45,16 +44,6 @@ type BuildBlockWithContextChainVM interface {
 // implement to consider the P-Chain height when setting preference.
 type SetPreferenceWithContextChainVM interface {
 	SetPreferenceWithContext(ctx context.Context, blkID ids.ID, blockCtx *Context) error
-}
-
-// ExpectedProposerChainVM defines the interface a ChainVM can optionally
-// implement to learn when this node is the expected proposer of the next block.
-type ExpectedProposerChainVM interface {
-	// SetExpectedProposerUntil is called on every change of preference. If this
-	// node is the first expected proposer of a child of the preferred block,
-	// until is the end of its proposer window. Otherwise until is the zero
-	// time.
-	SetExpectedProposerUntil(until time.Time)
 }
 
 // WithVerifyContext defines the interface a Block can optionally implement to

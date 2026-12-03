@@ -8,7 +8,6 @@ import (
 	"math"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -67,29 +66,6 @@ func TestWaitForEventForwardsToCurrentChain(t *testing.T) {
 	msg, err = sut.WaitForEvent(ctx)
 	require.NoErrorf(t, err, "%T.WaitForEvent()", sut.VM)
 	require.Equalf(t, postEvent, msg, "%T.WaitForEvent()", sut.VM)
-}
-
-// TestSetExpectedProposerUntilForwardsToCurrentChain verifies
-// SetExpectedProposerUntil routes to the current chain, before and after the
-// transition.
-func TestSetExpectedProposerUntilForwardsToCurrentChain(t *testing.T) {
-	sut := newSUT(t, 1)
-	ctx := t.Context()
-
-	var (
-		preUntil  = time.Unix(1, 0)
-		postUntil = time.Unix(2, 0)
-	)
-
-	sut.SetExpectedProposerUntil(preUntil)
-	require.Equalf(t, preUntil, sut.pre.proposerUntil, "pre-transition %T.proposerUntil", sut.pre)
-	require.Zerof(t, sut.post.proposerUntil, "post-transition %T.proposerUntil", sut.post)
-
-	sut.BuildVerifyAccept(t, ctx, noContext)
-
-	sut.SetExpectedProposerUntil(postUntil)
-	require.Equalf(t, preUntil, sut.pre.proposerUntil, "pre-transition %T.proposerUntil", sut.pre)
-	require.Equalf(t, postUntil, sut.post.proposerUntil, "post-transition %T.proposerUntil", sut.post)
 }
 
 // TestWaitForEventCanceledByTransition verifies a WaitForEvent call blocked on
