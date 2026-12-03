@@ -41,7 +41,10 @@ func ApplyPrecompileActivations(c *params.ChainConfig, parentTimestamp *uint64, 
 				// This enables re-configuration of the same contract state in the same block.
 				// Without an immediate Finalise call after the SelfDestruct, a reconfigured precompiled state can be wiped out
 				// since SelfDestruct will be committed after the reconfiguration.
-				statedb.Finalise(true)
+				// IntermediateRoot also writes the deletion to the account trie. Firewood keeps storage
+				// in one keyspace with the account and only clears it on DeleteAccount, which StateDB
+				// skips for an account that is alive again when the block ends.
+				statedb.IntermediateRoot(true)
 				continue
 			}
 			var printIntf interface{}
