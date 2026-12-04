@@ -6,6 +6,7 @@ package avm
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -29,6 +30,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/avm/txs"
 	"github.com/ava-labs/avalanchego/vms/avm/txs/txstest"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
+	"github.com/ava-labs/avalanchego/vms/dilithium5fx"
 	"github.com/ava-labs/avalanchego/vms/nftfx"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 )
@@ -131,7 +133,7 @@ func setup(tb testing.TB, c *envConfig) *environment {
 		genesisBytes,
 		configBytes,
 		nil,
-		append(
+		slices.Concat(
 			[]*common.Fx{
 				{
 					ID: secp256k1fx.ID,
@@ -142,7 +144,13 @@ func setup(tb testing.TB, c *envConfig) *environment {
 					Fx: &nftfx.Fx{},
 				},
 			},
-			c.additionalFxs...,
+			c.additionalFxs,
+			[]*common.Fx{
+				{
+					ID: dilithium5fx.ID,
+					Fx: &dilithium5fx.Fx{},
+				},
+			},
 		),
 		&enginetest.Sender{},
 	))
