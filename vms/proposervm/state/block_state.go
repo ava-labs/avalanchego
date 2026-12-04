@@ -1,44 +1,44 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package state
 
 import (
 	"errors"
-	"fmt"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/ava-labs/avalanchego/cache"
+	"github.com/ava-labs/avalanchego/cache/lru"
 	"github.com/ava-labs/avalanchego/cache/metercacher"
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/choices"
+	"github.com/ava-labs/avalanchego/utils/constants"
+	"github.com/ava-labs/avalanchego/utils/metric"
+	"github.com/ava-labs/avalanchego/utils/units"
+	"github.com/ava-labs/avalanchego/utils/wrappers"
 	"github.com/ava-labs/avalanchego/vms/proposervm/block"
 )
 
-const (
-	blockCacheSize = 8192
-)
+const blockCacheSize = 64 * units.MiB
 
 var (
 	errBlockWrongVersion = errors.New("wrong version")
 
-	_ BlockState = &blockState{}
+	_ BlockState = (*blockState)(nil)
 )
 
 type BlockState interface {
-	GetBlock(blkID ids.ID) (block.Block, choices.Status, error)
-	PutBlock(blk block.Block, status choices.Status) error
+	GetBlock(blkID ids.ID) (block.Block, error)
+	PutBlock(blk block.Block) error
 	DeleteBlock(blkID ids.ID) error
-
-	clearCache() // useful for UTs
 }
 
 type blockState struct {
 	// Caches BlockID -> Block. If the Block is nil, that means the block is not
 	// in storage.
-	blkCache cache.Cacher
+	blkCache cache.Cacher[ids.ID, *blockWrapper]
 
 	db database.Database
 }
@@ -50,18 +50,25 @@ type blockWrapper struct {
 	block block.Block
 }
 
+func cachedBlockSize(_ ids.ID, bw *blockWrapper) int {
+	if bw == nil {
+		return ids.IDLen + constants.PointerOverhead
+	}
+	return ids.IDLen + len(bw.Block) + wrappers.IntLen + 2*constants.PointerOverhead
+}
+
 func NewBlockState(db database.Database) BlockState {
 	return &blockState{
-		blkCache: &cache.LRU{Size: blockCacheSize},
+		blkCache: lru.NewSizedCache(blockCacheSize, cachedBlockSize),
 		db:       db,
 	}
 }
 
 func NewMeteredBlockState(db database.Database, namespace string, metrics prometheus.Registerer) (BlockState, error) {
-	blkCache, err := metercacher.New(
-		fmt.Sprintf("%s_block_cache", namespace),
+	blkCache, err := metercacher.New[ids.ID, *blockWrapper](
+		metric.AppendNamespace(namespace, "block_cache"),
 		metrics,
-		&cache.LRU{Size: blockCacheSize},
+		lru.NewSizedCache(blockCacheSize, cachedBlockSize),
 	)
 
 	return &blockState{
@@ -70,55 +77,51 @@ func NewMeteredBlockState(db database.Database, namespace string, metrics promet
 	}, err
 }
 
-func (s *blockState) GetBlock(blkID ids.ID) (block.Block, choices.Status, error) {
-	if blkIntf, found := s.blkCache.Get(blkID); found {
-		if blkIntf == nil {
-			return nil, choices.Unknown, database.ErrNotFound
+func (s *blockState) GetBlock(blkID ids.ID) (block.Block, error) {
+	if blk, found := s.blkCache.Get(blkID); found {
+		if blk == nil {
+			return nil, database.ErrNotFound
 		}
-		blk, ok := blkIntf.(*blockWrapper)
-		if !ok {
-			return nil, choices.Unknown, database.ErrNotFound
-		}
-		return blk.block, blk.Status, nil
+		return blk.block, nil
 	}
 
 	blkWrapperBytes, err := s.db.Get(blkID[:])
 	if err == database.ErrNotFound {
 		s.blkCache.Put(blkID, nil)
-		return nil, choices.Unknown, database.ErrNotFound
+		return nil, database.ErrNotFound
 	}
 	if err != nil {
-		return nil, choices.Unknown, err
+		return nil, err
 	}
 
 	blkWrapper := blockWrapper{}
-	parsedVersion, err := c.Unmarshal(blkWrapperBytes, &blkWrapper)
+	parsedVersion, err := Codec.Unmarshal(blkWrapperBytes, &blkWrapper)
 	if err != nil {
-		return nil, choices.Unknown, err
+		return nil, err
 	}
-	if parsedVersion != version {
-		return nil, choices.Unknown, errBlockWrongVersion
+	if parsedVersion != CodecVersion {
+		return nil, errBlockWrongVersion
 	}
 
 	// The key was in the database
-	blk, err := block.Parse(blkWrapper.Block)
+	blk, err := block.ParseWithoutVerification(blkWrapper.Block)
 	if err != nil {
-		return nil, choices.Unknown, err
+		return nil, err
 	}
 	blkWrapper.block = blk
 
 	s.blkCache.Put(blkID, &blkWrapper)
-	return blk, blkWrapper.Status, nil
+	return blk, nil
 }
 
-func (s *blockState) PutBlock(blk block.Block, status choices.Status) error {
+func (s *blockState) PutBlock(blk block.Block) error {
 	blkWrapper := blockWrapper{
 		Block:  blk.Bytes(),
-		Status: status,
+		Status: choices.Accepted,
 		block:  blk,
 	}
 
-	bytes, err := c.Marshal(version, &blkWrapper)
+	bytes, err := Codec.Marshal(CodecVersion, &blkWrapper)
 	if err != nil {
 		return err
 	}
@@ -129,10 +132,6 @@ func (s *blockState) PutBlock(blk block.Block, status choices.Status) error {
 }
 
 func (s *blockState) DeleteBlock(blkID ids.ID) error {
-	s.blkCache.Put(blkID, nil)
+	s.blkCache.Evict(blkID)
 	return s.db.Delete(blkID[:])
-}
-
-func (s *blockState) clearCache() {
-	s.blkCache.Flush()
 }

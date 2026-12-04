@@ -1,57 +1,104 @@
-# Build a macos release from the avalanchego repo 
+# Build a macos release from the avalanchego repo
 
 name: build-macos-release
 
 # Controls when the action will run.
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to include in artifact name'
+        required: true
   push:
     tags:
-      - '*' # Push events to every tag
+      - "*"
 
 # A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:
   # This workflow contains a single job called "build"
   build-mac:
-    # The type of runner that the job will run on
-    runs-on: macos-10.15 
+    # Build release artifacts on the oldest macOS version still receiving Apple
+    # security updates to maximize the chance that shipped binaries remain usable
+    # on older supported macOS versions. CI validation can track newer macOS
+    # releases independently.
+    runs-on: macos-15
+    permissions:
+      id-token: write
+      contents: read
 
     # Steps represent a sequence of tasks that will be executed as part of the job
     steps:
-    # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-    - uses: actions/checkout@v2
-    - uses: actions/setup-go@v2
-      with:
-         go-version: '1.17.1' # The Go version to download (if necessary) and use.
-    - run: go version
+      # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-go-for-project
+      - run: go version
 
-    # Runs a single command using the runners shell
-    - name: Build the avalanchego binaries 
-      run: ./scripts/build.sh 
+      # Runs a single command using the runners shell
+      - name: Build the avalanchego binary
+        run: ./scripts/run_task.sh build
 
-    - name: Get the version
-      id: get_version
-      run: echo ::set-output name=VERSION::${GITHUB_REF/refs\/tags\//}
-      shell: bash
+      - name: Build subnet-evm plugin
+        working-directory: ./graft/subnet-evm
+        run: ./scripts/run_task.sh build
 
-    - name: Install aws cli
-      run: |
-        curl "https://awscli.amazonaws.com/AWSCLIV2.pkg" -o "AWSCLIV2.pkg"
-        sudo installer -pkg AWSCLIV2.pkg -target /
+      - name: Try to get tag from git
+        if: "${{ github.event.inputs.tag == '' }}"
+        id: get_tag_from_git
+        run: |
+          echo "TAG=${GITHUB_REF/refs\/tags\//}" >> "$GITHUB_ENV"
+        shell: bash
 
-    - name: Create zip file
-      run: 7z a avalanchego-macos-${VERSION}.zip build/avalanchego build/plugins
-      env:
-        VERSION: ${{ steps.get_version.outputs.VERSION }}
+      - name: Try to get tag from workflow dispatch
+        if: "${{ github.event.inputs.tag != '' }}"
+        id: get_tag_from_workflow
+        run: |
+          echo "TAG=${{ github.event.inputs.tag }}" >> "$GITHUB_ENV"
+        shell: bash
 
-    - name: Configure AWS credentials
-      uses: aws-actions/configure-aws-credentials@v1
-      with:
-        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        aws-region: us-east-1
+      - name: Create avalanchego zip file
+        run: 7z a "avalanchego-macos-${TAG}.zip" build/avalanchego
+        env:
+          TAG: ${{ env.TAG }}
 
-    - name: Upload file to S3 
-      run: aws s3 cp avalanchego-macos-${VERSION}.zip s3://${BUCKET}/macos/ 
-      env:
-        BUCKET: ${{ secrets.BUCKET }}
-        VERSION: ${{ steps.get_version.outputs.VERSION }}
+      - name: Create subnet-evm zip file
+        run: 7z a "subnet-evm-macos-${TAG}.zip" build/subnet-evm
+        env:
+          TAG: ${{ env.TAG }}
+
+      - name: Install aws cli
+        run: |
+          curl -fL "https://awscli.amazonaws.com/AWSCLIV2.pkg" -o "AWSCLIV2.pkg"
+          sudo installer -pkg AWSCLIV2.pkg -target /
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_SA_ROLE_ARN }}
+          role-session-name: githubrolesession
+          aws-region: us-east-1
+
+      - name: Upload avalanchego to S3
+        run: aws s3 cp avalanchego-macos-${{ env.TAG }}.zip "s3://${BUCKET}/macos/"
+        env:
+          BUCKET: ${{ secrets.BUCKET }}
+
+      - name: Upload subnet-evm to S3
+        run: aws s3 cp subnet-evm-macos-${{ env.TAG }}.zip "s3://${BUCKET}/macos/"
+        env:
+          BUCKET: ${{ secrets.BUCKET }}
+
+      - name: Save avalanchego as Github artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: avalanchego-macos
+          path: avalanchego-macos-${{ env.TAG }}.zip
+
+      - name: Save subnet-evm as Github artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: subnet-evm-macos
+          path: subnet-evm-macos-${{ env.TAG }}.zip
+
+      - name: Cleanup
+        run: |
+          rm -rf ./build

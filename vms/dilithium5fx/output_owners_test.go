@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package dilithium5fx
@@ -6,7 +6,7 @@ package dilithium5fx
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/ids"
 )
@@ -71,8 +71,7 @@ func TestMarshalJSONRequiresCtxWhenAddrsArePresent(t *testing.T) {
 	}
 
 	_, err := out.MarshalJSON()
-	assert.Error(t, err)
-	assert.Equal(t, err.Error(), "cannot marshal without ctx")
+	require.ErrorIs(t, err, errMarshal)
 }
 
 func TestMarshalJSONDoesNotRequireCtxWhenAddrsAreAbsent(t *testing.T) {
@@ -83,8 +82,8 @@ func TestMarshalJSONDoesNotRequireCtxWhenAddrsAreAbsent(t *testing.T) {
 	}
 
 	b, err := out.MarshalJSON()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	jsonData := string(b)
-	assert.Equal(t, jsonData, "{\"addresses\":[],\"locktime\":2,\"threshold\":1}")
+	require.JSONEq(t, `{"addresses":[],"locktime":2,"threshold":1}`, jsonData)
 }

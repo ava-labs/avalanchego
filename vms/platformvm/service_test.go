@@ -1,753 +1,1562 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package platformvm
 
 import (
-	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"math/rand"
-	"strings"
+	"net/http"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+	"golang.org/x/exp/maps"
 
 	"github.com/ava-labs/avalanchego/api"
-	"github.com/ava-labs/avalanchego/api/keystore"
+	"github.com/ava-labs/avalanchego/cache/lru"
 	"github.com/ava-labs/avalanchego/chains/atomic"
-	"github.com/ava-labs/avalanchego/database/manager"
+	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/database/prefixdb"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
+	"github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/utils/constants"
-	"github.com/ava-labs/avalanchego/utils/crypto"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls/signer/localsigner"
+	"github.com/ava-labs/avalanchego/utils/crypto/secp256k1"
 	"github.com/ava-labs/avalanchego/utils/formatting"
 	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/version"
-	"github.com/ava-labs/avalanchego/vms/avm"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
+	"github.com/ava-labs/avalanchego/vms/components/gas"
+	"github.com/ava-labs/avalanchego/vms/platformvm/block/executor/executormock"
+	"github.com/ava-labs/avalanchego/vms/platformvm/genesis/genesistest"
+	"github.com/ava-labs/avalanchego/vms/platformvm/platform"
+	"github.com/ava-labs/avalanchego/vms/platformvm/reward"
+	"github.com/ava-labs/avalanchego/vms/platformvm/signer"
+	"github.com/ava-labs/avalanchego/vms/platformvm/state"
+	"github.com/ava-labs/avalanchego/vms/platformvm/state/statetest"
+	"github.com/ava-labs/avalanchego/vms/platformvm/status"
+	"github.com/ava-labs/avalanchego/vms/platformvm/validators/fee"
+	"github.com/ava-labs/avalanchego/vms/platformvm/warp/message"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
+	"github.com/ava-labs/avalanchego/vms/types"
+	"github.com/ava-labs/avalanchego/wallet/subnet/primary/common"
 
-	cjson "github.com/ava-labs/avalanchego/utils/json"
+	avajson "github.com/ava-labs/avalanchego/utils/json"
+	pchainapi "github.com/ava-labs/avalanchego/vms/platformvm/api"
+	blockbuilder "github.com/ava-labs/avalanchego/vms/platformvm/block/builder"
+	blockexecutor "github.com/ava-labs/avalanchego/vms/platformvm/block/executor"
+	txexecutor "github.com/ava-labs/avalanchego/vms/platformvm/txs/executor"
 )
 
-var (
-	// Test user username
-	testUsername = "ScoobyUser"
-
-	// Test user password, must meet minimum complexity/length requirements
-	testPassword = "ShaggyPassword1Zoinks!"
-
-	// Bytes docoded from CB58 "ewoqjP7PxY4yr3iLTpLisriqt94hdyDFNgchSxGGztUrTXtNN"
-	testPrivateKey = []byte{
-		0x56, 0x28, 0x9e, 0x99, 0xc9, 0x4b, 0x69, 0x12,
-		0xbf, 0xc1, 0x2a, 0xdc, 0x09, 0x3c, 0x9b, 0x51,
-		0x12, 0x4f, 0x0d, 0xc5, 0x4a, 0xc7, 0xa7, 0x66,
-		0xb2, 0xbc, 0x5c, 0xcf, 0x55, 0x8d, 0x80, 0x27,
-	}
-
-	// 3cb7d3842e8cee6a0ebd09f1fe884f6861e1b29c
-	// Platform address resulting from the above private key
-	testAddress = "P-testing18jma8ppw3nhx5r4ap8clazz0dps7rv5umpc36y"
-)
-
-func defaultService(t *testing.T) *Service {
-	vm, _, _ := defaultVM()
-	vm.ctx.Lock.Lock()
-	defer vm.ctx.Lock.Unlock()
-	ks := keystore.New(logging.NoLog{}, manager.NewMemDB(version.DefaultVersion1_0_0))
-	if err := ks.CreateUser(testUsername, testPassword); err != nil {
-		t.Fatal(err)
-	}
-	vm.ctx.Keystore = ks.NewBlockchainKeyStore(vm.ctx.ChainID)
-	return &Service{vm: vm}
+var encodings = []formatting.Encoding{
+	formatting.JSON, formatting.Hex,
 }
 
-// Give user [testUsername] control of [testPrivateKey] and keys[0] (which is funded)
-func defaultAddress(t *testing.T, service *Service) {
+func defaultService(t *testing.T) (*Service, *mutableSharedMemory) {
+	vm, _, mutableSharedMemory := defaultVM(t, upgrade.Latest)
+	return &Service{
+		vm:                    vm,
+		addrManager:           avax.NewAddressManager(vm.ctx),
+		stakerAttributesCache: lru.NewCache[ids.ID, *stakerAttributes](stakerAttributesCacheSize),
+	}, mutableSharedMemory
+}
+
+func TestGetProposedHeight(t *testing.T) {
+	require := require.New(t)
+	service, _ := defaultService(t)
+
+	reply := api.GetHeightResponse{}
+	require.NoError(service.GetProposedHeight(&http.Request{}, nil, &reply))
+
+	minHeight, err := service.vm.GetMinimumHeight(t.Context())
+	require.NoError(err)
+	require.Equal(minHeight, uint64(reply.Height))
+
 	service.vm.ctx.Lock.Lock()
-	defer service.vm.ctx.Lock.Unlock()
-	userDB, err := service.vm.ctx.Keystore.GetDatabase(testUsername, testPassword)
-	if err != nil {
-		t.Fatal(err)
-	}
-	user := user{db: userDB}
-	pk, err := service.vm.factory.ToPrivateKey(testPrivateKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	privKey := pk.(*crypto.PrivateKeySECP256K1R)
-	if err := user.putAddress(privKey); err != nil {
-		t.Fatal(err)
-	} else if err := user.putAddress(keys[0]); err != nil {
-		t.Fatal(err)
-	}
-}
 
-func TestAddValidator(t *testing.T) {
-	expectedJSONString := `{"username":"","password":"","from":null,"changeAddr":"","txID":"11111111111111111111111111111111LpoYY","startTime":"0","endTime":"0","nodeID":"","rewardAddress":"","delegationFeeRate":"0.0000"}`
-	args := AddValidatorArgs{}
-	bytes, err := json.Marshal(&args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jsonString := string(bytes)
-	if jsonString != expectedJSONString {
-		t.Fatalf("Expected: %s\nResult: %s", expectedJSONString, jsonString)
-	}
-}
+	// issue any transaction to put into the new block
+	subnetID := testSubnet1.ID()
+	wallet := newWallet(t, service.vm, walletConfig{
+		subnetIDs: []ids.ID{subnetID},
+	})
 
-func TestCreateBlockchainArgsParsing(t *testing.T) {
-	jsonString := `{"vmID":"lol","fxIDs":["secp256k1"], "name":"awesome", "username":"bob loblaw", "password":"yeet", "genesisData":"SkB92YpWm4Q2iPnLGCuDPZPgUQMxajqQQuz91oi3xD984f8r"}`
-	args := CreateBlockchainArgs{}
-	err := json.Unmarshal([]byte(jsonString), &args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = json.Marshal(args.GenesisData); err != nil {
-		t.Fatal(err)
-	}
-}
+	tx, err := wallet.IssueCreateChainTx(
+		subnetID,
+		[]byte{},
+		constants.AVMID,
+		[]ids.ID{},
+		"chain name",
+		common.WithMemo([]byte{}),
+	)
+	require.NoError(err)
 
-func TestExportKey(t *testing.T) {
-	jsonString := `{"username":"ScoobyUser","password":"ShaggyPassword1Zoinks!","address":"` + testAddress + `"}`
-	args := ExportKeyArgs{}
-	err := json.Unmarshal([]byte(jsonString), &args)
-	if err != nil {
-		t.Fatal(err)
-	}
+	service.vm.ctx.Lock.Unlock()
 
-	service := defaultService(t)
-	defaultAddress(t, service)
+	// Get the last accepted block which should be genesis
+	genesisBlockID := service.vm.manager.LastAccepted()
+
+	require.NoError(service.vm.Network.IssueTxFromRPC(tx))
 	service.vm.ctx.Lock.Lock()
-	defer func() {
-		if err := service.vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		service.vm.ctx.Lock.Unlock()
-	}()
 
-	reply := ExportKeyReply{}
-	if err := service.ExportKey(nil, &args, &reply); err != nil {
-		t.Fatal(err)
-	}
+	block, err := service.vm.BuildBlock(t.Context())
+	require.NoError(err)
 
-	if !strings.HasPrefix(reply.PrivateKey, constants.SecretKeyPrefix) {
-		t.Fatalf("ExportKeyReply is missing secret key prefix: %s", constants.SecretKeyPrefix)
-	}
-	privateKeyString := strings.TrimPrefix(reply.PrivateKey, constants.SecretKeyPrefix)
-	privKeyBytes, err := formatting.Decode(formatting.CB58, privateKeyString)
-	if err != nil {
-		t.Fatalf("Failed to parse key: %s", err)
-	}
-	if !bytes.Equal(testPrivateKey, privKeyBytes) {
-		t.Fatalf("Expected %v, got %v", testPrivateKey, privKeyBytes)
-	}
-}
+	blk := block.(*blockexecutor.Block)
+	require.NoError(blk.Verify(t.Context()))
 
-func TestImportKey(t *testing.T) {
-	jsonString := `{"username":"ScoobyUser","password":"ShaggyPassword1Zoinks!","privateKey":"PrivateKey-ewoqjP7PxY4yr3iLTpLisriqt94hdyDFNgchSxGGztUrTXtNN"}`
-	args := ImportKeyArgs{}
-	err := json.Unmarshal([]byte(jsonString), &args)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(blk.Accept(t.Context()))
 
-	service := defaultService(t)
-	service.vm.ctx.Lock.Lock()
-	defer func() {
-		if err := service.vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		service.vm.ctx.Lock.Unlock()
-	}()
+	service.vm.ctx.Lock.Unlock()
 
-	reply := api.JSONAddress{}
-	if err := service.ImportKey(nil, &args, &reply); err != nil {
-		t.Fatal(err)
-	}
-	if testAddress != reply.Address {
-		t.Fatalf("Expected %q, got %q", testAddress, reply.Address)
-	}
+	latestBlockID := service.vm.manager.LastAccepted()
+	latestBlock, err := service.vm.manager.GetBlock(latestBlockID)
+	require.NoError(err)
+	require.NotEqual(genesisBlockID, latestBlockID)
+
+	// Confirm that the proposed height hasn't changed with the new block being accepted.
+	require.NoError(service.GetProposedHeight(&http.Request{}, nil, &reply))
+	require.Equal(minHeight, uint64(reply.Height))
+
+	// Set the clock to beyond the proposer VM height of the most recent accepted block
+	service.vm.clock.Set(latestBlock.Timestamp().Add(31 * time.Second))
+
+	// Confirm that the proposed height has updated to the latest block height
+	require.NoError(service.GetProposedHeight(&http.Request{}, nil, &reply))
+	require.Equal(latestBlock.Height(), uint64(reply.Height))
 }
 
 // Test issuing a tx and accepted
 func TestGetTxStatus(t *testing.T) {
-	service := defaultService(t)
-	defaultAddress(t, service)
+	require := require.New(t)
+	service, mutableSharedMemory := defaultService(t)
 	service.vm.ctx.Lock.Lock()
-	defer func() {
-		if err := service.vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		service.vm.ctx.Lock.Unlock()
-	}()
 
-	factory := crypto.FactorySECP256K1R{}
-	recipientKeyIntf, err := factory.NewPrivateKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	recipientKey := recipientKeyIntf.(*crypto.PrivateKeySECP256K1R)
+	recipientKey, err := secp256k1.NewPrivateKey()
+	require.NoError(err)
 
-	m := &atomic.Memory{}
-	err = m.Initialize(logging.NoLog{}, prefixdb.New([]byte{}, service.vm.dbManager.Current().Database))
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := atomic.NewMemory(prefixdb.New([]byte{}, service.vm.db))
 
 	sm := m.NewSharedMemory(service.vm.ctx.ChainID)
-	peerSharedMemory := m.NewSharedMemory(avmID)
+	peerSharedMemory := m.NewSharedMemory(service.vm.ctx.XChainID)
 
-	// #nosec G404
+	randSrc := rand.NewSource(0)
+
 	utxo := &avax.UTXO{
 		UTXOID: avax.UTXOID{
 			TxID:        ids.GenerateTestID(),
-			OutputIndex: rand.Uint32(),
+			OutputIndex: uint32(randSrc.Int63()),
 		},
-		Asset: avax.Asset{ID: avaxAssetID},
+		Asset: avax.Asset{ID: service.vm.ctx.AVAXAssetID},
 		Out: &secp256k1fx.TransferOutput{
 			Amt: 1234567,
 			OutputOwners: secp256k1fx.OutputOwners{
 				Locktime:  0,
-				Addrs:     []ids.ShortID{recipientKey.PublicKey().Address()},
+				Addrs:     []ids.ShortID{recipientKey.Address()},
 				Threshold: 1,
 			},
 		},
 	}
-	utxoBytes, err := Codec.Marshal(CodecVersion, utxo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	utxoBytes, err := platform.Codec.Marshal(platform.CodecVersion, utxo)
+	require.NoError(err)
+
 	inputID := utxo.InputID()
-	if err := peerSharedMemory.Apply(map[ids.ID]*atomic.Requests{service.vm.ctx.ChainID: {PutRequests: []*atomic.Element{{
-		Key:   inputID[:],
-		Value: utxoBytes,
-		Traits: [][]byte{
-			recipientKey.PublicKey().Address().Bytes(),
+	require.NoError(peerSharedMemory.Apply(map[ids.ID]*atomic.Requests{
+		service.vm.ctx.ChainID: {
+			PutRequests: []*atomic.Element{
+				{
+					Key:   inputID[:],
+					Value: utxoBytes,
+					Traits: [][]byte{
+						recipientKey.Address().Bytes(),
+					},
+				},
+			},
 		},
-	}}}}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 
-	oldAtomicUTXOManager := service.vm.AtomicUTXOManager
-	newAtomicUTXOManager := avax.NewAtomicUTXOManager(sm, Codec)
+	mutableSharedMemory.SharedMemory = sm
 
-	service.vm.AtomicUTXOManager = newAtomicUTXOManager
-	tx, err := service.vm.newImportTx(avmID, ids.ShortEmpty, []*crypto.PrivateKeySECP256K1R{recipientKey}, ids.ShortEmpty)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service.vm.AtomicUTXOManager = oldAtomicUTXOManager
+	wallet := newWallet(t, service.vm, walletConfig{
+		keys: []*secp256k1.PrivateKey{recipientKey},
+	})
+	tx, err := wallet.IssueImportTx(
+		service.vm.ctx.XChainID,
+		&secp256k1fx.OutputOwners{
+			Threshold: 1,
+			Addrs:     []ids.ShortID{ids.ShortEmpty},
+		},
+	)
+	require.NoError(err)
 
-	arg := &GetTxStatusArgs{TxID: tx.ID()}
-	argIncludeReason := &GetTxStatusArgs{TxID: tx.ID(), IncludeReason: true}
+	service.vm.ctx.Lock.Unlock()
 
-	var resp GetTxStatusResponse
-	err = service.GetTxStatus(nil, arg, &resp)
-	switch {
-	case err != nil:
-		t.Fatal(err)
-	case resp.Status != Unknown:
-		t.Fatalf("status should be unknown but is %s", resp.Status)
-	case resp.Reason != "":
-		t.Fatalf("reason should be empty but is %s", resp.Reason)
-	}
-
-	resp = GetTxStatusResponse{} // reset
-
-	err = service.GetTxStatus(nil, argIncludeReason, &resp)
-	switch {
-	case err != nil:
-		t.Fatal(err)
-	case resp.Status != Unknown:
-		t.Fatalf("status should be unknown but is %s", resp.Status)
-	case resp.Reason != "":
-		t.Fatalf("reason should be empty but is %s", resp.Reason)
-	}
+	var (
+		arg  = &GetTxStatusArgs{TxID: tx.ID()}
+		resp GetTxStatusResponse
+	)
+	require.NoError(service.GetTxStatus(nil, arg, &resp))
+	require.Equal(status.Unknown, resp.Status)
+	require.Empty(resp.Reason)
 
 	// put the chain in existing chain list
-	if err := service.vm.blockBuilder.AddUnverifiedTx(tx); err == nil {
-		t.Fatal("should have errored because of missing funds")
-	}
+	require.NoError(service.vm.Network.IssueTxFromRPC(tx))
+	service.vm.ctx.Lock.Lock()
 
-	service.vm.AtomicUTXOManager = newAtomicUTXOManager
-	service.vm.ctx.SharedMemory = sm
+	block, err := service.vm.BuildBlock(t.Context())
+	require.NoError(err)
 
-	if err := service.vm.blockBuilder.AddUnverifiedTx(tx); err != nil {
-		t.Fatal(err)
-	} else if block, err := service.vm.BuildBlock(); err != nil {
-		t.Fatal(err)
-	} else if blk, ok := block.(*AtomicBlock); !ok {
-		t.Fatalf("should be *AtomicBlock but is %T", block)
-	} else if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := blk.Accept(); err != nil {
-		t.Fatal(err)
-	}
+	blk := block.(*blockexecutor.Block)
+	require.NoError(blk.Verify(t.Context()))
+
+	require.NoError(blk.Accept(t.Context()))
+
+	service.vm.ctx.Lock.Unlock()
 
 	resp = GetTxStatusResponse{} // reset
-	err = service.GetTxStatus(nil, arg, &resp)
-	switch {
-	case err != nil:
-		t.Fatal(err)
-	case resp.Status != Committed:
-		t.Fatalf("status should be Committed but is %s", resp.Status)
-	case resp.Reason != "":
-		t.Fatalf("reason should be empty but is %s", resp.Reason)
-	}
+	require.NoError(service.GetTxStatus(nil, arg, &resp))
+	require.Equal(status.Committed, resp.Status)
+	require.Empty(resp.Reason)
 }
 
 // Test issuing and then retrieving a transaction
 func TestGetTx(t *testing.T) {
-	service := defaultService(t)
-	defaultAddress(t, service)
-	service.vm.ctx.Lock.Lock()
-	defer func() {
-		if err := service.vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		service.vm.ctx.Lock.Unlock()
-	}()
-
 	type test struct {
 		description string
-		createTx    func() (*Tx, error)
+		createTx    func(t testing.TB, s *Service) *platform.Tx
 	}
 
 	tests := []test{
 		{
 			"standard block",
-			func() (*Tx, error) {
-				return service.vm.newCreateChainTx( // Test GetTx works for standard blocks
-					testSubnet1.ID(),
-					nil,
-					avm.ID,
-					nil,
+			func(t testing.TB, s *Service) *platform.Tx {
+				subnetID := testSubnet1.ID()
+				wallet := newWallet(t, s.vm, walletConfig{
+					subnetIDs: []ids.ID{subnetID},
+				})
+
+				tx, err := wallet.IssueCreateChainTx(
+					subnetID,
+					[]byte{},
+					constants.AVMID,
+					[]ids.ID{},
 					"chain name",
-					[]*crypto.PrivateKeySECP256K1R{testSubnet1ControlKeys[0], testSubnet1ControlKeys[1]},
-					keys[0].PublicKey().Address(), // change addr
+					common.WithMemo([]byte{}),
 				)
+				require.NoError(t, err)
+				return tx
 			},
 		},
 		{
 			"proposal block",
-			func() (*Tx, error) {
-				return service.vm.newAddValidatorTx( // Test GetTx works for proposal blocks
-					service.vm.MinValidatorStake,
-					uint64(service.vm.clock.Time().Add(syncBound).Unix()),
-					uint64(service.vm.clock.Time().Add(syncBound).Add(defaultMinStakingDuration).Unix()),
-					ids.GenerateTestShortID(),
-					ids.GenerateTestShortID(),
+			func(t testing.TB, s *Service) *platform.Tx {
+				wallet := newWallet(t, s.vm, walletConfig{})
+
+				sk, err := localsigner.New()
+				require.NoError(t, err)
+				pop, err := signer.NewProofOfPossession(sk)
+				require.NoError(t, err)
+
+				rewardsOwner := &secp256k1fx.OutputOwners{
+					Threshold: 1,
+					Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
+				}
+				tx, err := wallet.IssueAddPermissionlessValidatorTx(
+					&platform.SubnetValidator{
+						Validator: platform.Validator{
+							NodeID: ids.GenerateTestNodeID(),
+							Start:  uint64(s.vm.clock.Time().Add(txexecutor.SyncBound).Unix()),
+							End:    uint64(s.vm.clock.Time().Add(txexecutor.SyncBound).Add(defaultMinStakingDuration).Unix()),
+							Wght:   s.vm.MinValidatorStake,
+						},
+						Subnet: constants.PrimaryNetworkID,
+					},
+					pop,
+					s.vm.ctx.AVAXAssetID,
+					rewardsOwner,
+					rewardsOwner,
 					0,
-					[]*crypto.PrivateKeySECP256K1R{keys[0]},
-					keys[0].PublicKey().Address(), // change addr
+					common.WithMemo([]byte{}),
 				)
+				require.NoError(t, err)
+				return tx
 			},
 		},
 		{
 			"atomic block",
-			func() (*Tx, error) {
-				return service.vm.newExportTx( // Test GetTx works for proposal blocks
-					100,
-					service.vm.ctx.XChainID,
-					ids.GenerateTestShortID(),
-					[]*crypto.PrivateKeySECP256K1R{keys[0]},
-					keys[0].PublicKey().Address(), // change addr
+			func(t testing.TB, s *Service) *platform.Tx {
+				wallet := newWallet(t, s.vm, walletConfig{})
+
+				tx, err := wallet.IssueExportTx(
+					s.vm.ctx.XChainID,
+					[]*avax.TransferableOutput{{
+						Asset: avax.Asset{ID: s.vm.ctx.AVAXAssetID},
+						Out: &secp256k1fx.TransferOutput{
+							Amt: 100,
+							OutputOwners: secp256k1fx.OutputOwners{
+								Locktime:  0,
+								Threshold: 1,
+								Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
+							},
+						},
+					}},
+					common.WithMemo([]byte{}),
 				)
+				require.NoError(t, err)
+				return tx
 			},
 		},
 	}
 
 	for _, test := range tests {
-		tx, err := test.createTx()
-		if err != nil {
-			t.Fatalf("failed test '%s': %s", test.description, err)
-		}
-		arg := &api.GetTxArgs{
-			TxID:     tx.ID(),
-			Encoding: formatting.CB58,
-		}
-		var response api.FormattedTx
-		if err := service.GetTx(nil, arg, &response); err == nil {
-			t.Fatalf("failed test '%s': haven't issued tx yet so shouldn't be able to get it", test.description)
-		} else if err := service.vm.blockBuilder.AddUnverifiedTx(tx); err != nil {
-			t.Fatalf("failed test '%s': %s", test.description, err)
-		} else if block, err := service.vm.BuildBlock(); err != nil {
-			t.Fatalf("failed test '%s': %s", test.description, err)
-		} else if err := block.Verify(); err != nil {
-			t.Fatalf("failed test '%s': %s", test.description, err)
-		} else if err := block.Accept(); err != nil {
-			t.Fatalf("failed test '%s': %s", test.description, err)
-		} else if blk, ok := block.(*ProposalBlock); ok { // For proposal blocks, commit them
-			if options, err := blk.Options(); err != nil {
-				t.Fatalf("failed test '%s': %s", test.description, err)
-			} else if commit, ok := options[0].(*CommitBlock); !ok {
-				t.Fatalf("failed test '%s': should prefer to commit", test.description)
-			} else if err := commit.Verify(); err != nil {
-				t.Fatalf("failed test '%s': %s", test.description, err)
-			} else if err := commit.Accept(); err != nil {
-				t.Fatalf("failed test '%s': %s", test.description, err)
-			}
-		} else if err := service.GetTx(nil, arg, &response); err != nil {
-			t.Fatalf("failed test '%s': %s", test.description, err)
-		} else {
-			responseTxBytes, err := formatting.Decode(response.Encoding, response.Tx)
-			if err != nil {
-				t.Fatalf("failed test '%s': %s", test.description, err)
-			}
-			if !bytes.Equal(responseTxBytes, tx.Bytes()) {
-				t.Fatalf("failed test '%s': byte representation of tx in response is incorrect", test.description)
-			}
-		}
-	}
-}
+		for _, encoding := range encodings {
+			testName := fmt.Sprintf("test '%s - %s'",
+				test.description,
+				encoding.String(),
+			)
+			t.Run(testName, func(t *testing.T) {
+				require := require.New(t)
+				service, _ := defaultService(t)
 
-// Test method GetBalance
-func TestGetBalance(t *testing.T) {
-	service := defaultService(t)
-	defaultAddress(t, service)
-	service.vm.ctx.Lock.Lock()
-	defer func() {
-		if err := service.vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		service.vm.ctx.Lock.Unlock()
-	}()
+				service.vm.ctx.Lock.Lock()
+				tx := test.createTx(t, service)
+				service.vm.ctx.Lock.Unlock()
 
-	// Ensure GetStake is correct for each of the genesis validators
-	genesis, _ := defaultGenesis()
-	for _, utxo := range genesis.UTXOs {
-		request := api.JSONAddress{
-			Address: fmt.Sprintf("P-%s", utxo.Address),
-		}
-		reply := GetBalanceResponse{}
-		if err := service.GetBalance(nil, &request, &reply); err != nil {
-			t.Fatal(err)
-		}
-		if reply.Balance != cjson.Uint64(defaultBalance) {
-			t.Fatalf("Wrong balance. Expected %d ; Returned %d", defaultBalance, reply.Balance)
-		}
-		if reply.Unlocked != cjson.Uint64(defaultBalance) {
-			t.Fatalf("Wrong unlocked balance. Expected %d ; Returned %d", defaultBalance, reply.Unlocked)
-		}
-		if reply.LockedStakeable != 0 {
-			t.Fatalf("Wrong locked stakeable balance. Expected %d ; Returned %d", reply.LockedStakeable, 0)
-		}
-		if reply.LockedNotStakeable != 0 {
-			t.Fatalf("Wrong locked not stakeable balance. Expected %d ; Returned %d", reply.LockedNotStakeable, 0)
+				arg := &api.GetTxArgs{
+					TxID:     tx.ID(),
+					Encoding: encoding,
+				}
+				var response api.GetTxReply
+				err := service.GetTx(nil, arg, &response)
+				require.ErrorIs(err, database.ErrNotFound) // We haven't issued the tx yet
+
+				require.NoError(service.vm.Network.IssueTxFromRPC(tx))
+				service.vm.ctx.Lock.Lock()
+
+				blk, err := service.vm.BuildBlock(t.Context())
+				require.NoError(err)
+
+				require.NoError(blk.Verify(t.Context()))
+
+				require.NoError(blk.Accept(t.Context()))
+
+				if blk, ok := blk.(snowman.OracleBlock); ok { // For proposal blocks, commit them
+					options, err := blk.Options(t.Context())
+					if !errors.Is(err, snowman.ErrNotOracle) {
+						require.NoError(err)
+
+						commit := options[0].(*blockexecutor.Block)
+						require.IsType(&platform.BanffCommitBlock{}, commit.Block)
+						require.NoError(commit.Verify(t.Context()))
+						require.NoError(commit.Accept(t.Context()))
+					}
+				}
+
+				service.vm.ctx.Lock.Unlock()
+
+				require.NoError(service.GetTx(nil, arg, &response))
+
+				switch encoding {
+				case formatting.Hex:
+					// we're always guaranteed a string for hex encodings.
+					var txStr string
+					require.NoError(json.Unmarshal(response.Tx, &txStr))
+					responseTxBytes, err := formatting.Decode(response.Encoding, txStr)
+					require.NoError(err)
+					require.Equal(tx.Bytes(), responseTxBytes)
+
+				case formatting.JSON:
+					tx.Unsigned.InitCtx(service.vm.ctx)
+					expectedTxJSON, err := json.Marshal(tx)
+					require.NoError(err)
+					require.JSONEq(string(expectedTxJSON), string(response.Tx))
+				}
+			})
 		}
 	}
 }
 
-// Test method GetStake
-func TestGetStake(t *testing.T) {
-	assert := assert.New(t)
-	service := defaultService(t)
-	defaultAddress(t, service)
-	service.vm.ctx.Lock.Lock()
-	defer func() {
-		err := service.vm.Shutdown()
-		assert.NoError(err)
-		service.vm.ctx.Lock.Unlock()
-	}()
-
-	// Ensure GetStake is correct for each of the genesis validators
-	genesis, _ := defaultGenesis()
-	addrsStrs := []string{}
-	for i, validator := range genesis.Validators {
-		addr := fmt.Sprintf("P-%s", validator.RewardOwner.Addresses[0])
-		addrsStrs = append(addrsStrs, addr)
-		args := GetStakeArgs{
-			api.JSONAddresses{
-				Addresses: []string{addr},
-			},
-			formatting.Hex,
-		}
-		response := GetStakeReply{}
-		err := service.GetStake(nil, &args, &response)
-		assert.NoError(err)
-		assert.EqualValues(uint64(defaultWeight), uint64(response.Staked))
-		assert.Len(response.Outputs, 1)
-		// Unmarshal into an output
-		outputBytes, err := formatting.Decode(args.Encoding, response.Outputs[0])
-		assert.NoError(err)
-		var output avax.TransferableOutput
-		_, err = Codec.Unmarshal(outputBytes, &output)
-		assert.NoError(err)
-		out, ok := output.Out.(*secp256k1fx.TransferOutput)
-		assert.True(ok)
-		assert.EqualValues(out.Amount(), defaultWeight)
-		assert.EqualValues(out.Threshold, 1)
-		assert.Len(out.Addrs, 1)
-		assert.Equal(keys[i].PublicKey().Address(), out.Addrs[0])
-		assert.EqualValues(out.Locktime, 0)
-	}
-
-	// Make sure this works for multiple addresses
-	args := GetStakeArgs{
-		api.JSONAddresses{
-			Addresses: addrsStrs,
-		},
-		formatting.Hex,
-	}
-	response := GetStakeReply{}
-	err := service.GetStake(nil, &args, &response)
-	assert.NoError(err)
-	assert.EqualValues(len(genesis.Validators)*defaultWeight, response.Staked)
-	assert.Len(response.Outputs, len(genesis.Validators))
-	for _, outputStr := range response.Outputs {
-		outputBytes, err := formatting.Decode(args.Encoding, outputStr)
-		assert.NoError(err)
-		var output avax.TransferableOutput
-		_, err = Codec.Unmarshal(outputBytes, &output)
-		assert.NoError(err)
-		out, ok := output.Out.(*secp256k1fx.TransferOutput)
-		assert.True(ok)
-		assert.EqualValues(defaultWeight, out.Amount())
-		assert.EqualValues(out.Threshold, 1)
-		assert.EqualValues(out.Locktime, 0)
-		assert.Len(out.Addrs, 1)
-	}
-
-	oldStake := uint64(defaultWeight)
-
-	// Add a delegator
-	stakeAmt := service.vm.MinDelegatorStake + 12345
-	delegatorNodeID := keys[0].PublicKey().Address()
-	delegatorEndTime := uint64(defaultGenesisTime.Add(defaultMinStakingDuration).Unix())
-	tx, err := service.vm.newAddDelegatorTx(
-		stakeAmt,
-		uint64(defaultGenesisTime.Unix()),
-		delegatorEndTime,
-		delegatorNodeID,
-		ids.GenerateTestShortID(),
-		[]*crypto.PrivateKeySECP256K1R{keys[0]},
-		keys[0].PublicKey().Address(), // change addr
-	)
-	assert.NoError(err)
-
-	service.vm.internalState.AddCurrentStaker(tx, 0)
-	service.vm.internalState.AddTx(tx, Committed)
-	err = service.vm.internalState.Commit()
-	assert.NoError(err)
-	err = service.vm.internalState.(*internalStateImpl).loadCurrentValidators()
-	assert.NoError(err)
-
-	// Make sure the delegator addr has the right stake (old stake + stakeAmt)
-	addr, _ := service.vm.FormatLocalAddress(keys[0].PublicKey().Address())
-	args.Addresses = []string{addr}
-	err = service.GetStake(nil, &args, &response)
-	assert.NoError(err)
-	assert.EqualValues(oldStake+stakeAmt, uint64(response.Staked))
-	assert.Len(response.Outputs, 2)
-	// Unmarshal into transferableoutputs
-	outputs := make([]avax.TransferableOutput, 2)
-	for i := range outputs {
-		outputBytes, err := formatting.Decode(args.Encoding, response.Outputs[i])
-		assert.NoError(err)
-		_, err = Codec.Unmarshal(outputBytes, &outputs[i])
-		assert.NoError(err)
-	}
-	// Make sure the stake amount is as expected
-	assert.EqualValues(stakeAmt+oldStake, outputs[0].Out.Amount()+outputs[1].Out.Amount())
-
-	oldStake = uint64(response.Staked)
-
-	// Make sure this works for pending stakers
-	// Add a pending staker
-	stakeAmt = service.vm.MinValidatorStake + 54321
-	pendingStakerNodeID := ids.GenerateTestShortID()
-	pendingStakerEndTime := uint64(defaultGenesisTime.Add(defaultMinStakingDuration).Unix())
-	tx, err = service.vm.newAddValidatorTx(
-		stakeAmt,
-		uint64(defaultGenesisTime.Unix()),
-		pendingStakerEndTime,
-		pendingStakerNodeID,
-		ids.GenerateTestShortID(),
-		0,
-		[]*crypto.PrivateKeySECP256K1R{keys[0]},
-		keys[0].PublicKey().Address(), // change addr
-	)
-	assert.NoError(err)
-
-	service.vm.internalState.AddPendingStaker(tx)
-	service.vm.internalState.AddTx(tx, Committed)
-	err = service.vm.internalState.Commit()
-	assert.NoError(err)
-	err = service.vm.internalState.(*internalStateImpl).loadPendingValidators()
-	assert.NoError(err)
-
-	// Make sure the delegator has the right stake (old stake + stakeAmt)
-	err = service.GetStake(nil, &args, &response)
-	assert.NoError(err)
-	assert.EqualValues(oldStake+stakeAmt, response.Staked)
-	assert.Len(response.Outputs, 3)
-	outputs = make([]avax.TransferableOutput, 3)
-	// Unmarshal
-	for i := range outputs {
-		outputBytes, err := formatting.Decode(args.Encoding, response.Outputs[i])
-		assert.NoError(err)
-		_, err = Codec.Unmarshal(outputBytes, &outputs[i])
-		assert.NoError(err)
-	}
-	// Make sure the stake amount is as expected
-	assert.EqualValues(stakeAmt+oldStake, outputs[0].Out.Amount()+outputs[1].Out.Amount()+outputs[2].Out.Amount())
-}
-
-// Test method GetCurrentValidators
 func TestGetCurrentValidators(t *testing.T) {
-	service := defaultService(t)
-	defaultAddress(t, service)
-	service.vm.ctx.Lock.Lock()
-	defer func() {
-		if err := service.vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		service.vm.ctx.Lock.Unlock()
-	}()
+	require := require.New(t)
+	service, _ := defaultService(t)
 
-	genesis, _ := defaultGenesis()
+	genesis := genesistest.New(t, genesistest.Config{})
 
 	// Call getValidators
 	args := GetCurrentValidatorsArgs{SubnetID: constants.PrimaryNetworkID}
 	response := GetCurrentValidatorsReply{}
 
-	err := service.GetCurrentValidators(nil, &args, &response)
-	switch {
-	case err != nil:
-		t.Fatal(err)
-	case len(response.Validators) != len(genesis.Validators):
-		t.Fatalf("should be %d validators but are %d", len(genesis.Validators), len(response.Validators))
+	// Connect to nodes other than the last node in genesis.Validators, which is the node being tested.
+	connectedIDs := set.NewSet[ids.NodeID](len(genesis.Validators) - 1)
+	for _, validatorTx := range genesis.Validators[:len(genesis.Validators)-1] {
+		validator := validatorTx.Unsigned.(*platform.AddValidatorTx)
+		connectedIDs.Add(validator.NodeID())
+		require.NoError(service.vm.Connected(t.Context(), validator.NodeID(), version.Current))
 	}
 
-	for _, vdr := range genesis.Validators {
+	require.NoError(service.GetCurrentValidators(nil, &args, &response))
+	require.Len(response.Validators, len(genesis.Validators))
+
+	for _, validatorTx := range genesis.Validators {
+		validator := validatorTx.Unsigned.(*platform.AddValidatorTx)
+		nodeID := validator.NodeID()
+
 		found := false
-		for i := 0; i < len(response.Validators) && !found; i++ {
-			gotVdr, ok := response.Validators[i].(APIPrimaryValidator)
-			switch {
-			case !ok:
-				t.Fatal("expected APIPrimaryValidator")
-			case gotVdr.NodeID != vdr.NodeID:
-			case gotVdr.EndTime != vdr.EndTime:
-				t.Fatalf("expected end time of %s to be %v but got %v",
-					vdr.NodeID,
-					vdr.EndTime,
-					gotVdr.EndTime,
-				)
-			case gotVdr.StartTime != vdr.StartTime:
-				t.Fatalf("expected start time of %s to be %v but got %v",
-					vdr.NodeID,
-					vdr.StartTime,
-					gotVdr.StartTime,
-				)
-			case gotVdr.Weight != vdr.Weight:
-				t.Fatalf("expected weight of %s to be %v but got %v",
-					vdr.NodeID,
-					vdr.Weight,
-					gotVdr.Weight,
-				)
-			default:
-				found = true
+		for i := 0; i < len(response.Validators); i++ {
+			gotVdr := response.Validators[i].(pchainapi.PermissionlessValidator)
+			if gotVdr.NodeID != nodeID {
+				continue
 			}
+
+			require.Equal(validator.EndTime().Unix(), int64(gotVdr.EndTime))
+			require.Equal(validator.StartTime().Unix(), int64(gotVdr.StartTime))
+			require.Equal(connectedIDs.Contains(validator.NodeID()), *gotVdr.Connected)
+			require.Equal(float32(avajson.Float32(100)), float32(*gotVdr.Uptime))
+			found = true
+			break
 		}
-		if !found {
-			t.Fatalf("expected validators to contain %s but didn't", vdr.NodeID)
-		}
+		require.True(found, "expected validators to contain %s but didn't", nodeID)
 	}
 
 	// Add a delegator
-	stakeAmt := service.vm.MinDelegatorStake + 12345
-	validatorNodeID := keys[1].PublicKey().Address()
-	delegatorStartTime := uint64(defaultValidateStartTime.Unix())
-	delegatorEndTime := uint64(defaultValidateStartTime.Add(defaultMinStakingDuration).Unix())
+	stakeAmount := service.vm.MinDelegatorStake + 12345
+	validatorNodeID := genesistest.DefaultNodeIDs[1]
+	delegatorEndTime := genesistest.DefaultValidatorStartTime.Add(defaultMinStakingDuration)
 
-	tx, err := service.vm.newAddDelegatorTx(
-		stakeAmt,
-		delegatorStartTime,
-		delegatorEndTime,
-		validatorNodeID,
-		ids.GenerateTestShortID(),
-		[]*crypto.PrivateKeySECP256K1R{keys[0]},
-		keys[0].PublicKey().Address(), // change addr
+	service.vm.ctx.Lock.Lock()
+
+	wallet := newWallet(t, service.vm, walletConfig{})
+	delTx, err := wallet.IssueAddDelegatorTx(
+		&platform.Validator{
+			NodeID: validatorNodeID,
+			Start:  genesistest.DefaultValidatorStartTimeUnix,
+			End:    uint64(delegatorEndTime.Unix()),
+			Wght:   stakeAmount,
+		},
+		&secp256k1fx.OutputOwners{
+			Threshold: 1,
+			Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
+		},
+		common.WithChangeOwner(&secp256k1fx.OutputOwners{
+			Threshold: 1,
+			Addrs:     []ids.ShortID{genesistest.DefaultFundedKeys[0].Address()},
+		}),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
-	service.vm.internalState.AddCurrentStaker(tx, 0)
-	service.vm.internalState.AddTx(tx, Committed)
-	err = service.vm.internalState.Commit()
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = service.vm.internalState.(*internalStateImpl).loadCurrentValidators()
-	if err != nil {
-		t.Fatal(err)
-	}
+	addDelTx := delTx.Unsigned.(*platform.AddDelegatorTx)
+	staker, err := state.NewCurrentStaker(
+		delTx.ID(),
+		addDelTx,
+		genesistest.DefaultValidatorStartTime,
+		addDelTx.EndTime(),
+		addDelTx.Weight(),
+		0,
+	)
+	require.NoError(err)
+
+	require.NoError(service.vm.state.PutCurrentDelegator(staker))
+	service.vm.state.AddTx(delTx, status.Committed)
+	require.NoError(service.vm.state.Commit())
+
+	service.vm.ctx.Lock.Unlock()
 
 	// Call getCurrentValidators
 	args = GetCurrentValidatorsArgs{SubnetID: constants.PrimaryNetworkID}
-	err = service.GetCurrentValidators(nil, &args, &response)
-	switch {
-	case err != nil:
-		t.Fatal(err)
-	case len(response.Validators) != len(genesis.Validators):
-		t.Fatalf("should be %d validators but are %d", len(genesis.Validators), len(response.Validators))
-	}
+	require.NoError(service.GetCurrentValidators(nil, &args, &response))
+	require.Len(response.Validators, len(genesis.Validators))
 
 	// Make sure the delegator is there
 	found := false
 	for i := 0; i < len(response.Validators) && !found; i++ {
-		vdr := response.Validators[i].(APIPrimaryValidator)
-		if vdr.NodeID != validatorNodeID.PrefixedString(constants.NodeIDPrefix) {
+		vdr := response.Validators[i].(pchainapi.PermissionlessValidator)
+		if vdr.NodeID != validatorNodeID {
 			continue
 		}
 		found = true
-		if len(vdr.Delegators) != 1 {
-			t.Fatalf("%s should have 1 delegator", vdr.NodeID)
+
+		require.Nil(vdr.Delegators)
+
+		innerArgs := GetCurrentValidatorsArgs{
+			SubnetID: constants.PrimaryNetworkID,
+			NodeIDs:  []ids.NodeID{vdr.NodeID},
 		}
-		delegator := vdr.Delegators[0]
-		switch {
-		case delegator.NodeID != vdr.NodeID:
-			t.Fatal("wrong node ID")
-		case uint64(delegator.StartTime) != delegatorStartTime:
-			t.Fatal("wrong start time")
-		case uint64(delegator.EndTime) != delegatorEndTime:
-			t.Fatal("wrong end time")
-		case delegator.weight() != stakeAmt:
-			t.Fatalf("wrong weight")
-		}
+		innerResponse := GetCurrentValidatorsReply{}
+		require.NoError(service.GetCurrentValidators(nil, &innerArgs, &innerResponse))
+		require.Len(innerResponse.Validators, 1)
+
+		innerVdr := innerResponse.Validators[0].(pchainapi.PermissionlessValidator)
+		require.Equal(vdr.NodeID, innerVdr.NodeID)
+
+		require.NotNil(innerVdr.Delegators)
+		require.Len(*innerVdr.Delegators, 1)
+		delegator := (*innerVdr.Delegators)[0]
+		require.Equal(delegator.NodeID, innerVdr.NodeID)
+		require.Equal(uint64(delegator.StartTime), genesistest.DefaultValidatorStartTimeUnix)
+		require.Equal(int64(delegator.EndTime), delegatorEndTime.Unix())
+		require.Equal(uint64(delegator.Weight), stakeAmount)
 	}
-	if !found {
-		t.Fatalf("didnt find delegator")
+	require.True(found)
+
+	service.vm.ctx.Lock.Lock()
+
+	// Reward the delegator
+	tx, err := blockbuilder.NewRewardValidatorTx(service.vm.ctx, delTx.ID())
+	require.NoError(err)
+	service.vm.state.AddTx(tx, status.Committed)
+	require.NoError(service.vm.state.DeleteCurrentDelegator(staker))
+	require.NoError(service.vm.state.SetStakingInfo(staker.SubnetID, staker.NodeID, state.StakingInfo{DelegateeReward: 100000}))
+	require.NoError(service.vm.state.Commit())
+
+	service.vm.ctx.Lock.Unlock()
+
+	// Call getValidators
+	response = GetCurrentValidatorsReply{}
+	require.NoError(service.GetCurrentValidators(nil, &args, &response))
+	require.Len(response.Validators, len(genesis.Validators))
+
+	for _, vdr := range response.Validators {
+		castVdr := vdr.(pchainapi.PermissionlessValidator)
+		if castVdr.NodeID != validatorNodeID {
+			continue
+		}
+		require.Equal(uint64(100000), uint64(*castVdr.AccruedDelegateeReward))
+	}
+}
+
+func TestGetValidatorsAt(t *testing.T) {
+	require := require.New(t)
+	service, _ := defaultService(t)
+
+	genesis := genesistest.New(t, genesistest.Config{})
+
+	args := GetValidatorsAtArgs{}
+	response := GetValidatorsAtReply{}
+
+	service.vm.ctx.Lock.Lock()
+	lastAccepted := service.vm.manager.LastAccepted()
+	lastAcceptedBlk, err := service.vm.manager.GetBlock(lastAccepted)
+	require.NoError(err)
+
+	service.vm.ctx.Lock.Unlock()
+
+	// Confirm that it returns the genesis validators given the latest height
+	args.Height = pchainapi.Height(lastAcceptedBlk.Height())
+	require.NoError(service.GetValidatorsAt(&http.Request{}, &args, &response))
+	require.Len(response.Validators, len(genesis.Validators))
+
+	service.vm.ctx.Lock.Lock()
+
+	wallet := newWallet(t, service.vm, walletConfig{})
+	rewardsOwner := &secp256k1fx.OutputOwners{
+		Threshold: 1,
+		Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
+	}
+
+	sk, err := localsigner.New()
+	require.NoError(err)
+	pop, err := signer.NewProofOfPossession(sk)
+	require.NoError(err)
+
+	tx, err := wallet.IssueAddPermissionlessValidatorTx(
+		&platform.SubnetValidator{
+			Validator: platform.Validator{
+				NodeID: ids.GenerateTestNodeID(),
+				Start:  uint64(service.vm.clock.Time().Add(txexecutor.SyncBound).Unix()),
+				End:    uint64(service.vm.clock.Time().Add(txexecutor.SyncBound).Add(defaultMinStakingDuration).Unix()),
+				Wght:   service.vm.MinValidatorStake,
+			},
+			Subnet: constants.PrimaryNetworkID,
+		},
+		pop,
+		service.vm.ctx.AVAXAssetID,
+		rewardsOwner,
+		rewardsOwner,
+		0,
+		common.WithMemo([]byte{}),
+	)
+
+	require.NoError(err)
+
+	service.vm.ctx.Lock.Unlock()
+	require.NoError(service.vm.Network.IssueTxFromRPC(tx))
+	service.vm.ctx.Lock.Lock()
+
+	block, err := service.vm.BuildBlock(t.Context())
+	require.NoError(err)
+
+	blk := block.(*blockexecutor.Block)
+	require.NoError(blk.Verify(t.Context()))
+
+	require.NoError(blk.Accept(t.Context()))
+	service.vm.ctx.Lock.Unlock()
+
+	newLastAccepted := service.vm.manager.LastAccepted()
+	newLastAcceptedBlk, err := service.vm.manager.GetBlock(newLastAccepted)
+	require.NoError(err)
+	require.NotEqual(newLastAccepted, lastAccepted)
+
+	// Confirm that it returns the genesis validators + the new validator given the latest height
+	args.Height = pchainapi.Height(newLastAcceptedBlk.Height())
+	require.NoError(service.GetValidatorsAt(&http.Request{}, &args, &response))
+	require.Len(response.Validators, len(genesis.Validators)+1)
+
+	// Confirm that [IsProposed] works. The proposed height should be the genesis height
+	args.Height = pchainapi.Height(pchainapi.ProposedHeight)
+	require.NoError(service.GetValidatorsAt(&http.Request{}, &args, &response))
+	require.Len(response.Validators, len(genesis.Validators))
+
+	service.vm.ctx.Lock.Lock()
+
+	// set clock beyond the [validators.recentlyAcceptedWindowTTL] to bump the
+	// proposerVM height
+	service.vm.clock.Set(newLastAcceptedBlk.Timestamp().Add(40 * time.Second))
+	service.vm.ctx.Lock.Unlock()
+
+	// Resending the same request with [Height] set to [platformapi.ProposedHeight] should now
+	// include the new validator
+	require.NoError(service.GetValidatorsAt(&http.Request{}, &args, &response))
+	require.Len(response.Validators, len(genesis.Validators)+1)
+}
+
+func TestGetCurrentValidatorsAutoRenewedValidator(t *testing.T) {
+	const (
+		autoCompoundRewardShares = uint32(reward.PercentDenominator / 3)
+		potentialReward          = uint64(12_345)
+		period                   = defaultMinStakingDuration
+	)
+	periodSeconds := uint64(period / time.Second)
+
+	tests := []struct {
+		name               string
+		restakedValidation uint64
+		restakedDelegatee  uint64
+		delegateeReward    uint64
+	}{
+		{
+			name: "nothing restaked",
+		},
+		{
+			name:               "only validation rewards restaked",
+			restakedValidation: 7_000,
+		},
+		{
+			name:              "only delegatee rewards restaked",
+			restakedDelegatee: 3_000,
+		},
+		{
+			name:               "delegatee reward reported apart from restaked totals",
+			restakedValidation: 7_000,
+			restakedDelegatee:  3_000,
+			delegateeReward:    111,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require := require.New(t)
+			service, _ := defaultService(t)
+
+			nodeID := ids.GenerateTestNodeID()
+			startTime := service.vm.clock.Time()
+			endTime := startTime.Add(period)
+			// Restaked rewards are added to the weight on every renewal.
+			weight := service.vm.MinValidatorStake + test.restakedValidation + test.restakedDelegatee
+
+			rewardOwner := &secp256k1fx.OutputOwners{
+				Threshold: 1,
+				Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
+			}
+			validatorAuthority := &secp256k1fx.OutputOwners{
+				Threshold: 1,
+				Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
+			}
+			sk, err := localsigner.New()
+			require.NoError(err)
+			pop, err := signer.NewProofOfPossession(sk)
+			require.NoError(err)
+
+			addAutoRenewedValidatorTx := &platform.AddAutoRenewedValidatorTx{
+				ValidatorNodeID:          types.JSONByteSlice(nodeID.Bytes()),
+				Signer:                   pop,
+				ValidatorRewardsOwner:    rewardOwner,
+				DelegatorRewardsOwner:    rewardOwner,
+				ValidatorAuthority:       validatorAuthority,
+				DelegationShares:         reward.PercentDenominator,
+				AutoCompoundRewardShares: autoCompoundRewardShares,
+				Period:                   periodSeconds,
+			}
+			tx := &platform.Tx{Unsigned: addAutoRenewedValidatorTx}
+			require.NoError(tx.Initialize(platform.Codec))
+
+			service.vm.ctx.Lock.Lock()
+			staker := &state.Staker{
+				TxID:            tx.ID(),
+				NodeID:          addAutoRenewedValidatorTx.NodeID(),
+				PublicKey:       pop.Key(),
+				SubnetID:        addAutoRenewedValidatorTx.SubnetID(),
+				Weight:          weight,
+				StartTime:       startTime,
+				EndTime:         endTime,
+				PotentialReward: potentialReward,
+				NextTime:        endTime,
+				Priority:        addAutoRenewedValidatorTx.CurrentPriority(),
+			}
+
+			diff, err := state.NewDiffOn(service.vm.state)
+			require.NoError(err)
+			diff.AddTx(tx, status.Committed)
+			require.NoError(diff.PutCurrentValidator(staker))
+			require.NoError(diff.SetStakingInfo(staker.SubnetID, staker.NodeID, state.StakingInfo{
+				DelegateeReward:          test.delegateeReward,
+				AccruedValidationRewards: test.restakedValidation,
+				AccruedDelegateeRewards:  test.restakedDelegatee,
+				AutoCompoundRewardShares: autoCompoundRewardShares,
+				NextPeriod:               periodSeconds,
+			}))
+			require.NoError(diff.Apply(service.vm.state))
+			require.NoError(service.vm.state.Commit())
+			service.vm.ctx.Lock.Unlock()
+
+			reply := GetCurrentValidatorsReply{}
+			require.NoError(service.GetCurrentValidators(&http.Request{}, &GetCurrentValidatorsArgs{
+				SubnetID: constants.PrimaryNetworkID,
+				NodeIDs:  []ids.NodeID{nodeID},
+			}, &reply))
+			require.Len(reply.Validators, 1)
+
+			gotValidator := reply.Validators[0].(pchainapi.PermissionlessValidator)
+
+			rewardOwnerAddr, err := service.addrManager.FormatLocalAddress(rewardOwner.Addrs[0])
+			require.NoError(err)
+			validatorAuthorityAddr, err := service.addrManager.FormatLocalAddress(validatorAuthority.Addrs[0])
+			require.NoError(err)
+
+			wantRewardOwner := &pchainapi.Owner{
+				Threshold: avajson.Uint32(rewardOwner.Threshold),
+				Addresses: []string{rewardOwnerAddr},
+			}
+			wantValidator := pchainapi.PermissionlessValidator{
+				Staker: pchainapi.Staker{
+					TxID:      tx.ID(),
+					StartTime: avajson.Uint64(startTime.Unix()),
+					EndTime:   avajson.Uint64(endTime.Unix()),
+					Weight:    avajson.Uint64(weight),
+					NodeID:    nodeID,
+				},
+				ValidationRewardOwner:  wantRewardOwner,
+				DelegationRewardOwner:  wantRewardOwner,
+				PotentialReward:        new(avajson.Uint64(potentialReward)),
+				AccruedDelegateeReward: new(avajson.Uint64(test.delegateeReward)),
+				DelegationFee:          avajson.Float32(100),
+				Uptime:                 new(avajson.Float32(100)),
+				Connected:              new(false),
+				Signer: &signer.ProofOfPossession{
+					PublicKey:         pop.PublicKey,
+					ProofOfPossession: pop.ProofOfPossession,
+				},
+				AutoRenewedConfig: &pchainapi.AutoRenewedConfig{
+					ValidatorAuthority: &pchainapi.Owner{
+						Threshold: avajson.Uint32(validatorAuthority.Threshold),
+						Addresses: []string{validatorAuthorityAddr},
+					},
+					NextPeriod:                avajson.Uint64(periodSeconds),
+					AutoCompoundRewardShares:  avajson.Uint32(autoCompoundRewardShares),
+					RestakedValidationRewards: new(avajson.Uint64(test.restakedValidation)),
+					RestakedDelegateeRewards:  new(avajson.Uint64(test.restakedDelegatee)),
+				},
+				DelegatorCount:  new(avajson.Uint64),
+				DelegatorWeight: new(avajson.Uint64),
+				Delegators:      &[]pchainapi.PrimaryDelegator{},
+			}
+			require.Equal(wantValidator, gotValidator)
+		})
+	}
+}
+
+func TestGetValidatorsAtArgsMarshalling(t *testing.T) {
+	subnetID, err := ids.FromString("u3Jjpzzj95827jdENvR1uc76f4zvvVQjGshbVWaSr2Ce5WV1H")
+	require.NoError(t, err)
+
+	tests := []struct {
+		name string
+		args GetValidatorsAtArgs
+		json string
+	}{
+		{
+			name: "specific height",
+			args: GetValidatorsAtArgs{
+				Height:   pchainapi.Height(12345),
+				SubnetID: subnetID,
+			},
+			json: `{"height":"12345","subnetID":"u3Jjpzzj95827jdENvR1uc76f4zvvVQjGshbVWaSr2Ce5WV1H"}`,
+		},
+		{
+			name: "proposed height",
+			args: GetValidatorsAtArgs{
+				Height:   pchainapi.ProposedHeight,
+				SubnetID: subnetID,
+			},
+			json: `{"height":"proposed","subnetID":"u3Jjpzzj95827jdENvR1uc76f4zvvVQjGshbVWaSr2Ce5WV1H"}`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require := require.New(t)
+
+			// Test that marshalling produces the expected JSON
+			argsJSON, err := json.Marshal(test.args)
+			require.NoError(err)
+			require.JSONEq(test.json, string(argsJSON))
+
+			// Test that unmarshalling produces the expected args
+			var parsedArgs GetValidatorsAtArgs
+			require.NoError(json.Unmarshal(argsJSON, &parsedArgs))
+			require.Equal(test.args, parsedArgs)
+		})
 	}
 }
 
 func TestGetTimestamp(t *testing.T) {
-	assert := assert.New(t)
-
-	service := defaultService(t)
-	service.vm.ctx.Lock.Lock()
-	defer func() {
-		err := service.vm.Shutdown()
-		assert.NoError(err)
-
-		service.vm.ctx.Lock.Unlock()
-	}()
+	require := require.New(t)
+	service, _ := defaultService(t)
 
 	reply := GetTimestampReply{}
-	err := service.GetTimestamp(nil, nil, &reply)
-	assert.NoError(err)
+	require.NoError(service.GetTimestamp(nil, nil, &reply))
 
-	assert.Equal(service.vm.internalState.GetTimestamp(), reply.Timestamp)
+	service.vm.ctx.Lock.Lock()
+
+	require.Equal(service.vm.state.GetTimestamp(), reply.Timestamp)
 
 	newTimestamp := reply.Timestamp.Add(time.Second)
-	service.vm.internalState.SetTimestamp(newTimestamp)
+	service.vm.state.SetTimestamp(newTimestamp)
 
-	err = service.GetTimestamp(nil, nil, &reply)
-	assert.NoError(err)
+	service.vm.ctx.Lock.Unlock()
 
-	assert.Equal(newTimestamp, reply.Timestamp)
+	require.NoError(service.GetTimestamp(nil, nil, &reply))
+	require.Equal(newTimestamp, reply.Timestamp)
+}
+
+func TestGetBlock(t *testing.T) {
+	tests := []struct {
+		name     string
+		encoding formatting.Encoding
+	}{
+		{
+			name:     "json",
+			encoding: formatting.JSON,
+		},
+		{
+			name:     "hex",
+			encoding: formatting.Hex,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require := require.New(t)
+			service, _ := defaultService(t)
+			service.vm.ctx.Lock.Lock()
+
+			subnetID := testSubnet1.ID()
+			wallet := newWallet(t, service.vm, walletConfig{
+				subnetIDs: []ids.ID{subnetID},
+			})
+			tx, err := wallet.IssueCreateChainTx(
+				subnetID,
+				[]byte{},
+				constants.AVMID,
+				[]ids.ID{},
+				"chain name",
+				common.WithMemo([]byte{}),
+			)
+			require.NoError(err)
+
+			preferredID := service.vm.manager.Preferred()
+			preferred, err := service.vm.manager.GetBlock(preferredID)
+			require.NoError(err)
+
+			statelessBlock, err := platform.NewBanffStandardBlock(
+				preferred.Timestamp(),
+				preferred.ID(),
+				preferred.Height()+1,
+				[]*platform.Tx{tx},
+			)
+			require.NoError(err)
+
+			blk := service.vm.manager.NewBlock(statelessBlock)
+
+			require.NoError(blk.Verify(t.Context()))
+			require.NoError(blk.Accept(t.Context()))
+
+			service.vm.ctx.Lock.Unlock()
+
+			args := api.GetBlockArgs{
+				BlockID:  blk.ID(),
+				Encoding: test.encoding,
+			}
+			response := api.GetBlockResponse{}
+			require.NoError(service.GetBlock(nil, &args, &response))
+
+			switch test.encoding {
+			case formatting.JSON:
+				statelessBlock.InitCtx(service.vm.ctx)
+				expectedBlockJSON, err := json.Marshal(statelessBlock)
+				require.NoError(err)
+				require.JSONEq(string(expectedBlockJSON), string(response.Block))
+			default:
+				var blockStr string
+				require.NoError(json.Unmarshal(response.Block, &blockStr))
+				responseBlockBytes, err := formatting.Decode(response.Encoding, blockStr)
+				require.NoError(err)
+				require.Equal(blk.Bytes(), responseBlockBytes)
+			}
+
+			require.Equal(test.encoding, response.Encoding)
+		})
+	}
+}
+
+func TestGetValidatorsAtReplyMarshalling(t *testing.T) {
+	require := require.New(t)
+
+	reply := &GetValidatorsAtReply{
+		Validators: make(map[ids.NodeID]*validators.GetValidatorOutput),
+	}
+
+	{
+		reply.Validators[ids.EmptyNodeID] = &validators.GetValidatorOutput{
+			NodeID:    ids.EmptyNodeID,
+			PublicKey: nil,
+			Weight:    0,
+		}
+	}
+	{
+		nodeID := ids.GenerateTestNodeID()
+		sk, err := localsigner.New()
+		require.NoError(err)
+		reply.Validators[nodeID] = &validators.GetValidatorOutput{
+			NodeID:    nodeID,
+			PublicKey: sk.PublicKey(),
+			Weight:    math.MaxUint64,
+		}
+	}
+
+	replyJSON, err := reply.MarshalJSON()
+	require.NoError(err)
+
+	var parsedReply GetValidatorsAtReply
+	require.NoError(parsedReply.UnmarshalJSON(replyJSON))
+	require.Equal(reply, &parsedReply)
+}
+
+func TestServiceGetBlockByHeight(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	blockID := ids.GenerateTestID()
+	blockHeight := uint64(1337)
+
+	type test struct {
+		name                        string
+		serviceAndExpectedBlockFunc func(t *testing.T, ctrl *gomock.Controller) (*Service, interface{})
+		encoding                    formatting.Encoding
+		expectedErr                 error
+	}
+
+	tests := []test{
+		{
+			name: "block height not found",
+			serviceAndExpectedBlockFunc: func(t *testing.T, ctrl *gomock.Controller) (*Service, interface{}) {
+				state := statetest.New(t, statetest.Config{})
+
+				manager := executormock.NewManager(ctrl)
+				return &Service{
+					vm: &VM{
+						state:   state,
+						manager: manager,
+						ctx: &snow.Context{
+							Log: logging.NoLog{},
+						},
+					},
+				}, nil
+			},
+			encoding:    formatting.Hex,
+			expectedErr: database.ErrNotFound,
+		},
+		{
+			name: "block not found",
+			serviceAndExpectedBlockFunc: func(t *testing.T, ctrl *gomock.Controller) (*Service, interface{}) {
+				block, err := platform.NewBanffStandardBlock(
+					time.Now(),
+					blockID,
+					blockHeight,
+					nil,
+				)
+				require.NoError(t, err)
+
+				state := statetest.New(t, statetest.Config{})
+				state.AddStatelessBlock(block)
+
+				manager := executormock.NewManager(ctrl)
+				manager.EXPECT().GetStatelessBlock(block.ID()).Return(nil, database.ErrNotFound)
+				return &Service{
+					vm: &VM{
+						state:   state,
+						manager: manager,
+						ctx: &snow.Context{
+							Log: logging.NoLog{},
+						},
+					},
+				}, nil
+			},
+			encoding:    formatting.Hex,
+			expectedErr: database.ErrNotFound,
+		},
+		{
+			name: "JSON format",
+			serviceAndExpectedBlockFunc: func(t *testing.T, ctrl *gomock.Controller) (*Service, interface{}) {
+				block := platform.NewMockBlock(ctrl)
+				block.EXPECT().InitCtx(gomock.Any())
+				block.EXPECT().ID().Return(blockID).Times(1)
+				block.EXPECT().Height().Return(blockHeight).Times(1)
+
+				state := statetest.New(t, statetest.Config{})
+				state.AddStatelessBlock(block)
+
+				manager := executormock.NewManager(ctrl)
+				manager.EXPECT().GetStatelessBlock(blockID).Return(block, nil)
+				return &Service{
+					vm: &VM{
+						state:   state,
+						manager: manager,
+						ctx: &snow.Context{
+							Log: logging.NoLog{},
+						},
+					},
+				}, block
+			},
+			encoding:    formatting.JSON,
+			expectedErr: nil,
+		},
+		{
+			name: "hex format",
+			serviceAndExpectedBlockFunc: func(t *testing.T, ctrl *gomock.Controller) (*Service, interface{}) {
+				block := platform.NewMockBlock(ctrl)
+				blockBytes := []byte("hi mom")
+				block.EXPECT().Bytes().Return(blockBytes)
+				block.EXPECT().ID().Return(blockID).Times(1)
+				block.EXPECT().Height().Return(blockHeight).Times(1)
+
+				state := statetest.New(t, statetest.Config{})
+				state.AddStatelessBlock(block)
+
+				expected, err := formatting.Encode(formatting.Hex, blockBytes)
+				require.NoError(t, err)
+
+				manager := executormock.NewManager(ctrl)
+				manager.EXPECT().GetStatelessBlock(blockID).Return(block, nil)
+				return &Service{
+					vm: &VM{
+						state:   state,
+						manager: manager,
+						ctx: &snow.Context{
+							Log: logging.NoLog{},
+						},
+					},
+				}, expected
+			},
+			encoding:    formatting.Hex,
+			expectedErr: nil,
+		},
+		{
+			name: "hexc format",
+			serviceAndExpectedBlockFunc: func(t *testing.T, ctrl *gomock.Controller) (*Service, interface{}) {
+				block := platform.NewMockBlock(ctrl)
+				blockBytes := []byte("hi mom")
+				block.EXPECT().Bytes().Return(blockBytes)
+				block.EXPECT().ID().Return(blockID).Times(1)
+				block.EXPECT().Height().Return(blockHeight).Times(1)
+
+				state := statetest.New(t, statetest.Config{})
+				state.AddStatelessBlock(block)
+
+				expected, err := formatting.Encode(formatting.HexC, blockBytes)
+				require.NoError(t, err)
+
+				manager := executormock.NewManager(ctrl)
+				manager.EXPECT().GetStatelessBlock(blockID).Return(block, nil)
+				return &Service{
+					vm: &VM{
+						state:   state,
+						manager: manager,
+						ctx: &snow.Context{
+							Log: logging.NoLog{},
+						},
+					},
+				}, expected
+			},
+			encoding:    formatting.HexC,
+			expectedErr: nil,
+		},
+		{
+			name: "hexnc format",
+			serviceAndExpectedBlockFunc: func(t *testing.T, ctrl *gomock.Controller) (*Service, interface{}) {
+				block := platform.NewMockBlock(ctrl)
+				blockBytes := []byte("hi mom")
+				block.EXPECT().Bytes().Return(blockBytes)
+				block.EXPECT().ID().Return(blockID).Times(1)
+				block.EXPECT().Height().Return(blockHeight).Times(1)
+
+				state := statetest.New(t, statetest.Config{})
+				state.AddStatelessBlock(block)
+
+				expected, err := formatting.Encode(formatting.HexNC, blockBytes)
+				require.NoError(t, err)
+
+				manager := executormock.NewManager(ctrl)
+				manager.EXPECT().GetStatelessBlock(blockID).Return(block, nil)
+				return &Service{
+					vm: &VM{
+						state:   state,
+						manager: manager,
+						ctx: &snow.Context{
+							Log: logging.NoLog{},
+						},
+					},
+				}, expected
+			},
+			encoding:    formatting.HexNC,
+			expectedErr: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+
+			service, expected := tt.serviceAndExpectedBlockFunc(t, ctrl)
+
+			args := &api.GetBlockByHeightArgs{
+				Height:   avajson.Uint64(blockHeight),
+				Encoding: tt.encoding,
+			}
+			reply := &api.GetBlockResponse{}
+			err := service.GetBlockByHeight(nil, args, reply)
+			require.ErrorIs(err, tt.expectedErr)
+			if tt.expectedErr != nil {
+				return
+			}
+			require.Equal(tt.encoding, reply.Encoding)
+
+			expectedJSON, err := json.Marshal(expected)
+			require.NoError(err)
+
+			require.JSONEq(string(expectedJSON), string(reply.Block))
+		})
+	}
+}
+
+func TestServiceGetSubnets(t *testing.T) {
+	require := require.New(t)
+	service, _ := defaultService(t)
+
+	testSubnet1ID := testSubnet1.ID()
+
+	var response GetSubnetsResponse
+	require.NoError(service.GetSubnets(nil, &GetSubnetsArgs{}, &response))
+	require.Equal([]APISubnet{
+		{
+			ID: testSubnet1ID,
+			ControlKeys: []string{
+				"P-testing1d6kkj0qh4wcmus3tk59npwt3rluc6en72ngurd",
+				"P-testing17fpqs358de5lgu7a5ftpw2t8axf0pm33983krk",
+				"P-testing1lnk637g0edwnqc2tn8tel39652fswa3xk4r65e",
+			},
+			Threshold: 2,
+		},
+		{
+			ID:          constants.PrimaryNetworkID,
+			ControlKeys: []string{},
+			Threshold:   0,
+		},
+	}, response.Subnets)
+
+	newOwnerIDStr := "P-testing1t73fa4p4dypa4s3kgufuvr6hmprjclw66mgqgm"
+	newOwnerID, err := service.addrManager.ParseLocalAddress(newOwnerIDStr)
+	require.NoError(err)
+
+	service.vm.ctx.Lock.Lock()
+	service.vm.state.SetSubnetOwner(testSubnet1ID, &secp256k1fx.OutputOwners{
+		Addrs:     []ids.ShortID{newOwnerID},
+		Threshold: 1,
+	})
+	service.vm.ctx.Lock.Unlock()
+
+	require.NoError(service.GetSubnets(nil, &GetSubnetsArgs{}, &response))
+	require.Equal([]APISubnet{
+		{
+			ID: testSubnet1ID,
+			ControlKeys: []string{
+				newOwnerIDStr,
+			},
+			Threshold: 1,
+		},
+		{
+			ID:          constants.PrimaryNetworkID,
+			ControlKeys: []string{},
+			Threshold:   0,
+		},
+	}, response.Subnets)
+}
+
+func TestGetFeeConfig(t *testing.T) {
+	require := require.New(t)
+
+	service, _ := defaultService(t)
+
+	var reply gas.Config
+	require.NoError(service.GetFeeConfig(nil, nil, &reply))
+	require.Equal(defaultDynamicFeeConfig, reply)
+}
+
+func FuzzGetFeeState(f *testing.F) {
+	f.Fuzz(func(t *testing.T, capacity, excess uint64) {
+		require := require.New(t)
+
+		service, _ := defaultService(t)
+
+		var (
+			expectedState = gas.State{
+				Capacity: gas.Gas(capacity),
+				Excess:   gas.Gas(excess),
+			}
+			expectedTime  = time.Now()
+			expectedReply = GetFeeStateReply{
+				State: expectedState,
+				Price: gas.CalculatePrice(
+					defaultDynamicFeeConfig.MinPrice,
+					expectedState.Excess,
+					defaultDynamicFeeConfig.ExcessConversionConstant,
+				),
+				Time: expectedTime,
+			}
+		)
+
+		service.vm.ctx.Lock.Lock()
+		service.vm.state.SetFeeState(expectedState)
+		service.vm.state.SetTimestamp(expectedTime)
+		service.vm.ctx.Lock.Unlock()
+
+		var reply GetFeeStateReply
+		require.NoError(service.GetFeeState(nil, nil, &reply))
+		require.Equal(expectedReply, reply)
+	})
+}
+
+func TestGetCurrentValidatorsForL1(t *testing.T) {
+	subnetID := ids.GenerateTestID()
+
+	sk, err := localsigner.New()
+	require.NoError(t, err)
+	pk := sk.PublicKey()
+	pkBytes := bls.PublicKeyToUncompressedBytes(pk)
+
+	otherSK, err := localsigner.New()
+	require.NoError(t, err)
+	otherPK := otherSK.PublicKey()
+	otherPKBytes := bls.PublicKeyToUncompressedBytes(otherPK)
+
+	tests := []struct {
+		name         string
+		initial      []*state.Staker
+		l1Validators []state.L1Validator
+	}{
+		{
+			name: "empty_noop",
+		},
+		{
+			name: "initial_stakers",
+			initial: []*state.Staker{
+				{
+					TxID:      ids.GenerateTestID(),
+					SubnetID:  subnetID,
+					NodeID:    ids.GenerateTestNodeID(),
+					PublicKey: pk,
+					Weight:    1,
+					StartTime: time.Unix(0, 0),
+				},
+				{
+					TxID:      ids.GenerateTestID(),
+					SubnetID:  subnetID,
+					NodeID:    ids.GenerateTestNodeID(),
+					PublicKey: otherPK,
+					Weight:    1,
+					StartTime: time.Unix(1, 0),
+				},
+			},
+		},
+		{
+			name: "l1_validators",
+			l1Validators: []state.L1Validator{
+				{
+					ValidationID: ids.GenerateTestID(),
+					SubnetID:     subnetID,
+					NodeID:       ids.GenerateTestNodeID(),
+					StartTime:    0,
+					PublicKey:    pkBytes,
+					Weight:       1,
+				},
+				{
+					ValidationID: ids.GenerateTestID(),
+					SubnetID:     subnetID,
+					NodeID:       ids.GenerateTestNodeID(),
+					PublicKey:    otherPKBytes,
+					StartTime:    1,
+					Weight:       1,
+				},
+			},
+		},
+		{
+			name: "initial_stakers_l1_validators_mixed",
+			initial: []*state.Staker{
+				{
+					TxID:      ids.GenerateTestID(),
+					SubnetID:  subnetID,
+					NodeID:    ids.GenerateTestNodeID(),
+					PublicKey: pk,
+					Weight:    123123,
+					StartTime: time.Unix(0, 0),
+				},
+				{
+					TxID:      ids.GenerateTestID(),
+					SubnetID:  subnetID,
+					NodeID:    ids.GenerateTestNodeID(),
+					PublicKey: otherPK,
+					Weight:    1,
+					StartTime: time.Unix(2, 0),
+				},
+			},
+			l1Validators: []state.L1Validator{
+				{
+					ValidationID:      ids.GenerateTestID(),
+					SubnetID:          subnetID,
+					NodeID:            ids.GenerateTestNodeID(),
+					StartTime:         0,
+					PublicKey:         pkBytes,
+					Weight:            1,
+					EndAccumulatedFee: 1,
+					MinNonce:          2,
+				},
+				{
+					ValidationID:      ids.GenerateTestID(),
+					SubnetID:          subnetID,
+					NodeID:            ids.GenerateTestNodeID(),
+					PublicKey:         pkBytes,
+					StartTime:         2,
+					Weight:            1,
+					EndAccumulatedFee: 0,
+				},
+				{
+					ValidationID:      ids.GenerateTestID(),
+					SubnetID:          subnetID,
+					NodeID:            ids.GenerateTestNodeID(),
+					PublicKey:         otherPKBytes,
+					StartTime:         3,
+					Weight:            0,
+					EndAccumulatedFee: 1,
+				},
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require := require.New(t)
+
+			service, _ := defaultService(t)
+			service.vm.ctx.Lock.Lock()
+			stakersByTxID := make(map[ids.ID]*state.Staker)
+			for _, staker := range test.initial {
+				primaryStaker := &state.Staker{
+					TxID:      ids.GenerateTestID(),
+					SubnetID:  constants.PrimaryNetworkID,
+					NodeID:    staker.NodeID,
+					PublicKey: staker.PublicKey,
+					Weight:    5,
+					// start primary network staker 1 second before the subnet staker
+					StartTime: staker.StartTime.Add(-time.Second),
+					Priority:  platform.PrimaryNetworkValidatorCurrentPriority,
+				}
+				require.NoError(service.vm.state.PutCurrentValidator(primaryStaker))
+				staker.Priority = platform.SubnetPermissionedValidatorCurrentPriority
+				require.NoError(service.vm.state.PutCurrentValidator(staker))
+
+				stakersByTxID[staker.TxID] = staker
+			}
+
+			l1ValidatorsByVID := make(map[ids.ID]state.L1Validator)
+			if len(test.l1Validators) != 0 {
+				service.vm.state.SetSubnetToL1Conversion(subnetID,
+					state.SubnetToL1Conversion{
+						ConversionID: ids.GenerateTestID(),
+						ChainID:      ids.GenerateTestID(),
+						Addr:         []byte{'a', 'd', 'd', 'r'},
+					})
+			}
+
+			for _, l1Validator := range test.l1Validators {
+				deactivationOwner := message.PChainOwner{
+					Threshold: 1,
+					Addresses: []ids.ShortID{
+						ids.GenerateTestShortID(),
+					},
+				}
+
+				remainingBalanceOwner := message.PChainOwner{
+					Threshold: 1,
+					Addresses: []ids.ShortID{
+						ids.GenerateTestShortID(),
+					},
+				}
+
+				remainingBalanceOwnerBytes, err := platform.Codec.Marshal(platform.CodecVersion, remainingBalanceOwner)
+				require.NoError(err)
+				deactivationOwnerBytes, err := platform.Codec.Marshal(platform.CodecVersion, deactivationOwner)
+				require.NoError(err)
+				l1Validator.RemainingBalanceOwner = remainingBalanceOwnerBytes
+				l1Validator.DeactivationOwner = deactivationOwnerBytes
+
+				require.NoError(service.vm.state.PutL1Validator(l1Validator))
+
+				if l1Validator.Weight == 0 {
+					continue
+				}
+				l1ValidatorsByVID[l1Validator.ValidationID] = l1Validator
+			}
+
+			service.vm.state.SetHeight(0)
+			require.NoError(service.vm.state.Commit())
+			service.vm.ctx.Lock.Unlock()
+
+			testValidator := func(vdr any) ids.NodeID {
+				switch v := vdr.(type) {
+				case pchainapi.Staker:
+					staker, exists := stakersByTxID[v.TxID]
+					require.True(exists, "unexpected validator: %s", vdr)
+					require.Equal(staker.NodeID, v.NodeID)
+					require.Equal(avajson.Uint64(staker.Weight), v.Weight)
+					require.Equal(staker.StartTime.Unix(), int64(v.StartTime))
+					return v.NodeID
+				case pchainapi.APIL1Validator:
+					validator, exists := l1ValidatorsByVID[*v.ValidationID]
+					require.True(exists, "unexpected validator: %s", vdr)
+					require.Equal(validator.NodeID, v.NodeID)
+					require.Equal(avajson.Uint64(validator.Weight), v.Weight)
+					require.Equal(validator.StartTime, uint64(v.StartTime))
+					accruedFees := service.vm.state.GetAccruedFees()
+					require.Equal(avajson.Uint64(validator.EndAccumulatedFee-accruedFees), *v.Balance)
+					require.Equal(avajson.Uint64(validator.MinNonce), *v.MinNonce)
+					require.Equal(
+						types.JSONByteSlice(bls.PublicKeyToCompressedBytes(bls.PublicKeyFromValidUncompressedBytes(validator.PublicKey))),
+						*v.PublicKey)
+					var expectedRemainingBalanceOwner message.PChainOwner
+					_, err := platform.Codec.Unmarshal(validator.RemainingBalanceOwner, &expectedRemainingBalanceOwner)
+					require.NoError(err)
+					formattedRemainingBalanceOwner, err := service.addrManager.FormatLocalAddress(expectedRemainingBalanceOwner.Addresses[0])
+					require.NoError(err)
+					require.Equal(formattedRemainingBalanceOwner, v.RemainingBalanceOwner.Addresses[0])
+					require.Equal(avajson.Uint32(expectedRemainingBalanceOwner.Threshold), v.RemainingBalanceOwner.Threshold)
+					var expectedDeactivationOwner message.PChainOwner
+					_, err = platform.Codec.Unmarshal(validator.DeactivationOwner, &expectedDeactivationOwner)
+					require.NoError(err)
+					formattedDeactivationOwner, err := service.addrManager.FormatLocalAddress(expectedDeactivationOwner.Addresses[0])
+					require.NoError(err)
+					require.Equal(formattedDeactivationOwner, v.DeactivationOwner.Addresses[0])
+					require.Equal(avajson.Uint32(expectedDeactivationOwner.Threshold), v.DeactivationOwner.Threshold)
+					return v.NodeID
+				default:
+					t.Fatalf("unexpected validator type: %T", vdr)
+					return ids.NodeID{}
+				}
+			}
+
+			args := GetCurrentValidatorsArgs{
+				SubnetID: subnetID,
+			}
+			reply := GetCurrentValidatorsReply{}
+			require.NoError(service.GetCurrentValidators(&http.Request{}, &args, &reply))
+			require.Len(reply.Validators, len(stakersByTxID)+len(l1ValidatorsByVID))
+			for _, vdr := range reply.Validators {
+				testValidator(vdr)
+			}
+
+			// Test with a specific node ID
+			var nodeIDs []ids.NodeID
+			if len(stakersByTxID) > 0 {
+				// pick the first staker
+				nodeIDs = append(nodeIDs, maps.Values(stakersByTxID)[0].NodeID)
+			}
+			if len(l1ValidatorsByVID) > 0 {
+				nodeIDs = append(nodeIDs, maps.Values(l1ValidatorsByVID)[0].NodeID)
+			}
+
+			args.NodeIDs = nodeIDs
+			reply = GetCurrentValidatorsReply{}
+			require.NoError(service.GetCurrentValidators(&http.Request{}, &args, &reply))
+			require.Len(reply.Validators, len(nodeIDs))
+			for i, vdr := range reply.Validators {
+				nodeID := testValidator(vdr)
+				require.Equal(args.NodeIDs[i], nodeID)
+			}
+		})
+	}
+}
+
+func TestGetValidatorFeeConfig(t *testing.T) {
+	require := require.New(t)
+
+	service, _ := defaultService(t)
+
+	var reply fee.Config
+	require.NoError(service.GetValidatorFeeConfig(nil, nil, &reply))
+	require.Equal(defaultValidatorFeeConfig, reply)
+}
+
+func FuzzGetValidatorFeeState(f *testing.F) {
+	f.Fuzz(func(t *testing.T, l1ValidatorExcess uint64) {
+		require := require.New(t)
+
+		service, _ := defaultService(t)
+
+		var (
+			expectedL1ValidatorExcess = gas.Gas(l1ValidatorExcess)
+			expectedTime              = time.Now()
+			expectedReply             = GetValidatorFeeStateReply{
+				Excess: expectedL1ValidatorExcess,
+				Price: gas.CalculatePrice(
+					defaultValidatorFeeConfig.MinPrice,
+					expectedL1ValidatorExcess,
+					defaultValidatorFeeConfig.ExcessConversionConstant,
+				),
+				Time: expectedTime,
+			}
+		)
+
+		service.vm.ctx.Lock.Lock()
+		service.vm.state.SetL1ValidatorExcess(expectedL1ValidatorExcess)
+		service.vm.state.SetTimestamp(expectedTime)
+		service.vm.ctx.Lock.Unlock()
+
+		var reply GetValidatorFeeStateReply
+		require.NoError(service.GetValidatorFeeState(nil, nil, &reply))
+		require.Equal(expectedReply, reply)
+	})
 }

@@ -1,13 +1,11 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package common
 
-import (
-	"sync/atomic"
-)
+import "sync/atomic"
 
-var _ Haltable = &Halter{}
+var _ Haltable = (*Halter)(nil)
 
 type Haltable interface {
 	Halt()

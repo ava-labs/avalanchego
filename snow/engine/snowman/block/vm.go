@@ -1,9 +1,11 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package block
 
 import (
+	"context"
+
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
@@ -25,40 +27,67 @@ import (
 // Consensus will ensure the network agrees on the number at every block height.
 type ChainVM interface {
 	common.VM
+
 	Getter
+	Parser
 
 	// Attempt to create a new block from data contained in the VM.
 	//
 	// If the VM doesn't want to issue a new block, an error should be
 	// returned.
-	BuildBlock() (snowman.Block, error)
-
-	// Attempt to create a block from a stream of bytes.
-	//
-	// The block should be represented by the full byte array, without extra
-	// bytes.
-	ParseBlock([]byte) (snowman.Block, error)
+	BuildBlock(context.Context) (snowman.Block, error)
 
 	// Notify the VM of the currently preferred block.
 	//
 	// This should always be a block that has no children known to consensus.
-	SetPreference(ids.ID) error
+	SetPreference(ctx context.Context, blkID ids.ID) error
 
 	// LastAccepted returns the ID of the last accepted block.
 	//
 	// If no blocks have been accepted by consensus yet, it is assumed there is
 	// a definitionally accepted block, the Genesis block, that will be
 	// returned.
-	LastAccepted() (ids.ID, error)
+	LastAccepted(context.Context) (ids.ID, error)
+
+	// GetBlockIDAtHeight returns:
+	// - The ID of the block that was accepted with [height].
+	// - database.ErrNotFound if the [height] index is unknown.
+	//
+	// Note: A returned value of [database.ErrNotFound] typically means that the
+	//       underlying VM was state synced and does not have access to the
+	//       blockID at [height].
+	GetBlockIDAtHeight(ctx context.Context, height uint64) (ids.ID, error)
 }
 
 // Getter defines the functionality for fetching a block by its ID.
 type Getter interface {
 	// Attempt to load a block.
 	//
-	// If the block does not exist, an error should be returned.
+	// If the block does not exist, database.ErrNotFound should be returned.
 	//
-	// TODO: Update the invariant to report database.ErrNotFound if the
-	//       operation is missing.
-	GetBlock(ids.ID) (snowman.Block, error)
+	// It is expected that blocks that have been successfully verified should be
+	// returned correctly. It is also expected that blocks that have been
+	// accepted by the consensus engine should be able to be fetched. It is not
+	// required for blocks that have been rejected by the consensus engine to be
+	// able to be fetched.
+	GetBlock(ctx context.Context, blkID ids.ID) (snowman.Block, error)
+}
+
+// Parser defines the functionality for fetching a block by its bytes.
+type Parser interface {
+	// Attempt to create a block from a stream of bytes.
+	//
+	// The block should be represented by the full byte array, without extra
+	// bytes.
+	//
+	// It is expected for all historical blocks to be parseable.
+	ParseBlock(ctx context.Context, blockBytes []byte) (snowman.Block, error)
+}
+
+// ParseFunc defines a function that parses raw bytes into a block.
+type ParseFunc func(context.Context, []byte) (snowman.Block, error)
+
+// ParseBlock wraps a ParseFunc into a ParseBlock function, to be used by a Parser interface
+func (f ParseFunc) ParseBlock(ctx context.Context, blockBytes []byte) (snowman.Block, error) {
+	return f(ctx, blockBytes)
 }

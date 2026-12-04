@@ -1,344 +1,435 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package common
 
 import (
-	"github.com/ava-labs/avalanchego/health"
+	"context"
+	"time"
+
+	"github.com/ava-labs/avalanchego/api/health"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/utils/set"
 )
 
-// Engine describes the standard interface of a consensus engine
+// Engine describes the standard interface of a consensus engine.
+//
+// All nodeIDs are assumed to be authenticated.
+//
+// A consensus engine may recover after returning an error, but it isn't
+// required.
 type Engine interface {
 	Handler
 
-	// Return the context of the chain this engine is working on
-	Context() *snow.Context
-
-	// Returns true iff the chain is done bootstrapping
-	IsBootstrapped() bool
+	// Start engine operations from given request ID
+	Start(ctx context.Context, startReqID uint32) error
 
 	// Returns nil if the engine is healthy.
 	// Periodically called and reported through the health API
-	health.Checkable
-
-	// GetVM returns this engine's VM
-	GetVM() VM
+	health.Checker
 }
 
-// Handler defines the functions that are acted on the node
 type Handler interface {
-	ExternalHandler
-	InternalHandler
-}
-
-// ExternalHandler defines how a consensus engine reacts to messages and
-// requests from other validators
-type ExternalHandler interface {
-	FrontierHandler
+	AllGetsServer
+	StateSummaryFrontierHandler
+	AcceptedStateSummaryHandler
+	AcceptedFrontierHandler
 	AcceptedHandler
-	FetchHandler
+	AncestorsHandler
+	PutHandler
 	QueryHandler
+	ChitsHandler
+	AppHandler
+	InternalHandler
+	SimplexHandler
 }
 
-// FrontierHandler defines how a consensus engine reacts to frontier messages
-// from other validators. Returned errors should be treated as fatal and require
-// the chain to shutdown.
-type FrontierHandler interface {
-	// Notify this engine of a request for the accepted frontier of vertices.
-	//
-	// The accepted frontier is the set of accepted vertices that do not have
-	// any accepted descendants.
-	//
-	// This function can be called by any validator. It is not safe to assume
-	// this message is utilizing a unique requestID. However, the validatorID is
-	// assumed to be authenticated.
-	//
-	// This engine should respond with an AcceptedFrontier message with the same
-	// requestID, and the engine's current accepted frontier.
-	GetAcceptedFrontier(validatorID ids.ShortID, requestID uint32) error
+type AllGetsServer interface {
+	GetStateSummaryFrontierHandler
+	GetAcceptedStateSummaryHandler
+	GetAcceptedFrontierHandler
+	GetAcceptedHandler
+	GetAncestorsHandler
+	GetHandler
+}
 
-	// Notify this engine of an accepted frontier.
+type GetStateSummaryFrontierHandler interface {
+	// Notify this engine of a request for a StateSummaryFrontier message with
+	// the same requestID and the engine's most recently accepted state summary.
 	//
-	// This function can be called by any validator. It is not safe to assume
-	// this message is in response to a GetAcceptedFrontier message, is
-	// utilizing a unique requestID, or that the containerIDs from a valid
-	// frontier. However, the validatorID is  assumed to be authenticated.
-	AcceptedFrontier(
-		validatorID ids.ShortID,
+	// This function can be called by any node at any time.
+	GetStateSummaryFrontier(
+		ctx context.Context,
+		nodeID ids.NodeID,
 		requestID uint32,
-		containerIDs []ids.ID,
+	) error
+}
+
+type StateSummaryFrontierHandler interface {
+	// Notify this engine of the response to a previously sent
+	// GetStateSummaryFrontier message with the same requestID.
+	//
+	// It is not guaranteed that the summary bytes are from a valid state
+	// summary.
+	StateSummaryFrontier(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+		summary []byte,
 	) error
 
-	// Notify this engine that a get accepted frontier request it issued has
+	// Notify this engine that a GetStateSummaryFrontier request it issued has
 	// failed.
 	//
-	// This function will be called if the engine sent a GetAcceptedFrontier
-	// message that is not anticipated to be responded to. This could be because
-	// the recipient of the message is unknown or if the message request has
-	// timed out.
-	//
-	// The validatorID, and requestID, are assumed to be the same as those sent
-	// in the GetAcceptedFrontier message.
-	GetAcceptedFrontierFailed(validatorID ids.ShortID, requestID uint32) error
+	// This function will be called if a GetStateSummaryFrontier message with
+	// nodeID and requestID was previously sent by this engine and will not
+	// receive a response.
+	GetStateSummaryFrontierFailed(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+	) error
 }
 
-// AcceptedHandler defines how a consensus engine reacts to messages pertaining
-// to accepted containers from other validators. Functions only return fatal
-// errors if they occur.
-type AcceptedHandler interface {
-	// Notify this engine of a request to filter non-accepted vertices.
+type GetAcceptedStateSummaryHandler interface {
+	// Notify this engine of a request for an AcceptedStateSummary message with
+	// the same requestID and the state summary IDs at the requested heights.
+	// If this node doesn't have access to a state summary ID at a requested
+	// height, that height should be ignored.
 	//
-	// This function can be called by any validator. It is not safe to assume
-	// this message is utilizing a unique requestID. However, the validatorID is
-	// assumed to be authenticated.
-	//
-	// This engine should respond with an Accepted message with the same
-	// requestID, and the subset of the containerIDs that this node has decided
-	// are accepted.
-	GetAccepted(
-		validatorID ids.ShortID,
+	// This function can be called by any node at any time.
+	GetAcceptedStateSummary(
+		ctx context.Context,
+		nodeID ids.NodeID,
 		requestID uint32,
-		containerIDs []ids.ID,
+		heights set.Set[uint64],
+	) error
+}
+
+type AcceptedStateSummaryHandler interface {
+	// Notify this engine of the response to a previously sent
+	// GetAcceptedStateSummary message with the same requestID.
+	//
+	// It is not guaranteed that the summaryIDs have heights corresponding to
+	// the heights in the request.
+	AcceptedStateSummary(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+		summaryIDs set.Set[ids.ID],
 	) error
 
-	// Notify this engine of a set of accepted vertices.
+	// Notify this engine that a GetAcceptedStateSummary request it issued has
+	// failed.
 	//
-	// This function can be called by any validator. It is not safe to assume
-	// this message is in response to a GetAccepted message, is utilizing a
-	// unique requestID, or that the containerIDs are a subset of the
-	// containerIDs from a GetAccepted message. However, the validatorID is
-	// assumed to be authenticated.
-	Accepted(
-		validatorID ids.ShortID,
+	// This function will be called if a GetAcceptedStateSummary message with
+	// nodeID and requestID was previously sent by this engine and will not
+	// receive a response.
+	GetAcceptedStateSummaryFailed(
+		ctx context.Context,
+		nodeID ids.NodeID,
 		requestID uint32,
-		containerIDs []ids.ID,
 	) error
-
-	// Notify this engine that a get accepted request it issued has failed.
-	//
-	// This function will be called if the engine sent a GetAccepted message
-	// that is not anticipated to be responded to. This could be because the
-	// recipient of the message is unknown or if the message request has timed
-	// out.
-	//
-	// The validatorID, and requestID, are assumed to be the same as those sent
-	// in the GetAccepted message.
-	GetAcceptedFailed(validatorID ids.ShortID, requestID uint32) error
 }
 
-type AppHandler interface {
-	// Notify this engine of a request for data from [nodeID].
-	// This node should send an AppResponse to [nodeID] in response to
-	// this message using the same request ID.
-	// The VM may choose to not send a response to this request.
-	// The meaning of [request], and what should be sent in response to it,
-	// is application (VM) defined.
-	AppRequest(nodeID ids.ShortID, requestID uint32, request []byte) error
-
-	// Notify this engine that an AppRequest message it sent to
-	// [nodeID] with request ID [requestID] failed.
-	// This may be because the request timed out or because the message
-	// couldn't be sent to [nodeID].
-	// An AppResponse with the same [nodeID] and [requestID] may be received
-	// later; if so, it should be ignored.
-	AppRequestFailed(nodeID ids.ShortID, requestID uint32) error
-
-	// Notify this engine of a response to the AppRequest message it sent
-	// to [nodeID] with request ID [requestID].
-	// The meaning of [response] is application (VM) defined.
-	AppResponse(nodeID ids.ShortID, requestID uint32, response []byte) error
-
-	// Notify this engine of a gossip message from [nodeID].
-	// This message is not expected in response to any event, and it does
-	// not need to be responded to.
-	// The meaning of [msg] is application (VM) defined.
-	AppGossip(nodeID ids.ShortID, msg []byte) error
+type GetAcceptedFrontierHandler interface {
+	// Notify this engine of a request for an AcceptedFrontier message with the
+	// same requestID and the ID of the most recently accepted container.
+	//
+	// This function can be called by any node at any time.
+	GetAcceptedFrontier(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+	) error
 }
 
-// FetchHandler defines how a consensus engine reacts to retrieval messages from
-// other validators. Functions only return fatal errors if they occur.
-type FetchHandler interface {
-	AppHandler
-
-	// Notify this engine of a request for a container.
-	//
-	// This function can be called by any validator. It is not safe to assume
-	// this message is utilizing a unique requestID. It is also not safe to
-	// assume the requested containerID exists. However, the validatorID is
-	// assumed to be authenticated.
-	//
-	// There should never be a situation where a virtuous node sends a Get
-	// request to another virtuous node that does not have the requested
-	// container. Unless that container was pruned from the active set.
-	//
-	// This engine should respond with a Put message with the same requestID if
-	// the container was locally available. Otherwise, the message can be safely
-	// dropped.
-	Get(validatorID ids.ShortID, requestID uint32, containerID ids.ID) error
-
-	// Notify this engine of a request for a container and its ancestors.
-	// The request is from validator [validatorID]. The requested container is [containerID].
-	//
-	// This function can be called by any validator. It is not safe to assume
-	// this message is utilizing a unique requestID. It is also not safe to
-	// assume the requested containerID exists. However, the validatorID is
-	// assumed to be authenticated.
-	//
-	// This engine should respond with a MultiPut message with the same requestID,
-	// which contains [containerID] as well as its ancestors. See MultiPut's documentation.
-	//
-	// If this engine doesn't have some ancestors, it should reply with its best effort attempt at getting them.
-	// If this engine doesn't have [containerID] it can ignore this message.
-	GetAncestors(validatorID ids.ShortID, requestID uint32, containerID ids.ID) error
-
-	// Notify this engine of a container.
-	//
-	// This function can be called by any validator. It is not safe to assume
-	// this message is utilizing a unique requestID or even that the containerID
-	// matches the ID of the container bytes. However, the validatorID is
-	// assumed to be authenticated.
-	//
-	// This engine needs to request and receive missing ancestors of the
-	// container before adding the container to consensus. Once all ancestor
-	// containers are added, pushes the container into the consensus.
-	Put(
-		validatorID ids.ShortID,
+type AcceptedFrontierHandler interface {
+	// Notify this engine of the response to a previously sent
+	// GetAcceptedFrontier message with the same requestID.
+	AcceptedFrontier(
+		ctx context.Context,
+		nodeID ids.NodeID,
 		requestID uint32,
 		containerID ids.ID,
-		container []byte,
 	) error
 
-	// Notify this engine of multiple containers.
-	// Each element of [containers] is the byte representation of a container.
+	// Notify this engine that a GetAcceptedFrontier request it issued has
+	// failed.
 	//
-	// This should only be called during bootstrapping, and in response to a GetAncestors message to
-	// [validatorID] with request ID [requestID]. This call should contain the container requested in
-	// that message, along with ancestors.
-	// The containers should be in BFS order (ie the first container must be the container
-	// requested in the GetAncestors message and further back ancestors are later in [containers]
+	// This function will be called if a GetAcceptedFrontier message with
+	// nodeID and requestID was previously sent by this engine and will not
+	// receive a response.
+	GetAcceptedFrontierFailed(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+	) error
+}
+
+type GetAcceptedHandler interface {
+	// Notify this engine of a request for an Accepted message with the same
+	// requestID and the subset of containerIDs that this node has accepted.
 	//
-	// It is not safe to assume this message is in response to a GetAncestor message, that this
-	// message has a unique requestID or that any of the containers in [containers] are valid.
-	// However, the validatorID is assumed to be authenticated.
-	MultiPut(
-		validatorID ids.ShortID,
+	// This function can be called by any node at any time.
+	GetAccepted(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+		containerIDs set.Set[ids.ID],
+	) error
+}
+
+type AcceptedHandler interface {
+	// Notify this engine of the response to a previously sent GetAccepted
+	// message with the same requestID.
+	//
+	// It is not guaranteed that the containerIDs are a subset of the
+	// containerIDs provided in the request.
+	Accepted(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+		containerIDs set.Set[ids.ID],
+	) error
+
+	// Notify this engine that a GetAccepted request it issued has failed.
+	//
+	// This function will be called if a GetAccepted message with nodeID and
+	// requestID was previously sent by this engine and will not receive a
+	// response.
+	GetAcceptedFailed(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+	) error
+}
+
+type GetAncestorsHandler interface {
+	// Notify this engine of a request for an Ancestors message with the same
+	// requestID, containerID, and some of its ancestors on a best effort basis.
+	//
+	// This function can be called by any node at any time.
+	GetAncestors(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+		containerID ids.ID,
+	) error
+}
+
+type AncestorsHandler interface {
+	// Notify this engine of the response to a previously sent GetAncestors
+	// message with the same requestID.
+	//
+	// It is expected, but not guaranteed, that the first element in containers
+	// should be the container referenced in the request and that the rest of
+	// the containers should be referenced by a prior container in the list.
+	Ancestors(
+		ctx context.Context,
+		nodeID ids.NodeID,
 		requestID uint32,
 		containers [][]byte,
 	) error
 
-	// Notify this engine that a get request it issued has failed.
-	//
-	// This function will be called if the engine sent a Get message that is not
-	// anticipated to be responded to. This could be because the recipient of
-	// the message is unknown or if the message request has timed out.
-	//
-	// The validatorID and requestID are assumed to be the same as those sent in
-	// the Get message.
-	GetFailed(validatorID ids.ShortID, requestID uint32) error
-
 	// Notify this engine that a GetAncestors request it issued has failed.
 	//
-	// This function will be called if the engine sent a GetAncestors message that is not
-	// anticipated to be responded to. This could be because the recipient of
-	// the message is unknown or if the message request has timed out.
-	//
-	// The validatorID and requestID are assumed to be the same as those sent in
-	// the GetAncestors message.
-	GetAncestorsFailed(validatorID ids.ShortID, requestID uint32) error
+	// This function will be called if a GetAncestors message with nodeID and
+	// requestID was previously sent by this engine and will not receive a
+	// response.
+	GetAncestorsFailed(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+	) error
 }
 
-// QueryHandler defines how a consensus engine reacts to query messages from
-// other validators. Functions only return fatal errors if they occur.
-type QueryHandler interface {
-	// Notify this engine of a request for our preferences.
+type GetHandler interface {
+	// Notify this engine of a request for a Put message with the same requestID
+	// and the container whose ID is containerID.
 	//
-	// This function can be called by any validator. It is not safe to assume
-	// this message is utilizing a unique requestID. However, the validatorID is
-	// assumed to be authenticated.
-	//
-	// If the container or its ancestry is incomplete, this engine is expected
-	// to request the missing containers from the validator. Once the ancestry
-	// is complete, this engine should send this validator the current
-	// preferences in a Chits message. The Chits message should have the same
-	// requestID that was passed in here.
-	PullQuery(
-		validatorID ids.ShortID,
+	// This function can be called by any node at any time.
+	Get(
+		ctx context.Context,
+		nodeID ids.NodeID,
 		requestID uint32,
 		containerID ids.ID,
 	) error
+}
 
-	// Notify this engine of a request for our preferences.
+type PutHandler interface {
+	// Notify this engine of either the response to a previously sent Get
+	// message with the same requestID or an unsolicited container if the
+	// requestID is MaxUint32.
 	//
-	// This function can be called by any validator. It is not safe to assume
-	// this message is utilizing a unique requestID or even that the containerID
-	// matches the ID of the container bytes. However, the validatorID is
-	// assumed to be authenticated.
-	//
-	// This function is meant to behave the same way as PullQuery, except the
-	// container is optimistically provided to potentially remove the need for
-	// a series of Get/Put messages.
-	//
-	// If the ancestry of the container is incomplete, this engine is expected
-	// to request the ancestry from the validator. Once the ancestry is
-	// complete, this engine should send this validator the current preferences
-	// in a Chits message. The Chits message should have the same requestID that
-	// was passed in here.
-	PushQuery(
-		validatorID ids.ShortID,
+	// It is not guaranteed that container can be parsed or issued.
+	Put(
+		ctx context.Context,
+		nodeID ids.NodeID,
 		requestID uint32,
-		containerID ids.ID,
 		container []byte,
 	) error
 
-	// Notify this engine of the specified validators preferences.
+	// Notify this engine that a Get request it issued has failed.
 	//
-	// This function can be called by any validator. It is not safe to assume
-	// this message is in response to a PullQuery or a PushQuery message.
-	// However, the validatorID is assumed to be authenticated.
-	Chits(validatorID ids.ShortID, requestID uint32, containerIDs []ids.ID) error
-
-	// Notify this engine that a query it issued has failed.
-	//
-	// This function will be called if the engine sent a PullQuery or PushQuery
-	// message that is not anticipated to be responded to. This could be because
-	// the recipient of the message is unknown or if the message request has
-	// timed out.
-	//
-	// The validatorID and the requestID are assumed to be the same as those
-	// sent in the Query message.
-	QueryFailed(validatorID ids.ShortID, requestID uint32) error
+	// This function will be called if a Get message with nodeID and requestID
+	// was previously sent by this engine and will not receive a response.
+	GetFailed(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+	) error
 }
 
-// InternalHandler defines how this consensus engine reacts to messages from
-// other components of this validator. Functions only return fatal errors if
-// they occur.
+type QueryHandler interface {
+	// Notify this engine of a request for a Chits message with the same
+	// requestID.
+	//
+	// If the provided containerID is not processing, the engine is expected to
+	// respond with the node's current preferences before attempting to issue
+	// it.
+	//
+	// This function can be called by any node at any time.
+	PullQuery(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+		containerID ids.ID,
+		requestedHeight uint64,
+	) error
+
+	// Notify this engine of a request for a Chits message with the same
+	// requestID.
+	//
+	// If the provided container is not processing, the engine is expected to
+	// respond with the node's current preferences before attempting to issue
+	// it.
+	//
+	// It is not guaranteed that container can be parsed or issued.
+	//
+	// This function can be called by any node at any time.
+	PushQuery(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+		container []byte,
+		requestedHeight uint64,
+	) error
+}
+
+type ChitsHandler interface {
+	// Notify this engine of the response to a previously sent PullQuery or
+	// PushQuery message with the same requestID.
+	//
+	// It is expected, but not guaranteed, that preferredIDAtHeight
+	// transitively references acceptedID.
+	Chits(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+		preferredIDAtHeight ids.ID,
+		acceptedID ids.ID,
+		acceptedHeight uint64,
+	) error
+
+	// Notify this engine that a Query request it issued has failed.
+	//
+	// This function will be called if a PullQuery or PushQuery message with
+	// nodeID and requestID was previously sent by this engine and will not
+	// receive a response.
+	QueryFailed(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+	) error
+}
+
+type AppHandler interface {
+	AppRequestHandler
+	AppResponseHandler
+	AppGossipHandler
+}
+
+type AppRequestHandler interface {
+	// Notify this engine of a request for an AppResponse with the same
+	// requestID.
+	//
+	// The meaning of request, and what should be sent in response to it, is
+	// application (VM) specific.
+	//
+	// It is not guaranteed that request is well-formed or valid.
+	//
+	// This function can be called by any node at any time.
+	AppRequest(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+		deadline time.Time,
+		request []byte,
+	) error
+}
+
+type AppResponseHandler interface {
+	// Notify this engine of the response to a previously sent AppRequest with
+	// the same requestID.
+	//
+	// The meaning of response is application (VM) specific.
+	//
+	// It is not guaranteed that response is well-formed or valid.
+	AppResponse(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+		response []byte,
+	) error
+
+	// Notify this engine that an AppRequest it issued has failed.
+	//
+	// This function will be called if an AppRequest message with nodeID and
+	// requestID was previously sent by this engine and will not receive a
+	// response.
+	AppRequestFailed(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		requestID uint32,
+		appErr *AppError,
+	) error
+}
+
+type AppGossipHandler interface {
+	// Notify this engine of a gossip message from nodeID.
+	//
+	// The meaning of msg is application (VM) specific, and the VM defines how
+	// to react to this message.
+	//
+	// This message is not expected in response to any event, and it does not
+	// need to be responded to.
+	AppGossip(
+		ctx context.Context,
+		nodeID ids.NodeID,
+		msg []byte,
+	) error
+}
+
 type InternalHandler interface {
-	// Notify this engine that a registered timeout has fired.
-	Timeout() error
+	// Notify this engine of peer changes.
+	validators.Connector
 
 	// Gossip to the network a container on the accepted frontier
-	Gossip() error
-
-	// Halt this engine.
-	//
-	// This function will be called before the environment starts exiting. This
-	// function is slightly special, in that it does not expect the chain's
-	// context lock to be held before calling this function.
-	Halt()
+	Gossip(context.Context) error
 
 	// Shutdown this engine.
 	//
 	// This function will be called when the environment is exiting.
-	Shutdown() error
+	Shutdown(context.Context) error
 
 	// Notify this engine of a message from the virtual machine.
-	Notify(Message) error
+	Notify(context.Context, Message) error
+}
 
-	// Notify this engine of a new peer.
-	Connected(validatorID ids.ShortID) error
-
-	// Notify this engine of a removed peer.
-	Disconnected(validatorID ids.ShortID) error
+type SimplexHandler interface {
+	// Notify this engine of a simplex message from nodeID.
+	Simplex(ctx context.Context, nodeID ids.NodeID, msg *p2p.Simplex) error
 }

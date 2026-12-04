@@ -1,16 +1,12 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package wrappers
 
 import (
-	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"math"
-
-	"github.com/ava-labs/avalanchego/utils"
-	"github.com/ava-labs/avalanchego/utils/hashing"
 )
 
 const (
@@ -26,16 +22,20 @@ const (
 	LongLen = 8
 	// BoolLen is the number of bytes per bool
 	BoolLen = 1
-	// IPLen is the number of bytes per IP
-	IPLen = 16 + ShortLen
 )
 
+func StringLen(str string) int {
+	// note: there is a max length for string ([MaxStringLen])
+	// we defer to PackString checking whether str is within limits
+	return ShortLen + len(str)
+}
+
 var (
-	errBadLength      = errors.New("packer has insufficient length for input")
-	errNegativeOffset = errors.New("negative offset")
-	errInvalidInput   = errors.New("input does not match expected format")
-	errBadType        = errors.New("wrong type passed")
-	errBadBool        = errors.New("unexpected value when unpacking bool")
+	ErrInsufficientLength = errors.New("packer has insufficient length for input")
+	errNegativeOffset     = errors.New("negative offset")
+	errInvalidInput       = errors.New("input does not match expected format")
+	errBadBool            = errors.New("unexpected value when unpacking bool")
+	errOversized          = errors.New("size is larger than limit")
 )
 
 // Packer packs and unpacks a byte array from/to standard values
@@ -50,42 +50,9 @@ type Packer struct {
 	Offset int
 }
 
-// CheckSpace requires that there is at least [bytes] of write space left in the
-// byte array. If this is not true, an error is added to the packer
-func (p *Packer) CheckSpace(bytes int) {
-	switch {
-	case p.Offset < 0:
-		p.Add(errNegativeOffset)
-	case bytes < 0:
-		p.Add(errInvalidInput)
-	case len(p.Bytes)-p.Offset < bytes:
-		p.Add(errBadLength)
-	}
-}
-
-// Expand ensures that there is [bytes] bytes left of space in the byte slice.
-// If this is not allowed due to the maximum size, an error is added to the packer
-// In order to understand this code, its important to understand the difference
-// between a slice's length and its capacity.
-func (p *Packer) Expand(bytes int) {
-	neededSize := bytes + p.Offset // Need byte slice's length to be at least [neededSize]
-	switch {
-	case neededSize <= len(p.Bytes): // Byte slice has sufficient length already
-		return
-	case neededSize > p.MaxSize: // Lengthening the byte slice would cause it to grow too large
-		p.Err = errBadLength
-		return
-	case neededSize <= cap(p.Bytes): // Byte slice has sufficient capacity to lengthen it without mem alloc
-		p.Bytes = p.Bytes[:neededSize]
-		return
-	default: // Add capacity/length to byte slice
-		p.Bytes = append(p.Bytes[:cap(p.Bytes)], make([]byte, neededSize-cap(p.Bytes))...)
-	}
-}
-
 // PackByte append a byte to the byte array
 func (p *Packer) PackByte(val byte) {
-	p.Expand(ByteLen)
+	p.expand(ByteLen)
 	if p.Errored() {
 		return
 	}
@@ -96,19 +63,19 @@ func (p *Packer) PackByte(val byte) {
 
 // UnpackByte unpack a byte from the byte array
 func (p *Packer) UnpackByte() byte {
-	p.CheckSpace(ByteLen)
+	p.checkSpace(ByteLen)
 	if p.Errored() {
 		return 0
 	}
 
 	val := p.Bytes[p.Offset]
-	p.Offset++
+	p.Offset += ByteLen
 	return val
 }
 
 // PackShort append a short to the byte array
 func (p *Packer) PackShort(val uint16) {
-	p.Expand(ShortLen)
+	p.expand(ShortLen)
 	if p.Errored() {
 		return
 	}
@@ -119,7 +86,7 @@ func (p *Packer) PackShort(val uint16) {
 
 // UnpackShort unpack a short from the byte array
 func (p *Packer) UnpackShort() uint16 {
-	p.CheckSpace(ShortLen)
+	p.checkSpace(ShortLen)
 	if p.Errored() {
 		return 0
 	}
@@ -131,7 +98,7 @@ func (p *Packer) UnpackShort() uint16 {
 
 // PackInt append an int to the byte array
 func (p *Packer) PackInt(val uint32) {
-	p.Expand(IntLen)
+	p.expand(IntLen)
 	if p.Errored() {
 		return
 	}
@@ -142,7 +109,7 @@ func (p *Packer) PackInt(val uint32) {
 
 // UnpackInt unpack an int from the byte array
 func (p *Packer) UnpackInt() uint32 {
-	p.CheckSpace(IntLen)
+	p.checkSpace(IntLen)
 	if p.Errored() {
 		return 0
 	}
@@ -154,7 +121,7 @@ func (p *Packer) UnpackInt() uint32 {
 
 // PackLong append a long to the byte array
 func (p *Packer) PackLong(val uint64) {
-	p.Expand(LongLen)
+	p.expand(LongLen)
 	if p.Errored() {
 		return
 	}
@@ -165,7 +132,7 @@ func (p *Packer) PackLong(val uint64) {
 
 // UnpackLong unpack a long from the byte array
 func (p *Packer) UnpackLong() uint64 {
-	p.CheckSpace(LongLen)
+	p.checkSpace(LongLen)
 	if p.Errored() {
 		return 0
 	}
@@ -201,7 +168,7 @@ func (p *Packer) UnpackBool() bool {
 // PackFixedBytes append a byte slice, with no length descriptor to the byte
 // array
 func (p *Packer) PackFixedBytes(bytes []byte) {
-	p.Expand(len(bytes))
+	p.expand(len(bytes))
 	if p.Errored() {
 		return
 	}
@@ -213,7 +180,7 @@ func (p *Packer) PackFixedBytes(bytes []byte) {
 // UnpackFixedBytes unpack a byte slice, with no length descriptor from the byte
 // array
 func (p *Packer) UnpackFixedBytes(size int) []byte {
-	p.CheckSpace(size)
+	p.checkSpace(size)
 	if p.Errored() {
 		return nil
 	}
@@ -235,42 +202,15 @@ func (p *Packer) UnpackBytes() []byte {
 	return p.UnpackFixedBytes(int(size))
 }
 
-// PackFixedByteSlices append a byte slice slice to the byte array
-func (p *Packer) PackFixedByteSlices(byteSlices [][]byte) {
-	p.PackInt(uint32(len(byteSlices)))
-	for _, bytes := range byteSlices {
-		p.PackFixedBytes(bytes)
+// UnpackLimitedBytes unpacks a byte slice. If the size of the slice is greater
+// than [limit], adds [errOversized] to the packer and returns nil.
+func (p *Packer) UnpackLimitedBytes(limit uint32) []byte {
+	size := p.UnpackInt()
+	if size > limit {
+		p.Add(errOversized)
+		return nil
 	}
-}
-
-// UnpackFixedByteSlices returns a byte slice slice from the byte array.
-// Each byte slice has the specified size. The number of byte slices is
-// read from the byte array.
-func (p *Packer) UnpackFixedByteSlices(size int) [][]byte {
-	sliceSize := p.UnpackInt()
-	bytes := [][]byte(nil)
-	for i := uint32(0); i < sliceSize && !p.Errored(); i++ {
-		bytes = append(bytes, p.UnpackFixedBytes(size))
-	}
-	return bytes
-}
-
-// Pack2DByteSlice append a 2D byte slice to the byte array
-func (p *Packer) Pack2DByteSlice(byteSlices [][]byte) {
-	p.PackInt(uint32(len(byteSlices)))
-	for _, bytes := range byteSlices {
-		p.PackBytes(bytes)
-	}
-}
-
-// Unpack2DByteSlice returns a 2D byte slice from the byte array.
-func (p *Packer) Unpack2DByteSlice() [][]byte {
-	sliceSize := p.UnpackInt()
-	bytes := [][]byte(nil)
-	for i := uint32(0); i < sliceSize && !p.Errored(); i++ {
-		bytes = append(bytes, p.UnpackBytes())
-	}
-	return bytes
+	return p.UnpackFixedBytes(int(size))
 }
 
 // PackStr append a string to the byte array
@@ -278,6 +218,7 @@ func (p *Packer) PackStr(str string) {
 	strSize := len(str)
 	if strSize > MaxStringLen {
 		p.Add(errInvalidInput)
+		return
 	}
 	p.PackShort(uint16(strSize))
 	p.PackFixedBytes([]byte(str))
@@ -289,295 +230,46 @@ func (p *Packer) UnpackStr() string {
 	return string(p.UnpackFixedBytes(int(strSize)))
 }
 
-// PackIP packs an ip port pair to the byte array
-func (p *Packer) PackIP(ip utils.IPDesc) {
-	p.PackFixedBytes(ip.IP.To16())
-	p.PackShort(ip.Port)
+// UnpackLimitedStr unpacks a string. If the size of the string is greater than
+// [limit], adds [errOversized] to the packer and returns the empty string.
+func (p *Packer) UnpackLimitedStr(limit uint16) string {
+	strSize := p.UnpackShort()
+	if strSize > limit {
+		p.Add(errOversized)
+		return ""
+	}
+	return string(p.UnpackFixedBytes(int(strSize)))
 }
 
-// UnpackIP unpacks an ip port pair from the byte array
-func (p *Packer) UnpackIP() utils.IPDesc {
-	ip := p.UnpackFixedBytes(16)
-	port := p.UnpackShort()
-	return utils.IPDesc{
-		IP:   ip,
-		Port: port,
+// checkSpace requires that there is at least [bytes] of write space left in the
+// byte array. If this is not true, an error is added to the packer
+func (p *Packer) checkSpace(bytes int) {
+	switch {
+	case p.Offset < 0:
+		p.Add(errNegativeOffset)
+	case bytes < 0:
+		p.Add(errInvalidInput)
+	case len(p.Bytes)-p.Offset < bytes:
+		p.Add(ErrInsufficientLength)
 	}
 }
 
-// PackIPs unpacks an ip port pair slice from the byte array
-func (p *Packer) PackIPs(ips []utils.IPDesc) {
-	p.PackInt(uint32(len(ips)))
-	for i := 0; i < len(ips) && !p.Errored(); i++ {
-		p.PackIP(ips[i])
+// expand ensures that there is [bytes] bytes left of space in the byte slice.
+// If this is not allowed due to the maximum size, an error is added to the packer
+// In order to understand this code, its important to understand the difference
+// between a slice's length and its capacity.
+func (p *Packer) expand(bytes int) {
+	neededSize := bytes + p.Offset // Need byte slice's length to be at least [neededSize]
+	switch {
+	case neededSize <= len(p.Bytes): // Byte slice has sufficient length already
+		return
+	case neededSize > p.MaxSize: // Lengthening the byte slice would cause it to grow too large
+		p.Err = ErrInsufficientLength
+		return
+	case neededSize <= cap(p.Bytes): // Byte slice has sufficient capacity to lengthen it without mem alloc
+		p.Bytes = p.Bytes[:neededSize]
+		return
+	default: // Add capacity/length to byte slice
+		p.Bytes = append(p.Bytes[:cap(p.Bytes)], make([]byte, neededSize-cap(p.Bytes))...)
 	}
-}
-
-// UnpackIPs unpacks an ip port pair slice from the byte array
-func (p *Packer) UnpackIPs() []utils.IPDesc {
-	sliceSize := p.UnpackInt()
-	ips := []utils.IPDesc(nil)
-	for i := uint32(0); i < sliceSize && !p.Errored(); i++ {
-		ips = append(ips, p.UnpackIP())
-	}
-	return ips
-}
-
-// TryPackByte attempts to pack the value as a byte
-func TryPackByte(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.(uint8); ok {
-		packer.PackByte(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpackByte attempts to unpack a value as a byte
-func TryUnpackByte(packer *Packer) interface{} {
-	return packer.UnpackByte()
-}
-
-// TryPackShort attempts to pack the value as a short
-func TryPackShort(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.(uint16); ok {
-		packer.PackShort(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpackShort attempts to unpack a value as a short
-func TryUnpackShort(packer *Packer) interface{} {
-	return packer.UnpackShort()
-}
-
-// TryPackInt attempts to pack the value as an int
-func TryPackInt(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.(uint32); ok {
-		packer.PackInt(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpackInt attempts to unpack a value as an int
-func TryUnpackInt(packer *Packer) interface{} {
-	return packer.UnpackInt()
-}
-
-// TryPackLong attempts to pack the value as a long
-func TryPackLong(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.(uint64); ok {
-		packer.PackLong(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpackLong attempts to unpack a value as a long
-func TryUnpackLong(packer *Packer) interface{} {
-	return packer.UnpackLong()
-}
-
-// TryPackHash attempts to pack the value as a 32-byte sequence
-func TryPackHash(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.([]byte); ok {
-		packer.PackFixedBytes(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpackHash attempts to unpack the value as a 32-byte sequence
-func TryUnpackHash(packer *Packer) interface{} {
-	return packer.UnpackFixedBytes(hashing.HashLen)
-}
-
-// TryPackHashes attempts to pack the value as a list of 32-byte sequences
-func TryPackHashes(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.([][]byte); ok {
-		packer.PackFixedByteSlices(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpackHashes attempts to unpack the value as a list of 32-byte sequences
-func TryUnpackHashes(packer *Packer) interface{} {
-	return packer.UnpackFixedByteSlices(hashing.HashLen)
-}
-
-// TryPackAddr attempts to pack the value as a 20-byte sequence
-func TryPackAddr(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.([]byte); ok {
-		packer.PackFixedBytes(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpackAddr attempts to unpack the value as a 20-byte sequence
-func TryUnpackAddr(packer *Packer) interface{} {
-	return packer.UnpackFixedBytes(hashing.AddrLen)
-}
-
-// TryPackAddrList attempts to pack the value as a list of 20-byte sequences
-func TryPackAddrList(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.([][]byte); ok {
-		packer.PackFixedByteSlices(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpackAddrList attempts to unpack the value as a list of 20-byte sequences
-func TryUnpackAddrList(packer *Packer) interface{} {
-	return packer.UnpackFixedByteSlices(hashing.AddrLen)
-}
-
-// TryPackBytes attempts to pack the value as a list of bytes
-func TryPackBytes(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.([]byte); ok {
-		packer.PackBytes(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpackBytes attempts to unpack the value as a list of bytes
-func TryUnpackBytes(packer *Packer) interface{} {
-	return packer.UnpackBytes()
-}
-
-// TryPack2DBytes attempts to pack the value as a 2D byte slice
-func TryPack2DBytes(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.([][]byte); ok {
-		packer.Pack2DByteSlice(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpack2DBytes attempts to unpack the value as a 2D byte slice
-func TryUnpack2DBytes(packer *Packer) interface{} {
-	return packer.Unpack2DByteSlice()
-}
-
-// TryPackStr attempts to pack the value as a string
-func TryPackStr(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.(string); ok {
-		packer.PackStr(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpackStr attempts to unpack the value as a string
-func TryUnpackStr(packer *Packer) interface{} {
-	return packer.UnpackStr()
-}
-
-// TryPackIP attempts to pack the value as an ip port pair
-func TryPackIP(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.(utils.IPDesc); ok {
-		packer.PackIP(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpackIP attempts to unpack the value as an ip port pair
-func TryUnpackIP(packer *Packer) interface{} {
-	return packer.UnpackIP()
-}
-
-// TryPackIPList attempts to pack the value as an ip port pair list
-func TryPackIPList(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.([]utils.IPDesc); ok {
-		packer.PackIPs(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-// TryUnpackIPList attempts to unpack the value as an ip port pair list
-func TryUnpackIPList(packer *Packer) interface{} {
-	return packer.UnpackIPs()
-}
-
-func TryPackX509Certificate(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.(*x509.Certificate); ok {
-		packer.PackX509Certificate(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-func TryUnpackX509Certificate(packer *Packer) interface{} {
-	return packer.UnpackX509Certificate()
-}
-
-func (p *Packer) PackX509Certificate(cert *x509.Certificate) {
-	p.PackBytes(cert.Raw)
-}
-
-func (p *Packer) UnpackX509Certificate() *x509.Certificate {
-	b := p.UnpackBytes()
-	if len(b) == 0 {
-		return nil
-	}
-	cert, err := x509.ParseCertificate(b)
-	if err != nil {
-		p.Add(err)
-		return nil
-	}
-	return cert
-}
-
-func TryPackIPCert(packer *Packer, valIntf interface{}) {
-	if val, ok := valIntf.(utils.IPCertDesc); ok {
-		packer.PackIPCert(val)
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-func TryUnpackIPCert(packer *Packer) interface{} {
-	return packer.UnpackIPCert()
-}
-
-func (p *Packer) PackIPCert(ipCert utils.IPCertDesc) {
-	p.PackX509Certificate(ipCert.Cert)
-	p.PackIP(ipCert.IPDesc)
-	p.PackLong(ipCert.Time)
-	p.PackBytes(ipCert.Signature)
-}
-
-func (p *Packer) UnpackIPCert() utils.IPCertDesc {
-	var ipCert utils.IPCertDesc
-	ipCert.Cert = p.UnpackX509Certificate()
-	ipCert.IPDesc = p.UnpackIP()
-	ipCert.Time = p.UnpackLong()
-	ipCert.Signature = p.UnpackBytes()
-	return ipCert
-}
-
-func TryPackIPCertList(packer *Packer, valIntf interface{}) {
-	if ipCertList, ok := valIntf.([]utils.IPCertDesc); ok {
-		packer.PackInt(uint32(len(ipCertList)))
-		for _, ipc := range ipCertList {
-			packer.PackIPCert(ipc)
-		}
-	} else {
-		packer.Add(errBadType)
-	}
-}
-
-func TryUnpackIPCertList(packer *Packer) interface{} {
-	sliceSize := packer.UnpackInt()
-	ips := []utils.IPCertDesc(nil)
-	for i := uint32(0); i < sliceSize && !packer.Errored(); i++ {
-		ips = append(ips, packer.UnpackIPCert())
-	}
-	return ips
 }

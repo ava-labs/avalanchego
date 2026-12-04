@@ -1,19 +1,22 @@
-// (c) 2019-2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package throttling
 
 import (
+	"net/netip"
 	"sync"
 	"time"
 
-	"github.com/ava-labs/avalanchego/utils/logging"
-	"github.com/ava-labs/avalanchego/utils/timer"
+	"github.com/ava-labs/avalanchego/utils/set"
+	"github.com/ava-labs/avalanchego/utils/timer/mockable"
+
+	timerpkg "github.com/ava-labs/avalanchego/utils/timer"
 )
 
 var (
-	_ InboundConnUpgradeThrottler = &inboundConnUpgradeThrottler{}
-	_ InboundConnUpgradeThrottler = &noInboundConnUpgradeThrottler{}
+	_ InboundConnUpgradeThrottler = (*inboundConnUpgradeThrottler)(nil)
+	_ InboundConnUpgradeThrottler = (*noInboundConnUpgradeThrottler)(nil)
 )
 
 // InboundConnUpgradeThrottler returns whether we should upgrade an inbound connection from IP [ipStr].
@@ -32,8 +35,9 @@ type InboundConnUpgradeThrottler interface {
 	Stop()
 	// Returns whether we should upgrade an inbound connection from [ipStr].
 	// Must only be called after [Dispatch] has been called.
+	// If [ip] is a local IP, this method always returns true.
 	// Must not be called after [Stop] has been called.
-	ShouldUpgrade(ipStr string) bool
+	ShouldUpgrade(ip netip.AddrPort) bool
 }
 
 type InboundConnUpgradeThrottlerConfig struct {
@@ -51,15 +55,13 @@ type InboundConnUpgradeThrottlerConfig struct {
 
 // Returns an InboundConnUpgradeThrottler that upgrades an inbound
 // connection from a given IP at most every [UpgradeCooldown].
-func NewInboundConnUpgradeThrottler(log logging.Logger, config InboundConnUpgradeThrottlerConfig) InboundConnUpgradeThrottler {
+func NewInboundConnUpgradeThrottler(config InboundConnUpgradeThrottlerConfig) InboundConnUpgradeThrottler {
 	if config.UpgradeCooldown <= 0 || config.MaxRecentConnsUpgraded <= 0 {
 		return &noInboundConnUpgradeThrottler{}
 	}
 	return &inboundConnUpgradeThrottler{
 		InboundConnUpgradeThrottlerConfig: config,
-		log:                               log,
 		done:                              make(chan struct{}),
-		recentIPs:                         make(map[string]struct{}),
 		recentIPsAndTimes:                 make(chan ipAndTime, config.MaxRecentConnsUpgraded),
 	}
 }
@@ -67,27 +69,29 @@ func NewInboundConnUpgradeThrottler(log logging.Logger, config InboundConnUpgrad
 // noInboundConnUpgradeThrottler upgrades all inbound connections
 type noInboundConnUpgradeThrottler struct{}
 
-func (*noInboundConnUpgradeThrottler) Dispatch()                 {}
-func (*noInboundConnUpgradeThrottler) Stop()                     {}
-func (*noInboundConnUpgradeThrottler) ShouldUpgrade(string) bool { return true }
+func (*noInboundConnUpgradeThrottler) Dispatch() {}
+
+func (*noInboundConnUpgradeThrottler) Stop() {}
+
+func (*noInboundConnUpgradeThrottler) ShouldUpgrade(netip.AddrPort) bool {
+	return true
+}
 
 type ipAndTime struct {
-	ip                string
+	ip                netip.Addr
 	cooldownElapsedAt time.Time
 }
 
-// inboundConnUpgradeThrottler implements InboundConnUpgradeThrottler
 type inboundConnUpgradeThrottler struct {
 	InboundConnUpgradeThrottlerConfig
-	log  logging.Logger
 	lock sync.Mutex
 	// Useful for faking time in tests
-	clock timer.Clock
+	clock mockable.Clock
 	// When [done] is closed, Dispatch returns.
 	done chan struct{}
 	// IP --> Present if ShouldUpgrade(ipStr) returned true
 	// within the last [UpgradeCooldown].
-	recentIPs map[string]struct{}
+	recentIPs set.Set[netip.Addr]
 	// Sorted in order of increasing time
 	// of last call to ShouldUpgrade that returned true.
 	// For each IP in this channel, ShouldUpgrade(ipStr)
@@ -96,22 +100,29 @@ type inboundConnUpgradeThrottler struct {
 }
 
 // Returns whether we should upgrade an inbound connection from [ipStr].
-func (n *inboundConnUpgradeThrottler) ShouldUpgrade(ipStr string) bool {
+func (n *inboundConnUpgradeThrottler) ShouldUpgrade(addrPort netip.AddrPort) bool {
+	// Only use addr (not port). This mitigates DoS attacks from many nodes on one
+	// host.
+	addr := addrPort.Addr()
+	if addr.IsLoopback() {
+		// Don't rate-limit loopback IPs
+		return true
+	}
+
 	n.lock.Lock()
 	defer n.lock.Unlock()
 
-	_, recentlyConnected := n.recentIPs[ipStr]
-	if recentlyConnected {
+	if n.recentIPs.Contains(addr) {
 		// We recently upgraded an inbound connection from this IP
 		return false
 	}
 
 	select {
 	case n.recentIPsAndTimes <- ipAndTime{
-		ip:                ipStr,
+		ip:                addr,
 		cooldownElapsedAt: n.clock.Time().Add(n.UpgradeCooldown),
 	}:
-		n.recentIPs[ipStr] = struct{}{}
+		n.recentIPs.Add(addr)
 		return true
 	default:
 		return false
@@ -119,17 +130,26 @@ func (n *inboundConnUpgradeThrottler) ShouldUpgrade(ipStr string) bool {
 }
 
 func (n *inboundConnUpgradeThrottler) Dispatch() {
+	timer := timerpkg.StoppedTimer()
+
+	defer timer.Stop()
 	for {
 		select {
-		case <-n.done:
-			return
 		case next := <-n.recentIPsAndTimes:
 			// Sleep until it's time to remove the next IP
-			time.Sleep(next.cooldownElapsedAt.Sub(n.clock.Time()))
-			// Remove the next IP (we'd upgrade another inbound connection from it)
-			n.lock.Lock()
-			delete(n.recentIPs, next.ip)
-			n.lock.Unlock()
+			timer.Reset(next.cooldownElapsedAt.Sub(n.clock.Time()))
+
+			select {
+			case <-timer.C:
+				// Remove the next IP (we'd upgrade another inbound connection from it)
+				n.lock.Lock()
+				n.recentIPs.Remove(next.ip)
+				n.lock.Unlock()
+			case <-n.done:
+				return
+			}
+		case <-n.done:
+			return
 		}
 	}
 }

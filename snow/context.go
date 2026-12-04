@@ -1,37 +1,23 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package snow
 
 import (
-	"crypto"
-	"crypto/x509"
 	"sync"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/ava-labs/avalanchego/api/keystore"
+	"github.com/ava-labs/avalanchego/api/metrics"
 	"github.com/ava-labs/avalanchego/chains/atomic"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/utils"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/logging"
-	"github.com/ava-labs/avalanchego/utils/timer"
+	"github.com/ava-labs/avalanchego/vms/platformvm/warp"
 )
-
-type EventDispatcher interface {
-	Issue(ctx *Context, containerID ids.ID, container []byte) error
-	// If the returned error is non-nil, the chain associated with [ctx] should shut
-	// down and not commit [container] or any other container to its database as accepted.
-	// Accept must be called before [containerID] is committed to the VM as accepted.
-	Accept(ctx *Context, containerID ids.ID, container []byte) error
-	Reject(ctx *Context, containerID ids.ID, container []byte) error
-}
-
-type SubnetLookup interface {
-	SubnetID(chainID ids.ID) (ids.ID, error)
-}
 
 // ContextInitializable represents an object that can be initialized
 // given a *Context object
@@ -45,91 +31,70 @@ type ContextInitializable interface {
 // [ChainID] is the ID of the chain this context exists within.
 // [NodeID] is the ID of this node
 type Context struct {
-	NetworkID uint32
-	SubnetID  ids.ID
-	ChainID   ids.ID
-	NodeID    ids.ShortID
+	NetworkID       uint32
+	SubnetID        ids.ID
+	ChainID         ids.ID
+	NodeID          ids.NodeID
+	PublicKey       *bls.PublicKey
+	NetworkUpgrades upgrade.Config
 
 	XChainID    ids.ID
+	CChainID    ids.ID
 	AVAXAssetID ids.ID
 
-	Log                 logging.Logger
-	DecisionDispatcher  EventDispatcher
-	ConsensusDispatcher EventDispatcher
-	Lock                sync.RWMutex
-	Keystore            keystore.BlockchainKeystore
-	SharedMemory        atomic.SharedMemory
-	BCLookup            ids.AliaserReader
-	SNLookup            SubnetLookup
-	Namespace           string
-	Metrics             prometheus.Registerer
+	Log logging.Logger
+	// Deprecated: This lock should not be used unless absolutely necessary.
+	// This lock will be removed in a future release once it is replaced with
+	// more granular locks.
+	//
+	// Warning: This lock is not correctly implemented over the rpcchainvm.
+	Lock         sync.RWMutex
+	SharedMemory atomic.SharedMemory
+	BCLookup     ids.AliaserReader
+	Metrics      metrics.MultiGatherer
 
-	// Epoch management
-	EpochFirstTransition time.Time
-	EpochDuration        time.Duration
-	Clock                timer.Clock
-
-	// Non-zero iff this chain bootstrapped.
-	bootstrapped utils.AtomicBool
-
-	// Indicates this chain is available to only validators.
-	validatorOnly utils.AtomicBool
+	WarpSigner warp.Signer
 
 	// snowman++ attributes
-	ValidatorState    validators.State  // interface for P-Chain validators
-	StakingLeafSigner crypto.Signer     // block signer
-	StakingCertLeaf   *x509.Certificate // block certificate
+	ValidatorState validators.State // interface for P-Chain validators
+	// Chain-specific directory where arbitrary data can be written
+	ChainDataDir string
 }
 
-// IsBootstrapped returns true iff this chain is done bootstrapping
-func (ctx *Context) IsBootstrapped() bool {
-	return ctx.bootstrapped.GetValue()
+// Expose gatherer interface for unit testing.
+type Registerer interface {
+	prometheus.Registerer
+	prometheus.Gatherer
 }
 
-// Bootstrapped marks this chain as done bootstrapping
-func (ctx *Context) Bootstrapped() {
-	ctx.bootstrapped.SetValue(true)
+type ConsensusContext struct {
+	*Context
+
+	// PrimaryAlias is the primary alias of the chain this context exists
+	// within.
+	PrimaryAlias string
+
+	// Registers all consensus metrics.
+	Registerer Registerer
+
+	// BlockAcceptor is the callback that will be fired whenever a VM is
+	// notified that their block was accepted.
+	BlockAcceptor Acceptor
+
+	// TxAcceptor is the callback that will be fired whenever a VM is notified
+	// that their transaction was accepted.
+	TxAcceptor Acceptor
+
+	// VertexAcceptor is the callback that will be fired whenever a vertex was
+	// accepted.
+	VertexAcceptor Acceptor
+
+	// State indicates the current state of this consensus instance.
+	State utils.Atomic[EngineState]
+
+	// True iff this chain is executing transactions as part of bootstrapping.
+	Executing utils.Atomic[bool]
+
+	// True iff this chain is currently state-syncing
+	StateSyncing utils.Atomic[bool]
 }
-
-// IsValidatorOnly returns true iff this chain is available only to validators
-func (ctx *Context) IsValidatorOnly() bool {
-	return ctx.validatorOnly.GetValue()
-}
-
-// SetValidatorOnly  marks this chain as available only to validators
-func (ctx *Context) SetValidatorOnly() {
-	ctx.validatorOnly.SetValue(true)
-}
-
-// Epoch this context thinks it's in based on the wall clock time.
-func (ctx *Context) Epoch() uint32 {
-	now := ctx.Clock.Time()
-	timeSinceFirstEpochTransition := now.Sub(ctx.EpochFirstTransition)
-	epochsSinceFirstTransition := timeSinceFirstEpochTransition / ctx.EpochDuration
-	currentEpoch := epochsSinceFirstTransition + 1
-	if currentEpoch < 0 {
-		return 0
-	}
-	return uint32(currentEpoch)
-}
-
-func DefaultContextTest() *Context {
-	return &Context{
-		NetworkID:           0,
-		SubnetID:            ids.Empty,
-		ChainID:             ids.Empty,
-		NodeID:              ids.ShortEmpty,
-		Log:                 logging.NoLog{},
-		DecisionDispatcher:  emptyEventDispatcher{},
-		ConsensusDispatcher: emptyEventDispatcher{},
-		BCLookup:            ids.NewAliaser(),
-		Namespace:           "",
-		Metrics:             prometheus.NewRegistry(),
-	}
-}
-
-type emptyEventDispatcher struct{}
-
-func (emptyEventDispatcher) Issue(*Context, ids.ID, []byte) error  { return nil }
-func (emptyEventDispatcher) Accept(*Context, ids.ID, []byte) error { return nil }
-func (emptyEventDispatcher) Reject(*Context, ids.ID, []byte) error { return nil }

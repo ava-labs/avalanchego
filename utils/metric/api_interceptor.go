@@ -1,18 +1,16 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package metric
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/gorilla/rpc/v2"
-
 	"github.com/prometheus/client_golang/prometheus"
-
-	"github.com/ava-labs/avalanchego/utils/wrappers"
 )
 
 type APIInterceptor interface {
@@ -24,47 +22,49 @@ type contextKey int
 
 const requestTimestampKey contextKey = iota
 
+const methodLabel = "method"
+
 type apiInterceptor struct {
-	requestDuration *prometheus.HistogramVec
-	requestErrors   *prometheus.CounterVec
+	requestDurationCount *prometheus.CounterVec
+	requestDurationSum   *prometheus.GaugeVec
+	requestErrors        *prometheus.CounterVec
 }
 
-func NewAPIInterceptor(namespace string, registerer prometheus.Registerer) (APIInterceptor, error) {
-	requestDuration := prometheus.NewHistogramVec(
-		prometheus.HistogramOpts{
-			Namespace: namespace,
-			Name:      "request_duration",
-			Buckets: []float64{
-				float64(100 * time.Millisecond), // instant
-				float64(250 * time.Millisecond), // good
-				float64(500 * time.Millisecond), // not great
-				float64(time.Second),            // worrisome
-				float64(5 * time.Second),        // bad
-				// anything larger than 5 seconds will be bucketed together
-			},
+func NewAPIInterceptor(registerer prometheus.Registerer) (APIInterceptor, error) {
+	requestDurationCount := prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "request_duration_count",
+			Help: "Number of times this type of request was made",
 		},
-		[]string{"method"},
+		[]string{methodLabel},
+	)
+	requestDurationSum := prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "request_duration_sum",
+			Help: "Amount of time in nanoseconds that has been spent handling this type of request",
+		},
+		[]string{methodLabel},
 	)
 	requestErrors := prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Namespace: namespace,
-			Name:      "request_error_count",
+			Name: "request_error_count",
 		},
-		[]string{"method"},
+		[]string{methodLabel},
 	)
 
-	errs := wrappers.Errs{}
-	errs.Add(
-		registerer.Register(requestDuration),
+	err := errors.Join(
+		registerer.Register(requestDurationCount),
+		registerer.Register(requestDurationSum),
 		registerer.Register(requestErrors),
 	)
 	return &apiInterceptor{
-		requestDuration: requestDuration,
-		requestErrors:   requestErrors,
-	}, errs.Err
+		requestDurationCount: requestDurationCount,
+		requestDurationSum:   requestDurationSum,
+		requestErrors:        requestErrors,
+	}, err
 }
 
-func (apr *apiInterceptor) InterceptRequest(i *rpc.RequestInfo) *http.Request {
+func (*apiInterceptor) InterceptRequest(i *rpc.RequestInfo) *http.Request {
 	ctx := i.Request.Context()
 	ctx = context.WithValue(ctx, requestTimestampKey, time.Now())
 	return i.Request.WithContext(ctx)
@@ -77,15 +77,20 @@ func (apr *apiInterceptor) AfterRequest(i *rpc.RequestInfo) {
 		return
 	}
 
-	duration := time.Since(timestamp)
-	durationMetric := apr.requestDuration.With(prometheus.Labels{
-		"method": i.Method,
+	durationMetricCount := apr.requestDurationCount.With(prometheus.Labels{
+		methodLabel: i.Method,
 	})
-	durationMetric.Observe(float64(duration))
+	durationMetricCount.Inc()
+
+	duration := time.Since(timestamp)
+	durationMetricSum := apr.requestDurationSum.With(prometheus.Labels{
+		methodLabel: i.Method,
+	})
+	durationMetricSum.Add(float64(duration))
 
 	if i.Error != nil {
 		errMetric := apr.requestErrors.With(prometheus.Labels{
-			"method": i.Method,
+			methodLabel: i.Method,
 		})
 		errMetric.Inc()
 	}

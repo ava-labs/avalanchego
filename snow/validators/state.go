@@ -1,26 +1,67 @@
-// (c) 2019-2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package validators
 
 import (
+	"context"
+	"errors"
 	"sync"
 
+	"github.com/ava-labs/avalanchego/cache"
+	"github.com/ava-labs/avalanchego/cache/lru"
 	"github.com/ava-labs/avalanchego/ids"
 )
 
-var _ State = &lockedState{}
+const (
+	validatorSetsCacheSize = 8
+	subnetIDsCacheSize     = 4096 // At 64 bytes per entry, this is ~256 KB
+)
+
+var (
+	_ State = (*lockedState)(nil)
+	_ State = (*cachedState)(nil)
+
+	ErrUnfinalizedHeight = errors.New("validator set height not yet finalized")
+)
 
 // State allows the lookup of validator sets on specified subnets at the
 // requested P-chain height.
 type State interface {
+	// GetMinimumHeight returns the minimum height of the block still in the
+	// proposal window.
+	GetMinimumHeight(context.Context) (uint64, error)
 	// GetCurrentHeight returns the current height of the P-chain.
-	GetCurrentHeight() (uint64, error)
+	GetCurrentHeight(context.Context) (uint64, error)
 
-	// GetValidatorSet returns the weights of the nodeIDs for the provided
-	// subnet at the requested P-chain height.
+	// GetSubnetID returns the subnetID of the provided chain.
+	GetSubnetID(ctx context.Context, chainID ids.ID) (ids.ID, error)
+
+	// GetWarpValidatorSets returns the canonical warp validator set for all
+	// subnets at the requested P-chain height.
+	//
+	// If a subnet is not present in the returned map, that indicates that the
+	// subnet is not currently able to produce valid warp message signatures.
+	//
 	// The returned map should not be modified.
-	GetValidatorSet(height uint64, subnetID ids.ID) (map[ids.ShortID]uint64, error)
+	GetWarpValidatorSets(ctx context.Context, height uint64) (map[ids.ID]WarpSet, error)
+
+	// GetValidatorSet returns the validators of the provided subnet at the
+	// requested P-chain height.
+	// The returned map should not be modified.
+	GetValidatorSet(
+		ctx context.Context,
+		height uint64,
+		subnetID ids.ID,
+	) (map[ids.NodeID]*GetValidatorOutput, error)
+
+	// GetCurrentValidatorSet returns the current validators of the provided subnet
+	// and the current P-Chain height.
+	// Map is keyed by ValidationID.
+	GetCurrentValidatorSet(
+		ctx context.Context,
+		subnetID ids.ID,
+	) (map[ids.ID]*GetCurrentValidatorOutput, uint64, error)
 }
 
 type lockedState struct {
@@ -35,16 +76,127 @@ func NewLockedState(lock sync.Locker, s State) State {
 	}
 }
 
-func (s *lockedState) GetCurrentHeight() (uint64, error) {
+func (s *lockedState) GetMinimumHeight(ctx context.Context) (uint64, error) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
-	return s.s.GetCurrentHeight()
+	return s.s.GetMinimumHeight(ctx)
 }
 
-func (s *lockedState) GetValidatorSet(height uint64, subnetID ids.ID) (map[ids.ShortID]uint64, error) {
+func (s *lockedState) GetCurrentHeight(ctx context.Context) (uint64, error) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
-	return s.s.GetValidatorSet(height, subnetID)
+	return s.s.GetCurrentHeight(ctx)
+}
+
+func (s *lockedState) GetSubnetID(ctx context.Context, chainID ids.ID) (ids.ID, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	return s.s.GetSubnetID(ctx, chainID)
+}
+
+func (s *lockedState) GetValidatorSet(
+	ctx context.Context,
+	height uint64,
+	subnetID ids.ID,
+) (map[ids.NodeID]*GetValidatorOutput, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	return s.s.GetValidatorSet(ctx, height, subnetID)
+}
+
+func (s *lockedState) GetWarpValidatorSets(
+	ctx context.Context,
+	height uint64,
+) (map[ids.ID]WarpSet, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	return s.s.GetWarpValidatorSets(ctx, height)
+}
+
+func (s *lockedState) GetCurrentValidatorSet(
+	ctx context.Context,
+	subnetID ids.ID,
+) (map[ids.ID]*GetCurrentValidatorOutput, uint64, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	return s.s.GetCurrentValidatorSet(ctx, subnetID)
+}
+
+type noValidators struct {
+	State
+}
+
+func NewNoValidatorsState(state State) State {
+	return &noValidators{
+		State: state,
+	}
+}
+
+func (*noValidators) GetWarpValidatorSets(context.Context, uint64) (map[ids.ID]WarpSet, error) {
+	return nil, nil
+}
+
+func (*noValidators) GetValidatorSet(context.Context, uint64, ids.ID) (map[ids.NodeID]*GetValidatorOutput, error) {
+	return nil, nil
+}
+
+func (n *noValidators) GetCurrentValidatorSet(ctx context.Context, _ ids.ID) (map[ids.ID]*GetCurrentValidatorOutput, uint64, error) {
+	height, err := n.GetCurrentHeight(ctx)
+	return nil, height, err
+}
+
+type cachedState struct {
+	State
+
+	// Caches the subnet ID for given blockchain IDs.
+	// Key: blockchain ID
+	// Value: subnet ID
+	subnetIDsCache cache.Cacher[ids.ID, ids.ID]
+
+	// Caches validators for all subnets at various heights.
+	// Key: height
+	// Value: mapping subnet ID -> validator set
+	validatorSetsCache cache.Cacher[uint64, map[ids.ID]WarpSet]
+}
+
+func NewCachedState(state State) State {
+	return &cachedState{
+		State:              state,
+		validatorSetsCache: lru.NewCache[uint64, map[ids.ID]WarpSet](validatorSetsCacheSize),
+		subnetIDsCache:     lru.NewCache[ids.ID, ids.ID](subnetIDsCacheSize),
+	}
+}
+
+func (c *cachedState) GetSubnetID(ctx context.Context, chainID ids.ID) (ids.ID, error) {
+	if s, ok := c.subnetIDsCache.Get(chainID); ok {
+		return s, nil
+	}
+	s, err := c.State.GetSubnetID(ctx, chainID)
+	if err != nil {
+		return ids.Empty, err
+	}
+	c.subnetIDsCache.Put(chainID, s)
+	return s, nil
+}
+
+func (c *cachedState) GetWarpValidatorSets(
+	ctx context.Context,
+	height uint64,
+) (map[ids.ID]WarpSet, error) {
+	if s, ok := c.validatorSetsCache.Get(height); ok {
+		return s, nil
+	}
+
+	s, err := c.State.GetWarpValidatorSets(ctx, height)
+	if err != nil {
+		return nil, err
+	}
+	c.validatorSetsCache.Put(height, s)
+	return s, nil
 }

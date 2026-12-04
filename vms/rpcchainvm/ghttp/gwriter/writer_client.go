@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package gwriter
@@ -8,29 +8,29 @@ import (
 	"errors"
 	"io"
 
-	"github.com/ava-labs/avalanchego/vms/rpcchainvm/ghttp/gwriter/gwriterproto"
+	writerpb "github.com/ava-labs/avalanchego/proto/pb/io/writer"
 )
 
-var _ io.Writer = &Client{}
+var _ io.Writer = (*Client)(nil)
 
 // Client is an io.Writer that talks over RPC.
-type Client struct{ client gwriterproto.WriterClient }
+type Client struct{ client writerpb.WriterClient }
 
 // NewClient returns a writer connected to a remote writer
-func NewClient(client gwriterproto.WriterClient) *Client {
+func NewClient(client writerpb.WriterClient) *Client {
 	return &Client{client: client}
 }
 
 func (c *Client) Write(p []byte) (int, error) {
-	resp, err := c.client.Write(context.Background(), &gwriterproto.WriteRequest{
+	resp, err := c.client.Write(context.Background(), &writerpb.WriteRequest{
 		Payload: p,
 	})
 	if err != nil {
 		return 0, err
 	}
 
-	if resp.Errored {
-		err = errors.New(resp.Error)
+	if resp.Error != nil {
+		err = errors.New(*resp.Error)
 	}
 	return int(resp.Written), err
 }

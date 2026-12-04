@@ -1,4 +1,4 @@
-// (c) 2019-2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package dilithium5fx
@@ -8,19 +8,15 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/ava-labs/avalanchego/utils/crypto"
+	"github.com/ava-labs/avalanchego/utils/crypto/dilithium5"
 	"github.com/ava-labs/avalanchego/utils/formatting"
 )
 
 var errNilCredential = errors.New("nil credential")
 
-const (
-	defaultEncoding = formatting.Hex
-)
-
 type CredTuple struct {
-	PubKey [crypto.DILITHIUM5PKeyLen]byte `serialize:"true" json:"publickey"`
-	Sig    [crypto.DILITHIUM5SigLen]byte  `serialize:"true" json:"signature"`
+	PubKey [dilithium5.PublicKeyLen]byte `serialize:"true" json:"publickey"`
+	Sig    [dilithium5.SignatureLen]byte `serialize:"true" json:"signature"`
 }
 
 type Credential struct {
@@ -32,7 +28,7 @@ type Credential struct {
 func (cr *Credential) MarshalJSON() ([]byte, error) {
 	signatures := make([]string, len(cr.Sigs))
 	for i, sig := range cr.Sigs {
-		sigStr, err := formatting.EncodeWithoutChecksum(defaultEncoding, append(sig.PubKey[:], sig.Sig[:]...))
+		sigStr, err := formatting.Encode(formatting.HexNC, append(sig.PubKey[:], sig.Sig[:]...))
 		if err != nil {
 			return nil, fmt.Errorf("couldn't convert signature to string: %w", err)
 		}
@@ -45,10 +41,9 @@ func (cr *Credential) MarshalJSON() ([]byte, error) {
 }
 
 func (cr *Credential) Verify() error {
-	switch {
-	case cr == nil:
+	if cr == nil {
 		return errNilCredential
-	default:
-		return nil
 	}
+
+	return nil
 }

@@ -1,4 +1,4 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package block
@@ -8,76 +8,142 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/staking"
 )
 
 func TestBuild(t *testing.T) {
-	assert := assert.New(t)
+	require := require.New(t)
 
 	parentID := ids.ID{1}
 	timestamp := time.Unix(123, 0)
 	pChainHeight := uint64(2)
+	pChainEpoch := Epoch{
+		PChainHeight: 2,
+		Number:       1,
+		StartTime:    timestamp.Unix(),
+	}
 	innerBlockBytes := []byte{3}
 	chainID := ids.ID{4}
 
 	tlsCert, err := staking.NewTLSCert()
-	assert.NoError(err)
+	require.NoError(err)
 
-	cert := tlsCert.Leaf
+	cert, err := staking.ParseCertificate(tlsCert.Leaf.Raw)
+	require.NoError(err)
 	key := tlsCert.PrivateKey.(crypto.Signer)
+	nodeID := ids.NodeIDFromCert(cert)
 
 	builtBlock, err := Build(
 		parentID,
 		timestamp,
 		pChainHeight,
+		pChainEpoch,
 		cert,
 		innerBlockBytes,
 		chainID,
 		key,
 	)
-	assert.NoError(err)
+	require.NoError(err)
 
-	assert.Equal(parentID, builtBlock.ParentID())
-	assert.Equal(pChainHeight, builtBlock.PChainHeight())
-	assert.Equal(timestamp, builtBlock.Timestamp())
-	assert.Equal(innerBlockBytes, builtBlock.Block())
+	require.Equal(parentID, builtBlock.ParentID())
+	require.Equal(pChainHeight, builtBlock.PChainHeight())
+	require.Equal(timestamp, builtBlock.Timestamp())
+	require.Equal(innerBlockBytes, builtBlock.Block())
+	require.Equal(nodeID, builtBlock.Proposer())
+	require.Equal(pChainEpoch, builtBlock.PChainEpoch())
+	require.IsType(&statelessGraniteBlock{}, builtBlock)
+}
 
-	err = builtBlock.Verify(true, chainID)
-	assert.NoError(err)
+func TestBuildPreGranite(t *testing.T) {
+	require := require.New(t)
 
-	err = builtBlock.Verify(false, chainID)
-	assert.Error(err)
+	parentID := ids.ID{1}
+	timestamp := time.Unix(123, 0)
+	pChainHeight := uint64(2)
+	pChainEpoch := Epoch{}
+	innerBlockBytes := []byte{3}
+	chainID := ids.ID{4}
+
+	tlsCert, err := staking.NewTLSCert()
+	require.NoError(err)
+
+	cert, err := staking.ParseCertificate(tlsCert.Leaf.Raw)
+	require.NoError(err)
+	key := tlsCert.PrivateKey.(crypto.Signer)
+	nodeID := ids.NodeIDFromCert(cert)
+
+	builtBlock, err := Build(
+		parentID,
+		timestamp,
+		pChainHeight,
+		pChainEpoch,
+		cert,
+		innerBlockBytes,
+		chainID,
+		key,
+	)
+	require.NoError(err)
+
+	require.Equal(parentID, builtBlock.ParentID())
+	require.Equal(pChainHeight, builtBlock.PChainHeight())
+	require.Equal(timestamp, builtBlock.Timestamp())
+	require.Equal(innerBlockBytes, builtBlock.Block())
+	require.Equal(nodeID, builtBlock.Proposer())
+	require.Equal(pChainEpoch, builtBlock.PChainEpoch())
+	require.IsType(&statelessBlock{}, builtBlock)
 }
 
 func TestBuildUnsigned(t *testing.T) {
 	parentID := ids.ID{1}
 	timestamp := time.Unix(123, 0)
 	pChainHeight := uint64(2)
+	pChainEpoch := Epoch{
+		PChainHeight: 2,
+		Number:       1,
+		StartTime:    timestamp.Unix(),
+	}
 	innerBlockBytes := []byte{3}
 
-	assert := assert.New(t)
+	require := require.New(t)
 
-	builtBlock, err := BuildUnsigned(parentID, timestamp, pChainHeight, innerBlockBytes)
-	assert.NoError(err)
+	builtBlock, err := BuildUnsigned(parentID, timestamp, pChainHeight, pChainEpoch, innerBlockBytes)
+	require.NoError(err)
 
-	assert.Equal(parentID, builtBlock.ParentID())
-	assert.Equal(pChainHeight, builtBlock.PChainHeight())
-	assert.Equal(timestamp, builtBlock.Timestamp())
-	assert.Equal(innerBlockBytes, builtBlock.Block())
-	assert.Equal(ids.ShortEmpty, builtBlock.Proposer())
+	require.Equal(parentID, builtBlock.ParentID())
+	require.Equal(pChainHeight, builtBlock.PChainHeight())
+	require.Equal(timestamp, builtBlock.Timestamp())
+	require.Equal(innerBlockBytes, builtBlock.Block())
+	require.Equal(ids.EmptyNodeID, builtBlock.Proposer())
+	require.Equal(pChainEpoch, builtBlock.PChainEpoch())
+	require.IsType(&statelessGraniteBlock{}, builtBlock)
+}
 
-	err = builtBlock.Verify(false, ids.Empty)
-	assert.NoError(err)
+func TestBuildUnsignedPreGranite(t *testing.T) {
+	parentID := ids.ID{1}
+	timestamp := time.Unix(123, 0)
+	pChainHeight := uint64(2)
+	pChainEpoch := Epoch{}
+	innerBlockBytes := []byte{3}
 
-	err = builtBlock.Verify(true, ids.Empty)
-	assert.Error(err)
+	require := require.New(t)
+
+	builtBlock, err := BuildUnsigned(parentID, timestamp, pChainHeight, pChainEpoch, innerBlockBytes)
+	require.NoError(err)
+
+	require.Equal(parentID, builtBlock.ParentID())
+	require.Equal(pChainHeight, builtBlock.PChainHeight())
+	require.Equal(timestamp, builtBlock.Timestamp())
+	require.Equal(innerBlockBytes, builtBlock.Block())
+	require.Equal(ids.EmptyNodeID, builtBlock.Proposer())
+	require.Equal(pChainEpoch, builtBlock.PChainEpoch())
+	require.IsType(&statelessBlock{}, builtBlock)
 }
 
 func TestBuildHeader(t *testing.T) {
-	assert := assert.New(t)
+	require := require.New(t)
 
 	chainID := ids.ID{1}
 	parentID := ids.ID{2}
@@ -88,22 +154,22 @@ func TestBuildHeader(t *testing.T) {
 		parentID,
 		bodyID,
 	)
-	assert.NoError(err)
+	require.NoError(err)
 
-	assert.Equal(chainID, builtHeader.ChainID())
-	assert.Equal(parentID, builtHeader.ParentID())
-	assert.Equal(bodyID, builtHeader.BodyID())
+	require.Equal(chainID, builtHeader.ChainID())
+	require.Equal(parentID, builtHeader.ParentID())
+	require.Equal(bodyID, builtHeader.BodyID())
 }
 
 func TestBuildOption(t *testing.T) {
-	assert := assert.New(t)
+	require := require.New(t)
 
 	parentID := ids.ID{1}
 	innerBlockBytes := []byte{3}
 
 	builtOption, err := BuildOption(parentID, innerBlockBytes)
-	assert.NoError(err)
+	require.NoError(err)
 
-	assert.Equal(parentID, builtOption.ParentID())
-	assert.Equal(innerBlockBytes, builtOption.Block())
+	require.Equal(parentID, builtOption.ParentID())
+	require.Equal(innerBlockBytes, builtOption.Block())
 }

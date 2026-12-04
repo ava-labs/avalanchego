@@ -1,0 +1,14 @@
+# https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners#codeowners-syntax
+
+# Code owners are the final gate for PR approval to their named section of code.
+# If a single PR modifies multiple files with different code owner groups, at
+# least one code owner of the touched file should approve the PR prior to
+# merging.
+
+* @ava-labs/platform-avalanchego
+/RELEASES.md @ava-labs/platform-avalanchego @ava-labs/platform-evm
+/graft/coreth @ava-labs/platform-evm
+/graft/evm @ava-labs/platform-evm
+/graft/subnet-evm @ava-labs/platform-evm
+/vms/evm @ARR4N @StephenButtolph
+/vms/evm/imp @ava-labs/platform-evm

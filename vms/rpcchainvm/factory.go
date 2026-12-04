@@ -1,84 +1,76 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package rpcchainvm
 
 import (
-	"errors"
-	"io/ioutil"
-	"log"
+	"context"
+	"fmt"
 
-	"github.com/ava-labs/avalanchego/snow"
-	"github.com/ava-labs/avalanchego/utils/subprocess"
-	"github.com/hashicorp/go-hclog"
-	"github.com/hashicorp/go-plugin"
+	"go.uber.org/zap"
+
+	"github.com/ava-labs/avalanchego/api/metrics"
+	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/utils/resource"
+	"github.com/ava-labs/avalanchego/vms"
+	"github.com/ava-labs/avalanchego/vms/rpcchainvm/grpcutils"
+	"github.com/ava-labs/avalanchego/vms/rpcchainvm/runtime"
+	"github.com/ava-labs/avalanchego/vms/rpcchainvm/runtime/subprocess"
 )
 
-var errWrongVM = errors.New("wrong vm type")
+var _ vms.Factory = (*factory)(nil)
 
-type Factory struct {
-	Path string
+type factory struct {
+	path            string
+	processTracker  resource.ProcessTracker
+	runtimeTracker  runtime.Tracker
+	metricsGatherer metrics.MultiGatherer
 }
 
-func (f *Factory) New(ctx *snow.Context) (interface{}, error) {
-	// Ignore warning from launching an executable with a variable command
-	// because the command is a controlled and required input
-
-	config := &plugin.ClientConfig{
-		HandshakeConfig: Handshake,
-		Plugins:         PluginMap,
-		Cmd:             subprocess.New(f.Path),
-		AllowedProtocols: []plugin.Protocol{
-			plugin.ProtocolNetRPC,
-			plugin.ProtocolGRPC,
-		},
-		// We kill this client by calling kill() when the chain running this VM
-		// shuts down. However, there are some cases where the VM's Shutdown
-		// method is not called. Namely, if:
-		// 1) The node shuts down after the client is created but before the
-		//    chain is registered with the message router.
-		// 2) The chain doesn't handle a shutdown message before the node times
-		//    out on the chain's shutdown and dies, leaving the shutdown message
-		//    unhandled.
-		// We set managed to true so that we can call plugin.CleanupClients on
-		// node shutdown to ensure every plugin subprocess is killed.
-		Managed: true,
+func NewFactory(
+	path string,
+	processTracker resource.ProcessTracker,
+	runtimeTracker runtime.Tracker,
+	metricsGatherer metrics.MultiGatherer,
+) vms.Factory {
+	return &factory{
+		path:            path,
+		processTracker:  processTracker,
+		runtimeTracker:  runtimeTracker,
+		metricsGatherer: metricsGatherer,
 	}
-	if ctx != nil {
-		log.SetOutput(ctx.Log)
-		config.Stderr = ctx.Log
-		config.Logger = hclog.New(&hclog.LoggerOptions{
-			Output: ctx.Log,
-			Level:  hclog.Info,
-		})
-	} else {
-		log.SetOutput(ioutil.Discard)
-		config.Stderr = ioutil.Discard
-		config.Logger = hclog.New(&hclog.LoggerOptions{
-			Output: ioutil.Discard,
-		})
-	}
-	client := plugin.NewClient(config)
+}
 
-	rpcClient, err := client.Client()
+func (f *factory) New(log logging.Logger) (interface{}, error) {
+	config := &subprocess.Config{
+		Stderr:           log,
+		Stdout:           log,
+		HandshakeTimeout: runtime.DefaultHandshakeTimeout,
+		Log:              log,
+	}
+
+	listener, err := grpcutils.NewListener()
 	if err != nil {
-		client.Kill()
+		return nil, fmt.Errorf("failed to create listener: %w", err)
+	}
+
+	status, stopper, err := subprocess.Bootstrap(
+		context.TODO(),
+		listener,
+		subprocess.NewCmd(f.path),
+		config,
+	)
+	if err != nil {
 		return nil, err
 	}
 
-	raw, err := rpcClient.Dispense("vm")
+	clientConn, err := grpcutils.Dial(status.Addr)
 	if err != nil {
-		client.Kill()
+		log.Error("failed to dial VM gRPC service", zap.Error(err))
 		return nil, err
 	}
 
-	vm, ok := raw.(*VMClient)
-	if !ok {
-		client.Kill()
-		return nil, errWrongVM
-	}
-
-	vm.SetProcess(client)
-	vm.ctx = ctx
-	return vm, nil
+	f.processTracker.TrackProcess(status.Pid)
+	f.runtimeTracker.TrackRuntime(stopper)
+	return NewClient(clientConn, stopper, status.Pid, f.processTracker, f.metricsGatherer, log), nil
 }

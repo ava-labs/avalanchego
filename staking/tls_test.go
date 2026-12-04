@@ -1,4 +1,4 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package staking
@@ -10,22 +10,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/ava-labs/avalanchego/utils/hashing"
-	"github.com/stretchr/testify/assert"
 )
 
 func TestMakeKeys(t *testing.T) {
-	assert := assert.New(t)
+	require := require.New(t)
 
 	cert, err := NewTLSCert()
-	assert.NoError(err)
+	require.NoError(err)
 
-	msg := []byte(fmt.Sprintf("msg %d", time.Now().Unix()))
+	msg := fmt.Appendf(nil, "msg %d", time.Now().Unix())
 	msgHash := hashing.ComputeHash256(msg)
 
 	sig, err := cert.PrivateKey.(crypto.Signer).Sign(rand.Reader, msgHash, crypto.SHA256)
-	assert.NoError(err)
+	require.NoError(err)
 
-	err = cert.Leaf.CheckSignature(cert.Leaf.SignatureAlgorithm, msg, sig)
-	assert.NoError(err)
+	require.NoError(cert.Leaf.CheckSignature(cert.Leaf.SignatureAlgorithm, msg, sig))
+}
+
+func BenchmarkNewCertAndKeyBytes(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		_, _, err := NewCertAndKeyBytes()
+		require.NoError(b, err)
+	}
 }

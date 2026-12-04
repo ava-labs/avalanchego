@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package atomic
@@ -6,9 +6,10 @@ package atomic
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/utils/logging"
 )
 
 var (
@@ -16,62 +17,40 @@ var (
 	blockchainID1 = ids.Empty.Prefix(1)
 )
 
-func TestMemorySharedID(t *testing.T) {
-	m := Memory{}
-	err := m.Initialize(logging.NoLog{}, memdb.New())
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestSharedID(t *testing.T) {
+	sharedID0 := sharedID(blockchainID0, blockchainID1)
+	sharedID1 := sharedID(blockchainID1, blockchainID0)
 
-	sharedID0 := m.sharedID(blockchainID0, blockchainID1)
-	sharedID1 := m.sharedID(blockchainID1, blockchainID0)
-
-	if sharedID0 != sharedID1 {
-		t.Fatalf("SharedMemory.sharedID should be communitive")
-	}
+	require.Equal(t, sharedID0, sharedID1)
 }
 
 func TestMemoryMakeReleaseLock(t *testing.T) {
-	m := Memory{}
-	err := m.Initialize(logging.NoLog{}, memdb.New())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require := require.New(t)
 
-	sharedID := m.sharedID(blockchainID0, blockchainID1)
+	m := NewMemory(memdb.New())
+
+	sharedID := sharedID(blockchainID0, blockchainID1)
 
 	lock0 := m.makeLock(sharedID)
 
-	if lock1 := m.makeLock(sharedID); lock0 != lock1 {
-		t.Fatalf("Memory.makeLock should have returned the same lock")
-	}
+	require.Equal(lock0, m.makeLock(sharedID))
 	m.releaseLock(sharedID)
 
-	if lock2 := m.makeLock(sharedID); lock0 != lock2 {
-		t.Fatalf("Memory.makeLock should have returned the same lock")
-	}
+	require.Equal(lock0, m.makeLock(sharedID))
 	m.releaseLock(sharedID)
 	m.releaseLock(sharedID)
 
-	if lock3 := m.makeLock(sharedID); lock0 == lock3 {
-		t.Fatalf("Memory.releaseLock should have returned freed the lock")
-	}
+	require.Equal(lock0, m.makeLock(sharedID))
 	m.releaseLock(sharedID)
 }
 
 func TestMemoryUnknownFree(t *testing.T) {
-	m := Memory{}
-	err := m.Initialize(logging.NoLog{}, memdb.New())
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := NewMemory(memdb.New())
 
-	sharedID := m.sharedID(blockchainID0, blockchainID1)
+	sharedID := sharedID(blockchainID0, blockchainID1)
 
 	defer func() {
-		if recover() == nil {
-			t.Fatalf("Should have panicked due to an unknown free")
-		}
+		require.NotNil(t, recover())
 	}()
 
 	m.releaseLock(sharedID)

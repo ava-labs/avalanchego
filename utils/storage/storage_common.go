@@ -1,4 +1,4 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package storage
@@ -6,12 +6,11 @@ package storage
 import (
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 )
 
-// fileExists checks if a file exists before we
+// FileExists checks if a file exists before we
 // try using it to prevent further errors.
 func FileExists(filePath string) (bool, error) {
 	info, err := os.Stat(filePath)
@@ -38,11 +37,11 @@ func ReadFileWithName(parentDir string, fileNameNoExt string) ([]byte, error) {
 		// no file found, return nothing
 		return nil, nil
 	default:
-		return ioutil.ReadFile(files[0])
+		return os.ReadFile(files[0])
 	}
 }
 
-// folderExists checks if a folder exists before we
+// FolderExists checks if a folder exists before we
 // try using it to prevent further errors.
 func FolderExists(filePath string) (bool, error) {
 	info, err := os.Stat(filePath)

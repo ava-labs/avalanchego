@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package snowball
@@ -9,6 +9,12 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 )
 
+func newNnarySlush(choice ids.ID) nnarySlush {
+	return nnarySlush{
+		preference: choice,
+	}
+}
+
 // nnarySlush is the implementation of a slush instance with an unbounded number
 // of choices
 type nnarySlush struct {
@@ -18,13 +24,14 @@ type nnarySlush struct {
 	preference ids.ID
 }
 
-// Initialize implements the NnarySlush interface
-func (sl *nnarySlush) Initialize(choice ids.ID) { sl.preference = choice }
+func (sl *nnarySlush) Preference() ids.ID {
+	return sl.preference
+}
 
-// Preference implements the NnarySlush interface
-func (sl *nnarySlush) Preference() ids.ID { return sl.preference }
+func (sl *nnarySlush) RecordSuccessfulPoll(choice ids.ID) {
+	sl.preference = choice
+}
 
-// RecordSuccessfulPoll implements the NnarySlush interface
-func (sl *nnarySlush) RecordSuccessfulPoll(choice ids.ID) { sl.preference = choice }
-
-func (sl *nnarySlush) String() string { return fmt.Sprintf("SL(Preference = %s)", sl.preference) }
+func (sl *nnarySlush) String() string {
+	return fmt.Sprintf("SL(Preference = %s)", sl.preference)
+}

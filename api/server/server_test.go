@@ -1,80 +1,67 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package server
 
 import (
-	"bytes"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 
-	"github.com/gorilla/rpc/v2"
-	"github.com/gorilla/rpc/v2/json2"
+	"github.com/stretchr/testify/require"
 
-	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/snow/snowtest"
 )
 
-type Service struct{ called bool }
+func TestRejectMiddleware(t *testing.T) {
+	type test struct {
+		name               string
+		handler            http.Handler
+		state              snow.State
+		expectedStatusCode int
+	}
 
-type Args struct{}
+	tests := []test{
+		{
+			name:               "chain is state syncing",
+			state:              snow.StateSyncing,
+			expectedStatusCode: http.StatusServiceUnavailable,
+		},
+		{
+			name:               "chain is bootstrapping",
+			state:              snow.Bootstrapping,
+			expectedStatusCode: http.StatusServiceUnavailable,
+		},
+		{
+			name: "chain is done bootstrapping",
+			handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusTeapot)
+			}),
+			state:              snow.NormalOp,
+			expectedStatusCode: http.StatusTeapot,
+		},
+	}
 
-type Reply struct{}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
 
-func (s *Service) Call(_ *http.Request, args *Args, reply *Reply) error {
-	s.called = true
-	return nil
+			snowCtx := snowtest.Context(t, snowtest.CChainID)
+			ctx := snowtest.ConsensusContext(snowCtx)
+			ctx.State.Set(snow.EngineState{
+				State: tt.state,
+			})
+
+			middleware := rejectMiddleware(tt.handler, ctx)
+			w := httptest.NewRecorder()
+			middleware.ServeHTTP(w, nil)
+			require.Equal(tt.expectedStatusCode, w.Code)
+		})
+	}
 }
 
-func TestCall(t *testing.T) {
-	s := Server{}
-	s.Initialize(
-		logging.NoLog{},
-		logging.NoFactory{},
-		"localhost",
-		8080,
-		[]string{"*"},
-		ids.GenerateTestShortID(),
-	)
-
-	serv := &Service{}
-	newServer := rpc.NewServer()
-	newServer.RegisterCodec(json2.NewCodec(), "application/json")
-	newServer.RegisterCodec(json2.NewCodec(), "application/json;charset=UTF-8")
-	if err := newServer.RegisterService(serv, "test"); err != nil {
-		t.Fatal(err)
-	}
-
-	err := s.AddRoute(
-		&common.HTTPHandler{Handler: newServer},
-		new(sync.RWMutex),
-		"vm/lol",
-		"",
-		logging.NoLog{},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	buf, err := json2.EncodeClientRequest("test.Call", &Args{})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	writer := httptest.NewRecorder()
-	body := bytes.NewBuffer(buf)
-	headers := map[string]string{
-		"Content-Type": "application/json",
-	}
-	err = s.Call(writer, "POST", "lol", "", body, headers)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if !serv.called {
-		t.Fatalf("Should have been called")
-	}
+func TestHTTPHeaderRouteIsCanonical(t *testing.T) {
+	wantHeaderKey := http.CanonicalHeaderKey(HTTPHeaderRoute)
+	require.Equal(t, wantHeaderKey, HTTPHeaderRoute)
 }

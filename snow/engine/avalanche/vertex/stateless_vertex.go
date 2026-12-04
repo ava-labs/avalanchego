@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package vertex
@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
 )
 
@@ -20,16 +21,13 @@ const (
 )
 
 var (
-	errBadVersion          = errors.New("invalid version")
-	errBadEpoch            = errors.New("invalid epoch")
-	errFutureField         = errors.New("field specified in a previous version")
-	errTooManyparentIDs    = fmt.Errorf("vertex contains more than %d parentIDs", maxNumParents)
-	errNoOperations        = errors.New("vertex contains no operations")
-	errTooManyTxs          = fmt.Errorf("vertex contains more than %d transactions", maxTxsPerVtx)
-	errTooManyRestrictions = fmt.Errorf("vertex contains more than %d restrictions", maxTxsPerVtx)
-	errInvalidParents      = errors.New("vertex contains non-sorted or duplicated parentIDs")
-	errInvalidRestrictions = errors.New("vertex contains non-sorted or duplicated restrictions")
-	errInvalidTxs          = errors.New("vertex contains non-sorted or duplicated transactions")
+	errBadVersion       = errors.New("invalid version")
+	errBadEpoch         = errors.New("invalid epoch")
+	errTooManyParentIDs = fmt.Errorf("vertex contains more than %d parentIDs", maxNumParents)
+	errNoOperations     = errors.New("vertex contains no operations")
+	errTooManyTxs       = fmt.Errorf("vertex contains more than %d transactions", maxTxsPerVtx)
+	errInvalidParents   = errors.New("vertex contains non-sorted or duplicated parentIDs")
+	errInvalidTxs       = errors.New("vertex contains non-sorted or duplicated transactions")
 
 	_ StatelessVertex = statelessVertex{}
 )
@@ -38,14 +36,13 @@ type StatelessVertex interface {
 	verify.Verifiable
 	ID() ids.ID
 	Bytes() []byte
-
 	Version() uint16
 	ChainID() ids.ID
+	StopVertex() bool
 	Height() uint64
 	Epoch() uint32
 	ParentIDs() []ids.ID
 	Txs() [][]byte
-	Restrictions() []ids.ID
 }
 
 type statelessVertex struct {
@@ -59,49 +56,91 @@ type statelessVertex struct {
 	bytes []byte
 }
 
-func (v statelessVertex) ID() ids.ID             { return v.id }
-func (v statelessVertex) Bytes() []byte          { return v.bytes }
-func (v statelessVertex) Version() uint16        { return v.innerStatelessVertex.Version }
-func (v statelessVertex) ChainID() ids.ID        { return v.innerStatelessVertex.ChainID }
-func (v statelessVertex) Height() uint64         { return v.innerStatelessVertex.Height }
-func (v statelessVertex) Epoch() uint32          { return v.innerStatelessVertex.Epoch }
-func (v statelessVertex) ParentIDs() []ids.ID    { return v.innerStatelessVertex.ParentIDs }
-func (v statelessVertex) Txs() [][]byte          { return v.innerStatelessVertex.Txs }
-func (v statelessVertex) Restrictions() []ids.ID { return v.innerStatelessVertex.Restrictions }
+func (v statelessVertex) ID() ids.ID {
+	return v.id
+}
+
+func (v statelessVertex) Bytes() []byte {
+	return v.bytes
+}
+
+func (v statelessVertex) Version() uint16 {
+	return v.innerStatelessVertex.Version
+}
+
+func (v statelessVertex) ChainID() ids.ID {
+	return v.innerStatelessVertex.ChainID
+}
+
+func (v statelessVertex) StopVertex() bool {
+	return v.innerStatelessVertex.Version == CodecVersionWithStopVtx
+}
+
+func (v statelessVertex) Height() uint64 {
+	return v.innerStatelessVertex.Height
+}
+
+func (v statelessVertex) Epoch() uint32 {
+	return v.innerStatelessVertex.Epoch
+}
+
+func (v statelessVertex) ParentIDs() []ids.ID {
+	return v.innerStatelessVertex.ParentIDs
+}
+
+func (v statelessVertex) Txs() [][]byte {
+	return v.innerStatelessVertex.Txs
+}
 
 type innerStatelessVertex struct {
-	Version      uint16   `json:"version"`
-	ChainID      ids.ID   `serializeV0:"true" serializeV1:"true" json:"chainID"`
-	Height       uint64   `serializeV0:"true" serializeV1:"true" json:"height"`
-	Epoch        uint32   `serializeV0:"true" serializeV1:"true" json:"epoch"`
-	ParentIDs    []ids.ID `serializeV0:"true" serializeV1:"true" len:"128" json:"parentIDs"`
-	Txs          [][]byte `serializeV0:"true" serializeV1:"true" len:"128" json:"txs"`
-	Restrictions []ids.ID `serializeV1:"true" len:"128" json:"restrictions"`
+	Version   uint16   `json:"version"`
+	ChainID   ids.ID   `json:"chainID"   serializeV0:"true" serializeV1:"true"`
+	Height    uint64   `json:"height"    serializeV0:"true" serializeV1:"true"`
+	Epoch     uint32   `json:"epoch"     serializeV0:"true"`
+	ParentIDs []ids.ID `json:"parentIDs" serializeV0:"true" serializeV1:"true"`
+	Txs       [][]byte `json:"txs"       serializeV0:"true"`
 }
 
 func (v innerStatelessVertex) Verify() error {
+	if v.Version == CodecVersionWithStopVtx {
+		return v.verifyStopVertex()
+	}
+	return v.verify()
+}
+
+func (v innerStatelessVertex) verify() error {
 	switch {
-	case v.Version != 0:
+	case v.Version != CodecVersion:
 		return errBadVersion
 	case v.Epoch != 0:
 		return errBadEpoch
-	case len(v.Restrictions) != 0:
-		return errFutureField
-		// TODO: Remove the above checks once the apricot release is ready
 	case len(v.ParentIDs) > maxNumParents:
-		return errTooManyparentIDs
-	case len(v.Txs)+len(v.Restrictions) == 0:
+		return errTooManyParentIDs
+	case len(v.Txs) == 0:
 		return errNoOperations
 	case len(v.Txs) > maxTxsPerVtx:
 		return errTooManyTxs
-	case len(v.Restrictions) > maxTxsPerVtx:
-		return errTooManyRestrictions
-	case !ids.IsSortedAndUniqueIDs(v.ParentIDs):
+	case !utils.IsSortedAndUnique(v.ParentIDs):
 		return errInvalidParents
-	case !ids.IsSortedAndUniqueIDs(v.Restrictions):
-		return errInvalidRestrictions
-	case !IsSortedAndUniqueHashOf(v.Txs):
+	case !utils.IsSortedAndUniqueByHash(v.Txs):
 		return errInvalidTxs
+	default:
+		return nil
+	}
+}
+
+func (v innerStatelessVertex) verifyStopVertex() error {
+	switch {
+	case v.Version != CodecVersionWithStopVtx:
+		return errBadVersion
+	case v.Epoch != 0:
+		return errBadEpoch
+	case len(v.ParentIDs) > maxNumParents:
+		return errTooManyParentIDs
+	case len(v.Txs) != 0:
+		return errTooManyTxs
+	case !utils.IsSortedAndUnique(v.ParentIDs):
+		return errInvalidParents
 	default:
 		return nil
 	}

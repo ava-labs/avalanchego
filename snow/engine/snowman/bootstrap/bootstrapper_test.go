@@ -1,38 +1,53 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package bootstrap
 
 import (
 	"bytes"
+	"context"
 	"errors"
-	"fmt"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"gotest.tools/assert"
+	"github.com/stretchr/testify/require"
 
+	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
 	"github.com/ava-labs/avalanchego/snow"
-	"github.com/ava-labs/avalanchego/snow/choices"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
+	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/engine/common/queue"
-	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
+	"github.com/ava-labs/avalanchego/snow/engine/common/tracker"
+	"github.com/ava-labs/avalanchego/snow/engine/enginetest"
+	"github.com/ava-labs/avalanchego/snow/engine/snowman/block/blocktest"
+	"github.com/ava-labs/avalanchego/snow/engine/snowman/bootstrap/interval"
+	"github.com/ava-labs/avalanchego/snow/engine/snowman/getter"
+	"github.com/ava-labs/avalanchego/snow/snowtest"
 	"github.com/ava-labs/avalanchego/snow/validators"
-	"github.com/ava-labs/avalanchego/utils/constants"
+	"github.com/ava-labs/avalanchego/utils/set"
+	"github.com/ava-labs/avalanchego/version"
+
+	p2ppb "github.com/ava-labs/avalanchego/proto/pb/p2p"
 )
 
 var errUnknownBlock = errors.New("unknown block")
 
-func newConfig(t *testing.T) (Config, ids.ShortID, *common.SenderTest, *block.TestVM) {
-	ctx := snow.DefaultContextTest()
+func newConfig(t *testing.T) (Config, ids.NodeID, *enginetest.Sender, *blocktest.VM, func()) {
+	require := require.New(t)
 
-	peers := validators.NewSet()
-	db := memdb.New()
-	sender := &common.SenderTest{}
-	vm := &block.TestVM{}
+	snowCtx := snowtest.Context(t, snowtest.CChainID)
+	ctx := snowtest.ConsensusContext(snowCtx)
+
+	vdrs := validators.NewManager()
+
+	sender := &enginetest.Sender{}
+	vm := &blocktest.VM{}
 
 	sender.T = t
 	vm.T = t
@@ -41,1032 +56,845 @@ func newConfig(t *testing.T) (Config, ids.ShortID, *common.SenderTest, *block.Te
 	vm.Default(true)
 
 	isBootstrapped := false
-	subnet := &common.SubnetTest{
-		T:               t,
-		IsBootstrappedF: func() bool { return isBootstrapped },
-		BootstrappedF:   func(ids.ID) { isBootstrapped = true },
+	bootstrapTracker := &enginetest.BootstrapTracker{
+		T: t,
+		IsBootstrappedF: func() bool {
+			return isBootstrapped
+		},
+		BootstrappedF: func(ids.ID) {
+			isBootstrapped = true
+		},
 	}
 
 	sender.CantSendGetAcceptedFrontier = false
 
-	peer := ids.GenerateTestShortID()
-	if err := peers.AddWeight(peer, 1); err != nil {
-		t.Fatal(err)
-	}
+	peer := ids.GenerateTestNodeID()
+	require.NoError(vdrs.AddStaker(ctx.SubnetID, peer, nil, ids.Empty, 1))
 
-	blocker, _ := queue.NewWithMissing(db, "", prometheus.NewRegistry())
+	totalWeight, err := vdrs.TotalWeight(ctx.SubnetID)
+	require.NoError(err)
+	startupTracker := tracker.NewStartup(tracker.NewPeers(), totalWeight/2+1)
+	vdrs.RegisterSetCallbackListener(ctx.SubnetID, startupTracker)
 
-	commonConfig := common.Config{
-		Ctx:                           ctx,
-		Validators:                    peers,
-		Beacons:                       peers,
-		SampleK:                       peers.Len(),
-		Alpha:                         peers.Weight()/2 + 1,
-		Sender:                        sender,
-		Subnet:                        subnet,
-		Timer:                         &common.TimerTest{},
-		MultiputMaxContainersSent:     2000,
-		MultiputMaxContainersReceived: 2000,
-	}
+	require.NoError(startupTracker.Connected(t.Context(), peer, version.Current))
+
+	snowGetHandler, err := getter.New(vm, sender, ctx.Log, time.Second, 2000, ctx.Registerer)
+	require.NoError(err)
+
+	peerTracker, err := peertracker.New(
+		ctx.Log,
+		"",
+		prometheus.NewRegistry(),
+		nil,
+		nil,
+	)
+	require.NoError(err)
+
+	peerTracker.Connected(peer, version.Current)
+
+	var halter common.Halter
+
 	return Config{
-		Config:  commonConfig,
-		Blocked: blocker,
-		VM:      vm,
-	}, peer, sender, vm
+		Haltable:                       &common.Halter{},
+		NonVerifyingParse:              vm.ParseBlock,
+		AllGetsServer:                  snowGetHandler,
+		Ctx:                            ctx,
+		Beacons:                        vdrs,
+		SampleK:                        vdrs.NumValidators(ctx.SubnetID),
+		StartupTracker:                 startupTracker,
+		PeerTracker:                    peerTracker,
+		Sender:                         sender,
+		BootstrapTracker:               bootstrapTracker,
+		AncestorsMaxContainersReceived: 2000,
+		DB:                             memdb.New(),
+		VM:                             vm,
+	}, peer, sender, vm, halter.Halt
 }
 
-// Single node in the accepted frontier; no need to fecth parent
-func TestBootstrapperSingleFrontier(t *testing.T) {
-	config, _, _, vm := newConfig(t)
+func TestBootstrapperStartsOnlyIfEnoughStakeIsConnected(t *testing.T) {
+	require := require.New(t)
 
-	blkID0 := ids.Empty.Prefix(0)
-	blkID1 := ids.Empty.Prefix(1)
-
-	blkBytes0 := []byte{0}
-	blkBytes1 := []byte{1}
-
-	blk0 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID0,
-			StatusV: choices.Accepted,
-		},
-		HeightV: 0,
-		BytesV:  blkBytes0,
+	sender := &enginetest.Sender{T: t}
+	vm := &blocktest.VM{
+		VM: enginetest.VM{T: t},
 	}
-	blk1 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID1,
-			StatusV: choices.Processing,
-		},
-		ParentV: blk0.IDV,
-		HeightV: 1,
-		BytesV:  blkBytes1,
+
+	sender.Default(true)
+	vm.Default(true)
+	snowCtx := snowtest.Context(t, snowtest.CChainID)
+	ctx := snowtest.ConsensusContext(snowCtx)
+	// create bootstrapper configuration
+	peers := validators.NewManager()
+	sampleK := 2
+	alpha := uint64(10)
+	startupAlpha := alpha
+
+	startupTracker := tracker.NewStartup(tracker.NewPeers(), startupAlpha)
+	peers.RegisterSetCallbackListener(ctx.SubnetID, startupTracker)
+
+	snowGetHandler, err := getter.New(vm, sender, ctx.Log, time.Second, 2000, ctx.Registerer)
+	require.NoError(err)
+
+	peerTracker, err := peertracker.New(
+		ctx.Log,
+		"",
+		prometheus.NewRegistry(),
+		nil,
+		nil,
+	)
+	require.NoError(err)
+
+	cfg := Config{
+		Haltable:                       &common.Halter{},
+		AllGetsServer:                  snowGetHandler,
+		Ctx:                            ctx,
+		Beacons:                        peers,
+		SampleK:                        sampleK,
+		StartupTracker:                 startupTracker,
+		PeerTracker:                    peerTracker,
+		Sender:                         sender,
+		BootstrapTracker:               &enginetest.BootstrapTracker{},
+		AncestorsMaxContainersReceived: 2000,
+		DB:                             memdb.New(),
+		VM:                             vm,
 	}
 
 	vm.CantLastAccepted = false
-	vm.LastAcceptedF = func() (ids.ID, error) { return blk0.ID(), nil }
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		assert.Equal(t, blk0.ID(), blkID)
-		return blk0, nil
-	}
-
-	finished := new(bool)
-	bs := Bootstrapper{}
-	err := bs.Initialize(
-		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
+	vm.LastAcceptedF = snowmantest.MakeLastAcceptedBlockF(
+		[]*snowmantest.Block{snowmantest.Genesis},
 	)
-	if err != nil {
-		t.Fatal(err)
+	vm.GetBlockF = func(_ context.Context, blkID ids.ID) (snowman.Block, error) {
+		require.Equal(snowmantest.GenesisID, blkID)
+		return snowmantest.Genesis, nil
 	}
 
-	acceptedIDs := []ids.ID{blkID1}
-
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		switch blkID {
-		case blkID1:
-			return blk1, nil
-		case blkID0:
-			return blk0, nil
-		default:
-			t.Fatal(errUnknownBlock)
-			panic(errUnknownBlock)
-		}
+	// create bootstrapper
+	dummyCallback := func(context.Context, uint32) error {
+		cfg.Ctx.State.Set(snow.EngineState{
+			Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+			State: snow.NormalOp,
+		})
+		return nil
 	}
-	vm.ParseBlockF = func(blkBytes []byte) (snowman.Block, error) {
-		switch {
-		case bytes.Equal(blkBytes, blkBytes1):
-			return blk1, nil
-		case bytes.Equal(blkBytes, blkBytes0):
-			return blk0, nil
-		}
-		t.Fatal(errUnknownBlock)
-		return nil, errUnknownBlock
+	bs, err := New(cfg, dummyCallback)
+	require.NoError(err)
+	bs.TimeoutRegistrar = &enginetest.Timer{}
+
+	vm.CantSetState = false
+	vm.CantConnected = true
+	vm.ConnectedF = func(context.Context, ids.NodeID, *version.Application) error {
+		return nil
 	}
 
-	vm.CantBootstrapping = false
-	vm.CantBootstrapped = false
-
-	err = bs.ForceAccepted(acceptedIDs)
-	switch {
-	case err != nil: // should finish
-		t.Fatal(err)
-	case !*finished:
-		t.Fatalf("Bootstrapping should have finished")
-	case blk1.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
+	frontierRequested := false
+	sender.CantSendGetAcceptedFrontier = false
+	sender.SendGetAcceptedFrontierF = func(context.Context, set.Set[ids.NodeID], uint32) {
+		frontierRequested = true
 	}
+
+	// attempt starting bootstrapper with no stake connected. Bootstrapper should stall.
+	require.NoError(bs.Start(t.Context(), 0))
+	require.False(frontierRequested)
+
+	// attempt starting bootstrapper with not enough stake connected. Bootstrapper should stall.
+	vdr0 := ids.GenerateTestNodeID()
+	require.NoError(peers.AddStaker(ctx.SubnetID, vdr0, nil, ids.Empty, startupAlpha/2))
+
+	peerTracker.Connected(vdr0, version.Current)
+	require.NoError(bs.Connected(t.Context(), vdr0, version.Current))
+
+	require.NoError(bs.Start(t.Context(), 0))
+	require.False(frontierRequested)
+
+	// finally attempt starting bootstrapper with enough stake connected. Frontiers should be requested.
+	vdr := ids.GenerateTestNodeID()
+	require.NoError(peers.AddStaker(ctx.SubnetID, vdr, nil, ids.Empty, startupAlpha))
+
+	peerTracker.Connected(vdr, version.Current)
+	require.NoError(bs.Connected(t.Context(), vdr, version.Current))
+	require.True(frontierRequested)
 }
 
-// Requests the unknown block and gets back a MultiPut with unexpected request ID.
-// Requests again and gets response from unexpected peer.
-// Requests again and gets an unexpected block.
+// Single node in the accepted frontier; no need to fetch parent
+func TestBootstrapperSingleFrontier(t *testing.T) {
+	require := require.New(t)
+
+	config, _, _, vm, _ := newConfig(t)
+
+	blks := snowmantest.BuildChain(1)
+	initializeVMWithBlockchain(vm, blks)
+
+	bs, err := New(
+		config,
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
+	)
+	require.NoError(err)
+	bs.TimeoutRegistrar = &enginetest.Timer{}
+
+	require.NoError(bs.Start(t.Context(), 0))
+
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[0:1])))
+	require.Equal(snow.NormalOp, config.Ctx.State.Get().State)
+}
+
+// Requests the unknown block and gets back a Ancestors with unexpected block.
 // Requests again and gets the expected block.
 func TestBootstrapperUnknownByzantineResponse(t *testing.T) {
-	config, peerID, sender, vm := newConfig(t)
+	require := require.New(t)
 
-	blkID0 := ids.Empty.Prefix(0)
-	blkID1 := ids.Empty.Prefix(1)
-	blkID2 := ids.Empty.Prefix(2)
+	config, peerID, sender, vm, _ := newConfig(t)
 
-	blkBytes0 := []byte{0}
-	blkBytes1 := []byte{1}
-	blkBytes2 := []byte{2}
+	blks := snowmantest.BuildChain(2)
+	initializeVMWithBlockchain(vm, blks)
 
-	blk0 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID0,
-			StatusV: choices.Accepted,
-		},
-		HeightV: 0,
-		BytesV:  blkBytes0,
-	}
-	blk1 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID1,
-			StatusV: choices.Unknown,
-		},
-		ParentV: blk0.IDV,
-		HeightV: 1,
-		BytesV:  blkBytes1,
-	}
-	blk2 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID2,
-			StatusV: choices.Processing,
-		},
-		ParentV: blk1.IDV,
-		HeightV: 2,
-		BytesV:  blkBytes2,
-	}
-
-	vm.CantLastAccepted = false
-	vm.LastAcceptedF = func() (ids.ID, error) { return blk0.ID(), nil }
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		assert.Equal(t, blk0.ID(), blkID)
-		return blk0, nil
-	}
-
-	finished := new(bool)
-	bs := Bootstrapper{}
-	err := bs.Initialize(
+	bs, err := New(
 		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
 	)
-	if err != nil {
-		t.Fatal(err)
+	require.NoError(err)
+	bs.TimeoutRegistrar = &enginetest.Timer{}
+
+	require.NoError(bs.Start(t.Context(), 0))
+
+	var requestID uint32
+	sender.SendGetAncestorsF = func(_ context.Context, nodeID ids.NodeID, reqID uint32, blkID ids.ID) {
+		require.Equal(peerID, nodeID)
+		require.Equal(blks[1].ID(), blkID)
+		requestID = reqID
 	}
 
-	acceptedIDs := []ids.ID{blkID2}
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[1:2]))) // should request blk1
 
-	parsedBlk1 := false
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		switch blkID {
-		case blkID0:
-			return blk0, nil
-		case blkID1:
-			if parsedBlk1 {
-				return blk1, nil
-			}
-			return nil, errUnknownBlock
-		case blkID2:
-			return blk2, nil
-		default:
-			t.Fatal(errUnknownBlock)
-			panic(errUnknownBlock)
-		}
-	}
-	vm.ParseBlockF = func(blkBytes []byte) (snowman.Block, error) {
-		switch {
-		case bytes.Equal(blkBytes, blkBytes0):
-			return blk0, nil
-		case bytes.Equal(blkBytes, blkBytes1):
-			blk1.StatusV = choices.Processing
-			parsedBlk1 = true
-			return blk1, nil
-		case bytes.Equal(blkBytes, blkBytes2):
-			return blk2, nil
-		}
-		t.Fatal(errUnknownBlock)
-		return nil, errUnknownBlock
-	}
+	oldReqID := requestID
+	require.NoError(bs.Ancestors(t.Context(), peerID, requestID, blocksToBytes(blks[0:1]))) // respond with wrong block
+	require.NotEqual(oldReqID, requestID)
 
-	requestID := new(uint32)
-	sender.SendGetAncestorsF = func(vdr ids.ShortID, reqID uint32, vtxID ids.ID) {
-		if vdr != peerID {
-			t.Fatalf("Should have requested block from %s, requested from %s", peerID, vdr)
-		}
-		switch {
-		case vtxID == blkID1:
-		default:
-			t.Fatalf("should have requested blk1")
-		}
-		*requestID = reqID
-	}
-	vm.CantBootstrapping = false
+	require.NoError(bs.Ancestors(t.Context(), peerID, requestID, blocksToBytes(blks[1:2])))
 
-	if err := bs.ForceAccepted(acceptedIDs); err != nil { // should request blk1
-		t.Fatal(err)
-	}
+	require.Equal(snow.Bootstrapping, config.Ctx.State.Get().State)
+	snowmantest.RequireStatusIs(require, snowtest.Accepted, blks...)
 
-	oldReqID := *requestID
-	if err := bs.MultiPut(peerID, *requestID+1, [][]byte{blkBytes1}); err != nil { // respond with wrong request ID
-		t.Fatal(err)
-	} else if oldReqID != *requestID {
-		t.Fatal("should not have sent new request")
-	}
-
-	if err := bs.MultiPut(ids.ShortID{1, 2, 3}, *requestID, [][]byte{blkBytes1}); err != nil { // respond from wrong peer
-		t.Fatal(err)
-	} else if oldReqID != *requestID {
-		t.Fatal("should not have sent new request")
-	}
-
-	if err := bs.MultiPut(peerID, *requestID, [][]byte{blkBytes0}); err != nil { // respond with wrong block
-		t.Fatal(err)
-	} else if oldReqID == *requestID {
-		t.Fatal("should have sent new request")
-	}
-
-	vm.CantBootstrapped = false
-
-	err = bs.MultiPut(peerID, *requestID, [][]byte{blkBytes1})
-	switch {
-	case err != nil: // respond with right block
-		t.Fatal(err)
-	case !*finished:
-		t.Fatalf("Bootstrapping should have finished")
-	case blk0.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	case blk1.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	case blk2.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	}
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[1:2])))
+	require.Equal(snow.NormalOp, config.Ctx.State.Get().State)
 }
 
-// There are multiple needed blocks and MultiPut returns one at a time
+// There are multiple needed blocks and multiple Ancestors are required
 func TestBootstrapperPartialFetch(t *testing.T) {
-	config, peerID, sender, vm := newConfig(t)
+	require := require.New(t)
 
-	blkID0 := ids.Empty.Prefix(0)
-	blkID1 := ids.Empty.Prefix(1)
-	blkID2 := ids.Empty.Prefix(2)
-	blkID3 := ids.Empty.Prefix(3)
+	config, peerID, sender, vm, _ := newConfig(t)
 
-	blkBytes0 := []byte{0}
-	blkBytes1 := []byte{1}
-	blkBytes2 := []byte{2}
-	blkBytes3 := []byte{3}
+	blks := snowmantest.BuildChain(4)
+	initializeVMWithBlockchain(vm, blks)
 
-	blk0 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID0,
-			StatusV: choices.Accepted,
-		},
-		HeightV: 0,
-		BytesV:  blkBytes0,
-	}
-	blk1 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID1,
-			StatusV: choices.Unknown,
-		},
-		ParentV: blk0.IDV,
-		HeightV: 1,
-		BytesV:  blkBytes1,
-	}
-	blk2 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID2,
-			StatusV: choices.Unknown,
-		},
-		ParentV: blk1.IDV,
-		HeightV: 2,
-		BytesV:  blkBytes2,
-	}
-	blk3 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID3,
-			StatusV: choices.Processing,
-		},
-		ParentV: blk2.IDV,
-		HeightV: 3,
-		BytesV:  blkBytes3,
-	}
-
-	vm.CantLastAccepted = false
-	vm.LastAcceptedF = func() (ids.ID, error) { return blk0.ID(), nil }
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		assert.Equal(t, blk0.ID(), blkID)
-		return blk0, nil
-	}
-
-	finished := new(bool)
-	bs := Bootstrapper{}
-	err := bs.Initialize(
+	bs, err := New(
 		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
 	)
-	if err != nil {
-		t.Fatal(err)
+	require.NoError(err)
+	bs.TimeoutRegistrar = &enginetest.Timer{}
+
+	require.NoError(bs.Start(t.Context(), 0))
+
+	var (
+		requestID uint32
+		requested ids.ID
+	)
+	sender.SendGetAncestorsF = func(_ context.Context, nodeID ids.NodeID, reqID uint32, blkID ids.ID) {
+		require.Equal(peerID, nodeID)
+		require.Contains([]ids.ID{blks[1].ID(), blks[3].ID()}, blkID)
+		requestID = reqID
+		requested = blkID
 	}
 
-	acceptedIDs := []ids.ID{blkID3}
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[3:4]))) // should request blk3
+	require.Equal(blks[3].ID(), requested)
 
-	parsedBlk1 := false
-	parsedBlk2 := false
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		switch blkID {
-		case blkID0:
-			return blk0, nil
-		case blkID1:
-			if parsedBlk1 {
-				return blk1, nil
-			}
-			return nil, errUnknownBlock
-		case blkID2:
-			if parsedBlk2 {
-				return blk2, nil
-			}
-			return nil, errUnknownBlock
-		case blkID3:
-			return blk3, nil
-		default:
-			t.Fatal(errUnknownBlock)
-			panic(errUnknownBlock)
-		}
-	}
-	vm.ParseBlockF = func(blkBytes []byte) (snowman.Block, error) {
-		switch {
-		case bytes.Equal(blkBytes, blkBytes0):
-			return blk0, nil
-		case bytes.Equal(blkBytes, blkBytes1):
-			blk1.StatusV = choices.Processing
-			parsedBlk1 = true
-			return blk1, nil
-		case bytes.Equal(blkBytes, blkBytes2):
-			blk2.StatusV = choices.Processing
-			parsedBlk2 = true
-			return blk2, nil
-		case bytes.Equal(blkBytes, blkBytes3):
-			return blk3, nil
-		}
-		t.Fatal(errUnknownBlock)
-		return nil, errUnknownBlock
-	}
+	require.NoError(bs.Ancestors(t.Context(), peerID, requestID, blocksToBytes(blks[2:4]))) // respond with blk3 and blk2
+	require.Equal(blks[1].ID(), requested)
 
-	requestID := new(uint32)
-	requested := ids.Empty
-	sender.SendGetAncestorsF = func(vdr ids.ShortID, reqID uint32, vtxID ids.ID) {
-		if vdr != peerID {
-			t.Fatalf("Should have requested block from %s, requested from %s", peerID, vdr)
-		}
-		switch vtxID {
-		case blkID1, blkID2:
-		default:
-			t.Fatalf("should have requested blk1 or blk2")
-		}
-		*requestID = reqID
-		requested = vtxID
-	}
+	require.NoError(bs.Ancestors(t.Context(), peerID, requestID, blocksToBytes(blks[1:2]))) // respond with blk1
 
-	vm.CantBootstrapping = false
+	require.Equal(snow.Bootstrapping, config.Ctx.State.Get().State)
+	snowmantest.RequireStatusIs(require, snowtest.Accepted, blks...)
 
-	if err := bs.ForceAccepted(acceptedIDs); err != nil { // should request blk2
-		t.Fatal(err)
-	}
-
-	if err := bs.MultiPut(peerID, *requestID, [][]byte{blkBytes2}); err != nil { // respond with blk2
-		t.Fatal(err)
-	} else if requested != blkID1 {
-		t.Fatal("should have requested blk1")
-	}
-
-	vm.CantBootstrapped = false
-
-	if err := bs.MultiPut(peerID, *requestID, [][]byte{blkBytes1}); err != nil { // respond with blk1
-		t.Fatal(err)
-	} else if requested != blkID1 {
-		t.Fatal("should not have requested another block")
-	}
-
-	switch {
-	case !*finished:
-		t.Fatalf("Bootstrapping should have finished")
-	case blk0.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	case blk1.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	case blk2.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	}
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[3:4])))
+	require.Equal(snow.NormalOp, config.Ctx.State.Get().State)
 }
 
-// There are multiple needed blocks and MultiPut returns all at once
-func TestBootstrapperMultiPut(t *testing.T) {
-	config, peerID, sender, vm := newConfig(t)
+// There are multiple needed blocks and some validators do not have all the
+// blocks.
+func TestBootstrapperEmptyResponse(t *testing.T) {
+	require := require.New(t)
 
-	blkID0 := ids.Empty.Prefix(0)
-	blkID1 := ids.Empty.Prefix(1)
-	blkID2 := ids.Empty.Prefix(2)
-	blkID3 := ids.Empty.Prefix(3)
+	config, peerID, sender, vm, _ := newConfig(t)
 
-	blkBytes0 := []byte{0}
-	blkBytes1 := []byte{1}
-	blkBytes2 := []byte{2}
-	blkBytes3 := []byte{3}
+	blks := snowmantest.BuildChain(2)
+	initializeVMWithBlockchain(vm, blks)
 
-	blk0 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID0,
-			StatusV: choices.Accepted,
-		},
-		HeightV: 0,
-		BytesV:  blkBytes0,
-	}
-	blk1 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID1,
-			StatusV: choices.Unknown,
-		},
-		ParentV: blk0.IDV,
-		HeightV: 1,
-		BytesV:  blkBytes1,
-	}
-	blk2 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID2,
-			StatusV: choices.Unknown,
-		},
-		ParentV: blk1.IDV,
-		HeightV: 2,
-		BytesV:  blkBytes2,
-	}
-	blk3 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID3,
-			StatusV: choices.Processing,
-		},
-		ParentV: blk2.IDV,
-		HeightV: 3,
-		BytesV:  blkBytes3,
-	}
-
-	vm.CantBootstrapping = false
-	vm.CantLastAccepted = false
-	vm.LastAcceptedF = func() (ids.ID, error) { return blk0.ID(), nil }
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		assert.Equal(t, blk0.ID(), blkID)
-		return blk0, nil
-	}
-	finished := new(bool)
-	bs := Bootstrapper{}
-	err := bs.Initialize(
+	bs, err := New(
 		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
 	)
-	if err != nil {
-		t.Fatal(err)
+	require.NoError(err)
+	bs.TimeoutRegistrar = &enginetest.Timer{}
+
+	require.NoError(bs.Start(t.Context(), 0))
+
+	var (
+		requestedNodeID ids.NodeID
+		requestID       uint32
+	)
+	sender.SendGetAncestorsF = func(_ context.Context, nodeID ids.NodeID, reqID uint32, blkID ids.ID) {
+		require.Equal(blks[1].ID(), blkID)
+		requestedNodeID = nodeID
+		requestID = reqID
 	}
 
-	acceptedIDs := []ids.ID{blkID3}
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[1:2])))
+	require.Equal(requestedNodeID, peerID)
 
-	parsedBlk1 := false
-	parsedBlk2 := false
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		switch blkID {
-		case blkID0:
-			return blk0, nil
-		case blkID1:
-			if parsedBlk1 {
-				return blk1, nil
-			}
-			return nil, errUnknownBlock
-		case blkID2:
-			if parsedBlk2 {
-				return blk2, nil
-			}
-			return nil, errUnknownBlock
-		case blkID3:
-			return blk3, nil
-		default:
-			t.Fatal(errUnknownBlock)
-			panic(errUnknownBlock)
-		}
-	}
-	vm.ParseBlockF = func(blkBytes []byte) (snowman.Block, error) {
-		switch {
-		case bytes.Equal(blkBytes, blkBytes0):
-			return blk0, nil
-		case bytes.Equal(blkBytes, blkBytes1):
-			blk1.StatusV = choices.Processing
-			parsedBlk1 = true
-			return blk1, nil
-		case bytes.Equal(blkBytes, blkBytes2):
-			blk2.StatusV = choices.Processing
-			parsedBlk2 = true
-			return blk2, nil
-		case bytes.Equal(blkBytes, blkBytes3):
-			return blk3, nil
-		}
-		t.Fatal(errUnknownBlock)
-		return nil, errUnknownBlock
-	}
+	// Add another peer to allow a new node to be selected. A new node should be
+	// sampled if the prior response was empty.
+	bs.PeerTracker.Connected(ids.GenerateTestNodeID(), version.Current)
 
-	requestID := new(uint32)
-	requested := ids.Empty
-	sender.SendGetAncestorsF = func(vdr ids.ShortID, reqID uint32, vtxID ids.ID) {
-		if vdr != peerID {
-			t.Fatalf("Should have requested block from %s, requested from %s", peerID, vdr)
-		}
-		switch vtxID {
-		case blkID1, blkID2:
-		default:
-			t.Fatalf("should have requested blk1 or blk2")
-		}
-		*requestID = reqID
-		requested = vtxID
-	}
+	require.NoError(bs.Ancestors(t.Context(), requestedNodeID, requestID, nil)) // respond with empty
+	require.NotEqual(requestedNodeID, peerID)
 
-	if err := bs.ForceAccepted(acceptedIDs); err != nil { // should request blk2
-		t.Fatal(err)
-	}
-
-	vm.CantBootstrapped = false
-
-	if err := bs.MultiPut(peerID, *requestID, [][]byte{blkBytes2, blkBytes1}); err != nil { // respond with blk2 and blk1
-		t.Fatal(err)
-	} else if requested != blkID2 {
-		t.Fatal("should not have requested another block")
-	}
-
-	switch {
-	case !*finished:
-		t.Fatalf("Bootstrapping should have finished")
-	case blk0.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	case blk1.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	case blk2.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	}
+	require.NoError(bs.Ancestors(t.Context(), requestedNodeID, requestID, blocksToBytes(blks[1:2])))
+	require.Equal(snow.Bootstrapping, config.Ctx.State.Get().State)
+	snowmantest.RequireStatusIs(require, snowtest.Accepted, blks...)
 }
 
-func TestBootstrapperAcceptedFrontier(t *testing.T) {
-	config, _, _, vm := newConfig(t)
+// There are multiple needed blocks and Ancestors returns all at once
+func TestBootstrapperAncestors(t *testing.T) {
+	require := require.New(t)
 
-	blkID := ids.GenerateTestID()
+	config, peerID, sender, vm, _ := newConfig(t)
 
-	dummyBlk := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID,
-			StatusV: choices.Accepted,
+	blks := snowmantest.BuildChain(4)
+	initializeVMWithBlockchain(vm, blks)
+
+	bs, err := New(
+		config,
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				State: snow.NormalOp,
+			})
+			return nil
 		},
-		HeightV: 0,
-		BytesV:  []byte{1, 2, 3},
-	}
-	vm.CantLastAccepted = false
-	vm.LastAcceptedF = func() (ids.ID, error) { return blkID, nil }
-	vm.GetBlockF = func(bID ids.ID) (snowman.Block, error) {
-		assert.Equal(t, blkID, bID)
-		return dummyBlk, nil
-	}
-	bs := Bootstrapper{}
-	err := bs.Initialize(
-		config,
-		nil,
-		fmt.Sprintf("%s_%s", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
+	bs.TimeoutRegistrar = &enginetest.Timer{}
 
-	accepted, err := bs.CurrentAcceptedFrontier()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(bs.Start(t.Context(), 0))
 
-	if len(accepted) != 1 {
-		t.Fatalf("Only one block should be accepted")
-	}
-	if accepted[0] != blkID {
-		t.Fatalf("Blk should be accepted")
-	}
-}
-
-func TestBootstrapperFilterAccepted(t *testing.T) {
-	config, _, _, vm := newConfig(t)
-
-	blkID0 := ids.GenerateTestID()
-	blkID1 := ids.GenerateTestID()
-	blkID2 := ids.GenerateTestID()
-
-	blk0 := &snowman.TestBlock{TestDecidable: choices.TestDecidable{
-		IDV:     blkID0,
-		StatusV: choices.Accepted,
-	}}
-	blk1 := &snowman.TestBlock{TestDecidable: choices.TestDecidable{
-		IDV:     blkID1,
-		StatusV: choices.Accepted,
-	}}
-
-	vm.CantLastAccepted = false
-	vm.LastAcceptedF = func() (ids.ID, error) { return blk1.ID(), nil }
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		assert.Equal(t, blk1.ID(), blkID)
-		return blk1, nil
-	}
-
-	bs := Bootstrapper{}
-	err := bs.Initialize(
-		config,
-		nil,
-		fmt.Sprintf("%s_%s", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
+	var (
+		requestID uint32
+		requested ids.ID
 	)
-	if err != nil {
-		t.Fatal(err)
+	sender.SendGetAncestorsF = func(_ context.Context, nodeID ids.NodeID, reqID uint32, blkID ids.ID) {
+		require.Equal(peerID, nodeID)
+		require.Equal(blks[3].ID(), blkID)
+		requestID = reqID
+		requested = blkID
 	}
 
-	blkIDs := []ids.ID{blkID0, blkID1, blkID2}
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		switch blkID {
-		case blkID0:
-			return blk0, nil
-		case blkID1:
-			return blk1, nil
-		case blkID2:
-			return nil, errUnknownBlock
-		}
-		t.Fatal(errUnknownBlock)
-		return nil, errUnknownBlock
-	}
-	vm.CantBootstrapping = false
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[3:4]))) // should request blk3
+	require.Equal(blks[3].ID(), requested)
 
-	accepted := bs.FilterAccepted(blkIDs)
-	acceptedSet := ids.Set{}
-	acceptedSet.Add(accepted...)
+	require.NoError(bs.Ancestors(t.Context(), peerID, requestID, blocksToBytes(blks))) // respond with all the blocks
 
-	if acceptedSet.Len() != 2 {
-		t.Fatalf("Two blocks should be accepted")
-	}
-	if !acceptedSet.Contains(blkID0) {
-		t.Fatalf("Blk should be accepted")
-	}
-	if !acceptedSet.Contains(blkID1) {
-		t.Fatalf("Blk should be accepted")
-	}
-	if acceptedSet.Contains(blkID2) {
-		t.Fatalf("Blk shouldn't be accepted")
-	}
+	require.Equal(snow.Bootstrapping, config.Ctx.State.Get().State)
+	snowmantest.RequireStatusIs(require, snowtest.Accepted, blks...)
+
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[3:4])))
+	require.Equal(snow.NormalOp, config.Ctx.State.Get().State)
 }
 
 func TestBootstrapperFinalized(t *testing.T) {
-	config, peerID, sender, vm := newConfig(t)
+	require := require.New(t)
 
-	blkID0 := ids.Empty.Prefix(0)
-	blkID1 := ids.Empty.Prefix(1)
-	blkID2 := ids.Empty.Prefix(2)
+	config, peerID, sender, vm, _ := newConfig(t)
 
-	blkBytes0 := []byte{0}
-	blkBytes1 := []byte{1}
-	blkBytes2 := []byte{2}
+	blks := snowmantest.BuildChain(3)
+	initializeVMWithBlockchain(vm, blks)
 
-	blk0 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID0,
-			StatusV: choices.Accepted,
-		},
-		HeightV: 0,
-		BytesV:  blkBytes0,
-	}
-	blk1 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID1,
-			StatusV: choices.Unknown,
-		},
-		ParentV: blk0.IDV,
-		HeightV: 1,
-		BytesV:  blkBytes1,
-	}
-	blk2 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID2,
-			StatusV: choices.Unknown,
-		},
-		ParentV: blk1.IDV,
-		HeightV: 2,
-		BytesV:  blkBytes2,
-	}
-
-	finished := new(bool)
-	bs := Bootstrapper{}
-	vm.CantLastAccepted = false
-	vm.LastAcceptedF = func() (ids.ID, error) { return blk0.ID(), nil }
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		assert.Equal(t, blk0.ID(), blkID)
-		return blk0, nil
-	}
-	err := bs.Initialize(
+	bs, err := New(
 		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
+	bs.TimeoutRegistrar = &enginetest.Timer{}
 
-	parsedBlk1 := false
-	parsedBlk2 := false
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		switch blkID {
-		case blkID0:
-			return blk0, nil
-		case blkID1:
-			if parsedBlk1 {
-				return blk1, nil
-			}
-			return nil, errUnknownBlock
-		case blkID2:
-			if parsedBlk2 {
-				return blk2, nil
-			}
-			return nil, errUnknownBlock
-		default:
-			t.Fatal(errUnknownBlock)
-			panic(errUnknownBlock)
-		}
-	}
-	vm.ParseBlockF = func(blkBytes []byte) (snowman.Block, error) {
-		switch {
-		case bytes.Equal(blkBytes, blkBytes0):
-			return blk0, nil
-		case bytes.Equal(blkBytes, blkBytes1):
-			blk1.StatusV = choices.Processing
-			parsedBlk1 = true
-			return blk1, nil
-		case bytes.Equal(blkBytes, blkBytes2):
-			blk2.StatusV = choices.Processing
-			parsedBlk2 = true
-			return blk2, nil
-		}
-		t.Fatal(errUnknownBlock)
-		return nil, errUnknownBlock
-	}
+	require.NoError(bs.Start(t.Context(), 0))
 
 	requestIDs := map[ids.ID]uint32{}
-	sender.SendGetAncestorsF = func(vdr ids.ShortID, reqID uint32, vtxID ids.ID) {
-		if vdr != peerID {
-			t.Fatalf("Should have requested block from %s, requested from %s", peerID, vdr)
-		}
-		requestIDs[vtxID] = reqID
+	sender.SendGetAncestorsF = func(_ context.Context, nodeID ids.NodeID, reqID uint32, blkID ids.ID) {
+		require.Equal(peerID, nodeID)
+		requestIDs[blkID] = reqID
 	}
 
-	vm.CantBootstrapping = false
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[1:3]))) // should request blk1 and blk2
 
-	if err := bs.ForceAccepted([]ids.ID{blkID1, blkID2}); err != nil { // should request blk2 and blk1
-		t.Fatal(err)
-	}
+	reqIDBlk2, ok := requestIDs[blks[2].ID()]
+	require.True(ok)
 
-	reqIDBlk2, ok := requestIDs[blkID2]
-	if !ok {
-		t.Fatalf("should have requested blk2")
-	}
+	require.NoError(bs.Ancestors(t.Context(), peerID, reqIDBlk2, blocksToBytes(blks[1:3])))
 
-	vm.CantBootstrapped = false
+	require.Equal(snow.Bootstrapping, config.Ctx.State.Get().State)
+	snowmantest.RequireStatusIs(require, snowtest.Accepted, blks...)
 
-	if err := bs.MultiPut(peerID, reqIDBlk2, [][]byte{blkBytes2, blkBytes1}); err != nil {
-		t.Fatal(err)
-	}
-
-	switch {
-	case !*finished:
-		t.Fatalf("Bootstrapping should have finished")
-	case blk0.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	case blk1.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	case blk2.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	}
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[2:3])))
+	require.Equal(snow.NormalOp, config.Ctx.State.Get().State)
 }
 
 func TestRestartBootstrapping(t *testing.T) {
-	config, peerID, sender, vm := newConfig(t)
+	require := require.New(t)
 
-	blkID0 := ids.Empty.Prefix(0)
-	blkID1 := ids.Empty.Prefix(1)
-	blkID2 := ids.Empty.Prefix(2)
-	blkID3 := ids.Empty.Prefix(3)
-	blkID4 := ids.Empty.Prefix(4)
+	config, peerID, sender, vm, _ := newConfig(t)
 
-	blkBytes0 := []byte{0}
-	blkBytes1 := []byte{1}
-	blkBytes2 := []byte{2}
-	blkBytes3 := []byte{3}
-	blkBytes4 := []byte{4}
+	blks := snowmantest.BuildChain(5)
+	initializeVMWithBlockchain(vm, blks)
 
-	blk0 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID0,
-			StatusV: choices.Accepted,
-		},
-		HeightV: 0,
-		BytesV:  blkBytes0,
-	}
-	blk1 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID1,
-			StatusV: choices.Unknown,
-		},
-		ParentV: blk0.IDV,
-		HeightV: 1,
-		BytesV:  blkBytes1,
-	}
-	blk2 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID2,
-			StatusV: choices.Unknown,
-		},
-		ParentV: blk1.IDV,
-		HeightV: 2,
-		BytesV:  blkBytes2,
-	}
-	blk3 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID3,
-			StatusV: choices.Unknown,
-		},
-		ParentV: blk2.IDV,
-		HeightV: 3,
-		BytesV:  blkBytes3,
-	}
-	blk4 := &snowman.TestBlock{
-		TestDecidable: choices.TestDecidable{
-			IDV:     blkID4,
-			StatusV: choices.Unknown,
-		},
-		ParentV: blk3.IDV,
-		HeightV: 4,
-		BytesV:  blkBytes4,
-	}
-
-	vm.CantLastAccepted = false
-	vm.LastAcceptedF = func() (ids.ID, error) { return blk0.ID(), nil }
-	parsedBlk1 := false
-	parsedBlk2 := false
-	parsedBlk3 := false
-	parsedBlk4 := false
-	vm.GetBlockF = func(blkID ids.ID) (snowman.Block, error) {
-		switch blkID {
-		case blkID0:
-			return blk0, nil
-		case blkID1:
-			if parsedBlk1 {
-				return blk1, nil
-			}
-			return nil, errUnknownBlock
-		case blkID2:
-			if parsedBlk2 {
-				return blk2, nil
-			}
-			return nil, errUnknownBlock
-		case blkID3:
-			if parsedBlk3 {
-				return blk3, nil
-			}
-			return nil, errUnknownBlock
-		case blkID4:
-			if parsedBlk4 {
-				return blk4, nil
-			}
-			return nil, errUnknownBlock
-		default:
-			t.Fatal(errUnknownBlock)
-			panic(errUnknownBlock)
-		}
-	}
-	vm.ParseBlockF = func(blkBytes []byte) (snowman.Block, error) {
-		switch {
-		case bytes.Equal(blkBytes, blkBytes0):
-			return blk0, nil
-		case bytes.Equal(blkBytes, blkBytes1):
-			blk1.StatusV = choices.Processing
-			parsedBlk1 = true
-			return blk1, nil
-		case bytes.Equal(blkBytes, blkBytes2):
-			blk2.StatusV = choices.Processing
-			parsedBlk2 = true
-			return blk2, nil
-		case bytes.Equal(blkBytes, blkBytes3):
-			blk3.StatusV = choices.Processing
-			parsedBlk3 = true
-			return blk3, nil
-		case bytes.Equal(blkBytes, blkBytes4):
-			blk4.StatusV = choices.Processing
-			parsedBlk4 = true
-			return blk4, nil
-		}
-		t.Fatal(errUnknownBlock)
-		return nil, errUnknownBlock
-	}
-
-	finished := new(bool)
-	bs := Bootstrapper{}
-	err := bs.Initialize(
+	bs, err := New(
 		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
+	bs.TimeoutRegistrar = &enginetest.Timer{}
+
+	require.NoError(bs.Start(t.Context(), 0))
 
 	requestIDs := map[ids.ID]uint32{}
-	sender.SendGetAncestorsF = func(vdr ids.ShortID, reqID uint32, vtxID ids.ID) {
-		if vdr != peerID {
-			t.Fatalf("Should have requested block from %s, requested from %s", peerID, vdr)
+	sender.SendGetAncestorsF = func(_ context.Context, nodeID ids.NodeID, reqID uint32, blkID ids.ID) {
+		require.Equal(peerID, nodeID)
+		requestIDs[blkID] = reqID
+	}
+
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[3:4]))) // should request blk3
+
+	reqID, ok := requestIDs[blks[3].ID()]
+	require.True(ok)
+
+	require.NoError(bs.Ancestors(t.Context(), peerID, reqID, blocksToBytes(blks[2:4])))
+	require.Contains(requestIDs, blks[1].ID())
+
+	// Remove request, so we can restart bootstrapping via startSyncing
+	_, removed := bs.outstandingRequests.DeleteValue(blks[1].ID())
+	require.True(removed)
+	clear(requestIDs)
+
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[4:5])))
+
+	blk1RequestID, ok := requestIDs[blks[1].ID()]
+	require.True(ok)
+	blk4RequestID, ok := requestIDs[blks[4].ID()]
+	require.True(ok)
+
+	require.NoError(bs.Ancestors(t.Context(), peerID, blk1RequestID, blocksToBytes(blks[1:2])))
+	require.Equal(snow.Bootstrapping, config.Ctx.State.Get().State)
+	require.Equal(snowtest.Accepted, blks[0].Status)
+	snowmantest.RequireStatusIs(require, snowtest.Undecided, blks[1:]...)
+
+	require.NoError(bs.Ancestors(t.Context(), peerID, blk4RequestID, blocksToBytes(blks[4:5])))
+	require.Equal(snow.Bootstrapping, config.Ctx.State.Get().State)
+	snowmantest.RequireStatusIs(require, snowtest.Accepted, blks...)
+
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[4:5])))
+	require.Equal(snow.NormalOp, config.Ctx.State.Get().State)
+}
+
+// TestShutdownPreventsRestart tests that a restart timeout still pending at
+// Shutdown does not restart bootstrapping. The running case is the control: it
+// proves the timeout does restart bootstrapping when nothing shuts down.
+func TestShutdownPreventsRestart(t *testing.T) {
+	tests := []struct {
+		name        string
+		shutdown    bool
+		wantRestart bool
+	}{
+		{name: "running", wantRestart: true},
+		{name: "shutdown", shutdown: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				config, peerID, sender, vm, _ := newConfig(t)
+
+				// Other chains in the subnet never finish, so the bootstrapper
+				// waits for a timeout to restart instead of finishing.
+				config.BootstrapTracker.(*enginetest.BootstrapTracker).BootstrappedF = func(ids.ID) {}
+
+				blks := snowmantest.BuildChain(3)
+				initializeVMWithBlockchain(vm, blks)
+
+				bs, err := New(config, func(context.Context, uint32) error { return nil })
+				require.NoError(t, err)
+
+				var (
+					frontierRequests atomic.Int32
+					frontierReqID    uint32
+					acceptedReqID    uint32
+					ancestorsReqID   uint32
+				)
+				sender.SendGetAcceptedFrontierF = func(_ context.Context, _ set.Set[ids.NodeID], reqID uint32) {
+					frontierRequests.Add(1)
+					frontierReqID = reqID
+				}
+				sender.SendGetAcceptedF = func(_ context.Context, _ set.Set[ids.NodeID], reqID uint32, _ []ids.ID) {
+					acceptedReqID = reqID
+				}
+				sender.SendGetAncestorsF = func(_ context.Context, _ ids.NodeID, reqID uint32, _ ids.ID) {
+					ancestorsReqID = reqID
+				}
+
+				require.NoError(t, bs.Start(t.Context(), 0))
+				require.NoError(t, bs.AcceptedFrontier(t.Context(), peerID, frontierReqID, blks[2].ID()))
+				require.NoError(t, bs.Accepted(t.Context(), peerID, acceptedReqID, set.Of(blks[2].ID())))
+				require.NoError(t, bs.Ancestors(t.Context(), peerID, ancestorsReqID, blocksToBytes(blks[1:3])))
+				// Executing the fetched blocks restarts bootstrapping once. The
+				// second round finds nothing new, so the bootstrapper waits for
+				// the timeout.
+				require.NoError(t, bs.AcceptedFrontier(t.Context(), peerID, frontierReqID, blks[2].ID()))
+				require.NoError(t, bs.Accepted(t.Context(), peerID, acceptedReqID, set.Of(blks[2].ID())))
+
+				if tt.shutdown {
+					vm.ShutdownF = func(context.Context) error { return nil }
+					require.NoError(t, bs.Shutdown(t.Context()))
+				}
+
+				before := frontierRequests.Load()
+				time.Sleep(2 * bootstrappingDelay)
+				synctest.Wait()
+
+				require.Equal(t, tt.wantRestart, frontierRequests.Load() > before)
+			})
+		})
+	}
+}
+
+func TestBootstrapOldBlockAfterStateSync(t *testing.T) {
+	require := require.New(t)
+
+	config, peerID, sender, vm, _ := newConfig(t)
+
+	blks := snowmantest.BuildChain(2)
+	initializeVMWithBlockchain(vm, blks)
+
+	blks[0].Status = snowtest.Undecided
+	require.NoError(blks[1].Accept(t.Context()))
+
+	bs, err := New(
+		config,
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
+	)
+	require.NoError(err)
+	bs.TimeoutRegistrar = &enginetest.Timer{}
+
+	require.NoError(bs.Start(t.Context(), 0))
+
+	requestIDs := map[ids.ID]uint32{}
+	sender.SendGetAncestorsF = func(_ context.Context, nodeID ids.NodeID, reqID uint32, blkID ids.ID) {
+		require.Equal(peerID, nodeID)
+		requestIDs[blkID] = reqID
+	}
+
+	// Force Accept, the already transitively accepted, blk0
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[0:1]))) // should request blk0
+
+	reqID, ok := requestIDs[blks[0].ID()]
+	require.True(ok)
+
+	require.NoError(bs.Ancestors(t.Context(), peerID, reqID, blocksToBytes(blks[0:1])))
+	require.Equal(snow.NormalOp, config.Ctx.State.Get().State)
+	require.Equal(snowtest.Undecided, blks[0].Status)
+	require.Equal(snowtest.Accepted, blks[1].Status)
+}
+
+func TestBootstrapContinueAfterHalt(t *testing.T) {
+	require := require.New(t)
+
+	config, _, _, vm, halt := newConfig(t)
+
+	blks := snowmantest.BuildChain(2)
+	initializeVMWithBlockchain(vm, blks)
+
+	bs, err := New(
+		config,
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
+	)
+	require.NoError(err)
+	bs.TimeoutRegistrar = &enginetest.Timer{}
+
+	getBlockF := vm.GetBlockF
+	vm.GetBlockF = func(ctx context.Context, blkID ids.ID) (snowman.Block, error) {
+		halt()
+		return getBlockF(ctx, blkID)
+	}
+
+	require.NoError(bs.Start(t.Context(), 0))
+
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[1:2])))
+	require.Equal(1, bs.missingBlockIDs.Len())
+}
+
+func TestBootstrapNoParseOnNew(t *testing.T) {
+	require := require.New(t)
+
+	snowCtx := snowtest.Context(t, snowtest.CChainID)
+	ctx := snowtest.ConsensusContext(snowCtx)
+	peers := validators.NewManager()
+
+	sender := &enginetest.Sender{}
+	vm := &blocktest.VM{}
+
+	sender.T = t
+	vm.T = t
+
+	sender.Default(true)
+	vm.Default(true)
+
+	isBootstrapped := false
+	bootstrapTracker := &enginetest.BootstrapTracker{
+		T: t,
+		IsBootstrappedF: func() bool {
+			return isBootstrapped
+		},
+		BootstrappedF: func(ids.ID) {
+			isBootstrapped = true
+		},
+	}
+
+	sender.CantSendGetAcceptedFrontier = false
+
+	peer := ids.GenerateTestNodeID()
+	require.NoError(peers.AddStaker(ctx.SubnetID, peer, nil, ids.Empty, 1))
+
+	totalWeight, err := peers.TotalWeight(ctx.SubnetID)
+	require.NoError(err)
+	startupTracker := tracker.NewStartup(tracker.NewPeers(), totalWeight/2+1)
+	peers.RegisterSetCallbackListener(ctx.SubnetID, startupTracker)
+	require.NoError(startupTracker.Connected(t.Context(), peer, version.Current))
+
+	snowGetHandler, err := getter.New(vm, sender, ctx.Log, time.Second, 2000, ctx.Registerer)
+	require.NoError(err)
+
+	blk1 := snowmantest.BuildChild(snowmantest.Genesis)
+
+	vm.GetBlockF = func(_ context.Context, blkID ids.ID) (snowman.Block, error) {
+		require.Equal(snowmantest.GenesisID, blkID)
+		return snowmantest.Genesis, nil
+	}
+
+	intervalDB := memdb.New()
+	tree, err := interval.NewTree(intervalDB)
+	require.NoError(err)
+	_, err = interval.Add(intervalDB, tree, 0, blk1.Height(), blk1.Bytes())
+	require.NoError(err)
+
+	vm.GetBlockF = nil
+
+	peerTracker, err := peertracker.New(
+		ctx.Log,
+		"",
+		prometheus.NewRegistry(),
+		nil,
+		nil,
+	)
+	require.NoError(err)
+
+	peerTracker.Connected(peer, version.Current)
+
+	config := Config{
+		Haltable:                       &common.Halter{},
+		AllGetsServer:                  snowGetHandler,
+		Ctx:                            ctx,
+		Beacons:                        peers,
+		SampleK:                        peers.NumValidators(ctx.SubnetID),
+		StartupTracker:                 startupTracker,
+		PeerTracker:                    peerTracker,
+		Sender:                         sender,
+		BootstrapTracker:               bootstrapTracker,
+		AncestorsMaxContainersReceived: 2000,
+		DB:                             intervalDB,
+		VM:                             vm,
+	}
+
+	_, err = New(
+		config,
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
+	)
+	require.NoError(err)
+}
+
+func TestBootstrapperReceiveStaleAncestorsMessage(t *testing.T) {
+	require := require.New(t)
+
+	config, peerID, sender, vm, _ := newConfig(t)
+
+	blks := snowmantest.BuildChain(3)
+	initializeVMWithBlockchain(vm, blks)
+
+	bs, err := New(
+		config,
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
+	)
+	require.NoError(err)
+	bs.TimeoutRegistrar = &enginetest.Timer{}
+
+	require.NoError(bs.Start(t.Context(), 0))
+
+	requestIDs := map[ids.ID]uint32{}
+	sender.SendGetAncestorsF = func(_ context.Context, nodeID ids.NodeID, reqID uint32, blkID ids.ID) {
+		require.Equal(peerID, nodeID)
+		requestIDs[blkID] = reqID
+	}
+
+	require.NoError(bs.startSyncing(t.Context(), blocksToIDs(blks[1:3]))) // should request blk1 and blk2
+
+	reqIDBlk1, ok := requestIDs[blks[1].ID()]
+	require.True(ok)
+	reqIDBlk2, ok := requestIDs[blks[2].ID()]
+	require.True(ok)
+
+	require.NoError(bs.Ancestors(t.Context(), peerID, reqIDBlk2, blocksToBytes(blks[1:3])))
+	require.Equal(snow.Bootstrapping, config.Ctx.State.Get().State)
+	snowmantest.RequireStatusIs(require, snowtest.Accepted, blks...)
+
+	require.NoError(bs.Ancestors(t.Context(), peerID, reqIDBlk1, blocksToBytes(blks[1:2])))
+	require.Equal(snow.Bootstrapping, config.Ctx.State.Get().State)
+}
+
+func TestBootstrapperRollbackOnSetState(t *testing.T) {
+	require := require.New(t)
+
+	config, _, _, vm, _ := newConfig(t)
+
+	blks := snowmantest.BuildChain(2)
+	initializeVMWithBlockchain(vm, blks)
+
+	blks[1].Status = snowtest.Accepted
+
+	bs, err := New(
+		config,
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
+	)
+	bs.TimeoutRegistrar = &enginetest.Timer{}
+	require.NoError(err)
+
+	vm.SetStateF = func(context.Context, snow.State) error {
+		blks[1].Status = snowtest.Undecided
+		return nil
+	}
+
+	require.NoError(bs.Start(t.Context(), 0))
+	require.Equal(blks[0].HeightV, bs.startingHeight)
+}
+
+func initializeVMWithBlockchain(vm *blocktest.VM, blocks []*snowmantest.Block) {
+	vm.CantSetState = false
+	vm.LastAcceptedF = snowmantest.MakeLastAcceptedBlockF(
+		blocks,
+	)
+	vm.GetBlockF = func(_ context.Context, blkID ids.ID) (snowman.Block, error) {
+		for _, blk := range blocks {
+			if blk.Status == snowtest.Accepted && blk.ID() == blkID {
+				return blk, nil
+			}
 		}
-		requestIDs[vtxID] = reqID
+		return nil, database.ErrNotFound
 	}
-
-	vm.CantBootstrapping = false
-
-	// Force Accept blk3
-	if err := bs.ForceAccepted([]ids.ID{blkID3}); err != nil { // should request blk3
-		t.Fatal(err)
+	vm.ParseBlockF = func(_ context.Context, blkBytes []byte) (snowman.Block, error) {
+		for _, blk := range blocks {
+			if bytes.Equal(blk.Bytes(), blkBytes) {
+				return blk, nil
+			}
+		}
+		return nil, errUnknownBlock
 	}
+}
 
-	reqID, ok := requestIDs[blkID3]
-	if !ok {
-		t.Fatalf("should have requested blk3")
+func blocksToIDs(blocks []*snowmantest.Block) []ids.ID {
+	blkIDs := make([]ids.ID, len(blocks))
+	for i, blk := range blocks {
+		blkIDs[i] = blk.ID()
 	}
+	return blkIDs
+}
 
-	vm.CantBootstrapped = false
-
-	if err := bs.MultiPut(peerID, reqID, [][]byte{blkBytes3, blkBytes2}); err != nil {
-		t.Fatal(err)
+func blocksToBytes(blocks []*snowmantest.Block) [][]byte {
+	numBlocks := len(blocks)
+	blkBytes := make([][]byte, numBlocks)
+	for i, blk := range blocks {
+		blkBytes[numBlocks-i-1] = blk.Bytes()
 	}
-
-	if _, ok := requestIDs[blkID1]; !ok {
-		t.Fatal("should have requested blk1")
-	}
-
-	// Remove request, so we can restart bootstrapping via ForceAccepted
-	if removed := bs.OutstandingRequests.RemoveAny(blkID1); !removed {
-		t.Fatal("Expeted to find an outstanding request for blk1")
-	}
-	requestIDs = map[ids.ID]uint32{}
-
-	if err := bs.ForceAccepted([]ids.ID{blkID4}); err != nil {
-		t.Fatal(err)
-	}
-
-	blk1RequestID, ok := requestIDs[blkID1]
-	if !ok {
-		t.Fatal("should have re-requested blk1 on restart")
-	}
-	blk4RequestID, ok := requestIDs[blkID4]
-	if !ok {
-		t.Fatal("should have requested blk4 as new accepted frontier")
-	}
-
-	if err := bs.MultiPut(peerID, blk1RequestID, [][]byte{blkBytes1}); err != nil {
-		t.Fatal(err)
-	}
-
-	if *finished {
-		t.Fatal("Bootstrapping should not have finished with outstanding request for blk4")
-	}
-
-	if err := bs.MultiPut(peerID, blk4RequestID, [][]byte{blkBytes4}); err != nil {
-		t.Fatal(err)
-	}
-
-	switch {
-	case !*finished:
-		t.Fatalf("Bootstrapping should have finished")
-	case blk0.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	case blk1.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	case blk2.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	case blk3.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	case blk4.Status() != choices.Accepted:
-		t.Fatalf("Block should be accepted")
-	}
+	return blkBytes
 }

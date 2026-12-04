@@ -1,41 +1,33 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package snowball
 
 import (
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils/bag"
 )
 
-// FlatFactory implements Factory by returning a flat struct
-type FlatFactory struct{}
+var _ Consensus = (*Flat)(nil)
 
-// New implements Factory
-func (FlatFactory) New() Consensus { return &Flat{} }
+func NewFlat(factory Factory, params Parameters, choice ids.ID) Consensus {
+	return &Flat{
+		Nnary:  factory.NewNnary(params, choice),
+		params: params,
+	}
+}
 
-// Flat is a naive implementation of a multi-choice snowball instance
+// Flat is a naive implementation of a multi-choice snow instance
 type Flat struct {
-	// wraps the n-nary snowball logic
-	nnarySnowball
+	// wraps the n-nary snow logic
+	Nnary
 
-	// params contains all the configurations of a snowball instance
+	// params contains all the configurations of a snow instance
 	params Parameters
 }
 
-// Initialize implements the Consensus interface
-func (f *Flat) Initialize(params Parameters, choice ids.ID) {
-	f.nnarySnowball.Initialize(params.BetaVirtuous, params.BetaRogue, choice)
-	f.params = params
-}
-
-// Parameters implements the Consensus interface
-func (f *Flat) Parameters() Parameters { return f.params }
-
-// RecordPoll implements the Consensus interface
-func (f *Flat) RecordPoll(votes ids.Bag) {
-	if pollMode, numVotes := votes.Mode(); numVotes >= f.params.Alpha {
-		f.RecordSuccessfulPoll(pollMode)
-	} else {
-		f.RecordUnsuccessfulPoll()
-	}
+func (f *Flat) RecordPoll(votes bag.Bag[ids.ID]) bool {
+	pollMode, numVotes := votes.Mode()
+	f.Nnary.RecordPoll(numVotes, pollMode)
+	return numVotes >= f.params.AlphaPreference
 }

@@ -1,14 +1,13 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package avax
 
 import (
-	"fmt"
-
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/ava-labs/avalanchego/cache"
+	"github.com/ava-labs/avalanchego/cache/lru"
 	"github.com/ava-labs/avalanchego/cache/metercacher"
 	"github.com/ava-labs/avalanchego/codec"
 	"github.com/ava-labs/avalanchego/database"
@@ -17,27 +16,29 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 )
 
-var (
-	utxoPrefix  = []byte("utxo")
-	indexPrefix = []byte("index")
-)
-
 const (
 	utxoCacheSize  = 8192
 	indexCacheSize = 64
 )
 
+var (
+	utxoPrefix  = []byte("utxo")
+	indexPrefix = []byte("index")
+)
+
 // UTXOState is a thin wrapper around a database to provide, caching,
 // serialization, and de-serialization for UTXOs.
 type UTXOState interface {
-	// GetUTXO attempts to load a utxo from storage.
-	GetUTXO(utxoID ids.ID) (*UTXO, error)
+	UTXOReader
+	UTXOWriter
 
-	// PutUTXO saves the provided utxo to storage.
-	PutUTXO(utxoID ids.ID, utxo *UTXO) error
+	// Checksum returns the current UTXOChecksum.
+	Checksum() ids.ID
+}
 
-	// DeleteUTXO deletes the provided utxo from storage.
-	DeleteUTXO(utxoID ids.ID) error
+// UTXOReader is a thin wrapper around a database to provide fetching of UTXOs.
+type UTXOReader interface {
+	UTXOGetter
 
 	// UTXOIDs returns the slice of IDs associated with [addr], starting after
 	// [previous].
@@ -46,47 +47,88 @@ type UTXOState interface {
 	UTXOIDs(addr []byte, previous ids.ID, limit int) ([]ids.ID, error)
 }
 
+// UTXOGetter is a thin wrapper around a database to provide fetching of a UTXO.
+type UTXOGetter interface {
+	// GetUTXO attempts to load a utxo.
+	GetUTXO(utxoID ids.ID) (*UTXO, error)
+}
+
+type UTXOAdder interface {
+	AddUTXO(utxo *UTXO)
+}
+
+type UTXODeleter interface {
+	DeleteUTXO(utxoID ids.ID)
+}
+
+// UTXOWriter is a thin wrapper around a database to provide storage and
+// deletion of UTXOs.
+type UTXOWriter interface {
+	// PutUTXO saves the provided utxo to storage.
+	PutUTXO(utxo *UTXO) error
+
+	// DeleteUTXO deletes the provided utxo.
+	DeleteUTXO(utxoID ids.ID) error
+}
+
 type utxoState struct {
 	codec codec.Manager
 
 	// UTXO ID -> *UTXO. If the *UTXO is nil the UTXO doesn't exist
-	utxoCache cache.Cacher
+	utxoCache cache.Cacher[ids.ID, *UTXO]
 	utxoDB    database.Database
 
 	indexDB    database.Database
-	indexCache cache.Cacher
+	indexCache cache.Cacher[string, linkeddb.LinkedDB]
+
+	trackChecksum bool
+	checksum      ids.ID
 }
 
-func NewUTXOState(db database.Database, codec codec.Manager) UTXOState {
-	return &utxoState{
+func NewUTXOState(
+	db database.Database,
+	codec codec.Manager,
+	trackChecksum bool,
+) (UTXOState, error) {
+	s := &utxoState{
 		codec: codec,
 
-		utxoCache: &cache.LRU{Size: utxoCacheSize},
+		utxoCache: lru.NewCache[ids.ID, *UTXO](utxoCacheSize),
 		utxoDB:    prefixdb.New(utxoPrefix, db),
 
 		indexDB:    prefixdb.New(indexPrefix, db),
-		indexCache: &cache.LRU{Size: indexCacheSize},
+		indexCache: lru.NewCache[string, linkeddb.LinkedDB](indexCacheSize),
+
+		trackChecksum: trackChecksum,
 	}
+	return s, s.initChecksum()
 }
 
-func NewMeteredUTXOState(db database.Database, codec codec.Manager, namespace string, metrics prometheus.Registerer) (UTXOState, error) {
-	utxoCache, err := metercacher.New(
-		fmt.Sprintf("%s_utxo_cache", namespace),
+func NewMeteredUTXOState(
+	db database.Database,
+	codec codec.Manager,
+	metrics prometheus.Registerer,
+	trackChecksum bool,
+) (UTXOState, error) {
+	utxoCache, err := metercacher.New[ids.ID, *UTXO](
+		"utxo_cache",
 		metrics,
-		&cache.LRU{Size: utxoCacheSize},
+		lru.NewCache[ids.ID, *UTXO](utxoCacheSize),
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	indexCache, err := metercacher.New(
-		fmt.Sprintf("%s_index_cache", namespace),
+	indexCache, err := metercacher.New[string, linkeddb.LinkedDB](
+		"index_cache",
 		metrics,
-		&cache.LRU{
-			Size: indexCacheSize,
-		},
+		lru.NewCache[string, linkeddb.LinkedDB](indexCacheSize),
 	)
-	return &utxoState{
+	if err != nil {
+		return nil, err
+	}
+
+	s := &utxoState{
 		codec: codec,
 
 		utxoCache: utxoCache,
@@ -94,15 +136,18 @@ func NewMeteredUTXOState(db database.Database, codec codec.Manager, namespace st
 
 		indexDB:    prefixdb.New(indexPrefix, db),
 		indexCache: indexCache,
-	}, err
+
+		trackChecksum: trackChecksum,
+	}
+	return s, s.initChecksum()
 }
 
 func (s *utxoState) GetUTXO(utxoID ids.ID) (*UTXO, error) {
-	if utxoIntf, found := s.utxoCache.Get(utxoID); found {
-		if utxoIntf == nil {
+	if utxo, found := s.utxoCache.Get(utxoID); found {
+		if utxo == nil {
 			return nil, database.ErrNotFound
 		}
-		return utxoIntf.(*UTXO), nil
+		return utxo, nil
 	}
 
 	bytes, err := s.utxoDB.Get(utxoID[:])
@@ -124,11 +169,14 @@ func (s *utxoState) GetUTXO(utxoID ids.ID) (*UTXO, error) {
 	return utxo, nil
 }
 
-func (s *utxoState) PutUTXO(utxoID ids.ID, utxo *UTXO) error {
+func (s *utxoState) PutUTXO(utxo *UTXO) error {
 	utxoBytes, err := s.codec.Marshal(codecVersion, utxo)
 	if err != nil {
 		return err
 	}
+
+	utxoID := utxo.InputID()
+	s.updateChecksum(utxoID)
 
 	s.utxoCache.Put(utxoID, utxo)
 	if err := s.utxoDB.Put(utxoID[:], utxoBytes); err != nil {
@@ -152,9 +200,14 @@ func (s *utxoState) PutUTXO(utxoID ids.ID, utxo *UTXO) error {
 
 func (s *utxoState) DeleteUTXO(utxoID ids.ID) error {
 	utxo, err := s.GetUTXO(utxoID)
+	if err == database.ErrNotFound {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
+
+	s.updateChecksum(utxoID)
 
 	s.utxoCache.Put(utxoID, nil)
 	if err := s.utxoDB.Delete(utxoID[:]); err != nil {
@@ -197,14 +250,44 @@ func (s *utxoState) UTXOIDs(addr []byte, start ids.ID, limit int) ([]ids.ID, err
 	return utxoIDs, iter.Error()
 }
 
+func (s *utxoState) Checksum() ids.ID {
+	return s.checksum
+}
+
 func (s *utxoState) getIndexDB(addr []byte) linkeddb.LinkedDB {
 	addrStr := string(addr)
 	if indexList, exists := s.indexCache.Get(addrStr); exists {
-		return indexList.(linkeddb.LinkedDB)
+		return indexList
 	}
 
 	indexDB := prefixdb.NewNested(addr, s.indexDB)
 	indexList := linkeddb.NewDefault(indexDB)
 	s.indexCache.Put(addrStr, indexList)
 	return indexList
+}
+
+func (s *utxoState) initChecksum() error {
+	if !s.trackChecksum {
+		return nil
+	}
+
+	it := s.utxoDB.NewIterator()
+	defer it.Release()
+
+	for it.Next() {
+		utxoID, err := ids.ToID(it.Key())
+		if err != nil {
+			return err
+		}
+		s.updateChecksum(utxoID)
+	}
+	return it.Error()
+}
+
+func (s *utxoState) updateChecksum(modifiedID ids.ID) {
+	if !s.trackChecksum {
+		return
+	}
+
+	s.checksum = s.checksum.XOR(modifiedID)
 }

@@ -1,4 +1,4 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package nftfx
@@ -6,11 +6,10 @@ package nftfx
 import (
 	"errors"
 
-	"github.com/ava-labs/avalanchego/vms/types"
-
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
+	"github.com/ava-labs/avalanchego/vms/types"
 )
 
 var errNilMintOperation = errors.New("nil mint operation")
@@ -28,13 +27,9 @@ func (op *MintOperation) InitCtx(ctx *snow.Context) {
 	}
 }
 
-func (op *MintOperation) Cost() (uint64, error) {
-	return op.MintInput.Cost()
-}
-
 // Outs Returns []TransferOutput as []verify.State
 func (op *MintOperation) Outs() []verify.State {
-	outs := []verify.State{}
+	outs := make([]verify.State, 0, len(op.Outputs))
 	for _, out := range op.Outputs {
 		outs = append(outs, &TransferOutput{
 			GroupID:      op.GroupID,

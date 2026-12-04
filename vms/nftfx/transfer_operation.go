@@ -1,4 +1,4 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package nftfx
@@ -22,19 +22,14 @@ func (op *TransferOperation) InitCtx(ctx *snow.Context) {
 	op.Output.OutputOwners.InitCtx(ctx)
 }
 
-func (op *TransferOperation) Cost() (uint64, error) {
-	return op.Input.Cost()
-}
-
 func (op *TransferOperation) Outs() []verify.State {
 	return []verify.State{&op.Output}
 }
 
 func (op *TransferOperation) Verify() error {
-	switch {
-	case op == nil:
+	if op == nil {
 		return errNilTransferOperation
-	default:
-		return verify.All(&op.Input, &op.Output)
 	}
+
+	return verify.All(&op.Input, &op.Output)
 }

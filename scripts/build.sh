@@ -1,31 +1,37 @@
 #!/usr/bin/env bash
 
-set -o errexit
-set -o nounset
-set -o pipefail
+set -euo pipefail
 
-# Avalanchego root folder
-AVALANCHE_PATH=$( cd "$( dirname "${BASH_SOURCE[0]}" )"; cd .. && pwd )
-# Load the versions
-source "$AVALANCHE_PATH"/scripts/versions.sh
-# Load the constants
-source "$AVALANCHE_PATH"/scripts/constants.sh
+print_usage() {
+  printf "Usage: build [OPTIONS]
 
-# Download dependencies
-echo "Downloading dependencies..."
-go mod download
+  Build avalanchego
 
-# Build avalanchego
-"$AVALANCHE_PATH"/scripts/build_avalanche.sh
+  Options:
 
-# Build coreth
-"$AVALANCHE_PATH"/scripts/build_coreth.sh
+    -r  Build with race detector
+"
+}
 
-# Exit build successfully if the binaries are created
-if [[ -f "$avalanchego_path" && -f "$evm_path" ]]; then
-        echo "Build Successful"
-        exit 0
-else
-        echo "Build failure" >&2
-        exit 1
-fi
+race=''
+while getopts 'r' flag; do
+  case "${flag}" in
+    r)
+      echo "Building with race detection enabled"
+      race='-race'
+      ;;
+    *) print_usage
+      exit 1 ;;
+  esac
+done
+
+REPO_ROOT=$( cd "$( dirname "${BASH_SOURCE[0]}" )"; cd .. && pwd )
+# Configure the build environment
+source "${REPO_ROOT}"/scripts/constants.sh
+# Determine the git commit hash to use for the build
+source "${REPO_ROOT}"/scripts/git_commit.sh
+
+echo "Building AvalancheGo with [$(go version)]..."
+go build ${race} -o "${avalanchego_path}" \
+   -ldflags "-X github.com/ava-labs/avalanchego/version.GitCommit=$git_commit $static_ld_flags" \
+   "${REPO_ROOT}"/main

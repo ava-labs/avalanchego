@@ -1,45 +1,48 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package genesis
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"math"
-	"sort"
 	"time"
 
-	"github.com/ava-labs/avalanchego/codec"
-	"github.com/ava-labs/avalanchego/codec/linearcodec"
-	"github.com/ava-labs/avalanchego/codec/reflectcodec"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
-	"github.com/ava-labs/avalanchego/utils/formatting"
-	"github.com/ava-labs/avalanchego/utils/json"
-	"github.com/ava-labs/avalanchego/utils/wrappers"
+	"github.com/ava-labs/avalanchego/utils/formatting/address"
+	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/vms/avm"
-	"github.com/ava-labs/avalanchego/vms/evm"
+	"github.com/ava-labs/avalanchego/vms/avm/fxs"
 	"github.com/ava-labs/avalanchego/vms/nftfx"
-	"github.com/ava-labs/avalanchego/vms/platformvm"
+	"github.com/ava-labs/avalanchego/vms/platformvm/genesis"
+	"github.com/ava-labs/avalanchego/vms/platformvm/platform"
 	"github.com/ava-labs/avalanchego/vms/propertyfx"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
+
+	xchaintxs "github.com/ava-labs/avalanchego/vms/avm/txs"
 )
 
 const (
-	defaultEncoding    = formatting.Hex
-	codecVersion       = 0
 	configChainIDAlias = "X"
 )
 
 var (
-	errNoInitiallyStakedFunds = errors.New("initial staked funds cannot be empty")
-	errNoSupply               = errors.New("initial supply must be > 0")
-	errNoStakeDuration        = errors.New("initial stake duration must be > 0")
-	errNoStakers              = errors.New("initial stakers must be > 0")
-	errNoCChainGenesis        = errors.New("C-Chain genesis cannot be empty")
-	errNoTxs                  = errors.New("genesis creates no transactions")
+	errStakeDurationTooHigh            = errors.New("initial stake duration larger than maximum configured")
+	errNoInitiallyStakedFunds          = errors.New("initial staked funds cannot be empty")
+	errNoSupply                        = errors.New("initial supply must be > 0")
+	errNoStakeDuration                 = errors.New("initial stake duration must be > 0")
+	errNoStakers                       = errors.New("initial stakers must be > 0")
+	errNoCChainGenesis                 = errors.New("C-Chain genesis cannot be empty")
+	errNoTxs                           = errors.New("genesis creates no transactions")
+	errNoAllocationToStake             = errors.New("no allocation to stake")
+	errDuplicateInitiallyStakedAddress = errors.New("duplicate initially staked address")
+	errConflictingNetworkIDs           = errors.New("conflicting networkIDs")
+	errFutureStartTime                 = errors.New("startTime cannot be in the future")
+	errInitialStakeDurationTooLow      = errors.New("initial stake duration is too low")
+	errOverridesStandardNetworkConfig  = errors.New("overrides standard network genesis config")
+	errAllocationsLockedAmountTooLow   = errors.New("total allocations locked amount is too low")
 )
 
 // validateInitialStakedFunds ensures all staked
@@ -53,8 +56,8 @@ func validateInitialStakedFunds(config *Config) error {
 		return errNoInitiallyStakedFunds
 	}
 
-	allocationSet := ids.ShortSet{}
-	initialStakedFundsSet := ids.ShortSet{}
+	allocationSet := set.Set[ids.ShortID]{}
+	initialStakedFundsSet := set.Set[ids.ShortID]{}
 	for _, allocation := range config.Allocations {
 		// It is ok to have duplicates as different
 		// ethAddrs could claim to the same avaxAddr.
@@ -63,7 +66,7 @@ func validateInitialStakedFunds(config *Config) error {
 
 	for _, staker := range config.InitialStakedFunds {
 		if initialStakedFundsSet.Contains(staker) {
-			avaxAddr, err := formatting.FormatAddress(
+			avaxAddr, err := address.Format(
 				configChainIDAlias,
 				constants.GetHRP(config.NetworkID),
 				staker.Bytes(),
@@ -76,14 +79,15 @@ func validateInitialStakedFunds(config *Config) error {
 			}
 
 			return fmt.Errorf(
-				"address %s is duplicated in initial staked funds",
+				"%w: %s",
+				errDuplicateInitiallyStakedAddress,
 				avaxAddr,
 			)
 		}
 		initialStakedFundsSet.Add(staker)
 
 		if !allocationSet.Contains(staker) {
-			avaxAddr, err := formatting.FormatAddress(
+			avaxAddr, err := address.Format(
 				configChainIDAlias,
 				constants.GetHRP(config.NetworkID),
 				staker.Bytes(),
@@ -96,7 +100,8 @@ func validateInitialStakedFunds(config *Config) error {
 			}
 
 			return fmt.Errorf(
-				"address %s does not have an allocation to stake",
+				"%w in address %s",
+				errNoAllocationToStake,
 				avaxAddr,
 			)
 		}
@@ -105,12 +110,34 @@ func validateInitialStakedFunds(config *Config) error {
 	return nil
 }
 
+// validateAllocationsLockedAmount ensures that the sum of all locked
+// allocation amounts is at least the number of initial stakers.
+func validateAllocationsLockedAmount(config *Config) error {
+	totalLocked := uint64(0)
+	for _, allocation := range config.Allocations {
+		for _, unlock := range allocation.UnlockSchedule {
+			totalLocked += unlock.Amount
+		}
+	}
+	stakersCount := len(config.InitialStakers)
+	if totalLocked < uint64(stakersCount) {
+		return fmt.Errorf(
+			"%w: %d locked < %d stakers",
+			errAllocationsLockedAmountTooLow,
+			totalLocked,
+			stakersCount,
+		)
+	}
+	return nil
+}
+
 // validateConfig returns an error if the provided
 // *Config is not considered valid.
-func validateConfig(networkID uint32, config *Config) error {
+func validateConfig(networkID uint32, config *Config, stakingCfg *StakingConfig) error {
 	if networkID != config.NetworkID {
 		return fmt.Errorf(
-			"networkID %d specified but genesis config contains networkID %d",
+			"%w: expected %d but config contains %d",
+			errConflictingNetworkIDs,
 			networkID,
 			config.NetworkID,
 		)
@@ -127,7 +154,8 @@ func validateConfig(networkID uint32, config *Config) error {
 	startTime := time.Unix(int64(config.StartTime), 0)
 	if time.Since(startTime) < 0 {
 		return fmt.Errorf(
-			"start time cannot be in the future: %s",
+			"%w: %s",
+			errFutureStartTime,
 			startTime,
 		)
 	}
@@ -140,6 +168,12 @@ func validateConfig(networkID uint32, config *Config) error {
 		return errNoStakeDuration
 	}
 
+	// Initial stake duration of genesis validators must be
+	// not larger than maximal stake duration specified for any validator.
+	if config.InitialStakeDuration > uint64(stakingCfg.MaxStakeDuration.Seconds()) {
+		return errStakeDurationTooHigh
+	}
+
 	if len(config.InitialStakers) == 0 {
 		return errNoStakers
 	}
@@ -147,15 +181,18 @@ func validateConfig(networkID uint32, config *Config) error {
 	offsetTimeRequired := config.InitialStakeDurationOffset * uint64(len(config.InitialStakers)-1)
 	if offsetTimeRequired > config.InitialStakeDuration {
 		return fmt.Errorf(
-			"initial stake duration is %d but need at least %d with offset of %d",
-			config.InitialStakeDuration,
+			"%w must be at least %d",
+			errInitialStakeDurationTooLow,
 			offsetTimeRequired,
-			config.InitialStakeDurationOffset,
 		)
 	}
 
 	if err := validateInitialStakedFunds(config); err != nil {
 		return fmt.Errorf("initial staked funds validation failed: %w", err)
+	}
+
+	if err := validateAllocationsLockedAmount(config); err != nil {
+		return err
 	}
 
 	if len(config.CChainGenesis) == 0 {
@@ -165,169 +202,181 @@ func validateConfig(networkID uint32, config *Config) error {
 	return nil
 }
 
-// Genesis returns the genesis data of the Platform Chain.
+// FromFile returns the genesis data of the Platform Chain.
 //
 // Since an Avalanche network has exactly one Platform Chain, and the Platform
 // Chain defines the genesis state of the network (who is staking, which chains
 // exist, etc.), defining the genesis state of the Platform Chain is the same as
 // defining the genesis state of the network.
 //
-// Genesis accepts:
+// FromFile accepts:
 // 1) The ID of the new network. [networkID]
 // 2) The location of a custom genesis config to load. [filepath]
 //
-// If [filepath] is empty or the given network ID is Mainnet, Testnet, or Local, loads the
-// network genesis state from predefined configs. If [filepath] is non-empty and networkID
-// isn't Mainnet, Testnet, or Local, loads the network genesis data from the config at [filepath].
+// If [filepath] is empty or the given network ID is Mainnet, Testnet, or Local, returns error.
+// If [filepath] is non-empty and networkID isn't Mainnet, Testnet, or Local,
+// loads the network genesis data from the config at [filepath].
 //
-// Genesis returns:
-// 1) The byte representation of the genesis state of the platform chain
-//    (ie the genesis state of the network)
-// 2) The asset ID of AVAX
-func Genesis(networkID uint32, filepath string) ([]byte, ids.ID, error) {
-	config := GetConfig(networkID)
-	if len(filepath) > 0 {
-		switch networkID {
-		case constants.MainnetID, constants.TestnetID, constants.LocalID:
-			return nil, ids.ID{}, fmt.Errorf(
-				"cannot override genesis config for standard network %s (%d)",
-				constants.NetworkName(networkID),
-				networkID,
-			)
-		}
-
-		customConfig, err := GetConfigFile(filepath)
-		if err != nil {
-			return nil, ids.ID{}, fmt.Errorf("unable to load provided genesis config at %s: %w", filepath, err)
-		}
-
-		config = customConfig
+// FromFile returns:
+//
+//  1. The byte representation of the genesis state of the platform chain
+//     (ie the genesis state of the network)
+//  2. The asset ID of AVAX
+func FromFile(networkID uint32, filepath string, stakingCfg *StakingConfig) ([]byte, ids.ID, error) {
+	switch networkID {
+	case constants.MainnetID, constants.TestnetID, constants.LocalID:
+		return nil, ids.Empty, fmt.Errorf(
+			"%w: %s",
+			errOverridesStandardNetworkConfig,
+			constants.NetworkName(networkID),
+		)
 	}
 
-	if err := validateConfig(networkID, config); err != nil {
-		return nil, ids.ID{}, fmt.Errorf("genesis config validation failed: %w", err)
+	config, err := GetConfigFile(filepath)
+	if err != nil {
+		return nil, ids.Empty, fmt.Errorf("unable to load provided genesis config at %s: %w", filepath, err)
+	}
+
+	if err := validateConfig(networkID, config, stakingCfg); err != nil {
+		return nil, ids.Empty, fmt.Errorf("genesis config validation failed: %w", err)
 	}
 
 	return FromConfig(config)
 }
 
+// FromFlag returns the genesis data of the Platform Chain.
+//
+// Since an Avalanche network has exactly one Platform Chain, and the Platform
+// Chain defines the genesis state of the network (who is staking, which chains
+// exist, etc.), defining the genesis state of the Platform Chain is the same as
+// defining the genesis state of the network.
+//
+// FromFlag accepts:
+// 1) The ID of the new network. [networkID]
+// 2) The content of a custom genesis config to load. [genesisContent]
+//
+// If [genesisContent] is empty or the given network ID is Mainnet, Testnet, or Local, returns error.
+// If [genesisContent] is non-empty and networkID isn't Mainnet, Testnet, or Local,
+// loads the network genesis data from [genesisContent].
+//
+// FromFlag returns:
+//
+//  1. The byte representation of the genesis state of the platform chain
+//     (ie the genesis state of the network)
+//  2. The asset ID of AVAX
+func FromFlag(networkID uint32, genesisContent string, stakingCfg *StakingConfig) ([]byte, ids.ID, error) {
+	switch networkID {
+	case constants.MainnetID, constants.TestnetID, constants.LocalID:
+		return nil, ids.Empty, fmt.Errorf(
+			"%w: %s",
+			errOverridesStandardNetworkConfig,
+			constants.NetworkName(networkID),
+		)
+	}
+
+	customConfig, err := GetConfigContent(genesisContent)
+	if err != nil {
+		return nil, ids.Empty, fmt.Errorf("unable to load genesis content from flag: %w", err)
+	}
+
+	if err := validateConfig(networkID, customConfig, stakingCfg); err != nil {
+		return nil, ids.Empty, fmt.Errorf("genesis config validation failed: %w", err)
+	}
+
+	return FromConfig(customConfig)
+}
+
 // FromConfig returns:
-// 1) The byte representation of the genesis state of the platform chain
-//    (ie the genesis state of the network)
-// 2) The asset ID of AVAX
+//
+//  1. The byte representation of the genesis state of the platform chain
+//     (ie the genesis state of the network)
+//  2. The asset ID of AVAX
 func FromConfig(config *Config) ([]byte, ids.ID, error) {
 	hrp := constants.GetHRP(config.NetworkID)
 
-	amount := uint64(0)
-
 	// Specify the genesis state of the AVM
-	avmArgs := avm.BuildGenesisArgs{
-		NetworkID: json.Uint32(config.NetworkID),
-		Encoding:  defaultEncoding,
+	avax := avm.AssetDefinition{
+		Name:         "Avalanche",
+		Symbol:       "AVAX",
+		Denomination: 9,
+		InitialState: avm.AssetInitialState{},
 	}
-	{
-		avax := avm.AssetDefinition{
-			Name:         "Avalanche",
-			Symbol:       "AVAX",
-			Denomination: 9,
-			InitialState: map[string][]interface{}{},
+	memoBytes := []byte{}
+	xAllocations := []Allocation(nil)
+	for _, allocation := range config.Allocations {
+		if allocation.InitialAmount > 0 {
+			xAllocations = append(xAllocations, allocation)
 		}
-		memoBytes := []byte{}
-		xAllocations := []Allocation(nil)
-		for _, allocation := range config.Allocations {
-			if allocation.InitialAmount > 0 {
-				xAllocations = append(xAllocations, allocation)
-			}
-		}
-		sortXAllocation(xAllocations)
+	}
+	utils.Sort(xAllocations)
 
-		for _, allocation := range xAllocations {
-			addr, err := formatting.FormatBech32(hrp, allocation.AVAXAddr.Bytes())
-			if err != nil {
-				return nil, ids.ID{}, err
-			}
-
-			avax.InitialState["fixedCap"] = append(avax.InitialState["fixedCap"], avm.Holder{
-				Amount:  json.Uint64(allocation.InitialAmount),
-				Address: addr,
-			})
-			memoBytes = append(memoBytes, allocation.ETHAddr.Bytes()...)
-			amount += allocation.InitialAmount
-		}
-
-		var err error
-		avax.Memo, err = formatting.EncodeWithChecksum(defaultEncoding, memoBytes)
+	for _, allocation := range xAllocations {
+		addr, err := address.FormatBech32(hrp, allocation.AVAXAddr.Bytes())
 		if err != nil {
-			return nil, ids.Empty, fmt.Errorf("couldn't parse memo bytes to string: %w", err)
+			return nil, ids.Empty, err
 		}
-		avmArgs.GenesisData = map[string]avm.AssetDefinition{
+
+		avax.InitialState.FixedCap = append(avax.InitialState.FixedCap, avm.Holder{
+			Amount:  allocation.InitialAmount,
+			Address: addr,
+		})
+		memoBytes = append(memoBytes, allocation.ETHAddr.Bytes()...)
+	}
+	avax.Memo = memoBytes
+
+	avmGenesis, err := avm.NewGenesis(
+		config.NetworkID,
+		map[string]avm.AssetDefinition{
 			"AVAX": avax, // The AVM starts out with one asset: AVAX
-		}
+		},
+	)
+	if err != nil {
+		return nil, ids.Empty, err
 	}
-	avmReply := avm.BuildGenesisReply{}
+	avmGenesisBytes, err := avmGenesis.Bytes()
+	if err != nil {
+		return nil, ids.Empty, fmt.Errorf("couldn't serialize avm genesis: %w", err)
+	}
 
-	avmSS := avm.CreateStaticService()
-	err := avmSS.BuildGenesis(nil, &avmArgs, &avmReply)
+	avaxAssetID, err := AVAXAssetID(avmGenesisBytes)
 	if err != nil {
-		return nil, ids.ID{}, err
-	}
-
-	bytes, err := formatting.Decode(defaultEncoding, avmReply.Bytes)
-	if err != nil {
-		return nil, ids.ID{}, fmt.Errorf("couldn't parse avm genesis reply: %w", err)
-	}
-	avaxAssetID, err := AVAXAssetID(bytes)
-	if err != nil {
-		return nil, ids.ID{}, fmt.Errorf("couldn't generate AVAX asset ID: %w", err)
+		return nil, ids.Empty, fmt.Errorf("couldn't generate AVAX asset ID: %w", err)
 	}
 
 	genesisTime := time.Unix(int64(config.StartTime), 0)
 	initialSupply, err := config.InitialSupply()
 	if err != nil {
-		return nil, ids.ID{}, fmt.Errorf("couldn't calculate the initial supply: %w", err)
+		return nil, ids.Empty, fmt.Errorf("couldn't calculate the initial supply: %w", err)
 	}
 
-	initiallyStaked := ids.ShortSet{}
-	initiallyStaked.Add(config.InitialStakedFunds...)
+	initiallyStaked := set.Of(config.InitialStakedFunds...)
 	skippedAllocations := []Allocation(nil)
 
-	// Specify the initial state of the Platform Chain
-	platformvmArgs := platformvm.BuildGenesisArgs{
-		AvaxAssetID:   avaxAssetID,
-		NetworkID:     json.Uint32(config.NetworkID),
-		Time:          json.Uint64(config.StartTime),
-		InitialSupply: json.Uint64(initialSupply),
-		Message:       config.Message,
-		Encoding:      defaultEncoding,
-	}
+	// Build UTXOs for the Platform Chain
+	platformAllocations := []genesis.Allocation{}
 	for _, allocation := range config.Allocations {
 		if initiallyStaked.Contains(allocation.AVAXAddr) {
 			skippedAllocations = append(skippedAllocations, allocation)
 			continue
 		}
-		addr, err := formatting.FormatBech32(hrp, allocation.AVAXAddr.Bytes())
+		addr, err := address.FormatBech32(hrp, allocation.AVAXAddr.Bytes())
 		if err != nil {
-			return nil, ids.ID{}, err
+			return nil, ids.Empty, err
 		}
 		for _, unlock := range allocation.UnlockSchedule {
 			if unlock.Amount > 0 {
-				msgStr, err := formatting.EncodeWithChecksum(defaultEncoding, allocation.ETHAddr.Bytes())
-				if err != nil {
-					return nil, ids.Empty, fmt.Errorf("couldn't encode message: %w", err)
-				}
-				platformvmArgs.UTXOs = append(platformvmArgs.UTXOs,
-					platformvm.APIUTXO{
-						Locktime: json.Uint64(unlock.Locktime),
-						Amount:   json.Uint64(unlock.Amount),
-						Address:  addr,
-						Message:  msgStr,
-					},
-				)
-				amount += unlock.Amount
+				platformAllocations = append(platformAllocations, genesis.Allocation{
+					Locktime: unlock.Locktime,
+					Amount:   unlock.Amount,
+					Address:  addr,
+					Message:  allocation.ETHAddr.Bytes(),
+				})
 			}
 		}
 	}
 
+	// Build validators for the Platform Chain
+	validators := []genesis.PermissionlessValidator{}
 	allNodeAllocations := splitAllocations(skippedAllocations, len(config.InitialStakers))
 	endStakingTime := genesisTime.Add(time.Duration(config.InitialStakeDuration) * time.Second)
 	stakingOffset := time.Duration(0)
@@ -336,61 +385,52 @@ func FromConfig(config *Config) ([]byte, ids.ID, error) {
 		endStakingTime := endStakingTime.Add(-stakingOffset)
 		stakingOffset += time.Duration(config.InitialStakeDurationOffset) * time.Second
 
-		destAddrStr, err := formatting.FormatBech32(hrp, staker.RewardAddress.Bytes())
+		destAddrStr, err := address.FormatBech32(hrp, staker.RewardAddress.Bytes())
 		if err != nil {
-			return nil, ids.ID{}, err
+			return nil, ids.Empty, err
 		}
 
-		utxos := []platformvm.APIUTXO(nil)
+		allocations := []genesis.Allocation(nil)
 		for _, allocation := range nodeAllocations {
-			addr, err := formatting.FormatBech32(hrp, allocation.AVAXAddr.Bytes())
+			addr, err := address.FormatBech32(hrp, allocation.AVAXAddr.Bytes())
 			if err != nil {
-				return nil, ids.ID{}, err
+				return nil, ids.Empty, err
 			}
 			for _, unlock := range allocation.UnlockSchedule {
-				msgStr, err := formatting.EncodeWithChecksum(defaultEncoding, allocation.ETHAddr.Bytes())
-				if err != nil {
-					return nil, ids.Empty, fmt.Errorf("couldn't encode message: %w", err)
-				}
-				utxos = append(utxos, platformvm.APIUTXO{
-					Locktime: json.Uint64(unlock.Locktime),
-					Amount:   json.Uint64(unlock.Amount),
+				allocations = append(allocations, genesis.Allocation{
+					Locktime: unlock.Locktime,
+					Amount:   unlock.Amount,
 					Address:  addr,
-					Message:  msgStr,
+					Message:  allocation.ETHAddr.Bytes(),
 				})
-				amount += unlock.Amount
 			}
 		}
 
-		delegationFee := json.Uint32(staker.DelegationFee)
-
-		platformvmArgs.Validators = append(platformvmArgs.Validators,
-			platformvm.APIPrimaryValidator{
-				APIStaker: platformvm.APIStaker{
-					StartTime: json.Uint64(genesisTime.Unix()),
-					EndTime:   json.Uint64(endStakingTime.Unix()),
-					NodeID:    staker.NodeID.PrefixedString(constants.NodeIDPrefix),
-				},
-				RewardOwner: &platformvm.APIOwner{
-					Threshold: 1,
-					Addresses: []string{destAddrStr},
-				},
-				Staked:             utxos,
-				ExactDelegationFee: &delegationFee,
+		validators = append(validators, genesis.PermissionlessValidator{
+			Validator: genesis.Validator{
+				StartTime: uint64(genesisTime.Unix()),
+				EndTime:   uint64(endStakingTime.Unix()),
+				NodeID:    staker.NodeID,
 			},
-		)
+			RewardOwner: &genesis.Owner{
+				Threshold: 1,
+				Addresses: []string{destAddrStr},
+			},
+			Staked:             allocations,
+			ExactDelegationFee: staker.DelegationFee,
+			Signer:             staker.Signer,
+		})
 	}
 
 	// Specify the chains that exist upon this network's creation
-	genesisStr, err := formatting.EncodeWithChecksum(defaultEncoding, []byte(config.CChainGenesis))
 	if err != nil {
 		return nil, ids.Empty, fmt.Errorf("couldn't encode message: %w", err)
 	}
-	platformvmArgs.Chains = []platformvm.APIChain{
+	chains := []genesis.Chain{
 		{
-			GenesisData: avmReply.Bytes,
+			GenesisData: avmGenesisBytes,
 			SubnetID:    constants.PrimaryNetworkID,
-			VMID:        avm.ID,
+			VMID:        constants.AVMID,
 			FxIDs: []ids.ID{
 				secp256k1fx.ID,
 				nftfx.ID,
@@ -399,25 +439,31 @@ func FromConfig(config *Config) ([]byte, ids.ID, error) {
 			Name: "X-Chain",
 		},
 		{
-			GenesisData: genesisStr,
+			GenesisData: []byte(config.CChainGenesis),
 			SubnetID:    constants.PrimaryNetworkID,
-			VMID:        evm.ID,
+			VMID:        constants.EVMID,
 			Name:        "C-Chain",
 		},
 	}
 
-	platformvmReply := platformvm.BuildGenesisReply{}
-	platformvmSS := platformvm.StaticService{}
-	if err := platformvmSS.BuildGenesis(nil, &platformvmArgs, &platformvmReply); err != nil {
-		return nil, ids.ID{}, fmt.Errorf("problem while building platform chain's genesis state: %w", err)
-	}
-
-	genesisBytes, err := formatting.Decode(platformvmReply.Encoding, platformvmReply.Bytes)
+	pChainGenesis, err := genesis.New(
+		avaxAssetID,
+		config.NetworkID,
+		platformAllocations,
+		validators,
+		chains,
+		config.StartTime,
+		initialSupply,
+		config.Message,
+	)
 	if err != nil {
-		return nil, ids.ID{}, fmt.Errorf("problem parsing platformvm genesis bytes: %w", err)
+		return nil, ids.Empty, fmt.Errorf("problem while building platform chain's genesis state: %w", err)
 	}
-
-	return genesisBytes, avaxAssetID, nil
+	pChainGenesisBytes, err := pChainGenesis.Bytes()
+	if err != nil {
+		return nil, ids.Empty, fmt.Errorf("problem while serializing platform chain's genesis state: %w", err)
+	}
+	return pChainGenesisBytes, avaxAssetID, nil
 }
 
 func splitAllocations(allocations []Allocation, numSplits int) [][]Allocation {
@@ -441,7 +487,6 @@ func splitAllocations(allocations []Allocation, numSplits int) [][]Allocation {
 		currentAllocation.UnlockSchedule = nil
 
 		for _, unlock := range allocation.UnlockSchedule {
-			unlock := unlock
 			for currentNodeAmount+unlock.Amount > nodeWeight && len(allNodeAllocations) < numSplits-1 {
 				amountToAdd := nodeWeight - currentNodeAmount
 				currentAllocation.UnlockSchedule = append(currentAllocation.UnlockSchedule, LockedAmount{
@@ -483,16 +528,13 @@ func splitAllocations(allocations []Allocation, numSplits int) [][]Allocation {
 	return append(allNodeAllocations, currentNodeAllocation)
 }
 
-func VMGenesis(genesisBytes []byte, vmID ids.ID) (*platformvm.Tx, error) {
-	genesis := platformvm.Genesis{}
-	if _, err := platformvm.GenesisCodec.Unmarshal(genesisBytes, &genesis); err != nil {
-		return nil, fmt.Errorf("couldn't unmarshal genesis bytes due to: %w", err)
-	}
-	if err := genesis.Initialize(); err != nil {
-		return nil, err
+func VMGenesis(genesisBytes []byte, vmID ids.ID) (*platform.Tx, error) {
+	genesis, err := genesis.Parse(genesisBytes)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse genesis: %w", err)
 	}
 	for _, chain := range genesis.Chains {
-		uChain := chain.UnsignedTx.(*platformvm.UnsignedCreateChainTx)
+		uChain := chain.Unsigned.(*platform.CreateChainTx)
 		if uChain.VMID == vmID {
 			return chain, nil
 		}
@@ -501,59 +543,29 @@ func VMGenesis(genesisBytes []byte, vmID ids.ID) (*platformvm.Tx, error) {
 }
 
 func AVAXAssetID(avmGenesisBytes []byte) (ids.ID, error) {
-	c := linearcodec.New(reflectcodec.DefaultTagName, 1<<20)
-	m := codec.NewManager(math.MaxUint32)
-	errs := wrappers.Errs{}
-	errs.Add(
-		c.RegisterType(&avm.BaseTx{}),
-		c.RegisterType(&avm.CreateAssetTx{}),
-		c.RegisterType(&avm.OperationTx{}),
-		c.RegisterType(&avm.ImportTx{}),
-		c.RegisterType(&avm.ExportTx{}),
-		c.RegisterType(&secp256k1fx.TransferInput{}),
-		c.RegisterType(&secp256k1fx.MintOutput{}),
-		c.RegisterType(&secp256k1fx.TransferOutput{}),
-		c.RegisterType(&secp256k1fx.MintOperation{}),
-		c.RegisterType(&secp256k1fx.Credential{}),
-		m.RegisterCodec(codecVersion, c),
+	parser, err := xchaintxs.NewParser(
+		[]fxs.Fx{
+			&secp256k1fx.Fx{},
+		},
 	)
-	if errs.Errored() {
-		return ids.ID{}, errs.Err
+	if err != nil {
+		return ids.Empty, err
 	}
 
+	genesisCodec := parser.GenesisCodec()
 	genesis := avm.Genesis{}
-	if _, err := m.Unmarshal(avmGenesisBytes, &genesis); err != nil {
-		return ids.ID{}, err
+	if _, err := genesisCodec.Unmarshal(avmGenesisBytes, &genesis); err != nil {
+		return ids.Empty, err
 	}
 
 	if len(genesis.Txs) == 0 {
-		return ids.ID{}, errNoTxs
+		return ids.Empty, errNoTxs
 	}
 	genesisTx := genesis.Txs[0]
 
-	tx := avm.Tx{UnsignedTx: &genesisTx.CreateAssetTx}
-	unsignedBytes, err := m.Marshal(codecVersion, tx.UnsignedTx)
-	if err != nil {
-		return ids.ID{}, err
+	tx := xchaintxs.Tx{Unsigned: &genesisTx.CreateAssetTx}
+	if err := tx.Initialize(genesisCodec); err != nil {
+		return ids.Empty, err
 	}
-	signedBytes, err := m.Marshal(codecVersion, &tx)
-	if err != nil {
-		return ids.ID{}, err
-	}
-	tx.Initialize(unsignedBytes, signedBytes)
-
 	return tx.ID(), nil
 }
-
-type innerSortXAllocation []Allocation
-
-func (xa innerSortXAllocation) Less(i, j int) bool {
-	return xa[i].InitialAmount < xa[j].InitialAmount ||
-		(xa[i].InitialAmount == xa[j].InitialAmount &&
-			bytes.Compare(xa[i].AVAXAddr.Bytes(), xa[j].AVAXAddr.Bytes()) == -1)
-}
-
-func (xa innerSortXAllocation) Len() int      { return len(xa) }
-func (xa innerSortXAllocation) Swap(i, j int) { xa[j], xa[i] = xa[i], xa[j] }
-
-func sortXAllocation(a []Allocation) { sort.Sort(innerSortXAllocation(a)) }

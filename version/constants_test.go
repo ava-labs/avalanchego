@@ -1,0 +1,24 @@
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
+// See the file LICENSE for licensing terms.
+
+package version
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	_ "embed"
+)
+
+//go:embed current.txt
+var currentFile string
+
+func TestCurrentRPCChainVMCompatible(t *testing.T) {
+	compatibleVersions := RPCChainVMProtocolCompatibility[RPCChainVMProtocol]
+	require.Contains(t, compatibleVersions, Current.Semantic())
+}
+
+func TestCurrentFileMatchesCurrent(t *testing.T) {
+	require.Equal(t, Current.Semantic(), currentFile, "current.txt")
+}

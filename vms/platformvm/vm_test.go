@@ -1,1705 +1,988 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package platformvm
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
+	"context"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
-
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/chains"
 	"github.com/ava-labs/avalanchego/chains/atomic"
 	"github.com/ava-labs/avalanchego/database"
-	"github.com/ava-labs/avalanchego/database/manager"
+	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/database/prefixdb"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/message"
+	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
 	"github.com/ava-labs/avalanchego/snow"
-	"github.com/ava-labs/avalanchego/snow/choices"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowball"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/engine/common/queue"
+	"github.com/ava-labs/avalanchego/snow/engine/common/tracker"
+	"github.com/ava-labs/avalanchego/snow/engine/enginetest"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/bootstrap"
 	"github.com/ava-labs/avalanchego/snow/networking/benchlist"
+	"github.com/ava-labs/avalanchego/snow/networking/handler"
 	"github.com/ava-labs/avalanchego/snow/networking/router"
 	"github.com/ava-labs/avalanchego/snow/networking/sender"
+	"github.com/ava-labs/avalanchego/snow/networking/sender/sendertest"
 	"github.com/ava-labs/avalanchego/snow/networking/timeout"
+	"github.com/ava-labs/avalanchego/snow/snowtest"
+	"github.com/ava-labs/avalanchego/snow/uptime"
 	"github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/subnets"
+	"github.com/ava-labs/avalanchego/upgrade"
+	"github.com/ava-labs/avalanchego/upgrade/upgradetest"
 	"github.com/ava-labs/avalanchego/utils/constants"
-	"github.com/ava-labs/avalanchego/utils/crypto"
-	"github.com/ava-labs/avalanchego/utils/formatting"
-	"github.com/ava-labs/avalanchego/utils/json"
-	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls/signer/localsigner"
+	"github.com/ava-labs/avalanchego/utils/crypto/secp256k1"
+	"github.com/ava-labs/avalanchego/utils/math/meter"
+	"github.com/ava-labs/avalanchego/utils/resource"
+	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/utils/timer"
 	"github.com/ava-labs/avalanchego/utils/units"
-	"github.com/ava-labs/avalanchego/utils/wrappers"
 	"github.com/ava-labs/avalanchego/version"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
+	"github.com/ava-labs/avalanchego/vms/components/gas"
+	"github.com/ava-labs/avalanchego/vms/platformvm/config"
+	"github.com/ava-labs/avalanchego/vms/platformvm/genesis/genesistest"
+	"github.com/ava-labs/avalanchego/vms/platformvm/platform"
+	"github.com/ava-labs/avalanchego/vms/platformvm/reward"
+	"github.com/ava-labs/avalanchego/vms/platformvm/signer"
+	"github.com/ava-labs/avalanchego/vms/platformvm/state"
+	"github.com/ava-labs/avalanchego/vms/platformvm/status"
+	"github.com/ava-labs/avalanchego/vms/platformvm/txs/txstest"
+	"github.com/ava-labs/avalanchego/vms/platformvm/validators/fee"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
+	"github.com/ava-labs/avalanchego/wallet/chain/p/wallet"
 
+	p2ppb "github.com/ava-labs/avalanchego/proto/pb/p2p"
 	smcon "github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	smeng "github.com/ava-labs/avalanchego/snow/engine/snowman"
-)
-
-var (
-	defaultMinStakingDuration = 24 * time.Hour
-	defaultMaxStakingDuration = 365 * 24 * time.Hour
-
-	// AVAX asset ID in tests
-	avaxAssetID = ids.ID{'y', 'e', 'e', 't'}
-
-	defaultTxFee = uint64(100)
-
-	// chain timestamp at genesis
-	defaultGenesisTime = time.Date(1997, 1, 1, 0, 0, 0, 0, time.UTC)
-
-	// time that genesis validators start validating
-	defaultValidateStartTime = defaultGenesisTime
-
-	// time that genesis validators stop validating
-	defaultValidateEndTime = defaultValidateStartTime.Add(10 * defaultMinStakingDuration)
-
-	// each key controls an address that has [defaultBalance] AVAX at genesis
-	keys []*crypto.PrivateKeySECP256K1R
-
-	defaultMinValidatorStake = 5 * units.MilliAvax
-	defaultMaxValidatorStake = 500 * units.MilliAvax
-	defaultMinDelegatorStake = 1 * units.MilliAvax
-
-	// amount all genesis validators have in defaultVM
-	defaultBalance = 100 * defaultMinValidatorStake
-
-	// subnet that exists at genesis in defaultVM
-	// Its controlKeys are keys[0], keys[1], keys[2]
-	// Its threshold is 2
-	testSubnet1            *UnsignedCreateSubnetTx
-	testSubnet1ControlKeys []*crypto.PrivateKeySECP256K1R
-
-	avmID = ids.Empty.Prefix(0)
-)
-
-var (
-	errShouldPrefCommit = errors.New("should prefer to commit proposal")
-	errShouldPrefAbort  = errors.New("should prefer to abort proposal")
+	smblock "github.com/ava-labs/avalanchego/snow/engine/snowman/block"
+	snowgetter "github.com/ava-labs/avalanchego/snow/engine/snowman/getter"
+	timetracker "github.com/ava-labs/avalanchego/snow/networking/tracker"
+	blockbuilder "github.com/ava-labs/avalanchego/vms/platformvm/block/builder"
+	blockexecutor "github.com/ava-labs/avalanchego/vms/platformvm/block/executor"
+	txexecutor "github.com/ava-labs/avalanchego/vms/platformvm/txs/executor"
+	walletbuilder "github.com/ava-labs/avalanchego/wallet/chain/p/builder"
+	walletcommon "github.com/ava-labs/avalanchego/wallet/subnet/primary/common"
 )
 
 const (
-	testNetworkID = 10 // To be used in tests
-	defaultWeight = 10000
+	defaultMinDelegatorStake = 1 * units.MilliAvax
+	defaultMinValidatorStake = 5 * defaultMinDelegatorStake
+	defaultMaxValidatorStake = 100 * defaultMinValidatorStake
+
+	defaultMinStakingDuration        = 48 * time.Hour
+	defaultHeliconMinStakingDuration = 12 * time.Hour
+	defaultMaxStakingDuration        = 365 * 24 * time.Hour
 )
 
-func init() {
-	ctx := defaultContext()
-	factory := crypto.FactorySECP256K1R{}
-	for _, key := range []string{
-		"24jUJ9vZexUM6expyMcT48LBx27k1m7xpraoV62oSQAHdziao5",
-		"2MMvUMsxx6zsHSNXJdFD8yc5XkancvwyKPwpw4xUK3TCGDuNBY",
-		"cxb7KpGWhDMALTjNNSJ7UQkkomPesyWAPUaWRGdyeBNzR6f35",
-		"ewoqjP7PxY4yr3iLTpLisriqt94hdyDFNgchSxGGztUrTXtNN",
-		"2RWLv6YVEXDiWLpaCbXhhqxtLbnFaKQsWPSSMSPhpWo47uJAeV",
-	} {
-		privKeyBytes, err := formatting.Decode(formatting.CB58, key)
-		ctx.Log.AssertNoError(err)
-		pk, err := factory.ToPrivateKey(privKeyBytes)
-		ctx.Log.AssertNoError(err)
-		keys = append(keys, pk.(*crypto.PrivateKeySECP256K1R))
+var (
+	defaultRewardConfig = reward.Config{
+		MaxConsumptionRate: .12 * reward.PercentDenominator,
+		MinConsumptionRate: .10 * reward.PercentDenominator,
+		MintingPeriod:      365 * 24 * time.Hour,
+		SupplyCap:          720 * units.MegaAvax,
 	}
-	testSubnet1ControlKeys = keys[0:3]
+
+	latestForkTime = genesistest.DefaultValidatorStartTime.Add(time.Second)
+
+	defaultDynamicFeeConfig = gas.Config{
+		Weights: gas.Dimensions{
+			gas.Bandwidth: 1,
+			gas.DBRead:    1,
+			gas.DBWrite:   1,
+			gas.Compute:   1,
+		},
+		MaxCapacity:              10_000,
+		MaxPerSecond:             1_000,
+		TargetPerSecond:          500,
+		MinPrice:                 1,
+		ExcessConversionConstant: 5_000,
+	}
+	defaultValidatorFeeConfig = fee.Config{
+		Capacity: 100,
+		Target:   50,
+		// The minimum price is set to 2 so that tests can include cases where
+		// L1 validator balances do not evenly divide into a timestamp granular
+		// to a second.
+		MinPrice:                 2,
+		ExcessConversionConstant: 100,
+	}
+
+	// subnet that exists at genesis in defaultVM
+	testSubnet1 *platform.Tx
+)
+
+type mutableSharedMemory struct {
+	atomic.SharedMemory
 }
 
-func defaultContext() *snow.Context {
-	ctx := snow.DefaultContextTest()
-	ctx.NetworkID = testNetworkID
-	ctx.XChainID = avmID
-	ctx.AVAXAssetID = avaxAssetID
-	aliaser := ids.NewAliaser()
+func defaultVM(t *testing.T, f upgrade.Upgrade) (*VM, database.Database, *mutableSharedMemory) {
+	require := require.New(t)
 
-	errs := wrappers.Errs{}
-	errs.Add(
-		aliaser.Alias(constants.PlatformChainID, "P"),
-		aliaser.Alias(constants.PlatformChainID, constants.PlatformChainID.String()),
-		aliaser.Alias(avmID, "X"),
-		aliaser.Alias(avmID, avmID.String()),
+	// always reset latestForkTime (a package level variable)
+	// to ensure test independence
+	latestForkTime = genesistest.DefaultValidatorStartTime.Add(time.Second)
+	vm := &VM{Internal: config.Internal{
+		Chains:                  chains.TestManager,
+		UptimeLockedCalculator:  uptime.NewLockedCalculator(),
+		SybilProtectionEnabled:  true,
+		Validators:              validators.NewManager(),
+		DynamicFeeConfig:        defaultDynamicFeeConfig,
+		ValidatorFeeConfig:      defaultValidatorFeeConfig,
+		MinValidatorStake:       defaultMinValidatorStake,
+		MaxValidatorStake:       defaultMaxValidatorStake,
+		MinDelegatorStake:       defaultMinDelegatorStake,
+		MinStakeDuration:        defaultMinStakingDuration,
+		MaxStakeDuration:        defaultMaxStakingDuration,
+		HeliconMinStakeDuration: defaultHeliconMinStakingDuration,
+		RewardConfig:            defaultRewardConfig,
+		UpgradeConfig:           upgradetest.GetConfigWithUpgradeTime(f, latestForkTime),
+	}}
+
+	db := memdb.New()
+	chainDB := prefixdb.New([]byte{0}, db)
+	atomicDB := prefixdb.New([]byte{1}, db)
+
+	vm.clock.Set(latestForkTime)
+	ctx := snowtest.Context(t, snowtest.PChainID)
+
+	m := atomic.NewMemory(atomicDB)
+	msm := &mutableSharedMemory{
+		SharedMemory: m.NewSharedMemory(ctx.ChainID),
+	}
+	ctx.SharedMemory = msm
+
+	ctx.Lock.Lock()
+	defer ctx.Lock.Unlock()
+	appSender := &enginetest.Sender{}
+	appSender.CantSendAppGossip = true
+	appSender.SendAppGossipF = func(context.Context, common.SendConfig, []byte) error {
+		return nil
+	}
+	appSender.SendAppErrorF = func(context.Context, ids.NodeID, uint32, int32, string) error {
+		return nil
+	}
+
+	dynamicConfigBytes := []byte(`{"network":{"max-validator-set-staleness":0}}`)
+	require.NoError(vm.Initialize(
+		t.Context(),
+		ctx,
+		chainDB,
+		genesistest.NewBytes(t, genesistest.Config{}),
+		nil,
+		dynamicConfigBytes,
+		nil,
+		appSender,
+	))
+
+	// align chain time and local clock
+	vm.state.SetTimestamp(vm.clock.Time())
+	vm.state.SetFeeState(gas.State{
+		Capacity: defaultDynamicFeeConfig.MaxCapacity,
+	})
+
+	require.NoError(vm.SetState(t.Context(), snow.NormalOp))
+
+	wallet := newWallet(t, vm, walletConfig{
+		keys: []*secp256k1.PrivateKey{genesistest.DefaultFundedKeys[0]},
+	})
+
+	// Create a subnet and store it in testSubnet1
+	// Note: following Banff activation, block acceptance will move
+	// chain time ahead
+	var err error
+	testSubnet1, err = wallet.IssueCreateSubnetTx(
+		&secp256k1fx.OutputOwners{
+			Threshold: 2,
+			Addrs: []ids.ShortID{
+				genesistest.DefaultFundedKeys[0].Address(),
+				genesistest.DefaultFundedKeys[1].Address(),
+				genesistest.DefaultFundedKeys[2].Address(),
+			},
+		},
 	)
-	if errs.Errored() {
-		panic(errs.Err)
-	}
-	ctx.BCLookup = aliaser
-	return ctx
+	require.NoError(err)
+
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(testSubnet1))
+	vm.ctx.Lock.Lock()
+	require.NoError(buildAndAcceptStandardBlock(vm))
+
+	t.Cleanup(func() {
+		vm.ctx.Lock.Lock()
+		defer vm.ctx.Lock.Unlock()
+
+		require.NoError(vm.Shutdown(t.Context()))
+	})
+
+	return vm, db, msm
 }
 
-// Returns:
-// 1) The genesis state
-// 2) The byte representation of the default genesis for tests
-func defaultGenesis() (*BuildGenesisArgs, []byte) {
-	genesisUTXOs := make([]APIUTXO, len(keys))
-	hrp := constants.NetworkIDToHRP[testNetworkID]
-	for i, key := range keys {
-		id := key.PublicKey().Address()
-		addr, err := formatting.FormatBech32(hrp, id.Bytes())
-		if err != nil {
-			panic(err)
-		}
-		genesisUTXOs[i] = APIUTXO{
-			Amount:  json.Uint64(defaultBalance),
-			Address: addr,
-		}
-	}
-
-	genesisValidators := make([]APIPrimaryValidator, len(keys))
-	for i, key := range keys {
-		id := key.PublicKey().Address()
-		addr, err := formatting.FormatBech32(hrp, id.Bytes())
-		if err != nil {
-			panic(err)
-		}
-		genesisValidators[i] = APIPrimaryValidator{
-			APIStaker: APIStaker{
-				StartTime: json.Uint64(defaultValidateStartTime.Unix()),
-				EndTime:   json.Uint64(defaultValidateEndTime.Unix()),
-				NodeID:    id.PrefixedString(constants.NodeIDPrefix),
-			},
-			RewardOwner: &APIOwner{
-				Threshold: 1,
-				Addresses: []string{addr},
-			},
-			Staked: []APIUTXO{{
-				Amount:  json.Uint64(defaultWeight),
-				Address: addr,
-			}},
-			DelegationFee: PercentDenominator,
-		}
-	}
-
-	buildGenesisArgs := BuildGenesisArgs{
-		Encoding:      formatting.Hex,
-		NetworkID:     json.Uint32(testNetworkID),
-		AvaxAssetID:   avaxAssetID,
-		UTXOs:         genesisUTXOs,
-		Validators:    genesisValidators,
-		Chains:        nil,
-		Time:          json.Uint64(defaultGenesisTime.Unix()),
-		InitialSupply: json.Uint64(360 * units.MegaAvax),
-	}
-
-	buildGenesisResponse := BuildGenesisReply{}
-	platformvmSS := StaticService{}
-	if err := platformvmSS.BuildGenesis(nil, &buildGenesisArgs, &buildGenesisResponse); err != nil {
-		panic(fmt.Errorf("problem while building platform chain's genesis state: %w", err))
-	}
-
-	genesisBytes, err := formatting.Decode(buildGenesisResponse.Encoding, buildGenesisResponse.Bytes)
-	if err != nil {
-		panic(err)
-	}
-
-	return &buildGenesisArgs, genesisBytes
+type walletConfig struct {
+	keys      []*secp256k1.PrivateKey
+	subnetIDs []ids.ID
 }
 
-// Returns:
-// 1) The genesis state
-// 2) The byte representation of the default genesis for tests
-func BuildGenesisTest(t *testing.T) (*BuildGenesisArgs, []byte) {
-	return BuildGenesisTestWithArgs(t, nil)
-}
-
-// Returns:
-// 1) The genesis state
-// 2) The byte representation of the default genesis for tests
-func BuildGenesisTestWithArgs(t *testing.T, args *BuildGenesisArgs) (*BuildGenesisArgs, []byte) {
-	genesisUTXOs := make([]APIUTXO, len(keys))
-	hrp := constants.NetworkIDToHRP[testNetworkID]
-	for i, key := range keys {
-		id := key.PublicKey().Address()
-		addr, err := formatting.FormatBech32(hrp, id.Bytes())
-		if err != nil {
-			t.Fatal(err)
-		}
-		genesisUTXOs[i] = APIUTXO{
-			Amount:  json.Uint64(defaultBalance),
-			Address: addr,
-		}
+func newWallet(t testing.TB, vm *VM, c walletConfig) wallet.Wallet {
+	if len(c.keys) == 0 {
+		c.keys = genesistest.DefaultFundedKeys
 	}
-
-	genesisValidators := make([]APIPrimaryValidator, len(keys))
-	for i, key := range keys {
-		id := key.PublicKey().Address()
-		addr, err := formatting.FormatBech32(hrp, id.Bytes())
-		if err != nil {
-			panic(err)
-		}
-		genesisValidators[i] = APIPrimaryValidator{
-			APIStaker: APIStaker{
-				StartTime: json.Uint64(defaultValidateStartTime.Unix()),
-				EndTime:   json.Uint64(defaultValidateEndTime.Unix()),
-				NodeID:    id.PrefixedString(constants.NodeIDPrefix),
-			},
-			RewardOwner: &APIOwner{
-				Threshold: 1,
-				Addresses: []string{addr},
-			},
-			Staked: []APIUTXO{{
-				Amount:  json.Uint64(defaultWeight),
-				Address: addr,
-			}},
-			DelegationFee: PercentDenominator,
-		}
-	}
-
-	buildGenesisArgs := BuildGenesisArgs{
-		NetworkID:     json.Uint32(testNetworkID),
-		AvaxAssetID:   avaxAssetID,
-		UTXOs:         genesisUTXOs,
-		Validators:    genesisValidators,
-		Chains:        nil,
-		Time:          json.Uint64(defaultGenesisTime.Unix()),
-		InitialSupply: json.Uint64(360 * units.MegaAvax),
-		Encoding:      formatting.CB58,
-	}
-
-	if args != nil {
-		buildGenesisArgs = *args
-	}
-
-	buildGenesisResponse := BuildGenesisReply{}
-	platformvmSS := StaticService{}
-	if err := platformvmSS.BuildGenesis(nil, &buildGenesisArgs, &buildGenesisResponse); err != nil {
-		t.Fatalf("problem while building platform chain's genesis state: %v", err)
-	}
-
-	genesisBytes, err := formatting.Decode(buildGenesisResponse.Encoding, buildGenesisResponse.Bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return &buildGenesisArgs, genesisBytes
-}
-
-func defaultVM() (*VM, database.Database, *common.SenderTest) {
-	vm := &VM{Factory: Factory{
-		Chains:                chains.MockManager{},
-		Validators:            validators.NewManager(),
-		TxFee:                 defaultTxFee,
-		CreateSubnetTxFee:     100 * defaultTxFee,
-		CreateBlockchainTxFee: 100 * defaultTxFee,
-		MinValidatorStake:     defaultMinValidatorStake,
-		MaxValidatorStake:     defaultMaxValidatorStake,
-		MinDelegatorStake:     defaultMinDelegatorStake,
-		MinStakeDuration:      defaultMinStakingDuration,
-		MaxStakeDuration:      defaultMaxStakingDuration,
-		StakeMintingPeriod:    defaultMaxStakingDuration,
-		ApricotPhase3Time:     defaultValidateEndTime,
-	}}
-
-	baseDBManager := manager.NewMemDB(version.DefaultVersion1_0_0)
-	chainDBManager := baseDBManager.NewPrefixDBManager([]byte{0})
-	atomicDB := prefixdb.New([]byte{1}, baseDBManager.Current().Database)
-
-	vm.clock.Set(defaultGenesisTime)
-	msgChan := make(chan common.Message, 1)
-	ctx := defaultContext()
-
-	m := &atomic.Memory{}
-	err := m.Initialize(logging.NoLog{}, atomicDB)
-	if err != nil {
-		panic(err)
-	}
-	ctx.SharedMemory = m.NewSharedMemory(ctx.ChainID)
-
-	ctx.Lock.Lock()
-	defer ctx.Lock.Unlock()
-	_, genesisBytes := defaultGenesis()
-	appSender := &common.SenderTest{}
-	appSender.CantSendAppGossip = true
-	appSender.SendAppGossipF = func([]byte) error { return nil }
-
-	if err := vm.Initialize(ctx, chainDBManager, genesisBytes, nil, nil, msgChan, nil, appSender); err != nil {
-		panic(err)
-	}
-	if err := vm.Bootstrapped(); err != nil {
-		panic(err)
-	}
-
-	// Create a subnet and store it in testSubnet1
-	if tx, err := vm.newCreateSubnetTx(
-		2, // threshold; 2 sigs from keys[0], keys[1], keys[2] needed to add validator to this subnet
-		// control keys are keys[0], keys[1], keys[2]
-		[]ids.ShortID{keys[0].PublicKey().Address(), keys[1].PublicKey().Address(), keys[2].PublicKey().Address()},
-		[]*crypto.PrivateKeySECP256K1R{keys[0]}, // pays tx fee
-		keys[0].PublicKey().Address(),           // change addr
-	); err != nil {
-		panic(err)
-	} else if err := vm.blockBuilder.AddUnverifiedTx(tx); err != nil {
-		panic(err)
-	} else if blk, err := vm.BuildBlock(); err != nil {
-		panic(err)
-	} else if err := blk.Verify(); err != nil {
-		panic(err)
-	} else if err := blk.Accept(); err != nil {
-		panic(err)
-	} else {
-		testSubnet1 = tx.UnsignedTx.(*UnsignedCreateSubnetTx)
-	}
-
-	return vm, baseDBManager.Current().Database, appSender
-}
-
-func GenesisVMWithArgs(t *testing.T, args *BuildGenesisArgs) ([]byte, chan common.Message, *VM, *atomic.Memory) {
-	var genesisBytes []byte
-
-	if args != nil {
-		_, genesisBytes = BuildGenesisTestWithArgs(t, args)
-	} else {
-		_, genesisBytes = BuildGenesisTest(t)
-	}
-
-	vm := &VM{Factory: Factory{
-		Chains:             chains.MockManager{},
-		Validators:         validators.NewManager(),
-		TxFee:              defaultTxFee,
-		MinValidatorStake:  defaultMinValidatorStake,
-		MaxValidatorStake:  defaultMaxValidatorStake,
-		MinDelegatorStake:  defaultMinDelegatorStake,
-		MinStakeDuration:   defaultMinStakingDuration,
-		MaxStakeDuration:   defaultMaxStakingDuration,
-		StakeMintingPeriod: defaultMaxStakingDuration,
-	}}
-
-	baseDBManager := manager.NewMemDB(version.DefaultVersion1_0_0)
-	chainDBManager := baseDBManager.NewPrefixDBManager([]byte{0})
-	atomicDB := prefixdb.New([]byte{1}, baseDBManager.Current().Database)
-
-	vm.clock.Set(defaultGenesisTime)
-	msgChan := make(chan common.Message, 1)
-	ctx := defaultContext()
-
-	m := &atomic.Memory{}
-	err := m.Initialize(logging.NoLog{}, atomicDB)
-	if err != nil {
-		panic(err)
-	}
-
-	ctx.SharedMemory = m.NewSharedMemory(ctx.ChainID)
-
-	ctx.Lock.Lock()
-	defer ctx.Lock.Unlock()
-	appSender := &common.SenderTest{}
-	appSender.CantSendAppGossip = true
-	appSender.SendAppGossipF = func([]byte) error { return nil }
-	if err := vm.Initialize(ctx, chainDBManager, genesisBytes, nil, nil, msgChan, nil, appSender); err != nil {
-		t.Fatal(err)
-	}
-	if err := vm.Bootstrapped(); err != nil {
-		panic(err)
-	}
-
-	// Create a subnet and store it in testSubnet1
-	if tx, err := vm.newCreateSubnetTx(
-		2, // threshold; 2 sigs from keys[0], keys[1], keys[2] needed to add validator to this subnet
-		// control keys are keys[0], keys[1], keys[2]
-		[]ids.ShortID{keys[0].PublicKey().Address(), keys[1].PublicKey().Address(), keys[2].PublicKey().Address()},
-		[]*crypto.PrivateKeySECP256K1R{keys[0]}, // pays tx fee
-		keys[0].PublicKey().Address(),           // change addr
-	); err != nil {
-		panic(err)
-	} else if err := vm.blockBuilder.AddUnverifiedTx(tx); err != nil {
-		panic(err)
-	} else if blk, err := vm.BuildBlock(); err != nil {
-		panic(err)
-	} else if err := blk.Verify(); err != nil {
-		panic(err)
-	} else if err := blk.Accept(); err != nil {
-		panic(err)
-	} else {
-		testSubnet1 = tx.UnsignedTx.(*UnsignedCreateSubnetTx)
-	}
-
-	return genesisBytes, msgChan, vm, m
+	return txstest.NewWallet(
+		t,
+		vm.ctx,
+		&vm.Internal,
+		vm.state,
+		secp256k1fx.NewKeychain(c.keys...),
+		c.subnetIDs,
+		nil, // validationIDs
+		[]ids.ID{vm.ctx.CChainID, vm.ctx.XChainID},
+	)
 }
 
 // Ensure genesis state is parsed from bytes and stored correctly
 func TestGenesis(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Etna)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
 
 	// Ensure the genesis block has been accepted and stored
-	genesisBlockID, err := vm.LastAccepted() // lastAccepted should be ID of genesis block
-	if err != nil {
-		t.Fatal(err)
-	}
-	if genesisBlock, err := vm.getBlock(genesisBlockID); err != nil {
-		t.Fatalf("couldn't get genesis block: %v", err)
-	} else if genesisBlock.Status() != choices.Accepted {
-		t.Fatal("genesis block should be accepted")
-	}
+	genesisBlockID, err := vm.LastAccepted(t.Context()) // lastAccepted should be ID of genesis block
+	require.NoError(err)
 
-	genesisState, _ := defaultGenesis()
+	// Ensure the genesis block can be retrieved
+	genesisBlock, err := vm.manager.GetBlock(genesisBlockID)
+	require.NoError(err)
+	require.NotNil(genesisBlock)
+
+	genesisState := genesistest.New(t, genesistest.Config{})
+	feeCalculator := state.PickFeeCalculator(&vm.Internal, vm.state)
+	createSubnetFee, err := feeCalculator.CalculateFee(testSubnet1.Unsigned)
+	require.NoError(err)
+
 	// Ensure all the genesis UTXOs are there
 	for _, utxo := range genesisState.UTXOs {
-		_, addrBytes, err := formatting.ParseBech32(utxo.Address)
-		if err != nil {
-			t.Fatal(err)
-		}
-		addr, err := ids.ToShortID(addrBytes)
-		if err != nil {
-			t.Fatal(err)
-		}
-		addrs := ids.ShortSet{}
-		addrs.Add(addr)
-		utxos, err := vm.getAllUTXOs(addrs)
-		if err != nil {
-			t.Fatal("couldn't find UTXO")
-		} else if len(utxos) != 1 {
-			t.Fatal("expected each address to have one UTXO")
-		} else if out, ok := utxos[0].Out.(*secp256k1fx.TransferOutput); !ok {
-			t.Fatal("expected utxo output to be type *secp256k1fx.TransferOutput")
-		} else if out.Amount() != uint64(utxo.Amount) {
-			id := keys[0].PublicKey().Address()
-			hrp := constants.NetworkIDToHRP[testNetworkID]
-			addr, err := formatting.FormatBech32(hrp, id.Bytes())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if utxo.Address == addr { // Address that paid tx fee to create testSubnet1 has less tokens
-				if out.Amount() != uint64(utxo.Amount)-vm.TxFee {
-					t.Fatalf("expected UTXO to have value %d but has value %d", uint64(utxo.Amount)-vm.TxFee, out.Amount())
-				}
-			} else {
-				t.Fatalf("expected UTXO to have value %d but has value %d", uint64(utxo.Amount), out.Amount())
-			}
+		genesisOut := utxo.Out.(*secp256k1fx.TransferOutput)
+		utxos, err := avax.GetAllUTXOs(
+			vm.state,
+			genesisOut.OutputOwners.AddressesSet(),
+		)
+		require.NoError(err)
+		require.Len(utxos, 1)
+
+		out := utxos[0].Out.(*secp256k1fx.TransferOutput)
+		if out.Amt != genesisOut.Amt {
+			require.Equal(
+				[]ids.ShortID{genesistest.DefaultFundedKeys[0].Address()},
+				out.OutputOwners.Addrs,
+			)
+			require.Equal(genesisOut.Amt-createSubnetFee, out.Amt)
 		}
 	}
 
 	// Ensure current validator set of primary network is correct
-	vdrSet, ok := vm.Validators.GetValidators(constants.PrimaryNetworkID)
-	if !ok {
-		t.Fatalf("Missing the primary network validator set")
-	}
-	currentValidators := vdrSet.List()
-	if len(currentValidators) != len(genesisState.Validators) {
-		t.Fatal("vm's current validator set is wrong")
-	}
-	for _, key := range keys {
-		if addr := key.PublicKey().Address(); !vdrSet.Contains(addr) {
-			t.Fatalf("should have had validator with NodeID %s", addr)
-		}
-	}
+	require.Len(genesisState.Validators, vm.Validators.NumValidators(constants.PrimaryNetworkID))
 
-	// Ensure genesis timestamp is correct
-	if timestamp := vm.internalState.GetTimestamp(); timestamp.Unix() != int64(genesisState.Time) {
-		t.Fatalf("vm's time is incorrect. Expected %v got %v", genesisState.Time, timestamp)
+	for _, nodeID := range genesistest.DefaultNodeIDs {
+		_, ok := vm.Validators.GetValidator(constants.PrimaryNetworkID, nodeID)
+		require.True(ok)
 	}
 
 	// Ensure the new subnet we created exists
-	if _, _, err := vm.internalState.GetTx(testSubnet1.ID()); err != nil {
-		t.Fatalf("expected subnet %s to exist", testSubnet1.ID())
-	}
-}
-
-func TestGenesisGetUTXOs(t *testing.T) {
-	addr0 := keys[0].PublicKey().Address()
-	addr1 := keys[1].PublicKey().Address()
-	addr2 := keys[2].PublicKey().Address()
-	hrp := constants.NetworkIDToHRP[testNetworkID]
-
-	addr0Str, _ := formatting.FormatBech32(hrp, addr0.Bytes())
-	addr1Str, _ := formatting.FormatBech32(hrp, addr1.Bytes())
-	addr2Str, _ := formatting.FormatBech32(hrp, addr2.Bytes())
-
-	// Create a starting point of 2000 UTXOs on different addresses
-	utxoCount := 2345
-	var genesisUTXOs []APIUTXO
-	for i := 0; i < utxoCount; i++ {
-		genesisUTXOs = append(genesisUTXOs,
-			APIUTXO{
-				Amount:  json.Uint64(defaultBalance),
-				Address: addr0Str,
-			},
-			APIUTXO{
-				Amount:  json.Uint64(defaultBalance),
-				Address: addr1Str,
-			},
-			APIUTXO{
-				Amount:  json.Uint64(defaultBalance),
-				Address: addr2Str,
-			})
-	}
-
-	// Inject them in the Genesis build
-	buildGenesisArgs := BuildGenesisArgs{
-		NetworkID:     json.Uint32(testNetworkID),
-		AvaxAssetID:   avaxAssetID,
-		UTXOs:         genesisUTXOs,
-		Validators:    []APIPrimaryValidator{},
-		Chains:        nil,
-		Time:          json.Uint64(defaultGenesisTime.Unix()),
-		InitialSupply: json.Uint64(360 * units.MegaAvax),
-		Encoding:      formatting.Hex,
-	}
-
-	_, _, vm, _ := GenesisVMWithArgs(t, &buildGenesisArgs)
-
-	addrsSet := ids.ShortSet{}
-	addrsSet.Add(addr0, addr1)
-
-	var (
-		fetchedUTXOs []*avax.UTXO
-		err          error
-	)
-
-	lastAddr := ids.ShortEmpty
-	lastIdx := ids.Empty
-
-	var totalUTXOs []*avax.UTXO
-	for i := 0; i <= 3; i++ {
-		fetchedUTXOs, lastAddr, lastIdx, err = vm.getPaginatedUTXOs(addrsSet, lastAddr, lastIdx, -1)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if len(fetchedUTXOs) == utxoCount {
-			t.Fatalf("Wrong number of utxos. Should be Paginated. Expected (%d) returned (%d)", maxUTXOsToFetch, len(fetchedUTXOs))
-		}
-		totalUTXOs = append(totalUTXOs, fetchedUTXOs...)
-	}
-
-	if len(totalUTXOs) != 4*maxUTXOsToFetch {
-		t.Fatalf("Wrong number of utxos. Should have paginated through all. Expected (%d) returned (%d)", 4*maxUTXOsToFetch, len(totalUTXOs))
-	}
-
-	// Fetch all UTXOs
-	notPaginatedUTXOs, err := vm.getAllUTXOs(addrsSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(notPaginatedUTXOs) != 2*utxoCount {
-		t.Fatalf("Wrong number of utxos. Expected (%d) returned (%d)", 2*utxoCount, len(notPaginatedUTXOs))
-	}
+	_, _, err = vm.state.GetTx(testSubnet1.ID())
+	require.NoError(err)
 }
 
 // accept proposal to add validator to primary network
 func TestAddValidatorCommit(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Latest)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
 
-	startTime := defaultGenesisTime.Add(syncBound).Add(1 * time.Second)
-	endTime := startTime.Add(defaultMinStakingDuration)
-	key, err := vm.factory.NewPrivateKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	nodeID := key.PublicKey().Address()
+	wallet := newWallet(t, vm, walletConfig{})
+
+	var (
+		endTime      = vm.clock.Time().Add(defaultMinStakingDuration)
+		nodeID       = ids.GenerateTestNodeID()
+		rewardsOwner = &secp256k1fx.OutputOwners{
+			Threshold: 1,
+			Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
+		}
+	)
+
+	sk, err := localsigner.New()
+	require.NoError(err)
+	pop, err := signer.NewProofOfPossession(sk)
+	require.NoError(err)
 
 	// create valid tx
-	tx, err := vm.newAddValidatorTx(
-		vm.MinValidatorStake,
-		uint64(startTime.Unix()),
-		uint64(endTime.Unix()),
-		nodeID,
-		nodeID,
-		PercentDenominator,
-		[]*crypto.PrivateKeySECP256K1R{keys[0]},
-		ids.ShortEmpty, // change addr
+	tx, err := wallet.IssueAddPermissionlessValidatorTx(
+		&platform.SubnetValidator{
+			Validator: platform.Validator{
+				NodeID: nodeID,
+				End:    uint64(endTime.Unix()),
+				Wght:   vm.MinValidatorStake,
+			},
+			Subnet: constants.PrimaryNetworkID,
+		},
+		pop,
+		vm.ctx.AVAXAssetID,
+		rewardsOwner,
+		rewardsOwner,
+		reward.PercentDenominator,
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
 	// trigger block creation
-	if err := vm.blockBuilder.AddUnverifiedTx(tx); err != nil {
-		t.Fatal(err)
-	}
-	blk, err := vm.BuildBlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(tx))
+	vm.ctx.Lock.Lock()
+	require.NoError(buildAndAcceptStandardBlock(vm))
 
-	if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	_, txStatus, err := vm.state.GetTx(tx.ID())
+	require.NoError(err)
+	require.Equal(status.Committed, txStatus)
 
-	// Assert preferences are correct
-	block := blk.(*ProposalBlock)
-	options, err := block.Options()
-	if err != nil {
-		t.Fatal(err)
-	}
-	commit, ok := options[0].(*CommitBlock)
-	if !ok {
-		t.Fatal(errShouldPrefCommit)
-	}
-	_, ok = options[1].(*AbortBlock)
-	if !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := block.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Accept(); err != nil { // commit the proposal
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status of tx should be Committed but is %s", status)
-	}
-
-	pendingStakers := vm.internalState.PendingStakerChainState()
-
-	// Verify that new validator now in pending validator set
-	if _, err := pendingStakers.GetValidatorTx(nodeID); err != nil {
-		t.Fatalf("Should have added validator to the pending queue")
-	}
+	// Verify that new validator now in current validator set
+	_, err = vm.state.GetCurrentValidator(constants.PrimaryNetworkID, nodeID)
+	require.NoError(err)
 }
 
-// verify invalid proposal to add validator to primary network
+// verify invalid attempt to add validator to primary network
 func TestInvalidAddValidatorCommit(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Cortina)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
 
-	startTime := defaultGenesisTime.Add(-syncBound).Add(-1 * time.Second)
+	wallet := newWallet(t, vm, walletConfig{})
+
+	nodeID := ids.GenerateTestNodeID()
+	startTime := genesistest.DefaultValidatorStartTime.Add(-txexecutor.SyncBound).Add(-1 * time.Second)
 	endTime := startTime.Add(defaultMinStakingDuration)
-	key, _ := vm.factory.NewPrivateKey()
-	nodeID := key.PublicKey().Address()
 
 	// create invalid tx
-	tx, err := vm.newAddValidatorTx(
-		vm.MinValidatorStake,
-		uint64(startTime.Unix()),
-		uint64(endTime.Unix()),
-		nodeID,
-		nodeID,
-		PercentDenominator,
-		[]*crypto.PrivateKeySECP256K1R{keys[0]},
-		ids.ShortEmpty, // change addr
+	tx, err := wallet.IssueAddValidatorTx(
+		&platform.Validator{
+			NodeID: nodeID,
+			Start:  uint64(startTime.Unix()),
+			End:    uint64(endTime.Unix()),
+			Wght:   vm.MinValidatorStake,
+		},
+		&secp256k1fx.OutputOwners{
+			Threshold: 1,
+			Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
+		},
+		reward.PercentDenominator,
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
-	preferred, err := vm.Preferred()
-	if err != nil {
-		t.Fatal(err)
-	}
+	preferredID := vm.manager.Preferred()
+	preferred, err := vm.manager.GetBlock(preferredID)
+	require.NoError(err)
 	preferredHeight := preferred.Height()
-	lastAcceptedID, err := vm.LastAccepted()
-	if err != nil {
-		t.Fatal(err)
-	}
-	blk, err := vm.newProposalBlock(lastAcceptedID, preferredHeight+1, *tx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	blkBytes := blk.Bytes()
 
-	parsedBlock, err := vm.ParseBlock(blkBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
+	statelessBlk, err := platform.NewBanffStandardBlock(
+		preferred.Timestamp(),
+		preferredID,
+		preferredHeight+1,
+		[]*platform.Tx{tx},
+	)
+	require.NoError(err)
 
-	if err := parsedBlock.Verify(); err == nil {
-		t.Fatalf("Should have errored during verification")
-	}
-	if status := parsedBlock.Status(); status != choices.Rejected {
-		t.Fatalf("Should have marked the block as rejected")
-	}
-	if _, ok := vm.droppedTxCache.Get(blk.Tx.ID()); !ok {
-		t.Fatal("tx should be in dropped tx cache")
-	}
+	blkBytes := statelessBlk.Bytes()
 
-	parsedBlk, err := vm.GetBlock(blk.ID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if status := parsedBlk.Status(); status != choices.Rejected {
-		t.Fatalf("Should have marked the block as rejected")
-	}
+	parsedBlock, err := vm.ParseBlock(t.Context(), blkBytes)
+	require.NoError(err)
+
+	err = parsedBlock.Verify(t.Context())
+	require.ErrorIs(err, txexecutor.ErrTimestampNotBeforeStartTime)
+
+	txID := statelessBlk.Txs()[0].ID()
+	reason := vm.Builder.GetDropReason(txID)
+	require.ErrorIs(reason, txexecutor.ErrTimestampNotBeforeStartTime)
 }
 
-// Reject proposal to add validator to primary network
+// Reject attempt to add validator to primary network
 func TestAddValidatorReject(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Cortina)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
 
-	startTime := defaultGenesisTime.Add(syncBound).Add(1 * time.Second)
-	endTime := startTime.Add(defaultMinStakingDuration)
-	key, _ := vm.factory.NewPrivateKey()
-	nodeID := key.PublicKey().Address()
+	wallet := newWallet(t, vm, walletConfig{})
+
+	var (
+		startTime     = vm.clock.Time().Add(txexecutor.SyncBound).Add(1 * time.Second)
+		endTime       = startTime.Add(defaultMinStakingDuration)
+		nodeID        = ids.GenerateTestNodeID()
+		rewardAddress = ids.GenerateTestShortID()
+	)
 
 	// create valid tx
-	tx, err := vm.newAddValidatorTx(
-		vm.MinValidatorStake,
-		uint64(startTime.Unix()),
-		uint64(endTime.Unix()),
-		nodeID,
-		nodeID,
-		PercentDenominator,
-		[]*crypto.PrivateKeySECP256K1R{keys[0]},
-		ids.ShortEmpty, // change addr
+	tx, err := wallet.IssueAddValidatorTx(
+		&platform.Validator{
+			NodeID: nodeID,
+			Start:  uint64(startTime.Unix()),
+			End:    uint64(endTime.Unix()),
+			Wght:   vm.MinValidatorStake,
+		},
+		&secp256k1fx.OutputOwners{
+			Threshold: 1,
+			Addrs:     []ids.ShortID{rewardAddress},
+		},
+		reward.PercentDenominator,
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
-	// trigger block creation
-	if err := vm.blockBuilder.AddUnverifiedTx(tx); err != nil {
-		t.Fatal(err)
-	}
-	blk, err := vm.BuildBlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	lastAcceptedID, err := vm.LastAccepted(t.Context())
+	require.NoError(err)
+	lastAccepted, err := vm.GetBlock(t.Context(), lastAcceptedID)
+	require.NoError(err)
 
-	if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	statelessBlk, err := platform.NewBanffStandardBlock(
+		lastAccepted.Timestamp().Add(time.Second),
+		lastAccepted.ID(),
+		lastAccepted.Height()+1,
+		[]*platform.Tx{tx},
+	)
+	require.NoError(err)
 
-	// Assert preferences are correct
-	block := blk.(*ProposalBlock)
-	options, err := block.Options()
-	if err != nil {
-		t.Fatal(err)
-	} else if commit, ok := options[0].(*CommitBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if abort, ok := options[1].(*AbortBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := block.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil { // should pass verification
-		t.Fatal(err)
-	} else if err := abort.Verify(); err != nil { // should pass verification
-		t.Fatal(err)
-	} else if err := abort.Accept(); err != nil { // reject the proposal
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Aborted {
-		t.Fatalf("status should be Aborted but is %s", status)
-	}
+	blk, err := vm.ParseBlock(t.Context(), statelessBlk.Bytes())
+	require.NoError(err)
 
-	pendingStakers := vm.internalState.PendingStakerChainState()
+	require.NoError(blk.Verify(t.Context()))
+	require.NoError(blk.Reject(t.Context()))
 
-	// Verify that new validator NOT in pending validator set
-	if _, err := pendingStakers.GetValidatorTx(nodeID); err == nil {
-		t.Fatalf("Shouldn't have added validator to the pending queue")
-	}
+	_, _, err = vm.state.GetTx(tx.ID())
+	require.ErrorIs(err, database.ErrNotFound)
+
+	_, err = vm.state.GetPendingValidator(constants.PrimaryNetworkID, nodeID)
+	require.ErrorIs(err, database.ErrNotFound)
 }
 
 // Reject proposal to add validator to primary network
 func TestAddValidatorInvalidNotReissued(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Latest)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
+
+	wallet := newWallet(t, vm, walletConfig{})
 
 	// Use nodeID that is already in the genesis
-	repeatNodeID := keys[0].PublicKey().Address()
+	repeatNodeID := genesistest.DefaultNodeIDs[0]
 
-	startTime := defaultGenesisTime.Add(syncBound).Add(1 * time.Second)
+	startTime := latestForkTime.Add(txexecutor.SyncBound).Add(1 * time.Second)
 	endTime := startTime.Add(defaultMinStakingDuration)
 
-	// create valid tx
-	tx, err := vm.newAddValidatorTx(
-		vm.MinValidatorStake,
-		uint64(startTime.Unix()),
-		uint64(endTime.Unix()),
-		repeatNodeID,
-		repeatNodeID,
-		PercentDenominator,
-		[]*crypto.PrivateKeySECP256K1R{keys[0]},
-		ids.ShortEmpty, // change addr
-	)
-	if err != nil {
-		t.Fatal(err)
+	sk, err := localsigner.New()
+	require.NoError(err)
+	pop, err := signer.NewProofOfPossession(sk)
+	require.NoError(err)
+
+	rewardsOwner := &secp256k1fx.OutputOwners{
+		Threshold: 1,
+		Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
 	}
 
+	// create valid tx
+	tx, err := wallet.IssueAddPermissionlessValidatorTx(
+		&platform.SubnetValidator{
+			Validator: platform.Validator{
+				NodeID: repeatNodeID,
+				Start:  uint64(startTime.Unix()),
+				End:    uint64(endTime.Unix()),
+				Wght:   vm.MinValidatorStake,
+			},
+			Subnet: constants.PrimaryNetworkID,
+		},
+		pop,
+		vm.ctx.AVAXAssetID,
+		rewardsOwner,
+		rewardsOwner,
+		reward.PercentDenominator,
+	)
+	require.NoError(err)
+
 	// trigger block creation
-	if err := vm.blockBuilder.AddUnverifiedTx(tx); err == nil {
-		t.Fatal("Expected BuildBlock to error due to adding a validator with a nodeID that is already in the validator set.")
-	}
+	vm.ctx.Lock.Unlock()
+	err = vm.issueTxFromRPC(tx)
+	vm.ctx.Lock.Lock()
+	require.ErrorIs(err, txexecutor.ErrDuplicateValidator)
 }
 
 // Accept proposal to add validator to subnet
 func TestAddSubnetValidatorAccept(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Latest)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
 
-	startTime := defaultValidateStartTime.Add(syncBound).Add(1 * time.Second)
-	endTime := startTime.Add(defaultMinStakingDuration)
-	nodeID := keys[0].PublicKey().Address()
+	subnetID := testSubnet1.ID()
+	wallet := newWallet(t, vm, walletConfig{
+		subnetIDs: []ids.ID{subnetID},
+	})
+
+	var (
+		startTime = vm.clock.Time().Add(txexecutor.SyncBound).Add(1 * time.Second)
+		endTime   = startTime.Add(defaultMinStakingDuration)
+		nodeID    = genesistest.DefaultNodeIDs[0]
+	)
 
 	// create valid tx
 	// note that [startTime, endTime] is a subset of time that keys[0]
-	// validates primary network ([defaultValidateStartTime, defaultValidateEndTime])
-	tx, err := vm.newAddSubnetValidatorTx(
-		defaultWeight,
-		uint64(startTime.Unix()),
-		uint64(endTime.Unix()),
-		nodeID,
-		testSubnet1.ID(),
-		[]*crypto.PrivateKeySECP256K1R{testSubnet1ControlKeys[0], testSubnet1ControlKeys[1]},
-		ids.ShortEmpty, // change addr
+	// validates primary network ([genesistest.DefaultValidatorStartTime, genesistest.DefaultValidatorEndTime])
+	tx, err := wallet.IssueAddSubnetValidatorTx(
+		&platform.SubnetValidator{
+			Validator: platform.Validator{
+				NodeID: nodeID,
+				Start:  uint64(startTime.Unix()),
+				End:    uint64(endTime.Unix()),
+				Wght:   genesistest.DefaultValidatorWeight,
+			},
+			Subnet: subnetID,
+		},
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
 	// trigger block creation
-	if err := vm.blockBuilder.AddUnverifiedTx(tx); err != nil {
-		t.Fatal(err)
-	}
-	blk, err := vm.BuildBlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(tx))
+	vm.ctx.Lock.Lock()
+	require.NoError(buildAndAcceptStandardBlock(vm))
 
-	if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	_, txStatus, err := vm.state.GetTx(tx.ID())
+	require.NoError(err)
+	require.Equal(status.Committed, txStatus)
 
-	// Assert preferences are correct
-	block := blk.(*ProposalBlock)
-	options, err := block.Options()
-	if err != nil {
-		t.Fatal(err)
-	}
-	commit, ok := options[0].(*CommitBlock)
-	if !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if abort, ok := options[1].(*AbortBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := block.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := abort.Verify(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := abort.onAccept().GetTx(tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Aborted {
-		t.Fatalf("status should be Aborted but is %s", status)
-	} else if err := commit.Accept(); err != nil { // accept the proposal
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	}
-
-	pendingStakers := vm.internalState.PendingStakerChainState()
-	vdr := pendingStakers.GetValidator(nodeID)
-	_, exists := vdr.SubnetValidators()[testSubnet1.ID()]
-
-	// Verify that new validator is in pending validator set
-	if !exists {
-		t.Fatalf("Should have added validator to the pending queue")
-	}
+	// Verify that new validator is in current validator set
+	_, err = vm.state.GetCurrentValidator(subnetID, nodeID)
+	require.NoError(err)
 }
 
 // Reject proposal to add validator to subnet
 func TestAddSubnetValidatorReject(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Latest)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
 
-	startTime := defaultValidateStartTime.Add(syncBound).Add(1 * time.Second)
-	endTime := startTime.Add(defaultMinStakingDuration)
-	nodeID := keys[0].PublicKey().Address()
+	subnetID := testSubnet1.ID()
+	wallet := newWallet(t, vm, walletConfig{
+		subnetIDs: []ids.ID{subnetID},
+	})
+
+	var (
+		startTime = vm.clock.Time().Add(txexecutor.SyncBound).Add(1 * time.Second)
+		endTime   = startTime.Add(defaultMinStakingDuration)
+		nodeID    = genesistest.DefaultNodeIDs[0]
+	)
 
 	// create valid tx
 	// note that [startTime, endTime] is a subset of time that keys[0]
-	// validates primary network ([defaultValidateStartTime, defaultValidateEndTime])
-	tx, err := vm.newAddSubnetValidatorTx(
-		defaultWeight,
-		uint64(startTime.Unix()),
-		uint64(endTime.Unix()),
-		nodeID,
-		testSubnet1.ID(),
-		[]*crypto.PrivateKeySECP256K1R{testSubnet1ControlKeys[1], testSubnet1ControlKeys[2]},
-		ids.ShortEmpty, // change addr
+	// validates primary network ([genesistest.DefaultValidatorStartTime, genesistest.DefaultValidatorEndTime])
+	tx, err := wallet.IssueAddSubnetValidatorTx(
+		&platform.SubnetValidator{
+			Validator: platform.Validator{
+				NodeID: nodeID,
+				Start:  uint64(startTime.Unix()),
+				End:    uint64(endTime.Unix()),
+				Wght:   genesistest.DefaultValidatorWeight,
+			},
+			Subnet: testSubnet1.ID(),
+		},
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
 	// trigger block creation
-	if err := vm.blockBuilder.AddUnverifiedTx(tx); err != nil {
-		t.Fatal(err)
-	}
-	blk, err := vm.BuildBlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(tx))
+	vm.ctx.Lock.Lock()
 
-	if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	blk, err := vm.Builder.BuildBlock(t.Context())
+	require.NoError(err)
 
-	// Assert preferences are correct
-	block := blk.(*ProposalBlock)
-	options, err := block.Options()
-	if err != nil {
-		t.Fatal(err)
-	}
-	commit, ok := options[0].(*CommitBlock)
-	if !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if abort, ok := options[1].(*AbortBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := block.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := commit.onAccept().GetTx(tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	} else if err := abort.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := abort.Accept(); err != nil { // reject the proposal
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Aborted {
-		t.Fatalf("status should be Aborted but is %s", status)
-	}
+	require.NoError(blk.Verify(t.Context()))
+	require.NoError(blk.Reject(t.Context()))
 
-	pendingStakers := vm.internalState.PendingStakerChainState()
-	vdr := pendingStakers.GetValidator(nodeID)
-	_, exists := vdr.SubnetValidators()[testSubnet1.ID()]
+	_, _, err = vm.state.GetTx(tx.ID())
+	require.ErrorIs(err, database.ErrNotFound)
 
-	// Verify that new validator NOT in pending validator set
-	if exists {
-		t.Fatalf("Shouldn't have added validator to the pending queue")
-	}
+	// Verify that new validator NOT in validator set
+	_, err = vm.state.GetCurrentValidator(testSubnet1.ID(), nodeID)
+	require.ErrorIs(err, database.ErrNotFound)
 }
 
 // Test case where primary network validator rewarded
 func TestRewardValidatorAccept(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Latest)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
 
 	// Fast forward clock to time for genesis validators to leave
-	vm.clock.Set(defaultValidateEndTime)
+	vm.clock.Set(genesistest.DefaultValidatorEndTime)
 
-	blk, err := vm.BuildBlock() // should contain proposal to advance time
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	// Advance time and create proposal to reward a genesis validator
+	blk, err := vm.Builder.BuildBlock(t.Context())
+	require.NoError(err)
+	require.NoError(blk.Verify(t.Context()))
 
 	// Assert preferences are correct
-	block := blk.(*ProposalBlock)
-	options, err := block.Options()
-	if err != nil {
-		t.Fatal(err)
+	options, err := blk.(smcon.OracleBlock).Options(t.Context())
+	require.NoError(err)
+
+	commit := options[0].(*blockexecutor.Block)
+	require.IsType(&platform.BanffCommitBlock{}, commit.Block)
+	abort := options[1].(*blockexecutor.Block)
+	require.IsType(&platform.BanffAbortBlock{}, abort.Block)
+
+	// Assert block tries to reward a genesis validator
+	rewardTx := blk.(platform.Block).Txs()[0].Unsigned
+	require.IsType(&platform.RewardValidatorTx{}, rewardTx)
+
+	// Verify options and accept commit block
+	require.NoError(commit.Verify(t.Context()))
+	require.NoError(abort.Verify(t.Context()))
+	txID := blk.(platform.Block).Txs()[0].ID()
+	{
+		onAbort, ok := vm.manager.GetState(abort.ID())
+		require.True(ok)
+
+		_, txStatus, err := onAbort.GetTx(txID)
+		require.NoError(err)
+		require.Equal(status.Aborted, txStatus)
 	}
-	commit, ok := options[0].(*CommitBlock)
-	if !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if abort, ok := options[1].(*AbortBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := block.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := abort.Verify(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := abort.onAccept().GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Aborted {
-		t.Fatalf("status should be Aborted but is %s", status)
-	} else if err := commit.Accept(); err != nil { // advance the timestamp
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	}
+
+	require.NoError(blk.Accept(t.Context()))
+	require.NoError(commit.Accept(t.Context()))
 
 	// Verify that chain's timestamp has advanced
-	if timestamp := vm.internalState.GetTimestamp(); !timestamp.Equal(defaultValidateEndTime) {
-		t.Fatal("expected timestamp to have advanced")
-	}
+	timestamp := vm.state.GetTimestamp()
+	require.Equal(genesistest.DefaultValidatorEndTimeUnix, uint64(timestamp.Unix()))
 
-	blk, err = vm.BuildBlock() // should contain proposal to reward genesis validator
-	if err != nil {
-		t.Fatal(err)
-	} else if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	// Verify that rewarded validator has been removed.
+	// Note that test genesis has multiple validators
+	// terminating at the same time. The rewarded validator
+	// will the first by txID. To make the test more stable
+	// (txID changes every time we change any parameter
+	// of the tx creating the validator), we explicitly
+	//  check that rewarded validator is removed from staker set.
+	_, txStatus, err := vm.state.GetTx(txID)
+	require.NoError(err)
+	require.Equal(status.Committed, txStatus)
 
-	// Assert preferences are correct
-	block = blk.(*ProposalBlock)
-	options, err = block.Options()
-	if err != nil {
-		t.Fatal(err)
-	}
-	commit, ok = options[0].(*CommitBlock)
-	if !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if abort, ok := options[1].(*AbortBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := block.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := abort.Verify(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := abort.onAccept().GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Aborted {
-		t.Fatalf("status should be Aborted but is %s", status)
-	} else if err := commit.Accept(); err != nil { // reward the genesis validator
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	}
+	tx, _, err := vm.state.GetTx(rewardTx.(*platform.RewardValidatorTx).TxID)
+	require.NoError(err)
+	require.IsType(&platform.AddValidatorTx{}, tx.Unsigned)
 
-	currentStakers := vm.internalState.CurrentStakerChainState()
-	if _, err := currentStakers.GetValidator(keys[1].PublicKey().Address()); err == nil {
-		t.Fatal("should have removed a genesis validator")
-	}
+	valTx, _ := tx.Unsigned.(*platform.AddValidatorTx)
+	_, err = vm.state.GetCurrentValidator(constants.PrimaryNetworkID, valTx.NodeID())
+	require.ErrorIs(err, database.ErrNotFound)
 }
 
 // Test case where primary network validator not rewarded
 func TestRewardValidatorReject(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Latest)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
 
 	// Fast forward clock to time for genesis validators to leave
-	vm.clock.Set(defaultValidateEndTime)
+	vm.clock.Set(genesistest.DefaultValidatorEndTime)
 
-	blk, err := vm.BuildBlock() // should contain proposal to advance time
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	// Advance time and create proposal to reward a genesis validator
+	blk, err := vm.Builder.BuildBlock(t.Context())
+	require.NoError(err)
+	require.NoError(blk.Verify(t.Context()))
 
 	// Assert preferences are correct
-	block := blk.(*ProposalBlock)
-	if options, err := block.Options(); err != nil {
-		t.Fatal(err)
-	} else if commit, ok := options[0].(*CommitBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if abort, ok := options[1].(*AbortBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := block.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := abort.Verify(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := abort.onAccept().GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Aborted {
-		t.Fatalf("status should be Aborted but is %s", status)
-	} else if err := commit.Accept(); err != nil { // advance the timestamp
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	} else if timestamp := vm.internalState.GetTimestamp(); !timestamp.Equal(defaultValidateEndTime) {
-		t.Fatal("expected timestamp to have advanced")
+	oracleBlk := blk.(smcon.OracleBlock)
+	options, err := oracleBlk.Options(t.Context())
+	require.NoError(err)
+
+	commit := options[0].(*blockexecutor.Block)
+	require.IsType(&platform.BanffCommitBlock{}, commit.Block)
+
+	abort := options[1].(*blockexecutor.Block)
+	require.IsType(&platform.BanffAbortBlock{}, abort.Block)
+
+	// Assert block tries to reward a genesis validator
+	rewardTx := oracleBlk.(platform.Block).Txs()[0].Unsigned
+	require.IsType(&platform.RewardValidatorTx{}, rewardTx)
+
+	// Verify options and accept abort block
+	require.NoError(commit.Verify(t.Context()))
+	require.NoError(abort.Verify(t.Context()))
+	txID := blk.(platform.Block).Txs()[0].ID()
+	{
+		onAccept, ok := vm.manager.GetState(commit.ID())
+		require.True(ok)
+
+		_, txStatus, err := onAccept.GetTx(txID)
+		require.NoError(err)
+		require.Equal(status.Committed, txStatus)
 	}
 
-	if blk, err = vm.BuildBlock(); err != nil { // should contain proposal to reward genesis validator
-		t.Fatal(err)
-	} else if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(blk.Accept(t.Context()))
+	require.NoError(abort.Accept(t.Context()))
 
-	block = blk.(*ProposalBlock)
-	if options, err := block.Options(); err != nil { // Assert preferences are correct
-		t.Fatal(err)
-	} else if commit, ok := options[0].(*CommitBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if abort, ok := options[1].(*AbortBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := blk.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := commit.onAccept().GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	} else if err := abort.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := abort.Accept(); err != nil { // do not reward the genesis validator
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Aborted {
-		t.Fatalf("status should be Aborted but is %s", status)
-	}
+	// Verify that chain's timestamp has advanced
+	timestamp := vm.state.GetTimestamp()
+	require.Equal(genesistest.DefaultValidatorEndTimeUnix, uint64(timestamp.Unix()))
 
-	currentStakers := vm.internalState.CurrentStakerChainState()
-	if _, err := currentStakers.GetValidator(keys[1].PublicKey().Address()); err == nil {
-		t.Fatal("should have removed a genesis validator")
-	}
-}
+	// Verify that rewarded validator has been removed.
+	// Note that test genesis has multiple validators
+	// terminating at the same time. The rewarded validator
+	// will the first by txID. To make the test more stable
+	// (txID changes every time we change any parameter
+	// of the tx creating the validator), we explicitly
+	//  check that rewarded validator is removed from staker set.
+	_, txStatus, err := vm.state.GetTx(txID)
+	require.NoError(err)
+	require.Equal(status.Aborted, txStatus)
 
-// Test case where primary network validator is preferred to be rewarded
-func TestRewardValidatorPreferred(t *testing.T) {
-	vm, _, _ := defaultVM()
-	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	tx, _, err := vm.state.GetTx(rewardTx.(*platform.RewardValidatorTx).TxID)
+	require.NoError(err)
+	require.IsType(&platform.AddValidatorTx{}, tx.Unsigned)
 
-	// Fast forward clock to time for genesis validators to leave
-	vm.clock.Set(defaultValidateEndTime)
-
-	blk, err := vm.BuildBlock() // should contain proposal to advance time
-	if err != nil {
-		t.Fatal(err)
-	} else if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
-
-	// Assert preferences are correct
-	block := blk.(*ProposalBlock)
-	if options, err := block.Options(); err != nil {
-		t.Fatal(err)
-	} else if commit, ok := options[0].(*CommitBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if abort, ok := options[1].(*AbortBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := block.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := abort.Verify(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := abort.onAccept().GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Aborted {
-		t.Fatalf("status should be Aborted but is %s", status)
-	} else if err := commit.Accept(); err != nil { // advance the timestamp
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	} else if timestamp := vm.internalState.GetTimestamp(); !timestamp.Equal(defaultValidateEndTime) {
-		t.Fatal("expected timestamp to have advanced")
-	}
-
-	if blk, err = vm.BuildBlock(); err != nil { // should contain proposal to reward genesis validator
-		t.Fatal(err)
-	} else if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
-
-	block = blk.(*ProposalBlock)
-	if options, err := blk.(*ProposalBlock).Options(); err != nil { // Assert preferences are correct
-		t.Fatal(err)
-	} else if commit, ok := options[0].(*CommitBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if abort, ok := options[1].(*AbortBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := blk.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := commit.onAccept().GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	} else if err := abort.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := abort.Accept(); err != nil { // do not reward the genesis validator
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Aborted {
-		t.Fatalf("status should be Aborted but is %s", status)
-	}
-
-	currentStakers := vm.internalState.CurrentStakerChainState()
-	if _, err := currentStakers.GetValidator(keys[1].PublicKey().Address()); err == nil {
-		t.Fatal("should have removed a genesis validator")
-	}
+	valTx, _ := tx.Unsigned.(*platform.AddValidatorTx)
+	_, err = vm.state.GetCurrentValidator(constants.PrimaryNetworkID, valTx.NodeID())
+	require.ErrorIs(err, database.ErrNotFound)
 }
 
 // Ensure BuildBlock errors when there is no block to build
 func TestUnneededBuildBlock(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Latest)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
-	if _, err := vm.BuildBlock(); err == nil {
-		t.Fatalf("Should have errored on BuildBlock")
-	}
+	defer vm.ctx.Lock.Unlock()
+
+	_, err := vm.Builder.BuildBlock(t.Context())
+	require.ErrorIs(err, blockbuilder.ErrNoPendingBlocks)
 }
 
 // test acceptance of proposal to create a new chain
 func TestCreateChain(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Latest)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
 
-	tx, err := vm.newCreateChainTx(
-		testSubnet1.ID(),
+	subnetID := testSubnet1.ID()
+	wallet := newWallet(t, vm, walletConfig{
+		subnetIDs: []ids.ID{subnetID},
+	})
+
+	tx, err := wallet.IssueCreateChainTx(
+		subnetID,
 		nil,
 		ids.ID{'t', 'e', 's', 't', 'v', 'm'},
 		nil,
 		"name",
-		[]*crypto.PrivateKeySECP256K1R{testSubnet1ControlKeys[0], testSubnet1ControlKeys[1]},
-		ids.ShortEmpty, // change addr
 	)
-	if err != nil {
-		t.Fatal(err)
-	} else if err := vm.blockBuilder.AddUnverifiedTx(tx); err != nil {
-		t.Fatal(err)
-	} else if blk, err := vm.BuildBlock(); err != nil { // should contain proposal to create chain
-		t.Fatal(err)
-	} else if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := blk.Accept(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	}
+	require.NoError(err)
+
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(tx))
+	vm.ctx.Lock.Lock()
+	require.NoError(buildAndAcceptStandardBlock(vm))
+
+	_, txStatus, err := vm.state.GetTx(tx.ID())
+	require.NoError(err)
+	require.Equal(status.Committed, txStatus)
 
 	// Verify chain was created
-	chains, err := vm.internalState.GetChains(testSubnet1.ID())
-	if err != nil {
-		t.Fatal(err)
-	}
+	chains, err := vm.state.GetChains(subnetID)
+	require.NoError(err)
+
 	foundNewChain := false
 	for _, chain := range chains {
 		if bytes.Equal(chain.Bytes(), tx.Bytes()) {
 			foundNewChain = true
 		}
 	}
-	if !foundNewChain {
-		t.Fatal("should've created new chain but didn't")
-	}
+	require.True(foundNewChain)
 }
 
 // test where we:
 // 1) Create a subnet
-// 2) Add a validator to the subnet's pending validator set
-// 3) Advance timestamp to validator's start time (moving the validator from pending to current)
-// 4) Advance timestamp to validator's end time (removing validator from current)
+// 2) Add a validator to the subnet's current validator set
+// 3) Advance timestamp to validator's end time (removing validator from current)
 func TestCreateSubnet(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Latest)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
 
-	nodeID := keys[0].PublicKey().Address()
-
-	createSubnetTx, err := vm.newCreateSubnetTx(
-		1, // threshold
-		[]ids.ShortID{ // control keys
-			keys[0].PublicKey().Address(),
-			keys[1].PublicKey().Address(),
+	wallet := newWallet(t, vm, walletConfig{})
+	createSubnetTx, err := wallet.IssueCreateSubnetTx(
+		&secp256k1fx.OutputOwners{
+			Threshold: 1,
+			Addrs: []ids.ShortID{
+				genesistest.DefaultFundedKeys[0].Address(),
+				genesistest.DefaultFundedKeys[1].Address(),
+			},
 		},
-		[]*crypto.PrivateKeySECP256K1R{keys[0]}, // payer
-		keys[0].PublicKey().Address(),           // change addr
 	)
-	if err != nil {
-		t.Fatal(err)
-	} else if err := vm.blockBuilder.AddUnverifiedTx(createSubnetTx); err != nil {
-		t.Fatal(err)
-	} else if blk, err := vm.BuildBlock(); err != nil { // should contain proposal to create subnet
-		t.Fatal(err)
-	} else if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := blk.Accept(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(createSubnetTx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	}
+	require.NoError(err)
 
-	subnets, err := vm.internalState.GetSubnets()
-	if err != nil {
-		t.Fatal(err)
-	}
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(createSubnetTx))
+	vm.ctx.Lock.Lock()
+	require.NoError(buildAndAcceptStandardBlock(vm))
 
-	found := false
-	for _, subnet := range subnets {
-		if subnet.ID() == createSubnetTx.ID() {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("should have registered new subnet")
-	}
+	subnetID := createSubnetTx.ID()
+	_, txStatus, err := vm.state.GetTx(subnetID)
+	require.NoError(err)
+	require.Equal(status.Committed, txStatus)
+
+	subnetIDs, err := vm.state.GetSubnetIDs()
+	require.NoError(err)
+	require.Contains(subnetIDs, subnetID)
 
 	// Now that we've created a new subnet, add a validator to that subnet
-	startTime := defaultValidateStartTime.Add(syncBound).Add(1 * time.Second)
+	nodeID := genesistest.DefaultNodeIDs[0]
+	startTime := vm.clock.Time().Add(txexecutor.SyncBound).Add(1 * time.Second)
 	endTime := startTime.Add(defaultMinStakingDuration)
-	// [startTime, endTime] is subset of time keys[0] validates default subent so tx is valid
-	if addValidatorTx, err := vm.newAddSubnetValidatorTx(
-		defaultWeight,
-		uint64(startTime.Unix()),
-		uint64(endTime.Unix()),
-		nodeID,
-		createSubnetTx.ID(),
-		[]*crypto.PrivateKeySECP256K1R{keys[0]},
-		ids.ShortEmpty, // change addr
-	); err != nil {
-		t.Fatal(err)
-	} else if err := vm.blockBuilder.AddUnverifiedTx(addValidatorTx); err != nil {
-		t.Fatal(err)
-	}
+	// [startTime, endTime] is subset of time keys[0] validates default subnet so tx is valid
+	addValidatorTx, err := wallet.IssueAddSubnetValidatorTx(
+		&platform.SubnetValidator{
+			Validator: platform.Validator{
+				NodeID: nodeID,
+				Start:  uint64(startTime.Unix()),
+				End:    uint64(endTime.Unix()),
+				Wght:   genesistest.DefaultValidatorWeight,
+			},
+			Subnet: subnetID,
+		},
+	)
+	require.NoError(err)
 
-	blk, err := vm.BuildBlock() // should add validator to the new subnet
-	if err != nil {
-		t.Fatal(err)
-	} else if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(addValidatorTx))
+	vm.ctx.Lock.Lock()
+	require.NoError(buildAndAcceptStandardBlock(vm))
 
-	// Assert preferences are correct
-	// and accept the proposal/commit
-	block := blk.(*ProposalBlock)
-	options, err := block.Options()
-	if err != nil {
-		t.Fatal(err)
-	}
-	commit, ok := options[0].(*CommitBlock)
-	if !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if abort, ok := options[1].(*AbortBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := block.Accept(); err != nil { // Accept the block
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := abort.Verify(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := abort.onAccept().GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Aborted {
-		t.Fatalf("status should be Aborted but is %s", status)
-	} else if err := commit.Accept(); err != nil { // add the validator to pending validator set
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	}
+	txID := addValidatorTx.ID()
+	_, txStatus, err = vm.state.GetTx(txID)
+	require.NoError(err)
+	require.Equal(status.Committed, txStatus)
 
-	pendingStakers := vm.internalState.PendingStakerChainState()
-	vdr := pendingStakers.GetValidator(nodeID)
-	_, exists := vdr.SubnetValidators()[createSubnetTx.ID()]
-	if !exists {
-		t.Fatal("should have added a pending validator")
-	}
+	_, err = vm.state.GetPendingValidator(subnetID, nodeID)
+	require.ErrorIs(err, database.ErrNotFound)
 
-	// Advance time to when new validator should start validating
-	// Create a block with an advance time tx that moves validator
-	// from pending to current validator set
-	vm.clock.Set(startTime)
-	blk, err = vm.BuildBlock() // should be advance time tx
-	if err != nil {
-		t.Fatal(err)
-	} else if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	_, err = vm.state.GetCurrentValidator(subnetID, nodeID)
+	require.NoError(err)
 
-	// Assert preferences are correct
-	// and accept the proposal/commit
-	block = blk.(*ProposalBlock)
-	options, err = block.Options()
-	if err != nil {
-		t.Fatal(err)
-	}
-	commit, ok = options[0].(*CommitBlock)
-	if !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if abort, ok := options[1].(*AbortBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := block.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := abort.Verify(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := abort.onAccept().GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Aborted {
-		t.Fatalf("status should be Aborted but is %s", status)
-	} else if err := commit.Accept(); err != nil { // move validator addValidatorTx from pending to current
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	}
-
-	pendingStakers = vm.internalState.PendingStakerChainState()
-	vdr = pendingStakers.GetValidator(nodeID)
-	_, exists = vdr.SubnetValidators()[createSubnetTx.ID()]
-	if exists {
-		t.Fatal("should have removed the pending validator")
-	}
-
-	currentStakers := vm.internalState.CurrentStakerChainState()
-	cVDR, err := currentStakers.GetValidator(nodeID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, exists = cVDR.SubnetValidators()[createSubnetTx.ID()]
-	if !exists {
-		t.Fatal("should have been added to the validator set")
-	}
-
-	// fast forward clock to time validator should stop validating
+	// remove validator from current validator set
 	vm.clock.Set(endTime)
-	blk, err = vm.BuildBlock() // should be advance time tx
-	if err != nil {
-		t.Fatal(err)
-	} else if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(buildAndAcceptStandardBlock(vm))
 
-	// Assert preferences are correct
-	// and accept the proposal/commit
-	block = blk.(*ProposalBlock)
-	options, err = block.Options()
-	if err != nil {
-		t.Fatal(err)
-	}
-	commit, ok = options[0].(*CommitBlock)
-	if !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if abort, ok := options[1].(*AbortBlock); !ok {
-		t.Fatal(errShouldPrefCommit)
-	} else if err := block.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := commit.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := abort.Verify(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := abort.onAccept().GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Aborted {
-		t.Fatalf("status should be Aborted but is %s", status)
-	} else if err := commit.Accept(); err != nil { // remove validator from current validator set
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(block.Tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	}
+	_, err = vm.state.GetPendingValidator(subnetID, nodeID)
+	require.ErrorIs(err, database.ErrNotFound)
 
-	pendingStakers = vm.internalState.PendingStakerChainState()
-	vdr = pendingStakers.GetValidator(nodeID)
-	_, exists = vdr.SubnetValidators()[createSubnetTx.ID()]
-	if exists {
-		t.Fatal("should have removed the pending validator")
-	}
-
-	currentStakers = vm.internalState.CurrentStakerChainState()
-	cVDR, err = currentStakers.GetValidator(nodeID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, exists = cVDR.SubnetValidators()[createSubnetTx.ID()]
-	if exists {
-		t.Fatal("should have removed from the validator set")
-	}
+	_, err = vm.state.GetCurrentValidator(subnetID, nodeID)
+	require.ErrorIs(err, database.ErrNotFound)
 }
 
 // test asset import
 func TestAtomicImport(t *testing.T) {
-	vm, baseDB, _ := defaultVM()
+	require := require.New(t)
+	vm, baseDB, mutableSharedMemory := defaultVM(t, upgrade.Latest)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
 
-	utxoID := avax.UTXOID{
-		TxID:        ids.Empty.Prefix(1),
-		OutputIndex: 1,
+	recipientKey := genesistest.DefaultFundedKeys[1]
+	importOwners := &secp256k1fx.OutputOwners{
+		Threshold: 1,
+		Addrs:     []ids.ShortID{recipientKey.Address()},
 	}
-	amount := uint64(50000)
-	recipientKey := keys[1]
 
-	m := &atomic.Memory{}
-	err := m.Initialize(logging.NoLog{}, prefixdb.New([]byte{5}, baseDB))
-	if err != nil {
-		t.Fatal(err)
-	}
-	vm.ctx.SharedMemory = m.NewSharedMemory(vm.ctx.ChainID)
-	vm.AtomicUTXOManager = avax.NewAtomicUTXOManager(vm.ctx.SharedMemory, Codec)
-	peerSharedMemory := m.NewSharedMemory(vm.ctx.XChainID)
+	m := atomic.NewMemory(prefixdb.New([]byte{5}, baseDB))
+	mutableSharedMemory.SharedMemory = m.NewSharedMemory(vm.ctx.ChainID)
 
-	if _, err := vm.newImportTx(
+	wallet := newWallet(t, vm, walletConfig{})
+	_, err := wallet.IssueImportTx(
 		vm.ctx.XChainID,
-		recipientKey.PublicKey().Address(),
-		[]*crypto.PrivateKeySECP256K1R{keys[0]},
-		ids.ShortEmpty, // change addr
-	); err == nil {
-		t.Fatalf("should have errored due to missing utxos")
-	}
+		importOwners,
+	)
+	require.ErrorIs(err, walletbuilder.ErrInsufficientFunds)
 
 	// Provide the avm UTXO
-
+	peerSharedMemory := m.NewSharedMemory(vm.ctx.XChainID)
+	utxoID := avax.UTXOID{
+		TxID:        ids.GenerateTestID(),
+		OutputIndex: 1,
+	}
 	utxo := &avax.UTXO{
 		UTXOID: utxoID,
-		Asset:  avax.Asset{ID: avaxAssetID},
+		Asset:  avax.Asset{ID: vm.ctx.AVAXAssetID},
 		Out: &secp256k1fx.TransferOutput{
-			Amt: amount,
-			OutputOwners: secp256k1fx.OutputOwners{
-				Threshold: 1,
-				Addrs:     []ids.ShortID{recipientKey.PublicKey().Address()},
+			Amt:          50 * units.MicroAvax,
+			OutputOwners: *importOwners,
+		},
+	}
+	utxoBytes, err := platform.Codec.Marshal(platform.CodecVersion, utxo)
+	require.NoError(err)
+
+	inputID := utxo.InputID()
+	require.NoError(peerSharedMemory.Apply(map[ids.ID]*atomic.Requests{
+		vm.ctx.ChainID: {
+			PutRequests: []*atomic.Element{
+				{
+					Key:   inputID[:],
+					Value: utxoBytes,
+					Traits: [][]byte{
+						recipientKey.Address().Bytes(),
+					},
+				},
 			},
 		},
-	}
-	utxoBytes, err := Codec.Marshal(CodecVersion, utxo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	inputID := utxo.InputID()
-	if err := peerSharedMemory.Apply(map[ids.ID]*atomic.Requests{vm.ctx.ChainID: {PutRequests: []*atomic.Element{{
-		Key:   inputID[:],
-		Value: utxoBytes,
-		Traits: [][]byte{
-			recipientKey.PublicKey().Address().Bytes(),
-		},
-	}}}}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 
-	tx, err := vm.newImportTx(
+	// The wallet must be re-loaded because the shared memory has changed
+	wallet = newWallet(t, vm, walletConfig{})
+	tx, err := wallet.IssueImportTx(
 		vm.ctx.XChainID,
-		recipientKey.PublicKey().Address(),
-		[]*crypto.PrivateKeySECP256K1R{recipientKey},
-		ids.ShortEmpty, // change addr
+		importOwners,
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
-	if err := vm.blockBuilder.AddUnverifiedTx(tx); err != nil {
-		t.Fatal(err)
-	} else if blk, err := vm.BuildBlock(); err != nil {
-		t.Fatal(err)
-	} else if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := blk.Accept(); err != nil {
-		t.Fatal(err)
-	} else if _, status, err := vm.internalState.GetTx(tx.ID()); err != nil {
-		t.Fatal(err)
-	} else if status != Committed {
-		t.Fatalf("status should be Committed but is %s", status)
-	}
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(tx))
+	vm.ctx.Lock.Lock()
+	require.NoError(buildAndAcceptStandardBlock(vm))
+
+	_, txStatus, err := vm.state.GetTx(tx.ID())
+	require.NoError(err)
+	require.Equal(status.Committed, txStatus)
+
 	inputID = utxoID.InputID()
-	if _, err := vm.ctx.SharedMemory.Get(vm.ctx.XChainID, [][]byte{inputID[:]}); err == nil {
-		t.Fatalf("shouldn't have been able to read the utxo")
-	}
+	_, err = vm.ctx.SharedMemory.Get(vm.ctx.XChainID, [][]byte{inputID[:]})
+	require.ErrorIs(err, database.ErrNotFound)
 }
 
 // test optimistic asset import
 func TestOptimisticAtomicImport(t *testing.T) {
-	vm, _, _ := defaultVM()
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.ApricotPhase3)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
 
-	tx := Tx{UnsignedTx: &UnsignedImportTx{
-		BaseTx: BaseTx{BaseTx: avax.BaseTx{
+	tx := &platform.Tx{Unsigned: &platform.ImportTx{
+		BaseTx: platform.BaseTx{BaseTx: avax.BaseTx{
 			NetworkID:    vm.ctx.NetworkID,
 			BlockchainID: vm.ctx.ChainID,
 		}},
@@ -1715,350 +998,202 @@ func TestOptimisticAtomicImport(t *testing.T) {
 			},
 		}},
 	}}
-	if err := tx.Sign(Codec, [][]*crypto.PrivateKeySECP256K1R{{}}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(tx.Initialize(platform.Codec))
 
-	preferred, err := vm.Preferred()
-	if err != nil {
-		t.Fatal(err)
-	}
-	preferredID := preferred.ID()
+	preferredID := vm.manager.Preferred()
+	preferred, err := vm.manager.GetBlock(preferredID)
+	require.NoError(err)
 	preferredHeight := preferred.Height()
 
-	blk, err := vm.newAtomicBlock(preferredID, preferredHeight+1, tx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	statelessBlk, err := platform.NewApricotAtomicBlock(
+		preferredID,
+		preferredHeight+1,
+		tx,
+	)
+	require.NoError(err)
 
-	if err := blk.Verify(); err == nil {
-		t.Fatalf("Block should have failed verification due to missing UTXOs")
-	}
+	blk := vm.manager.NewBlock(statelessBlk)
 
-	if err := vm.Bootstrapping(); err != nil {
-		t.Fatal(err)
-	}
+	err = blk.Verify(t.Context())
+	require.ErrorIs(err, database.ErrNotFound) // erred due to missing shared memory UTXOs
 
-	if err := blk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(vm.SetState(t.Context(), snow.Bootstrapping))
 
-	if err := blk.Accept(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(blk.Verify(t.Context())) // skips shared memory UTXO verification during bootstrapping
 
-	if err := vm.Bootstrapped(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(blk.Accept(t.Context()))
 
-	_, status, err := vm.internalState.GetTx(tx.ID())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(vm.SetState(t.Context(), snow.NormalOp))
 
-	if status != Committed {
-		t.Fatalf("Wrong status returned. Expected %s; Got %s", Committed, status)
-	}
-}
+	_, txStatus, err := vm.state.GetTx(tx.ID())
+	require.NoError(err)
 
-// test restarting the node
-func TestRestartPartiallyAccepted(t *testing.T) {
-	_, genesisBytes := defaultGenesis()
-	db := manager.NewMemDB(version.DefaultVersion1_0_0)
-
-	firstDB := db.NewPrefixDBManager([]byte{})
-	firstVM := &VM{Factory: Factory{
-		Chains:             chains.MockManager{},
-		Validators:         validators.NewManager(),
-		MinStakeDuration:   defaultMinStakingDuration,
-		MaxStakeDuration:   defaultMaxStakingDuration,
-		StakeMintingPeriod: defaultMaxStakingDuration,
-	}}
-	firstVM.clock.Set(defaultGenesisTime)
-	firstCtx := defaultContext()
-	firstCtx.Lock.Lock()
-
-	firstMsgChan := make(chan common.Message, 1)
-	if err := firstVM.Initialize(firstCtx, firstDB, genesisBytes, nil, nil, firstMsgChan, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	genesisID, err := firstVM.LastAccepted()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	firstAdvanceTimeTx, err := firstVM.newAdvanceTimeTx(defaultGenesisTime.Add(time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	preferred, err := firstVM.Preferred()
-	if err != nil {
-		t.Fatal(err)
-	}
-	preferredID := preferred.ID()
-	preferredHeight := preferred.Height()
-
-	firstAdvanceTimeBlk, err := firstVM.newProposalBlock(preferredID, preferredHeight+1, *firstAdvanceTimeTx)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	firstVM.clock.Set(defaultGenesisTime.Add(3 * time.Second))
-	if err := firstAdvanceTimeBlk.Verify(); err != nil {
-		t.Fatal(err)
-	}
-
-	options, err := firstAdvanceTimeBlk.Options()
-	if err != nil {
-		t.Fatal(err)
-	}
-	firstOption := options[0]
-	secondOption := options[1]
-
-	if err := firstOption.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := secondOption.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := firstAdvanceTimeBlk.Accept(); err != nil { // time advances to defaultGenesisTime.Add(time.Second)
-		t.Fatal(err)
-	}
-
-	// Byte representation of block that proposes advancing time to defaultGenesisTime + 2 seconds
-	secondAdvanceTimeBlkBytes := []byte{
-		0, 0,
-		0, 0, 0, 0,
-		6, 150, 225, 43, 97, 69, 215, 238,
-		150, 164, 249, 184, 2, 197, 216, 49,
-		6, 78, 81, 50, 190, 8, 44, 165,
-		219, 127, 96, 39, 235, 155, 17, 108,
-		0, 0, 0, 0,
-		0, 0, 0, 1,
-		0, 0, 0, 19,
-		0, 0, 0, 0, 95, 34, 234, 149,
-		0, 0, 0, 0,
-	}
-	if _, err := firstVM.ParseBlock(secondAdvanceTimeBlkBytes); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := firstVM.Shutdown(); err != nil {
-		t.Fatal(err)
-	}
-	firstCtx.Lock.Unlock()
-
-	secondVM := &VM{Factory: Factory{
-		Chains:             chains.MockManager{},
-		Validators:         validators.NewManager(),
-		MinStakeDuration:   defaultMinStakingDuration,
-		MaxStakeDuration:   defaultMaxStakingDuration,
-		StakeMintingPeriod: defaultMaxStakingDuration,
-	}}
-
-	secondVM.clock.Set(defaultGenesisTime)
-	secondCtx := defaultContext()
-	secondCtx.Lock.Lock()
-	defer func() {
-		if err := secondVM.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		secondCtx.Lock.Unlock()
-	}()
-
-	secondDB := db.NewPrefixDBManager([]byte{})
-	secondMsgChan := make(chan common.Message, 1)
-	if err := secondVM.Initialize(secondCtx, secondDB, genesisBytes, nil, nil, secondMsgChan, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	lastAccepted, err := secondVM.LastAccepted()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if genesisID != lastAccepted {
-		t.Fatalf("Shouldn't have changed the genesis")
-	}
+	require.Equal(status.Committed, txStatus)
 }
 
 // test restarting the node
 func TestRestartFullyAccepted(t *testing.T) {
-	_, genesisBytes := defaultGenesis()
+	require := require.New(t)
+	db := memdb.New()
 
-	db := manager.NewMemDB(version.DefaultVersion1_0_0)
-	firstDB := db.NewPrefixDBManager([]byte{})
-	firstVM := &VM{Factory: Factory{
-		Chains:             chains.MockManager{},
-		Validators:         validators.NewManager(),
-		MinStakeDuration:   defaultMinStakingDuration,
-		MaxStakeDuration:   defaultMaxStakingDuration,
-		StakeMintingPeriod: defaultMaxStakingDuration,
+	firstDB := prefixdb.New([]byte{}, db)
+	firstVM := &VM{Internal: config.Internal{
+		Chains:                 chains.TestManager,
+		Validators:             validators.NewManager(),
+		UptimeLockedCalculator: uptime.NewLockedCalculator(),
+		MinStakeDuration:       defaultMinStakingDuration,
+		MaxStakeDuration:       defaultMaxStakingDuration,
+		RewardConfig:           defaultRewardConfig,
+		UpgradeConfig:          upgradetest.GetConfigWithUpgradeTime(upgrade.Durango, latestForkTime),
 	}}
 
-	firstVM.clock.Set(defaultGenesisTime)
-	firstCtx := defaultContext()
+	firstCtx := snowtest.Context(t, snowtest.PChainID)
+
+	genesisBytes := genesistest.NewBytes(t, genesistest.Config{})
+
+	baseDB := memdb.New()
+	atomicDB := prefixdb.New([]byte{1}, baseDB)
+	m := atomic.NewMemory(atomicDB)
+	firstCtx.SharedMemory = m.NewSharedMemory(firstCtx.ChainID)
+
+	initialClkTime := latestForkTime.Add(time.Second)
+	firstVM.clock.Set(initialClkTime)
 	firstCtx.Lock.Lock()
 
-	firstMsgChan := make(chan common.Message, 1)
-	if err := firstVM.Initialize(firstCtx, firstDB, genesisBytes, nil, nil, firstMsgChan, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(firstVM.Initialize(
+		t.Context(),
+		firstCtx,
+		firstDB,
+		genesisBytes,
+		nil,
+		nil,
+		nil,
+		nil,
+	))
 
-	firstAdvanceTimeTx, err := firstVM.newAdvanceTimeTx(defaultGenesisTime.Add(time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
+	genesisID, err := firstVM.LastAccepted(t.Context())
+	require.NoError(err)
 
-	preferred, err := firstVM.Preferred()
-	if err != nil {
-		t.Fatal(err)
-	}
-	preferredID := preferred.ID()
+	// include a tx to make the block be accepted
+	tx := &platform.Tx{Unsigned: &platform.ImportTx{
+		BaseTx: platform.BaseTx{BaseTx: avax.BaseTx{
+			NetworkID:    firstVM.ctx.NetworkID,
+			BlockchainID: firstVM.ctx.ChainID,
+		}},
+		SourceChain: firstVM.ctx.XChainID,
+		ImportedInputs: []*avax.TransferableInput{{
+			UTXOID: avax.UTXOID{
+				TxID:        ids.Empty.Prefix(1),
+				OutputIndex: 1,
+			},
+			Asset: avax.Asset{ID: firstVM.ctx.AVAXAssetID},
+			In: &secp256k1fx.TransferInput{
+				Amt: 50000,
+			},
+		}},
+	}}
+	require.NoError(tx.Initialize(platform.Codec))
+
+	nextChainTime := initialClkTime.Add(time.Second)
+	firstVM.clock.Set(initialClkTime)
+
+	preferredID := firstVM.manager.Preferred()
+	preferred, err := firstVM.manager.GetBlock(preferredID)
+	require.NoError(err)
 	preferredHeight := preferred.Height()
 
-	firstAdvanceTimeBlk, err := firstVM.newProposalBlock(preferredID, preferredHeight+1, *firstAdvanceTimeTx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	firstVM.clock.Set(defaultGenesisTime.Add(3 * time.Second))
-	if err := firstAdvanceTimeBlk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	statelessBlk, err := platform.NewBanffStandardBlock(
+		nextChainTime,
+		preferredID,
+		preferredHeight+1,
+		[]*platform.Tx{tx},
+	)
+	require.NoError(err)
 
-	options, err := firstAdvanceTimeBlk.Options()
-	if err != nil {
-		t.Fatal(err)
-	} else if err := options[0].Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := options[1].Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := firstAdvanceTimeBlk.Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := options[0].Accept(); err != nil {
-		t.Fatal(err)
-	} else if err := options[1].Reject(); err != nil {
-		t.Fatal(err)
-	}
+	firstAdvanceTimeBlk := firstVM.manager.NewBlock(statelessBlk)
 
-	// Byte representation of block that proposes advancing time to defaultGenesisTime + 2 seconds
-	secondAdvanceTimeBlkBytes := []byte{
-		0, 0,
-		0, 0, 0, 0,
-		6, 150, 225, 43, 97, 69, 215, 238,
-		150, 164, 249, 184, 2, 197, 216, 49,
-		6, 78, 81, 50, 190, 8, 44, 165,
-		219, 127, 96, 39, 235, 155, 17, 108,
-		0, 0, 0, 0,
-		0, 0, 0, 1,
-		0, 0, 0, 19,
-		0, 0, 0, 0, 95, 34, 234, 149,
-		0, 0, 0, 0,
-	}
-	if _, err := firstVM.ParseBlock(secondAdvanceTimeBlkBytes); err != nil {
-		t.Fatal(err)
-	}
+	nextChainTime = nextChainTime.Add(2 * time.Second)
+	firstVM.clock.Set(nextChainTime)
+	require.NoError(firstAdvanceTimeBlk.Verify(t.Context()))
+	require.NoError(firstAdvanceTimeBlk.Accept(t.Context()))
 
-	if err := firstVM.Shutdown(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(firstVM.Shutdown(t.Context()))
 	firstCtx.Lock.Unlock()
 
-	secondVM := &VM{Factory: Factory{
-		Chains:             chains.MockManager{},
-		Validators:         validators.NewManager(),
-		MinStakeDuration:   defaultMinStakingDuration,
-		MaxStakeDuration:   defaultMaxStakingDuration,
-		StakeMintingPeriod: defaultMaxStakingDuration,
+	secondVM := &VM{Internal: config.Internal{
+		Chains:                 chains.TestManager,
+		Validators:             validators.NewManager(),
+		UptimeLockedCalculator: uptime.NewLockedCalculator(),
+		MinStakeDuration:       defaultMinStakingDuration,
+		MaxStakeDuration:       defaultMaxStakingDuration,
+		RewardConfig:           defaultRewardConfig,
+		UpgradeConfig:          upgradetest.GetConfigWithUpgradeTime(upgrade.Durango, latestForkTime),
 	}}
 
-	secondVM.clock.Set(defaultGenesisTime)
-	secondCtx := defaultContext()
+	secondCtx := snowtest.Context(t, snowtest.PChainID)
+	secondCtx.SharedMemory = firstCtx.SharedMemory
+	secondVM.clock.Set(initialClkTime)
 	secondCtx.Lock.Lock()
 	defer func() {
-		if err := secondVM.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(secondVM.Shutdown(t.Context()))
 		secondCtx.Lock.Unlock()
 	}()
 
-	secondDB := db.NewPrefixDBManager([]byte{})
-	secondMsgChan := make(chan common.Message, 1)
-	if err := secondVM.Initialize(secondCtx, secondDB, genesisBytes, nil, nil, secondMsgChan, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	lastAccepted, err := secondVM.LastAccepted()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if options[0].ID() != lastAccepted {
-		t.Fatalf("Should have changed the genesis")
-	}
+	secondDB := prefixdb.New([]byte{}, db)
+	require.NoError(secondVM.Initialize(
+		t.Context(),
+		secondCtx,
+		secondDB,
+		genesisBytes,
+		nil,
+		nil,
+		nil,
+		nil,
+	))
+
+	lastAccepted, err := secondVM.LastAccepted(t.Context())
+	require.NoError(err)
+	require.Equal(genesisID, lastAccepted)
 }
 
-// test bootstrapping the node
+// Test that after bootstrapping a node to an oracle block, the preference of
+// the child block is correctly initialized by the engine.
 func TestBootstrapPartiallyAccepted(t *testing.T) {
-	_, genesisBytes := defaultGenesis()
+	require := require.New(t)
 
-	baseDBManager := manager.NewMemDB(version.DefaultVersion1_0_0)
-	vmDBManager := baseDBManager.NewPrefixDBManager([]byte("vm"))
-	bootstrappingDB := prefixdb.New([]byte("bootstrapping"), baseDBManager.Current().Database)
+	// Initialize the VM so that we can pass it into the bootstrapping engine.
+	baseDB := memdb.New()
+	vmDB := prefixdb.New(chains.VMDBPrefix, baseDB)
+	bootstrappingDB := prefixdb.New(chains.ChainBootstrappingDBPrefix, baseDB)
 
-	blocked, err := queue.NewWithMissing(bootstrappingDB, "", prometheus.NewRegistry())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	vm := &VM{Factory: Factory{
-		Chains:             chains.MockManager{},
-		Validators:         validators.NewManager(),
-		MinStakeDuration:   defaultMinStakingDuration,
-		MaxStakeDuration:   defaultMaxStakingDuration,
-		StakeMintingPeriod: defaultMaxStakingDuration,
+	vm := &VM{Internal: config.Internal{
+		Chains:                 chains.TestManager,
+		Validators:             validators.NewManager(),
+		UptimeLockedCalculator: uptime.NewLockedCalculator(),
+		MinStakeDuration:       defaultMinStakingDuration,
+		MaxStakeDuration:       defaultMaxStakingDuration,
+		RewardConfig:           defaultRewardConfig,
+		UpgradeConfig:          upgradetest.GetConfig(upgrade.Latest),
 	}}
 
-	vm.clock.Set(defaultGenesisTime)
-	ctx := defaultContext()
+	// Advance the time so that the VM will want to remove the first validator.
+	vm.clock.Set(genesistest.DefaultValidatorEndTime)
+
+	ctx := snowtest.Context(t, snowtest.PChainID)
 	ctx.Lock.Lock()
 
-	msgChan := make(chan common.Message, 1)
-	if err := vm.Initialize(ctx, vmDBManager, genesisBytes, nil, nil, msgChan, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(vm.Initialize(
+		t.Context(),
+		ctx,
+		vmDB,
+		genesistest.NewBytes(t, genesistest.Config{}),
+		nil,
+		nil,
+		nil,
+		nil,
+	))
 
-	preferred, err := vm.Preferred()
-	if err != nil {
-		t.Fatal(err)
-	}
-	preferredID := preferred.ID()
-	preferredHeight := preferred.Height()
-
-	advanceTimeTx, err := vm.newAdvanceTimeTx(defaultGenesisTime.Add(time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
-	advanceTimeBlk, err := vm.newProposalBlock(preferredID, preferredHeight+1, *advanceTimeTx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	advanceTimeBlkID := advanceTimeBlk.ID()
-	advanceTimeBlkBytes := advanceTimeBlk.Bytes()
-
-	options, err := advanceTimeBlk.Options()
-	if err != nil {
-		t.Fatal(err)
-	}
-	advanceTimePreference := options[0]
-
-	peerID := ids.ShortID{1, 2, 3, 4, 5, 4, 3, 2, 1}
-	vdrs := validators.NewSet()
-	if err := vdrs.AddWeight(peerID, 1); err != nil {
-		t.Fatal(err)
-	}
-	beacons := vdrs
-
-	timeoutManager := timeout.Manager{}
-	benchlist := benchlist.NewNoBenchlist()
-	err = timeoutManager.Initialize(
+	timeoutManager, err := timeout.NewManager(
 		&timer.AdaptiveTimeoutConfig{
 			InitialTimeout:     time.Millisecond,
 			MinimumTimeout:     time.Millisecond,
@@ -2066,380 +1201,1069 @@ func TestBootstrapPartiallyAccepted(t *testing.T) {
 			TimeoutHalflife:    5 * time.Minute,
 			TimeoutCoefficient: 1.25,
 		},
-		benchlist,
-		"",
+		benchlist.NewNoBenchlist(),
+		prometheus.NewRegistry(),
 		prometheus.NewRegistry(),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
+
 	go timeoutManager.Dispatch()
+	defer timeoutManager.Stop()
 
 	chainRouter := &router.ChainRouter{}
-	err = chainRouter.Initialize(ids.ShortEmpty, logging.NoLog{}, &timeoutManager, time.Hour, time.Second, ids.Set{}, nil, router.HealthConfig{}, "", prometheus.NewRegistry())
-	assert.NoError(t, err)
+	require.NoError(chainRouter.Initialize(
+		ctx.NodeID,
+		ctx.Log,
+		timeoutManager,
+		time.Second,
+		nil,
+		true,
+		nil,
+		nil,
+		router.HealthConfig{},
+		prometheus.NewRegistry(),
+	))
 
-	externalSender := &sender.ExternalSenderTest{T: t}
+	mc, err := message.NewCreator(
+		prometheus.NewRegistry(),
+		constants.DefaultNetworkCompressionType,
+		10*time.Second,
+	)
+	require.NoError(err)
+
+	consensusCtx := snowtest.ConsensusContext(ctx)
+	externalSender := &sendertest.External{TB: t}
 	externalSender.Default(true)
-
+	subnet := subnets.New(ctx.NodeID, subnets.Config{})
 	// Passes messages from the consensus engine to the network
-	sender := sender.Sender{}
-	err = sender.Initialize(ctx, externalSender, chainRouter, &timeoutManager, "", prometheus.NewRegistry())
-	assert.NoError(t, err)
-
-	reqID := new(uint32)
-	externalSender.SendGetAcceptedFrontierF = func(ids ids.ShortSet, _ ids.ID, requestID uint32, _ time.Duration) []ids.ShortID {
-		*reqID = requestID
-		return ids.List()
-	}
+	sender, err := sender.New(
+		consensusCtx,
+		mc,
+		externalSender,
+		chainRouter,
+		timeoutManager,
+		p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		subnet,
+		prometheus.NewRegistry(),
+	)
+	require.NoError(err)
 
 	isBootstrapped := false
-	subnet := &common.SubnetTest{
-		T:               t,
-		IsBootstrappedF: func() bool { return isBootstrapped },
-		BootstrappedF:   func(ids.ID) { isBootstrapped = true },
+	bootstrapTracker := &enginetest.BootstrapTracker{
+		T: t,
+		IsBootstrappedF: func() bool {
+			return isBootstrapped
+		},
+		BootstrappedF: func(ids.ID) {
+			isBootstrapped = true
+		},
 	}
 
+	// Create a validator manager for the bootstrapping engine.
+	vdrID := ids.GenerateTestNodeID()
+	beacons := validators.NewManager()
+	require.NoError(beacons.AddStaker(ctx.SubnetID, vdrID, nil, ids.Empty, 1))
+
+	peers := tracker.NewPeers()
+	startup := tracker.NewStartup(peers, 1)
+	beacons.RegisterSetCallbackListener(ctx.SubnetID, startup)
+
 	// The engine handles consensus
-	engine := smeng.Transitive{}
-	err = engine.Initialize(smeng.Config{
-		Config: bootstrap.Config{
-			Config: common.Config{
-				Ctx:                           ctx,
-				Validators:                    vdrs,
-				Beacons:                       beacons,
-				SampleK:                       beacons.Len(),
-				StartupAlpha:                  (beacons.Weight() + 1) / 2,
-				Alpha:                         (beacons.Weight() + 1) / 2,
-				Sender:                        &sender,
-				Subnet:                        subnet,
-				MultiputMaxContainersSent:     2000,
-				MultiputMaxContainersReceived: 2000,
-			},
-			Blocked: blocked,
-			VM:      vm,
-		},
+	snowGetHandler, err := snowgetter.New(
+		vm,
+		sender,
+		ctx.Log,
+		time.Second,
+		2000,
+		prometheus.NewRegistry(),
+	)
+	require.NoError(err)
+
+	peerTracker, err := peertracker.New(
+		ctx.Log,
+		"peer_tracker",
+		prometheus.NewRegistry(),
+		set.Of(ctx.NodeID),
+		nil,
+	)
+	require.NoError(err)
+
+	bootstrapConfig := bootstrap.Config{
+		Haltable:                       &common.Halter{},
+		NonVerifyingParse:              vm.ParseBlock,
+		AllGetsServer:                  snowGetHandler,
+		Ctx:                            consensusCtx,
+		Beacons:                        beacons,
+		SampleK:                        1,
+		StartupTracker:                 startup,
+		PeerTracker:                    peerTracker,
+		Sender:                         sender,
+		BootstrapTracker:               bootstrapTracker,
+		AncestorsMaxContainersReceived: 2000,
+		DB:                             bootstrappingDB,
+		VM:                             vm,
+	}
+
+	// Asynchronously passes messages from the network to the consensus engine
+	cpuTracker, err := timetracker.NewResourceTracker(
+		prometheus.NewRegistry(),
+		resource.NoUsage,
+		meter.ContinuousFactory{},
+		time.Second,
+	)
+	require.NoError(err)
+
+	noopSubscription := func(ctx context.Context) (common.Message, error) {
+		<-ctx.Done()
+		return common.Message(0), ctx.Err()
+	}
+
+	h, err := handler.New(
+		bootstrapConfig.Ctx,
+		&smblock.ChangeNotifier{},
+		noopSubscription,
+		beacons,
+		time.Hour,
+		2,
+		cpuTracker,
+		subnet,
+		peers,
+		peerTracker,
+		prometheus.NewRegistry(),
+		func() {},
+	)
+	require.NoError(err)
+
+	engineConfig := smeng.Config{
+		Ctx:                 bootstrapConfig.Ctx,
+		AllGetsServer:       snowGetHandler,
+		VM:                  bootstrapConfig.VM,
+		Sender:              bootstrapConfig.Sender,
+		Validators:          beacons,
+		ConnectedValidators: peers,
 		Params: snowball.Parameters{
-			Metrics:               prometheus.NewRegistry(),
 			K:                     1,
-			Alpha:                 1,
-			BetaVirtuous:          20,
-			BetaRogue:             20,
+			AlphaPreference:       1,
+			AlphaConfidence:       1,
+			Beta:                  20,
 			ConcurrentRepolls:     1,
 			OptimalProcessing:     1,
 			MaxOutstandingItems:   1,
 			MaxItemProcessingTime: 1,
 		},
-		Consensus: &smcon.Topological{},
-	})
-	if err != nil {
-		t.Fatal(err)
+		Consensus: &smcon.Topological{Factory: snowball.SnowflakeFactory},
 	}
+	engine, err := smeng.New(engineConfig)
+	require.NoError(err)
 
-	// Asynchronously passes messages from the network to the consensus engine
-	handler := &router.Handler{}
-	err = handler.Initialize(
-		&engine,
-		vdrs,
-		msgChan,
-		"",
-		prometheus.NewRegistry(),
+	bootstrapper, err := bootstrap.New(
+		bootstrapConfig,
+		engine.Start,
 	)
-	assert.NoError(t, err)
+	require.NoError(err)
+	bootstrapper.TimeoutRegistrar = &enginetest.Timer{}
+
+	h.SetEngineManager(&handler.EngineManager{
+		DAG: nil,
+		Chain: &handler.Engine{
+			StateSyncer:  nil,
+			Bootstrapper: bootstrapper,
+			Consensus:    engine,
+		},
+	})
+
+	consensusCtx.State.Set(snow.EngineState{
+		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		State: snow.Bootstrapping,
+	})
 
 	// Allow incoming messages to be routed to the new chain
-	chainRouter.AddChain(handler)
-	go ctx.Log.RecoverAndPanic(handler.Dispatch)
-
-	if err := engine.Connected(peerID); err != nil {
-		t.Fatal(err)
-	}
-
-	externalSender.SendGetAcceptedFrontierF = nil
-	externalSender.SendGetAcceptedF = func(ids ids.ShortSet, _ ids.ID, requestID uint32, _ time.Duration, _ []ids.ID) []ids.ShortID {
-		*reqID = requestID
-		return ids.List()
-	}
-
-	frontier := []ids.ID{advanceTimeBlkID}
-	if err := engine.AcceptedFrontier(peerID, *reqID, frontier); err != nil {
-		t.Fatal(err)
-	}
-
-	externalSender.SendGetAcceptedF = nil
-	externalSender.SendGetAncestorsF = func(_ ids.ShortID, _ ids.ID, requestID uint32, _ time.Duration, containerID ids.ID) bool {
-		*reqID = requestID
-		if containerID != advanceTimeBlkID {
-			t.Fatalf("wrong block requested")
-		}
-		return true
-	}
-
-	if err := engine.Accepted(peerID, *reqID, frontier); err != nil {
-		t.Fatal(err)
-	}
-
-	externalSender.SendGetF = nil
-	externalSender.CantSendPushQuery = false
-	externalSender.CantSendPullQuery = false
-
-	if err := engine.MultiPut(peerID, *reqID, [][]byte{advanceTimeBlkBytes}); err != nil {
-		t.Fatal(err)
-	}
-
-	externalSender.CantSendPushQuery = true
-
-	preferred, err = vm.Preferred()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if preferred.ID() != advanceTimePreference.ID() {
-		t.Fatalf("wrong preference reported after bootstrapping to proposal block\nPreferred: %s\nExpected: %s\nGenesis: %s",
-			preferred.ID(),
-			advanceTimePreference.ID(),
-			preferredID)
-	}
+	chainRouter.AddChain(t.Context(), h)
 	ctx.Lock.Unlock()
 
-	chainRouter.Shutdown()
+	h.Start(t.Context(), false)
+
+	ctx.Lock.Lock()
+
+	// Mark the validator as connected. We should request the accepted frontier.
+	var reqID uint32
+	externalSender.SendF = func(msg *message.OutboundMessage, config common.SendConfig, _ ids.ID, _ subnets.Allower) set.Set[ids.NodeID] {
+		inMsg, err := mc.Parse(msg.Bytes, ctx.NodeID, func() {})
+		require.NoError(err)
+		require.Equal(message.GetAcceptedFrontierOp, inMsg.Op)
+
+		requestID, ok := message.GetRequestID(inMsg.Message)
+		require.True(ok)
+
+		reqID = requestID
+		return config.NodeIDs
+	}
+
+	peerTracker.Connected(vdrID, version.Current)
+	require.NoError(bootstrapper.Connected(t.Context(), vdrID, version.Current))
+
+	// Create a valid block to remove the first genesis validator that is not
+	// related to the VM.
+	lastAcceptedID := vm.state.GetLastAccepted()
+	lastAccepted, err := vm.state.GetStatelessBlock(lastAcceptedID)
+	require.NoError(err)
+
+	currentStakerIterator, err := vm.state.GetCurrentStakerIterator()
+	require.NoError(err)
+	require.True(currentStakerIterator.Next())
+
+	stakerToRemove := currentStakerIterator.Value()
+	rewardValidatorTx, err := blockbuilder.NewRewardValidatorTx(ctx, stakerToRemove.TxID)
+	require.NoError(err)
+	currentStakerIterator.Release()
+
+	rewardValidatorBlk, err := platform.NewBanffProposalBlock(
+		stakerToRemove.EndTime,
+		lastAcceptedID,
+		lastAccepted.Height()+1,
+		rewardValidatorTx,
+		nil,
+	)
+	require.NoError(err)
+
+	// Report the validator removal as the last accepted block with the accepted
+	// frontier. We should request a confirmation that this block is accepted.
+	externalSender.SendF = func(msg *message.OutboundMessage, config common.SendConfig, _ ids.ID, _ subnets.Allower) set.Set[ids.NodeID] {
+		inMsgIntf, err := mc.Parse(msg.Bytes, ctx.NodeID, func() {})
+		require.NoError(err)
+		require.Equal(message.GetAcceptedOp, inMsgIntf.Op)
+		inMsg := inMsgIntf.Message.(*p2ppb.GetAccepted)
+
+		reqID = inMsg.RequestId
+		return config.NodeIDs
+	}
+
+	require.NoError(bootstrapper.AcceptedFrontier(t.Context(), vdrID, reqID, rewardValidatorBlk.ID()))
+
+	// Report the validator removal as accepted. We should request the validator
+	// removal block and any ancestors of it.
+	externalSender.SendF = func(msg *message.OutboundMessage, config common.SendConfig, _ ids.ID, _ subnets.Allower) set.Set[ids.NodeID] {
+		inMsgIntf, err := mc.Parse(msg.Bytes, ctx.NodeID, func() {})
+		require.NoError(err)
+		require.Equal(message.GetAncestorsOp, inMsgIntf.Op)
+		inMsg := inMsgIntf.Message.(*p2ppb.GetAncestors)
+
+		reqID = inMsg.RequestId
+
+		containerID, err := ids.ToID(inMsg.ContainerId)
+		require.NoError(err)
+		require.Equal(rewardValidatorBlk.ID(), containerID)
+		return config.NodeIDs
+	}
+
+	frontier := set.Of(rewardValidatorBlk.ID())
+	require.NoError(bootstrapper.Accepted(t.Context(), vdrID, reqID, frontier))
+
+	// Provide the validator removal block. We should process this block and
+	// then do another round of bootstrapping.
+	externalSender.SendF = func(msg *message.OutboundMessage, config common.SendConfig, _ ids.ID, _ subnets.Allower) set.Set[ids.NodeID] {
+		inMsg, err := mc.Parse(msg.Bytes, ctx.NodeID, func() {})
+		require.NoError(err)
+		require.Equal(message.GetAcceptedFrontierOp, inMsg.Op)
+
+		requestID, ok := message.GetRequestID(inMsg.Message)
+		require.True(ok)
+
+		reqID = requestID
+		return config.NodeIDs
+	}
+
+	require.NoError(bootstrapper.Ancestors(t.Context(), vdrID, reqID, [][]byte{rewardValidatorBlk.Bytes()}))
+
+	// We should again report the validator removal block as the last accepted
+	// block.
+	externalSender.SendF = func(msg *message.OutboundMessage, config common.SendConfig, _ ids.ID, _ subnets.Allower) set.Set[ids.NodeID] {
+		inMsgIntf, err := mc.Parse(msg.Bytes, ctx.NodeID, func() {})
+		require.NoError(err)
+		require.Equal(message.GetAcceptedOp, inMsgIntf.Op)
+		inMsg := inMsgIntf.Message.(*p2ppb.GetAccepted)
+
+		reqID = inMsg.RequestId
+		return config.NodeIDs
+	}
+
+	require.NoError(bootstrapper.AcceptedFrontier(t.Context(), vdrID, reqID, rewardValidatorBlk.ID()))
+
+	// Again confirming the validator removal block as accepted should
+	// transition us out of bootstrapping. At this point we should check for
+	// option blocks and register them in the correct order.
+	externalSender.SendF = nil
+	externalSender.CantSend = false
+
+	require.NoError(bootstrapper.Accepted(t.Context(), vdrID, reqID, frontier))
+
+	// Verify the locally preferred option on the validator removal aligns with
+	// our consensus preference.
+	//
+	// We should prefer commit because our VM thinks we have been offline for
+	// the staking duration.
+	commitBlock, err := platform.NewBanffCommitBlock(
+		rewardValidatorBlk.Timestamp(),
+		rewardValidatorBlk.ID(),
+		rewardValidatorBlk.Height()+1,
+	)
+	require.NoError(err)
+	require.Equal(commitBlock.ID(), vm.manager.Preferred())
+
+	ctx.Lock.Unlock()
+	chainRouter.Shutdown(t.Context())
 }
 
 func TestUnverifiedParent(t *testing.T) {
-	_, genesisBytes := defaultGenesis()
+	require := require.New(t)
 
-	dbManager := manager.NewMemDB(version.DefaultVersion1_0_0)
-
-	vm := &VM{Factory: Factory{
-		Chains:             chains.MockManager{},
-		Validators:         validators.NewManager(),
-		MinStakeDuration:   defaultMinStakingDuration,
-		MaxStakeDuration:   defaultMaxStakingDuration,
-		StakeMintingPeriod: defaultMaxStakingDuration,
+	vm := &VM{Internal: config.Internal{
+		Chains:                 chains.TestManager,
+		Validators:             validators.NewManager(),
+		UptimeLockedCalculator: uptime.NewLockedCalculator(),
+		MinStakeDuration:       defaultMinStakingDuration,
+		MaxStakeDuration:       defaultMaxStakingDuration,
+		RewardConfig:           defaultRewardConfig,
+		UpgradeConfig:          upgradetest.GetConfigWithUpgradeTime(upgrade.Durango, latestForkTime),
 	}}
 
-	vm.clock.Set(defaultGenesisTime)
-	ctx := defaultContext()
+	initialClkTime := latestForkTime.Add(time.Second)
+	vm.clock.Set(initialClkTime)
+	ctx := snowtest.Context(t, snowtest.PChainID)
 	ctx.Lock.Lock()
 	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(vm.Shutdown(t.Context()))
 		ctx.Lock.Unlock()
 	}()
 
-	msgChan := make(chan common.Message, 1)
-	if err := vm.Initialize(ctx, dbManager, genesisBytes, nil, nil, msgChan, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(vm.Initialize(
+		t.Context(),
+		ctx,
+		memdb.New(),
+		genesistest.NewBytes(t, genesistest.Config{}),
+		nil,
+		nil,
+		nil,
+		nil,
+	))
 
-	firstAdvanceTimeTx, err := vm.newAdvanceTimeTx(defaultGenesisTime.Add(time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// include a tx1 to make the block be accepted
+	tx1 := &platform.Tx{Unsigned: &platform.ImportTx{
+		BaseTx: platform.BaseTx{BaseTx: avax.BaseTx{
+			NetworkID:    vm.ctx.NetworkID,
+			BlockchainID: vm.ctx.ChainID,
+		}},
+		SourceChain: vm.ctx.XChainID,
+		ImportedInputs: []*avax.TransferableInput{{
+			UTXOID: avax.UTXOID{
+				TxID:        ids.Empty.Prefix(1),
+				OutputIndex: 1,
+			},
+			Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
+			In: &secp256k1fx.TransferInput{
+				Amt: 50000,
+			},
+		}},
+	}}
+	require.NoError(tx1.Initialize(platform.Codec))
 
-	preferred, err := vm.Preferred()
-	if err != nil {
-		t.Fatal(err)
-	}
-	preferredID := preferred.ID()
+	nextChainTime := initialClkTime.Add(time.Second)
+
+	preferredID := vm.manager.Preferred()
+	preferred, err := vm.manager.GetBlock(preferredID)
+	require.NoError(err)
 	preferredHeight := preferred.Height()
 
-	firstAdvanceTimeBlk, err := vm.newProposalBlock(preferredID, preferredHeight+1, *firstAdvanceTimeTx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	statelessBlk, err := platform.NewBanffStandardBlock(
+		nextChainTime,
+		preferredID,
+		preferredHeight+1,
+		[]*platform.Tx{tx1},
+	)
+	require.NoError(err)
+	firstAdvanceTimeBlk := vm.manager.NewBlock(statelessBlk)
+	require.NoError(firstAdvanceTimeBlk.Verify(t.Context()))
 
-	vm.clock.Set(defaultGenesisTime.Add(2 * time.Second))
-	if err := firstAdvanceTimeBlk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	// include a tx2 to make the block be accepted
+	tx2 := &platform.Tx{Unsigned: &platform.ImportTx{
+		BaseTx: platform.BaseTx{BaseTx: avax.BaseTx{
+			NetworkID:    vm.ctx.NetworkID,
+			BlockchainID: vm.ctx.ChainID,
+		}},
+		SourceChain: vm.ctx.XChainID,
+		ImportedInputs: []*avax.TransferableInput{{
+			UTXOID: avax.UTXOID{
+				TxID:        ids.Empty.Prefix(2),
+				OutputIndex: 2,
+			},
+			Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
+			In: &secp256k1fx.TransferInput{
+				Amt: 50000,
+			},
+		}},
+	}}
+	require.NoError(tx2.Initialize(platform.Codec))
+	nextChainTime = nextChainTime.Add(time.Second)
+	vm.clock.Set(nextChainTime)
+	statelessSecondAdvanceTimeBlk, err := platform.NewBanffStandardBlock(
+		nextChainTime,
+		firstAdvanceTimeBlk.ID(),
+		firstAdvanceTimeBlk.Height()+1,
+		[]*platform.Tx{tx2},
+	)
+	require.NoError(err)
+	secondAdvanceTimeBlk := vm.manager.NewBlock(statelessSecondAdvanceTimeBlk)
 
-	options, err := firstAdvanceTimeBlk.Options()
-	if err != nil {
-		t.Fatal(err)
-	}
-	firstOption := options[0]
-	secondOption := options[1]
-
-	secondAdvanceTimeTx, err := vm.newAdvanceTimeTx(defaultGenesisTime.Add(2 * time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondAdvanceTimeBlk, err := vm.newProposalBlock(firstOption.ID(), firstOption.(Block).Height()+1, *secondAdvanceTimeTx)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if parentBlkID := secondAdvanceTimeBlk.Parent(); parentBlkID != firstOption.ID() {
-		t.Fatalf("Wrong parent block ID returned")
-	} else if err := firstOption.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := secondOption.Verify(); err != nil {
-		t.Fatal(err)
-	} else if err := secondAdvanceTimeBlk.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	require.Equal(secondAdvanceTimeBlk.Parent(), firstAdvanceTimeBlk.ID())
+	require.NoError(secondAdvanceTimeBlk.Verify(t.Context()))
 }
 
 func TestMaxStakeAmount(t *testing.T) {
-	vm, _, _ := defaultVM()
+	vm, _, _ := defaultVM(t, upgrade.Latest)
 	vm.ctx.Lock.Lock()
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
-		vm.ctx.Lock.Unlock()
-	}()
+	defer vm.ctx.Lock.Unlock()
+
+	nodeID := genesistest.DefaultNodeIDs[0]
 
 	tests := []struct {
-		description    string
-		startTime      time.Time
-		endTime        time.Time
-		validatorID    ids.ShortID
-		expectedAmount uint64
+		description string
+		startTime   time.Time
+		endTime     time.Time
 	}{
 		{
-			description:    "startTime after validation period ends",
-			startTime:      defaultValidateEndTime.Add(time.Minute),
-			endTime:        defaultValidateEndTime.Add(2 * time.Minute),
-			validatorID:    keys[0].PublicKey().Address(),
-			expectedAmount: 0,
+			description: "[validator.StartTime] == [startTime] < [endTime] == [validator.EndTime]",
+			startTime:   genesistest.DefaultValidatorStartTime,
+			endTime:     genesistest.DefaultValidatorEndTime,
 		},
 		{
-			description:    "startTime when validation period ends",
-			startTime:      defaultValidateEndTime,
-			endTime:        defaultValidateEndTime.Add(2 * time.Minute),
-			validatorID:    keys[0].PublicKey().Address(),
-			expectedAmount: defaultWeight,
+			description: "[validator.StartTime] < [startTime] < [endTime] == [validator.EndTime]",
+			startTime:   genesistest.DefaultValidatorStartTime.Add(time.Minute),
+			endTime:     genesistest.DefaultValidatorEndTime,
 		},
 		{
-			description:    "startTime before validation period ends",
-			startTime:      defaultValidateEndTime.Add(-time.Minute),
-			endTime:        defaultValidateEndTime.Add(2 * time.Minute),
-			validatorID:    keys[0].PublicKey().Address(),
-			expectedAmount: defaultWeight,
+			description: "[validator.StartTime] == [startTime] < [endTime] < [validator.EndTime]",
+			startTime:   genesistest.DefaultValidatorStartTime,
+			endTime:     genesistest.DefaultValidatorEndTime.Add(-time.Minute),
 		},
 		{
-			description:    "endTime after validation period ends",
-			startTime:      defaultValidateStartTime,
-			endTime:        defaultValidateEndTime.Add(time.Minute),
-			validatorID:    keys[0].PublicKey().Address(),
-			expectedAmount: defaultWeight,
-		},
-		{
-			description:    "endTime when validation period ends",
-			startTime:      defaultValidateStartTime,
-			endTime:        defaultValidateEndTime,
-			validatorID:    keys[0].PublicKey().Address(),
-			expectedAmount: defaultWeight,
-		},
-		{
-			description:    "endTime before validation period ends",
-			startTime:      defaultValidateStartTime,
-			endTime:        defaultValidateEndTime.Add(-time.Minute),
-			validatorID:    keys[0].PublicKey().Address(),
-			expectedAmount: defaultWeight,
+			description: "[validator.StartTime] < [startTime] < [endTime] < [validator.EndTime]",
+			startTime:   genesistest.DefaultValidatorStartTime.Add(time.Minute),
+			endTime:     genesistest.DefaultValidatorEndTime.Add(-time.Minute),
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.description, func(t *testing.T) {
-			amount, err := vm.maxStakeAmount(vm.ctx.SubnetID, test.validatorID, test.startTime, test.endTime)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if amount != test.expectedAmount {
-				t.Fatalf("wrong max stake amount. Expected %d ; Returned %d",
-					test.expectedAmount, amount)
-			}
+			require := require.New(t)
+			staker, err := txexecutor.GetValidator(vm.state, constants.PrimaryNetworkID, nodeID)
+			require.NoError(err)
+
+			amount, err := txexecutor.GetMaxWeight(vm.state, staker, test.startTime, test.endTime)
+			require.NoError(err)
+			require.Equal(genesistest.DefaultValidatorWeight, amount)
 		})
 	}
 }
 
-// Test that calling Verify on a block with an unverified parent doesn't cause a panic.
-func TestUnverifiedParentPanic(t *testing.T) {
-	_, genesisBytes := defaultGenesis()
+func TestUptimeDisallowedWithRestart(t *testing.T) {
+	require := require.New(t)
+	latestForkTime = genesistest.DefaultValidatorStartTime.Add(defaultMinStakingDuration)
+	db := memdb.New()
 
-	baseDBManager := manager.NewMemDB(version.DefaultVersion1_0_0)
-
-	vm := &VM{Factory: Factory{
-		Chains:             chains.MockManager{},
-		Validators:         validators.NewManager(),
-		MinStakeDuration:   defaultMinStakingDuration,
-		MaxStakeDuration:   defaultMaxStakingDuration,
-		StakeMintingPeriod: defaultMaxStakingDuration,
+	firstDB := prefixdb.New([]byte{}, db)
+	const firstUptimePercentage = 20 // 20%
+	firstVM := &VM{Internal: config.Internal{
+		Chains:                 chains.TestManager,
+		UptimePercentage:       firstUptimePercentage / 100.,
+		RewardConfig:           defaultRewardConfig,
+		Validators:             validators.NewManager(),
+		UptimeLockedCalculator: uptime.NewLockedCalculator(),
+		UpgradeConfig:          upgradetest.GetConfigWithUpgradeTime(upgrade.Durango, latestForkTime),
 	}}
 
-	vm.clock.Set(defaultGenesisTime)
-	ctx := defaultContext()
-	ctx.Lock.Lock()
+	firstCtx := snowtest.Context(t, snowtest.PChainID)
+	firstCtx.Lock.Lock()
+
+	genesisBytes := genesistest.NewBytes(t, genesistest.Config{})
+
+	require.NoError(firstVM.Initialize(
+		t.Context(),
+		firstCtx,
+		firstDB,
+		genesisBytes,
+		nil,
+		nil,
+		nil,
+		nil,
+	))
+
+	initialClkTime := latestForkTime.Add(time.Second)
+	firstVM.clock.Set(initialClkTime)
+
+	// Set VM state to NormalOp, to start tracking validators' uptime
+	require.NoError(firstVM.SetState(t.Context(), snow.Bootstrapping))
+	require.NoError(firstVM.SetState(t.Context(), snow.NormalOp))
+
+	// Fast forward clock so that validators meet 20% uptime required for reward
+	durationForReward := genesistest.DefaultValidatorEndTime.Sub(genesistest.DefaultValidatorStartTime) * firstUptimePercentage / 100
+	vmStopTime := genesistest.DefaultValidatorStartTime.Add(durationForReward)
+	firstVM.clock.Set(vmStopTime)
+
+	// Shutdown VM to stop all genesis validator uptime.
+	// At this point they have been validating for the 20% uptime needed to be rewarded
+	require.NoError(firstVM.Shutdown(t.Context()))
+	firstCtx.Lock.Unlock()
+
+	// Restart the VM with a larger uptime requirement
+	secondDB := prefixdb.New([]byte{}, db)
+	const secondUptimePercentage = 21 // 21% > firstUptimePercentage, so uptime for reward is not met now
+	secondVM := &VM{Internal: config.Internal{
+		Chains:                 chains.TestManager,
+		UptimePercentage:       secondUptimePercentage / 100.,
+		Validators:             validators.NewManager(),
+		UptimeLockedCalculator: uptime.NewLockedCalculator(),
+		UpgradeConfig:          upgradetest.GetConfigWithUpgradeTime(upgrade.Durango, latestForkTime),
+	}}
+
+	secondCtx := snowtest.Context(t, snowtest.PChainID)
+	secondCtx.Lock.Lock()
 	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(secondVM.Shutdown(t.Context()))
+		secondCtx.Lock.Unlock()
+	}()
+
+	atomicDB := prefixdb.New([]byte{1}, db)
+	m := atomic.NewMemory(atomicDB)
+	secondCtx.SharedMemory = m.NewSharedMemory(secondCtx.ChainID)
+
+	require.NoError(secondVM.Initialize(
+		t.Context(),
+		secondCtx,
+		secondDB,
+		genesisBytes,
+		nil,
+		nil,
+		nil,
+		nil,
+	))
+
+	secondVM.clock.Set(vmStopTime)
+
+	// Set VM state to NormalOp, to start tracking validators' uptime
+	require.NoError(secondVM.SetState(t.Context(), snow.Bootstrapping))
+	require.NoError(secondVM.SetState(t.Context(), snow.NormalOp))
+
+	// after restart and change of uptime required for reward, push validators to their end of life
+	secondVM.clock.Set(genesistest.DefaultValidatorEndTime)
+
+	// evaluate a genesis validator for reward
+	blk, err := secondVM.Builder.BuildBlock(t.Context())
+	require.NoError(err)
+	require.NoError(blk.Verify(t.Context()))
+
+	// Assert preferences are correct.
+	// secondVM should prefer abort since uptime requirements are not met anymore
+	oracleBlk := blk.(smcon.OracleBlock)
+	options, err := oracleBlk.Options(t.Context())
+	require.NoError(err)
+
+	abort := options[0].(*blockexecutor.Block)
+	require.IsType(&platform.BanffAbortBlock{}, abort.Block)
+
+	commit := options[1].(*blockexecutor.Block)
+	require.IsType(&platform.BanffCommitBlock{}, commit.Block)
+
+	// Assert block tries to reward a genesis validator
+	rewardTx := oracleBlk.(platform.Block).Txs()[0].Unsigned
+	require.IsType(&platform.RewardValidatorTx{}, rewardTx)
+	txID := blk.(platform.Block).Txs()[0].ID()
+
+	// Verify options and accept abort block
+	require.NoError(commit.Verify(t.Context()))
+	require.NoError(abort.Verify(t.Context()))
+	require.NoError(blk.Accept(t.Context()))
+	require.NoError(abort.Accept(t.Context()))
+	require.NoError(secondVM.SetPreference(t.Context(), secondVM.manager.LastAccepted()))
+
+	// Verify that rewarded validator has been removed.
+	// Note that test genesis has multiple validators
+	// terminating at the same time. The rewarded validator
+	// will the first by txID. To make the test more stable
+	// (txID changes every time we change any parameter
+	// of the tx creating the validator), we explicitly
+	//  check that rewarded validator is removed from staker set.
+	_, txStatus, err := secondVM.state.GetTx(txID)
+	require.NoError(err)
+	require.Equal(status.Aborted, txStatus)
+
+	tx, _, err := secondVM.state.GetTx(rewardTx.(*platform.RewardValidatorTx).TxID)
+	require.NoError(err)
+	require.IsType(&platform.AddValidatorTx{}, tx.Unsigned)
+
+	valTx, _ := tx.Unsigned.(*platform.AddValidatorTx)
+	_, err = secondVM.state.GetCurrentValidator(constants.PrimaryNetworkID, valTx.NodeID())
+	require.ErrorIs(err, database.ErrNotFound)
+}
+
+func TestUptimeDisallowedAfterNeverConnecting(t *testing.T) {
+	require := require.New(t)
+	latestForkTime = genesistest.DefaultValidatorStartTime.Add(defaultMinStakingDuration)
+
+	db := memdb.New()
+
+	vm := &VM{Internal: config.Internal{
+		Chains:                 chains.TestManager,
+		UptimePercentage:       .2,
+		RewardConfig:           defaultRewardConfig,
+		Validators:             validators.NewManager(),
+		UptimeLockedCalculator: uptime.NewLockedCalculator(),
+		UpgradeConfig:          upgradetest.GetConfigWithUpgradeTime(upgrade.Durango, latestForkTime),
+	}}
+
+	ctx := snowtest.Context(t, snowtest.PChainID)
+	ctx.Lock.Lock()
+
+	atomicDB := prefixdb.New([]byte{1}, db)
+	m := atomic.NewMemory(atomicDB)
+	ctx.SharedMemory = m.NewSharedMemory(ctx.ChainID)
+
+	appSender := &enginetest.Sender{T: t}
+	require.NoError(vm.Initialize(
+		t.Context(),
+		ctx,
+		db,
+		genesistest.NewBytes(t, genesistest.Config{}),
+		nil,
+		nil,
+		nil,
+		appSender,
+	))
+
+	defer func() {
+		require.NoError(vm.Shutdown(t.Context()))
 		ctx.Lock.Unlock()
 	}()
 
-	msgChan := make(chan common.Message, 1)
-	if err := vm.Initialize(ctx, baseDBManager, genesisBytes, nil, nil, msgChan, nil, nil); err != nil {
-		t.Fatal(err)
+	initialClkTime := latestForkTime.Add(time.Second)
+	vm.clock.Set(initialClkTime)
+
+	// Set VM state to NormalOp, to start tracking validators' uptime
+	require.NoError(vm.SetState(t.Context(), snow.Bootstrapping))
+	require.NoError(vm.SetState(t.Context(), snow.NormalOp))
+
+	// Fast forward clock to time for genesis validators to leave
+	vm.clock.Set(genesistest.DefaultValidatorEndTime)
+
+	// evaluate a genesis validator for reward
+	blk, err := vm.Builder.BuildBlock(t.Context())
+	require.NoError(err)
+	require.NoError(blk.Verify(t.Context()))
+
+	// Assert preferences are correct.
+	// vm should prefer abort since uptime requirements are not met.
+	oracleBlk := blk.(smcon.OracleBlock)
+	options, err := oracleBlk.Options(t.Context())
+	require.NoError(err)
+
+	abort := options[0].(*blockexecutor.Block)
+	require.IsType(&platform.BanffAbortBlock{}, abort.Block)
+
+	commit := options[1].(*blockexecutor.Block)
+	require.IsType(&platform.BanffCommitBlock{}, commit.Block)
+
+	// Assert block tries to reward a genesis validator
+	rewardTx := oracleBlk.(platform.Block).Txs()[0].Unsigned
+	require.IsType(&platform.RewardValidatorTx{}, rewardTx)
+	txID := blk.(platform.Block).Txs()[0].ID()
+
+	// Verify options and accept abort block
+	require.NoError(commit.Verify(t.Context()))
+	require.NoError(abort.Verify(t.Context()))
+	require.NoError(blk.Accept(t.Context()))
+	require.NoError(abort.Accept(t.Context()))
+	require.NoError(vm.SetPreference(t.Context(), vm.manager.LastAccepted()))
+
+	// Verify that rewarded validator has been removed.
+	// Note that test genesis has multiple validators
+	// terminating at the same time. The rewarded validator
+	// will the first by txID. To make the test more stable
+	// (txID changes every time we change any parameter
+	// of the tx creating the validator), we explicitly
+	//  check that rewarded validator is removed from staker set.
+	_, txStatus, err := vm.state.GetTx(txID)
+	require.NoError(err)
+	require.Equal(status.Aborted, txStatus)
+
+	tx, _, err := vm.state.GetTx(rewardTx.(*platform.RewardValidatorTx).TxID)
+	require.NoError(err)
+	require.IsType(&platform.AddValidatorTx{}, tx.Unsigned)
+
+	valTx, _ := tx.Unsigned.(*platform.AddValidatorTx)
+	_, err = vm.state.GetCurrentValidator(constants.PrimaryNetworkID, valTx.NodeID())
+	require.ErrorIs(err, database.ErrNotFound)
+}
+
+func TestRemovePermissionedValidatorDuringAddPending(t *testing.T) {
+	require := require.New(t)
+
+	validatorStartTime := latestForkTime.Add(txexecutor.SyncBound).Add(1 * time.Second)
+	validatorEndTime := validatorStartTime.Add(360 * 24 * time.Hour)
+
+	vm, _, _ := defaultVM(t, upgrade.Latest)
+	vm.ctx.Lock.Lock()
+	defer vm.ctx.Lock.Unlock()
+
+	wallet := newWallet(t, vm, walletConfig{})
+
+	nodeID := ids.GenerateTestNodeID()
+	sk, err := localsigner.New()
+	require.NoError(err)
+	pop, err := signer.NewProofOfPossession(sk)
+	require.NoError(err)
+
+	rewardsOwner := &secp256k1fx.OutputOwners{
+		Threshold: 1,
+		Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
 	}
 
-	key0 := keys[0]
-	key1 := keys[1]
-	addr0 := key0.PublicKey().Address()
-	addr1 := key1.PublicKey().Address()
+	addValidatorTx, err := wallet.IssueAddPermissionlessValidatorTx(
+		&platform.SubnetValidator{
+			Validator: platform.Validator{
+				NodeID: nodeID,
+				Start:  uint64(validatorStartTime.Unix()),
+				End:    uint64(validatorEndTime.Unix()),
+				Wght:   defaultMaxValidatorStake,
+			},
+			Subnet: constants.PrimaryNetworkID,
+		},
+		pop,
+		vm.ctx.AVAXAssetID,
+		rewardsOwner,
+		rewardsOwner,
+		reward.PercentDenominator,
+	)
+	require.NoError(err)
 
-	addSubnetTx0, err := vm.newCreateSubnetTx(1, []ids.ShortID{addr0}, []*crypto.PrivateKeySECP256K1R{key0}, addr0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	addSubnetTx1, err := vm.newCreateSubnetTx(1, []ids.ShortID{addr1}, []*crypto.PrivateKeySECP256K1R{key1}, addr1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	addSubnetTx2, err := vm.newCreateSubnetTx(1, []ids.ShortID{addr1}, []*crypto.PrivateKeySECP256K1R{key1}, addr0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(addValidatorTx))
+	vm.ctx.Lock.Lock()
+	require.NoError(buildAndAcceptStandardBlock(vm))
 
-	preferred, err := vm.Preferred()
-	if err != nil {
-		t.Fatal(err)
-	}
-	preferredID := preferred.ID()
-	preferredHeight := preferred.Height()
+	createSubnetTx, err := wallet.IssueCreateSubnetTx(
+		&secp256k1fx.OutputOwners{
+			Threshold: 1,
+			Addrs:     []ids.ShortID{genesistest.DefaultFundedKeys[0].Address()},
+		},
+	)
+	require.NoError(err)
 
-	addSubnetBlk0, err := vm.newStandardBlock(preferredID, preferredHeight+1, []*Tx{addSubnetTx0})
-	if err != nil {
-		t.Fatal(err)
-	}
-	addSubnetBlk1, err := vm.newStandardBlock(preferredID, preferredHeight+1, []*Tx{addSubnetTx1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	addSubnetBlk2, err := vm.newStandardBlock(addSubnetBlk1.ID(), preferredHeight+2, []*Tx{addSubnetTx2})
-	if err != nil {
-		t.Fatal(err)
-	}
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(createSubnetTx))
+	vm.ctx.Lock.Lock()
+	require.NoError(buildAndAcceptStandardBlock(vm))
 
-	if _, err := vm.ParseBlock(addSubnetBlk0.Bytes()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := vm.ParseBlock(addSubnetBlk1.Bytes()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := vm.ParseBlock(addSubnetBlk2.Bytes()); err != nil {
-		t.Fatal(err)
-	}
+	subnetID := createSubnetTx.ID()
+	addSubnetValidatorTx, err := wallet.IssueAddSubnetValidatorTx(
+		&platform.SubnetValidator{
+			Validator: platform.Validator{
+				NodeID: nodeID,
+				Start:  uint64(validatorStartTime.Unix()),
+				End:    uint64(validatorEndTime.Unix()),
+				Wght:   defaultMaxValidatorStake,
+			},
+			Subnet: subnetID,
+		},
+	)
+	require.NoError(err)
 
-	if err := addSubnetBlk0.Verify(); err != nil {
-		t.Fatal(err)
+	removeSubnetValidatorTx, err := wallet.IssueRemoveSubnetValidatorTx(
+		nodeID,
+		subnetID,
+	)
+	require.NoError(err)
+
+	lastAcceptedID := vm.state.GetLastAccepted()
+	lastAcceptedHeight, err := vm.GetCurrentHeight(t.Context())
+	require.NoError(err)
+	statelessBlock, err := platform.NewBanffStandardBlock(
+		vm.state.GetTimestamp(),
+		lastAcceptedID,
+		lastAcceptedHeight+1,
+		[]*platform.Tx{
+			addSubnetValidatorTx,
+			removeSubnetValidatorTx,
+		},
+	)
+	require.NoError(err)
+
+	blockBytes := statelessBlock.Bytes()
+	block, err := vm.ParseBlock(t.Context(), blockBytes)
+	require.NoError(err)
+	require.NoError(block.Verify(t.Context()))
+	require.NoError(block.Accept(t.Context()))
+	require.NoError(vm.SetPreference(t.Context(), vm.manager.LastAccepted()))
+
+	_, err = vm.state.GetPendingValidator(subnetID, nodeID)
+	require.ErrorIs(err, database.ErrNotFound)
+}
+
+func TestTransferSubnetOwnershipTx(t *testing.T) {
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Latest)
+	vm.ctx.Lock.Lock()
+	defer vm.ctx.Lock.Unlock()
+
+	wallet := newWallet(t, vm, walletConfig{})
+
+	expectedSubnetOwner := &secp256k1fx.OutputOwners{
+		Threshold: 1,
+		Addrs:     []ids.ShortID{genesistest.DefaultFundedKeys[0].Address()},
 	}
-	if err := addSubnetBlk0.Accept(); err != nil {
-		t.Fatal(err)
+	createSubnetTx, err := wallet.IssueCreateSubnetTx(
+		expectedSubnetOwner,
+	)
+	require.NoError(err)
+
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(createSubnetTx))
+	vm.ctx.Lock.Lock()
+	require.NoError(buildAndAcceptStandardBlock(vm))
+
+	subnetID := createSubnetTx.ID()
+	subnetOwner, err := vm.state.GetSubnetOwner(subnetID)
+	require.NoError(err)
+	require.Equal(expectedSubnetOwner, subnetOwner)
+
+	expectedSubnetOwner = &secp256k1fx.OutputOwners{
+		Threshold: 1,
+		Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
 	}
-	// Doesn't matter what verify returns as long as it's not panicking.
-	_ = addSubnetBlk2.Verify()
+	transferSubnetOwnershipTx, err := wallet.IssueTransferSubnetOwnershipTx(
+		subnetID,
+		expectedSubnetOwner,
+	)
+	require.NoError(err)
+
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(transferSubnetOwnershipTx))
+	vm.ctx.Lock.Lock()
+	require.NoError(buildAndAcceptStandardBlock(vm))
+
+	subnetOwner, err = vm.state.GetSubnetOwner(subnetID)
+	require.NoError(err)
+	require.Equal(expectedSubnetOwner, subnetOwner)
+}
+
+func TestBaseTx(t *testing.T) {
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Durango)
+	vm.ctx.Lock.Lock()
+	defer vm.ctx.Lock.Unlock()
+
+	wallet := newWallet(t, vm, walletConfig{})
+
+	baseTx, err := wallet.IssueBaseTx(
+		[]*avax.TransferableOutput{
+			{
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
+				Out: &secp256k1fx.TransferOutput{
+					Amt: 100 * units.MicroAvax,
+					OutputOwners: secp256k1fx.OutputOwners{
+						Threshold: 1,
+						Addrs: []ids.ShortID{
+							ids.GenerateTestShortID(),
+						},
+					},
+				},
+			},
+		},
+	)
+	require.NoError(err)
+
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(baseTx))
+	vm.ctx.Lock.Lock()
+	require.NoError(buildAndAcceptStandardBlock(vm))
+
+	_, txStatus, err := vm.state.GetTx(baseTx.ID())
+	require.NoError(err)
+	require.Equal(status.Committed, txStatus)
+}
+
+func TestPruneMempool(t *testing.T) {
+	require := require.New(t)
+	vm, _, _ := defaultVM(t, upgrade.Latest)
+	vm.ctx.Lock.Lock()
+	defer vm.ctx.Lock.Unlock()
+
+	wallet := newWallet(t, vm, walletConfig{})
+
+	// Create a tx that will be valid regardless of timestamp.
+	baseTx, err := wallet.IssueBaseTx(
+		[]*avax.TransferableOutput{
+			{
+				Asset: avax.Asset{ID: vm.ctx.AVAXAssetID},
+				Out: &secp256k1fx.TransferOutput{
+					Amt: 100 * units.MicroAvax,
+					OutputOwners: secp256k1fx.OutputOwners{
+						Threshold: 1,
+						Addrs: []ids.ShortID{
+							genesistest.DefaultFundedKeys[0].Address(),
+						},
+					},
+				},
+			},
+		},
+		walletcommon.WithCustomAddresses(set.Of(
+			genesistest.DefaultFundedKeys[0].Address(),
+		)),
+	)
+	require.NoError(err)
+
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(baseTx))
+	vm.ctx.Lock.Lock()
+
+	// [baseTx] should be in the mempool.
+	baseTxID := baseTx.ID()
+	_, ok := vm.Builder.Get(baseTxID)
+	require.True(ok)
+
+	// Create a tx that will be invalid after time advancement.
+	var (
+		startTime = vm.clock.Time()
+		endTime   = startTime.Add(vm.MinStakeDuration)
+	)
+
+	sk, err := localsigner.New()
+	require.NoError(err)
+	pop, err := signer.NewProofOfPossession(sk)
+	require.NoError(err)
+
+	rewardsOwner := &secp256k1fx.OutputOwners{
+		Threshold: 1,
+		Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
+	}
+	addValidatorTx, err := wallet.IssueAddPermissionlessValidatorTx(
+		&platform.SubnetValidator{
+			Validator: platform.Validator{
+				NodeID: ids.GenerateTestNodeID(),
+				Start:  uint64(startTime.Unix()),
+				End:    uint64(endTime.Unix()),
+				Wght:   defaultMinValidatorStake,
+			},
+			Subnet: constants.PrimaryNetworkID,
+		},
+		pop,
+		vm.ctx.AVAXAssetID,
+		rewardsOwner,
+		rewardsOwner,
+		20000,
+		walletcommon.WithCustomAddresses(set.Of(
+			genesistest.DefaultFundedKeys[1].Address(),
+		)),
+	)
+	require.NoError(err)
+
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.issueTxFromRPC(addValidatorTx))
+	vm.ctx.Lock.Lock()
+
+	// [addValidatorTx] and [baseTx] should be in the mempool.
+	addValidatorTxID := addValidatorTx.ID()
+	_, ok = vm.Builder.Get(addValidatorTxID)
+	require.True(ok)
+	_, ok = vm.Builder.Get(baseTxID)
+	require.True(ok)
+
+	// Advance clock to [endTime], making [addValidatorTx] invalid.
+	vm.clock.Set(endTime)
+
+	vm.ctx.Lock.Unlock()
+	require.NoError(vm.pruneMempool())
+	vm.ctx.Lock.Lock()
+
+	// [addValidatorTx] should be ejected from the mempool.
+	// [baseTx] should still be in the mempool.
+	_, ok = vm.Builder.Get(addValidatorTxID)
+	require.False(ok)
+	_, ok = vm.Builder.Get(baseTxID)
+	require.True(ok)
+}
+
+func TestThrottleBlockBuildingUntilNormalOperationsStart(t *testing.T) {
+	require := require.New(t)
+
+	latestForkTime = genesistest.DefaultValidatorStartTime.Add(time.Second)
+	vm := &VM{Internal: config.Internal{
+		Chains:                 chains.TestManager,
+		UptimeLockedCalculator: uptime.NewLockedCalculator(),
+		SybilProtectionEnabled: true,
+		Validators:             validators.NewManager(),
+		DynamicFeeConfig:       defaultDynamicFeeConfig,
+		ValidatorFeeConfig:     defaultValidatorFeeConfig,
+		MinValidatorStake:      defaultMinValidatorStake,
+		MaxValidatorStake:      defaultMaxValidatorStake,
+		MinDelegatorStake:      defaultMinDelegatorStake,
+		MinStakeDuration:       defaultMinStakingDuration,
+		MaxStakeDuration:       defaultMaxStakingDuration,
+		RewardConfig:           defaultRewardConfig,
+		UpgradeConfig:          upgradetest.GetConfigWithUpgradeTime(upgrade.Latest, latestForkTime),
+	}}
+
+	vm.clock.Set(latestForkTime)
+	ctx := snowtest.Context(t, snowtest.PChainID)
+
+	ctx.Lock.Lock()
+
+	require.NoError(vm.Initialize(
+		t.Context(),
+		ctx,
+		memdb.New(),
+		genesistest.NewBytes(t, genesistest.Config{}),
+		nil,
+		nil,
+		nil,
+		&enginetest.Sender{
+			SendAppGossipF: func(context.Context, common.SendConfig, []byte) error {
+				return nil
+			},
+			SendAppErrorF: func(context.Context, ids.NodeID, uint32, int32, string) error {
+				return nil
+			},
+		},
+	))
+	defer func() {
+		vm.ctx.Lock.Lock()
+		defer vm.ctx.Lock.Unlock()
+
+		require.NoError(vm.Shutdown(t.Context()))
+	}()
+
+	require.NoError(vm.SetState(t.Context(), snow.Bootstrapping))
+
+	// Advance the time so that the block builder would be willing to remove the
+	// genesis validators.
+	newTime := latestForkTime.Add(genesistest.DefaultValidatorDuration)
+	vm.clock.Set(newTime)
+
+	ctx.Lock.Unlock()
+
+	impatientContext, cancel := context.WithTimeout(t.Context(), time.Millisecond*100)
+	defer cancel()
+
+	msg, err := vm.WaitForEvent(impatientContext)
+	require.ErrorIs(err, context.DeadlineExceeded)
+	require.Zero(msg)
+
+	ctx.Lock.Lock()
+	require.NoError(vm.SetState(t.Context(), snow.NormalOp))
+	ctx.Lock.Unlock()
+
+	impatientContext, cancel = context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+
+	msg, err = vm.WaitForEvent(impatientContext)
+	require.NoError(err)
+	require.Equal(common.PendingTxs, msg)
 }

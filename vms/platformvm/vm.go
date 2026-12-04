@@ -1,201 +1,219 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package platformvm
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
-	"github.com/gorilla/rpc/v2"
+	"go.uber.org/zap"
 
-	"github.com/ava-labs/avalanchego/cache"
-	"github.com/ava-labs/avalanchego/chains"
+	"github.com/ava-labs/avalanchego/api/metrics"
+	"github.com/ava-labs/avalanchego/cache/lru"
 	"github.com/ava-labs/avalanchego/codec"
 	"github.com/ava-labs/avalanchego/codec/linearcodec"
 	"github.com/ava-labs/avalanchego/database"
-	"github.com/ava-labs/avalanchego/database/manager"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow"
-	"github.com/ava-labs/avalanchego/snow/choices"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
+	"github.com/ava-labs/avalanchego/snow/uptime"
 	"github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
-	"github.com/ava-labs/avalanchego/utils/crypto"
-	"github.com/ava-labs/avalanchego/utils/json"
 	"github.com/ava-labs/avalanchego/utils/logging"
-	"github.com/ava-labs/avalanchego/utils/timer"
-	"github.com/ava-labs/avalanchego/utils/units"
-	"github.com/ava-labs/avalanchego/utils/wrappers"
+	"github.com/ava-labs/avalanchego/utils/rpc"
+	"github.com/ava-labs/avalanchego/utils/timer/mockable"
 	"github.com/ava-labs/avalanchego/version"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
-	"github.com/ava-labs/avalanchego/vms/platformvm/uptime"
+	"github.com/ava-labs/avalanchego/vms/platformvm/config"
+	"github.com/ava-labs/avalanchego/vms/platformvm/fx"
+	"github.com/ava-labs/avalanchego/vms/platformvm/network"
+	"github.com/ava-labs/avalanchego/vms/platformvm/platform"
+	"github.com/ava-labs/avalanchego/vms/platformvm/state"
+	"github.com/ava-labs/avalanchego/vms/platformvm/utxo"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
+	"github.com/ava-labs/avalanchego/vms/txs/mempool"
 
-	safemath "github.com/ava-labs/avalanchego/utils/math"
-)
-
-const (
-	// PercentDenominator is the denominator used to calculate percentages
-	PercentDenominator = 1000000
-
-	droppedTxCacheSize     = 64
-	validatorSetsCacheSize = 64
-
-	maxUTXOsToFetch = 1024
-
-	// TODO: Turn these constants into governable parameters
-
-	// MaxSubMinConsumptionRate is the % consumption that incentivizes staking
-	// longer
-	MaxSubMinConsumptionRate = 20000 // 2%
-	// MinConsumptionRate is the minimum % consumption of the remaining tokens
-	// to be minted
-	MinConsumptionRate = 100000 // 10%
-
-	// MaxValidatorWeightFactor is the maximum factor of the validator stake
-	// that is allowed to be placed on a validator.
-	MaxValidatorWeightFactor uint64 = 5
-
-	// SupplyCap is the maximum amount of AVAX that should ever exist
-	SupplyCap = 720 * units.MegaAvax
-
-	// Maximum future start time for staking/delegating
-	maxFutureStartTime = 24 * 7 * 2 * time.Hour
+	snowmanblock "github.com/ava-labs/avalanchego/snow/engine/snowman/block"
+	blockbuilder "github.com/ava-labs/avalanchego/vms/platformvm/block/builder"
+	blockexecutor "github.com/ava-labs/avalanchego/vms/platformvm/block/executor"
+	platformvmmetrics "github.com/ava-labs/avalanchego/vms/platformvm/metrics"
+	txexecutor "github.com/ava-labs/avalanchego/vms/platformvm/txs/executor"
+	pmempool "github.com/ava-labs/avalanchego/vms/platformvm/txs/mempool"
+	pvalidators "github.com/ava-labs/avalanchego/vms/platformvm/validators"
 )
 
 var (
-	errInvalidID         = errors.New("invalid ID")
-	errDSCantValidate    = errors.New("new blockchain can't be validated by primary network")
-	errStartTimeTooEarly = errors.New("start time is before the current chain time")
-	errStartAfterEndTime = errors.New("start time is after the end time")
-	errWrongCacheType    = errors.New("unexpectedly cached type")
-
-	_ block.ChainVM        = &VM{}
-	_ validators.Connector = &VM{}
-	_ secp256k1fx.VM       = &VM{}
-	_ Fx                   = &secp256k1fx.Fx{}
+	_ snowmanblock.ChainVM                         = (*VM)(nil)
+	_ snowmanblock.BuildBlockWithContextChainVM    = (*VM)(nil)
+	_ snowmanblock.SetPreferenceWithContextChainVM = (*VM)(nil)
+	_ secp256k1fx.VM                               = (*VM)(nil)
+	_ validators.State                             = (*VM)(nil)
 )
 
-// VM implements the snowman.ChainVM interface
 type VM struct {
-	Factory
-	metrics
-	avax.AddressManager
-	avax.AtomicUTXOManager
-	uptime.Manager
-	*network
+	config.Internal
+	blockbuilder.Builder
+	*network.Network
+	validators.State
+
+	metrics platformvmmetrics.Metrics
 
 	// Used to get time. Useful for faking time during tests.
-	clock timer.Clock
+	clock mockable.Clock
 
-	// Used to create and use keys.
-	factory crypto.FactorySECP256K1R
-
-	blockBuilder blockBuilder
+	uptimeManager uptime.Manager
 
 	// The context of this vm
-	ctx       *snow.Context
-	dbManager manager.Manager
+	ctx *snow.Context
+	db  database.Database
 
-	// channel to send messages to the consensus engine
-	toEngine chan<- common.Message
+	state *state.State
 
-	internalState InternalState
-
-	// ID of the preferred block
-	preferred ids.ID
-
-	// ID of the last accepted block
-	lastAcceptedID ids.ID
-
-	fx            Fx
+	fx            fx.Fx
 	codecRegistry codec.Registry
 
 	// Bootstrapped remembers if this chain has finished bootstrapping or not
-	bootstrapped bool
+	bootstrapped utils.Atomic[bool]
 
-	// Contains the IDs of transactions recently dropped because they failed
-	// verification. These txs may be re-issued and put into accepted blocks, so
-	// check the database to see if it was later committed/aborted before
-	// reporting that it's dropped.
-	// Key: Tx ID
-	// Value: String repr. of the verification error
-	droppedTxCache cache.LRU
+	manager blockexecutor.Manager
 
-	// Maps caches for each subnet that is currently whitelisted.
-	// Key: Subnet ID
-	// Value: cache mapping height -> validator set map
-	validatorSetCaches map[ids.ID]cache.Cacher
-
-	// Key: block ID
-	// Value: the block
-	currentBlocks map[ids.ID]Block
-
-	lastVdrUpdate time.Time
+	// Cancelled on shutdown
+	onShutdownCtx context.Context
+	// Call [onShutdownCtxCancel] to cancel [onShutdownCtx] during Shutdown()
+	onShutdownCtxCancel context.CancelFunc
 }
 
 // Initialize this blockchain.
 // [vm.ChainManager] and [vm.vdrMgr] must be set before this function is called.
 func (vm *VM) Initialize(
-	ctx *snow.Context,
-	dbManager manager.Manager,
+	ctx context.Context,
+	chainCtx *snow.Context,
+	db database.Database,
 	genesisBytes []byte,
-	upgradeBytes []byte,
+	_ []byte,
 	configBytes []byte,
-	msgs chan<- common.Message,
 	_ []*common.Fx,
 	appSender common.AppSender,
 ) error {
-	ctx.Log.Verbo("initializing platform chain")
+	chainCtx.Log.Verbo("initializing platform chain")
 
-	// Initialize metrics as soon as possible
-	if err := vm.metrics.Initialize(ctx.Namespace, ctx.Metrics); err != nil {
+	execConfig, err := config.GetConfig(configBytes)
+	if err != nil {
+		return err
+	}
+	chainCtx.Log.Info("using VM execution config", zap.Reflect("config", execConfig))
+
+	registerer, err := metrics.MakeAndRegister(chainCtx.Metrics, "")
+	if err != nil {
 		return err
 	}
 
-	// Initialize the utility to parse addresses
-	vm.AddressManager = avax.NewAddressManager(ctx)
+	// Initialize metrics as soon as possible
+	vm.metrics, err = platformvmmetrics.New(registerer)
+	if err != nil {
+		return fmt.Errorf("failed to initialize metrics: %w", err)
+	}
 
-	// Initialize the utility to fetch atomic UTXOs
-	vm.AtomicUTXOManager = avax.NewAtomicUTXOManager(ctx.SharedMemory, Codec)
+	vm.ctx = chainCtx
+	vm.db = db
 
-	vm.fx = &secp256k1fx.Fx{}
-
-	vm.ctx = ctx
-	vm.dbManager = dbManager
-	vm.toEngine = msgs
-
+	// Note: this codec is never used to serialize anything
 	vm.codecRegistry = linearcodec.NewDefault()
+	vm.fx = &secp256k1fx.Fx{}
 	if err := vm.fx.Initialize(vm); err != nil {
 		return err
 	}
 
-	vm.droppedTxCache = cache.LRU{Size: droppedTxCacheSize}
-	vm.validatorSetCaches = make(map[ids.ID]cache.Cacher)
-	vm.currentBlocks = make(map[ids.ID]Block)
-
-	vm.blockBuilder.Initialize(vm)
-	vm.network = newNetwork(vm.ApricotPhase4Time, appSender, vm)
-
-	is, err := NewMeteredInternalState(vm, vm.dbManager.Current().Database, genesisBytes, ctx.Namespace, ctx.Metrics)
+	vm.state, err = state.New(
+		vm.db,
+		genesisBytes,
+		registerer,
+		vm.Internal.Validators,
+		vm.Internal.UpgradeConfig,
+		execConfig,
+		vm.ctx,
+		vm.metrics,
+		vm.RewardConfig,
+	)
 	if err != nil {
 		return err
 	}
-	vm.internalState = is
 
-	// Initialize the utility to track validator uptimes
-	vm.Manager = uptime.NewManager(is)
+	validatorManager := pvalidators.NewManager(vm.Internal, vm.state, vm.metrics, &vm.clock)
+	vm.State = validatorManager
+	utxoVerifier := utxo.NewVerifier(vm.ctx, &vm.clock, vm.fx)
+	vm.uptimeManager = uptime.NewManager(vm.state, &vm.clock)
+	vm.UptimeLockedCalculator.SetCalculator(&vm.bootstrapped, &chainCtx.Lock, vm.uptimeManager)
 
-	if err := vm.updateValidators(true); err != nil {
-		return fmt.Errorf(
-			"failed to initialize validator sets: %w",
-			err,
-		)
+	txExecutorBackend := &txexecutor.Backend{
+		Config:       &vm.Internal,
+		Ctx:          vm.ctx,
+		Clk:          &vm.clock,
+		Fx:           vm.fx,
+		FlowChecker:  utxoVerifier,
+		Uptimes:      vm.uptimeManager,
+		Bootstrapped: &vm.bootstrapped,
 	}
+
+	mempool, err := pmempool.New(
+		"mempool",
+		vm.Internal.DynamicFeeConfig.Weights,
+		execConfig.MempoolGasCapacity,
+		vm.ctx.AVAXAssetID,
+		registerer,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create mempool: %w", err)
+	}
+
+	vm.manager = blockexecutor.NewManager(
+		mempool,
+		vm.metrics,
+		vm.state,
+		txExecutorBackend,
+		validatorManager,
+	)
+
+	txVerifier := network.NewLockedTxVerifier(&txExecutorBackend.Ctx.Lock, vm.manager)
+	vm.Network, err = network.New(
+		chainCtx.Log,
+		chainCtx.NodeID,
+		chainCtx.SubnetID,
+		validators.NewLockedState(
+			&chainCtx.Lock,
+			validatorManager,
+		),
+		txVerifier,
+		mempool,
+		txExecutorBackend.Config.PartialSyncPrimaryNetwork,
+		appSender,
+		chainCtx.Lock.RLocker(),
+		vm.state,
+		chainCtx.WarpSigner,
+		registerer,
+		execConfig.Network,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to initialize network: %w", err)
+	}
+
+	vm.onShutdownCtx, vm.onShutdownCtxCancel = context.WithCancel(context.Background())
+	// TODO: Wait for this goroutine to exit during Shutdown once the platformvm
+	// has better control of the context lock.
+	go vm.Network.PushGossip(vm.onShutdownCtx)
+	go vm.Network.PullGossip(vm.onShutdownCtx)
+
+	vm.Builder = blockbuilder.New(
+		mempool,
+		txExecutorBackend,
+		vm.manager,
+	)
 
 	// Create all of the chains that the database says exist
 	if err := vm.initBlockchains(); err != nil {
@@ -205,33 +223,94 @@ func (vm *VM) Initialize(
 		)
 	}
 
-	vm.lastAcceptedID = is.GetLastAccepted()
+	lastAcceptedID := vm.state.GetLastAccepted()
+	chainCtx.Log.Info("initializing last accepted",
+		zap.Stringer("blkID", lastAcceptedID),
+	)
+	if err := vm.SetPreference(ctx, lastAcceptedID); err != nil {
+		return err
+	}
 
-	ctx.Log.Info("initializing last accepted block as %s", vm.lastAcceptedID)
+	// Incrementing [awaitShutdown] would cause a deadlock since
+	// [periodicallyPruneMempool] grabs the context lock.
+	go vm.periodicallyPruneMempool(execConfig.MempoolPruneFrequency)
 
-	// Build off the most recently accepted block
-	return vm.SetPreference(vm.lastAcceptedID)
+	go func() {
+		err := vm.state.ReindexBlocks(&vm.ctx.Lock, vm.ctx.Log)
+		if err != nil {
+			vm.ctx.Log.Warn("reindexing blocks failed",
+				zap.Error(err),
+			)
+		}
+	}()
+
+	return nil
+}
+
+func (vm *VM) periodicallyPruneMempool(frequency time.Duration) {
+	ticker := time.NewTicker(frequency)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-vm.onShutdownCtx.Done():
+			return
+		case <-ticker.C:
+			if err := vm.pruneMempool(); err != nil {
+				vm.ctx.Log.Debug("pruning mempool failed",
+					zap.Error(err),
+				)
+			}
+		}
+	}
+}
+
+func (vm *VM) pruneMempool() error {
+	vm.ctx.Lock.Lock()
+	defer vm.ctx.Lock.Unlock()
+
+	// Packing all of the transactions in order performs additional checks that
+	// the MempoolTxVerifier doesn't include. So, evicting transactions from
+	// here is expected to happen occasionally.
+	blockTxs, err := vm.Builder.PackAllBlockTxs()
+	if err != nil {
+		return err
+	}
+
+	for _, tx := range blockTxs {
+		if err := vm.Builder.Add(tx); err != nil {
+			vm.ctx.Log.Debug(
+				"failed to reissue tx",
+				zap.Stringer("txID", tx.ID()),
+				zap.Error(err),
+			)
+		}
+	}
+
+	return nil
 }
 
 // Create all chains that exist that this node validates.
 func (vm *VM) initBlockchains() error {
-	chains, err := vm.internalState.GetChains(constants.PrimaryNetworkID)
-	if err != nil {
+	if vm.Internal.PartialSyncPrimaryNetwork {
+		vm.ctx.Log.Info("skipping primary network chain creation")
+	} else if err := vm.createSubnet(constants.PrimaryNetworkID); err != nil {
 		return err
 	}
-	for _, chain := range chains {
-		if err := vm.createChain(chain); err != nil {
-			return err
-		}
-	}
 
-	for subnetID := range vm.WhitelistedSubnets {
-		chains, err := vm.internalState.GetChains(subnetID)
+	if vm.SybilProtectionEnabled {
+		for subnetID := range vm.TrackedSubnets {
+			if err := vm.createSubnet(subnetID); err != nil {
+				return err
+			}
+		}
+	} else {
+		subnetIDs, err := vm.state.GetSubnetIDs()
 		if err != nil {
 			return err
 		}
-		for _, chain := range chains {
-			if err := vm.createChain(chain); err != nil {
+		for _, subnetID := range subnetIDs {
+			if err := vm.createSubnet(subnetID); err != nil {
 				return err
 			}
 		}
@@ -239,412 +318,193 @@ func (vm *VM) initBlockchains() error {
 	return nil
 }
 
-// Create the blockchain described in [tx], but only if this node is a member of
-// the subnet that validates the chain
-func (vm *VM) createChain(tx *Tx) error {
-	unsignedTx, ok := tx.UnsignedTx.(*UnsignedCreateChainTx)
-	if !ok {
-		return errWrongTxType
+// Create the subnet with ID [subnetID]
+func (vm *VM) createSubnet(subnetID ids.ID) error {
+	chains, err := vm.state.GetChains(subnetID)
+	if err != nil {
+		return err
 	}
-
-	if vm.StakingEnabled && // Staking is enabled, so nodes might not validate all chains
-		constants.PrimaryNetworkID != unsignedTx.SubnetID && // All nodes must validate the primary network
-		!vm.WhitelistedSubnets.Contains(unsignedTx.SubnetID) { // This node doesn't validate this blockchain
-		return nil
+	for _, chain := range chains {
+		tx, ok := chain.Unsigned.(*platform.CreateChainTx)
+		if !ok {
+			return fmt.Errorf("expected tx type *platform.CreateChainTx but got %T", chain.Unsigned)
+		}
+		vm.Internal.CreateChain(chain.ID(), tx)
 	}
-
-	chainParams := chains.ChainParameters{
-		ID:          tx.ID(),
-		SubnetID:    unsignedTx.SubnetID,
-		GenesisData: unsignedTx.GenesisData,
-		VMAlias:     unsignedTx.VMID.String(),
-	}
-	for _, fxID := range unsignedTx.FxIDs {
-		chainParams.FxAliases = append(chainParams.FxAliases, fxID.String())
-	}
-	vm.Chains.CreateChain(chainParams)
 	return nil
 }
 
-// Bootstrapping marks this VM as bootstrapping
-func (vm *VM) Bootstrapping() error {
-	vm.bootstrapped = false
+// onBootstrapStarted marks this VM as bootstrapping
+func (vm *VM) onBootstrapStarted() error {
+	vm.bootstrapped.Set(false)
 	return vm.fx.Bootstrapping()
 }
 
-// Bootstrapped marks this VM as bootstrapped
-func (vm *VM) Bootstrapped() error {
-	if vm.bootstrapped {
+// onNormalOperationsStarted marks this VM as bootstrapped
+func (vm *VM) onNormalOperationsStarted() error {
+	if vm.bootstrapped.Get() {
 		return nil
 	}
-	vm.bootstrapped = true
+	vm.bootstrapped.Set(true)
 
-	errs := wrappers.Errs{}
-	errs.Add(
-		vm.updateValidators(false),
-		vm.fx.Bootstrapped(),
-	)
-	if errs.Errored() {
-		return errs.Err
-	}
-
-	primaryValidatorSet, exist := vm.Validators.GetValidators(constants.PrimaryNetworkID)
-	if !exist {
-		return errNoPrimaryValidators
-	}
-	primaryValidators := primaryValidatorSet.List()
-
-	validatorIDs := make([]ids.ShortID, len(primaryValidators))
-	for i, vdr := range primaryValidators {
-		validatorIDs[i] = vdr.ID()
-	}
-
-	if err := vm.StartTracking(validatorIDs); err != nil {
+	if err := vm.fx.Bootstrapped(); err != nil {
 		return err
 	}
-	return vm.internalState.Commit()
+
+	if !vm.uptimeManager.StartedTracking() {
+		primaryVdrIDs := vm.Validators.GetValidatorIDs(constants.PrimaryNetworkID)
+		if err := vm.uptimeManager.StartTracking(primaryVdrIDs); err != nil {
+			return err
+		}
+	}
+
+	vl := validators.NewLogger(vm.ctx.Log, constants.PrimaryNetworkID, vm.ctx.NodeID)
+	vm.Validators.RegisterSetCallbackListener(constants.PrimaryNetworkID, vl)
+
+	for subnetID := range vm.TrackedSubnets {
+		vl := validators.NewLogger(vm.ctx.Log, subnetID, vm.ctx.NodeID)
+		vm.Validators.RegisterSetCallbackListener(subnetID, vl)
+	}
+
+	return vm.state.Commit()
+}
+
+func (vm *VM) SetState(_ context.Context, state snow.State) error {
+	switch state {
+	case snow.Bootstrapping:
+		return vm.onBootstrapStarted()
+	case snow.NormalOp:
+		return vm.onNormalOperationsStarted()
+	default:
+		return snow.ErrUnknownState
+	}
 }
 
 // Shutdown this blockchain
-func (vm *VM) Shutdown() error {
-	if vm.dbManager == nil {
+func (vm *VM) Shutdown(context.Context) error {
+	if vm.db == nil {
 		return nil
 	}
 
-	vm.blockBuilder.Shutdown()
+	vm.onShutdownCtxCancel()
 
-	if vm.bootstrapped {
-		primaryValidatorSet, exist := vm.Validators.GetValidators(constants.PrimaryNetworkID)
-		if !exist {
-			return errNoPrimaryValidators
-		}
-		primaryValidators := primaryValidatorSet.List()
-
-		validatorIDs := make([]ids.ShortID, len(primaryValidators))
-		for i, vdr := range primaryValidators {
-			validatorIDs[i] = vdr.ID()
-		}
-
-		if err := vm.Manager.Shutdown(validatorIDs); err != nil {
+	if vm.uptimeManager.StartedTracking() {
+		primaryVdrIDs := vm.Validators.GetValidatorIDs(constants.PrimaryNetworkID)
+		if err := vm.uptimeManager.StopTracking(primaryVdrIDs); err != nil {
 			return err
 		}
-		if err := vm.internalState.Commit(); err != nil {
+
+		if err := vm.state.Commit(); err != nil {
 			return err
 		}
 	}
 
-	errs := wrappers.Errs{}
-	errs.Add(
-		vm.internalState.Close(),
-		vm.dbManager.Close(),
+	return errors.Join(
+		vm.state.Close(),
+		vm.db.Close(),
 	)
-	return errs.Err
 }
 
-// BuildBlock builds a block to be added to consensus
-func (vm *VM) BuildBlock() (snowman.Block, error) { return vm.blockBuilder.BuildBlock() }
-
-// ParseBlock implements the snowman.ChainVM interface
-func (vm *VM) ParseBlock(b []byte) (snowman.Block, error) {
-	var blk Block
-	if _, err := Codec.Unmarshal(b, &blk); err != nil {
+func (vm *VM) ParseBlock(_ context.Context, b []byte) (snowman.Block, error) {
+	// Note: blocks to be parsed are not verified, so we must used blocks.Codec
+	// rather than blocks.GenesisCodec
+	statelessBlk, err := platform.ParseBlock(platform.Codec, b)
+	if err != nil {
 		return nil, err
 	}
-	if err := blk.initialize(vm, b, choices.Processing, blk); err != nil {
-		return nil, err
-	}
-
-	if block, err := vm.GetBlock(blk.ID()); err == nil {
-		// If we have seen this block before, return it with the most up-to-date
-		// info
-		return block, nil
-	}
-
-	vm.internalState.AddBlock(blk)
-	return blk, vm.internalState.Commit()
+	return vm.manager.NewBlock(statelessBlk), nil
 }
 
-// GetBlock implements the snowman.ChainVM interface
-func (vm *VM) GetBlock(blkID ids.ID) (snowman.Block, error) { return vm.getBlock(blkID) }
-
-func (vm *VM) getBlock(blkID ids.ID) (Block, error) {
-	// If block is in memory, return it.
-	if blk, exists := vm.currentBlocks[blkID]; exists {
-		return blk, nil
-	}
-	return vm.internalState.GetBlock(blkID)
+func (vm *VM) GetBlock(_ context.Context, blkID ids.ID) (snowman.Block, error) {
+	return vm.manager.GetBlock(blkID)
 }
 
 // LastAccepted returns the block most recently accepted
-func (vm *VM) LastAccepted() (ids.ID, error) {
-	return vm.lastAcceptedID, nil
+func (vm *VM) LastAccepted(context.Context) (ids.ID, error) {
+	return vm.manager.LastAccepted(), nil
 }
 
 // SetPreference sets the preferred block to be the one with ID [blkID]
-func (vm *VM) SetPreference(blkID ids.ID) error {
-	if blkID == vm.preferred {
-		// If the preference didn't change, then this is a noop
-		return nil
-	}
-	vm.preferred = blkID
-	vm.blockBuilder.ResetTimer()
+func (vm *VM) SetPreference(_ context.Context, blkID ids.ID) error {
+	vm.manager.SetPreference(blkID, nil)
 	return nil
 }
 
-func (vm *VM) Preferred() (Block, error) {
-	return vm.getBlock(vm.preferred)
+func (vm *VM) SetPreferenceWithContext(_ context.Context, blkID ids.ID, blockCtx *snowmanblock.Context) error {
+	vm.manager.SetPreference(blkID, blockCtx)
+	return nil
 }
 
-// NotifyBlockReady tells the consensus engine that a new block is ready to be
-// created
-func (vm *VM) NotifyBlockReady() {
-	select {
-	case vm.toEngine <- common.PendingTxs:
-	default:
-		vm.ctx.Log.Debug("dropping message to consensus engine")
-	}
-}
-
-func (vm *VM) Version() (string, error) {
+func (*VM) Version(context.Context) (string, error) {
 	return version.Current.String(), nil
 }
 
 // CreateHandlers returns a map where:
 // * keys are API endpoint extensions
 // * values are API handlers
-func (vm *VM) CreateHandlers() (map[string]*common.HTTPHandler, error) {
-	server := rpc.NewServer()
-	server.RegisterCodec(json.NewCodec(), "application/json")
-	server.RegisterCodec(json.NewCodec(), "application/json;charset=UTF-8")
-	server.RegisterInterceptFunc(vm.metrics.apiRequestMetrics.InterceptRequest)
-	server.RegisterAfterFunc(vm.metrics.apiRequestMetrics.AfterRequest)
-	if err := server.RegisterService(&Service{vm: vm}, "platform"); err != nil {
+func (vm *VM) CreateHandlers(context.Context) (map[string]http.Handler, error) {
+	service := &Service{
+		vm:                    vm,
+		addrManager:           avax.NewAddressManager(vm.ctx),
+		stakerAttributesCache: lru.NewCache[ids.ID, *stakerAttributes](stakerAttributesCacheSize),
+	}
+	server, err := rpc.NewHandler("platform", service)
+	if err != nil {
 		return nil, err
 	}
-
-	return map[string]*common.HTTPHandler{
-		"": {
-			Handler: server,
-		},
+	server.RegisterInterceptFunc(vm.metrics.InterceptRequest)
+	server.RegisterAfterFunc(vm.metrics.AfterRequest)
+	return map[string]http.Handler{
+		"": server,
 	}, nil
 }
 
-// CreateStaticHandlers returns a map where:
-// * keys are API endpoint extensions
-// * values are API handlers
-func (vm *VM) CreateStaticHandlers() (map[string]*common.HTTPHandler, error) {
-	server := rpc.NewServer()
-	server.RegisterCodec(json.NewCodec(), "application/json")
-	server.RegisterCodec(json.NewCodec(), "application/json;charset=UTF-8")
-	if err := server.RegisterService(&StaticService{}, "platform"); err != nil {
-		return nil, err
-	}
-
-	return map[string]*common.HTTPHandler{
-		"": {
-			LockOptions: common.NoLock,
-			Handler:     server,
-		},
-	}, nil
+func (*VM) NewHTTPHandler(context.Context) (http.Handler, error) {
+	return nil, nil
 }
 
-// Connected implements validators.Connector
-func (vm *VM) Connected(vdrID ids.ShortID) error {
-	return vm.Connect(vdrID)
-}
-
-// Disconnected implements validators.Connector
-func (vm *VM) Disconnected(vdrID ids.ShortID) error {
-	if err := vm.Disconnect(vdrID); err != nil {
+func (vm *VM) Connected(ctx context.Context, nodeID ids.NodeID, version *version.Application) error {
+	if err := vm.uptimeManager.Connect(nodeID); err != nil {
 		return err
 	}
-	return vm.internalState.Commit()
+	return vm.Network.Connected(ctx, nodeID, version)
 }
 
-// GetValidatorSet returns the validator set at the specified height for the
-// provided subnetID.
-func (vm *VM) GetValidatorSet(height uint64, subnetID ids.ID) (map[ids.ShortID]uint64, error) {
-	validatorSetsCache, exists := vm.validatorSetCaches[subnetID]
-	if !exists {
-		validatorSetsCache = &cache.LRU{Size: validatorSetsCacheSize}
-		// Only cache whitelisted subnets
-		if vm.WhitelistedSubnets.Contains(subnetID) || subnetID == constants.PrimaryNetworkID {
-			vm.validatorSetCaches[subnetID] = validatorSetsCache
-		}
-	}
-
-	if validatorSetIntf, ok := validatorSetsCache.Get(height); ok {
-		validatorSet, ok := validatorSetIntf.(map[ids.ShortID]uint64)
-		if !ok {
-			return nil, errWrongCacheType
-		}
-		vm.metrics.validatorSetsCached.Inc()
-		return validatorSet, nil
-	}
-
-	lastAcceptedHeight, err := vm.GetCurrentHeight()
-	if err != nil {
-		return nil, err
-	}
-	if lastAcceptedHeight < height {
-		return nil, database.ErrNotFound
-	}
-
-	// get the start time to track metrics
-	startTime := vm.Clock().Time()
-
-	currentValidators, ok := vm.Validators.GetValidators(subnetID)
-	if !ok {
-		return nil, errNotEnoughValidators
-	}
-	currentValidatorList := currentValidators.List()
-
-	vdrSet := make(map[ids.ShortID]uint64, len(currentValidatorList))
-	for _, vdr := range currentValidatorList {
-		vdrSet[vdr.ID()] = vdr.Weight()
-	}
-
-	for i := lastAcceptedHeight; i > height; i-- {
-		diffs, err := vm.internalState.GetValidatorWeightDiffs(i, subnetID)
-		if err != nil {
-			return nil, err
-		}
-
-		for nodeID, diff := range diffs {
-			var op func(uint64, uint64) (uint64, error)
-			if diff.Decrease {
-				// The validator's weight was decreased at this block, so in the
-				// prior block it was higher.
-				op = safemath.Add64
-			} else {
-				// The validator's weight was increased at this block, so in the
-				// prior block it was lower.
-				op = safemath.Sub64
-			}
-
-			newWeight, err := op(vdrSet[nodeID], diff.Amount)
-			if err != nil {
-				return nil, err
-			}
-			if newWeight == 0 {
-				delete(vdrSet, nodeID)
-			} else {
-				vdrSet[nodeID] = newWeight
-			}
-		}
-	}
-
-	// cache the validator set
-	validatorSetsCache.Put(height, vdrSet)
-
-	endTime := vm.Clock().Time()
-	vm.metrics.validatorSetsCreated.Inc()
-	vm.metrics.validatorSetsDuration.Add(float64(endTime.Sub(startTime)))
-	vm.metrics.validatorSetsHeightDiff.Add(float64(lastAcceptedHeight - height))
-	return vdrSet, nil
-}
-
-// GetCurrentHeight returns the height of the last accepted block
-func (vm *VM) GetCurrentHeight() (uint64, error) {
-	lastAccepted, err := vm.getBlock(vm.lastAcceptedID)
-	if err != nil {
-		return 0, err
-	}
-	return lastAccepted.Height(), nil
-}
-
-func (vm *VM) updateValidators(force bool) error {
-	now := vm.clock.Time()
-	if !force && !vm.bootstrapped && now.Sub(vm.lastVdrUpdate) < 5*time.Second {
-		return nil
-	}
-	vm.lastVdrUpdate = now
-
-	currentValidators := vm.internalState.CurrentStakerChainState()
-	primaryValidators, err := currentValidators.ValidatorSet(constants.PrimaryNetworkID)
-	if err != nil {
+func (vm *VM) Disconnected(ctx context.Context, nodeID ids.NodeID) error {
+	if err := vm.uptimeManager.Disconnect(nodeID); err != nil {
 		return err
 	}
-	if err := vm.Validators.Set(constants.PrimaryNetworkID, primaryValidators); err != nil {
+	if err := vm.state.Commit(); err != nil {
+		return err
+	}
+	return vm.Network.Disconnected(ctx, nodeID)
+}
+
+func (vm *VM) CodecRegistry() codec.Registry {
+	return vm.codecRegistry
+}
+
+func (vm *VM) Clock() *mockable.Clock {
+	return &vm.clock
+}
+
+func (vm *VM) Logger() logging.Logger {
+	return vm.ctx.Log
+}
+
+func (vm *VM) GetBlockIDAtHeight(_ context.Context, height uint64) (ids.ID, error) {
+	return vm.state.GetBlockIDAtHeight(height)
+}
+
+func (vm *VM) issueTxFromRPC(tx *platform.Tx) error {
+	err := vm.Network.IssueTxFromRPC(tx)
+	if err != nil && !errors.Is(err, mempool.ErrDuplicateTx) {
+		vm.ctx.Log.Debug("failed to add tx to mempool",
+			zap.Stringer("txID", tx.ID()),
+			zap.Error(err),
+		)
 		return err
 	}
 
-	weight, _ := primaryValidators.GetWeight(vm.ctx.NodeID)
-	vm.localStake.Set(float64(weight))
-	vm.totalStake.Set(float64(primaryValidators.Weight()))
-
-	for subnetID := range vm.WhitelistedSubnets {
-		subnetValidators, err := currentValidators.ValidatorSet(subnetID)
-		if err != nil {
-			return err
-		}
-		if err := vm.Validators.Set(subnetID, subnetValidators); err != nil {
-			return err
-		}
-	}
 	return nil
-}
-
-// Returns the time when the next staker of any subnet starts/stops staking
-// after the current timestamp
-func (vm *VM) nextStakerChangeTime(vs ValidatorState) (time.Time, error) {
-	currentStakers := vs.CurrentStakerChainState()
-	pendingStakers := vs.PendingStakerChainState()
-
-	earliest := timer.MaxTime
-	if currentStakers := currentStakers.Stakers(); len(currentStakers) > 0 {
-		nextStakerToRemove := currentStakers[0]
-		staker, ok := nextStakerToRemove.UnsignedTx.(TimedTx)
-		if !ok {
-			return time.Time{}, errWrongTxType
-		}
-		endTime := staker.EndTime()
-		if endTime.Before(earliest) {
-			earliest = endTime
-		}
-	}
-	if pendingStakers := pendingStakers.Stakers(); len(pendingStakers) > 0 {
-		nextStakerToAdd := pendingStakers[0]
-		staker, ok := nextStakerToAdd.UnsignedTx.(TimedTx)
-		if !ok {
-			return time.Time{}, errWrongTxType
-		}
-		startTime := staker.StartTime()
-		if startTime.Before(earliest) {
-			earliest = startTime
-		}
-	}
-	return earliest, nil
-}
-
-func (vm *VM) CodecRegistry() codec.Registry { return vm.codecRegistry }
-
-func (vm *VM) Clock() *timer.Clock { return &vm.clock }
-
-func (vm *VM) Logger() logging.Logger { return vm.ctx.Log }
-
-// Returns the percentage of the total stake on the Primary Network of nodes
-// connected to this node.
-func (vm *VM) getPercentConnected() (float64, error) {
-	vdrSet, exists := vm.Validators.GetValidators(constants.PrimaryNetworkID)
-	if !exists {
-		return 0, errNoPrimaryValidators
-	}
-
-	vdrs := vdrSet.List()
-
-	var (
-		connectedStake uint64
-		err            error
-	)
-	for _, vdr := range vdrs {
-		if !vm.IsConnected(vdr.ID()) {
-			continue // not connected to us --> don't include
-		}
-		connectedStake, err = safemath.Add64(connectedStake, vdr.Weight())
-		if err != nil {
-			return 0, err
-		}
-	}
-	return float64(connectedStake) / float64(vdrSet.Weight()), nil
 }

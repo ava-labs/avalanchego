@@ -1,0 +1,52 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+load("//.bazel:defs.bzl", "go_test")
+
+go_library(
+    name = "c",
+    srcs = [
+        "backend.go",
+        "builder.go",
+        "builder_with_options.go",
+        "context.go",
+        "signer.go",
+        "wallet.go",
+        "wallet_with_options.go",
+    ],
+    importpath = "github.com/ava-labs/avalanchego/wallet/chain/c",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//api/info",
+        "//database",
+        "//ids",
+        "//snow",
+        "//utils",
+        "//utils/constants",
+        "//utils/crypto/keychain",
+        "//utils/crypto/secp256k1",
+        "//utils/logging",
+        "//utils/math",
+        "//utils/math/intmath",
+        "//utils/set",
+        "//vms/avm",
+        "//vms/components/avax",
+        "//vms/components/gas",
+        "//vms/evm/evmclient",
+        "//vms/evm/imp/cchain",
+        "//vms/evm/imp/cchain/tx",
+        "//vms/secp256k1fx",
+        "//wallet/subnet/primary/common",
+        "@com_github_ava_labs_libevm//common",
+    ],
+)
+
+go_test(
+    name = "c_test",
+    srcs = ["builder_test.go"],
+    embed = [":c"],
+    deps = [
+        "//utils/math",
+        "//vms/components/gas",
+        "//vms/evm/imp/cchain/tx",
+        "@com_github_stretchr_testify//require",
+    ],
+)

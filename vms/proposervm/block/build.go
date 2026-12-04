@@ -1,4 +1,4 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package block
@@ -6,10 +6,10 @@ package block
 import (
 	"crypto"
 	"crypto/rand"
-	"crypto/x509"
 	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/staking"
 	"github.com/ava-labs/avalanchego/utils/hashing"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
 )
@@ -18,23 +18,37 @@ func BuildUnsigned(
 	parentID ids.ID,
 	timestamp time.Time,
 	pChainHeight uint64,
+	epoch Epoch,
 	blockBytes []byte,
 ) (SignedBlock, error) {
-	var block SignedBlock = &statelessBlock{
-		StatelessBlock: statelessUnsignedBlock{
+	var (
+		statelessUnsignedBlock = statelessUnsignedBlock{
 			ParentID:     parentID,
 			Timestamp:    timestamp.Unix(),
 			PChainHeight: pChainHeight,
 			Certificate:  nil,
 			Block:        blockBytes,
-		},
-		timestamp: timestamp,
+		}
+		block SignedBlock
+	)
+	if epoch == (Epoch{}) {
+		block = &statelessBlock{
+			StatelessBlock: statelessUnsignedBlock,
+		}
+	} else {
+		block = &statelessGraniteBlock{
+			StatelessGraniteBlock: statelessUnsignedGraniteBlock{
+				StatelessBlock: statelessUnsignedBlock,
+				Epoch:          epoch,
+			},
+		}
 	}
 
-	bytes, err := c.Marshal(version, &block)
+	bytes, err := Codec.Marshal(CodecVersion, &block)
 	if err != nil {
 		return nil, err
 	}
+
 	return block, block.initialize(bytes)
 }
 
@@ -42,26 +56,44 @@ func Build(
 	parentID ids.ID,
 	timestamp time.Time,
 	pChainHeight uint64,
-	cert *x509.Certificate,
+	epoch Epoch,
+	cert *staking.Certificate,
 	blockBytes []byte,
 	chainID ids.ID,
 	key crypto.Signer,
 ) (SignedBlock, error) {
-	block := &statelessBlock{
-		StatelessBlock: statelessUnsignedBlock{
+	var (
+		statelessUnsignedBlock = statelessUnsignedBlock{
 			ParentID:     parentID,
 			Timestamp:    timestamp.Unix(),
 			PChainHeight: pChainHeight,
 			Certificate:  cert.Raw,
 			Block:        blockBytes,
-		},
-		timestamp: timestamp,
-		cert:      cert,
-		proposer:  hashing.ComputeHash160Array(hashing.ComputeHash256(cert.Raw)),
+		}
+		metadata  *statelessBlockMetadata
+		signature *[]byte
+		block     SignedBlock
+	)
+	if epoch == (Epoch{}) {
+		b := &statelessBlock{
+			StatelessBlock: statelessUnsignedBlock,
+		}
+		metadata = &b.statelessBlockMetadata
+		signature = &b.Signature
+		block = b
+	} else {
+		b := &statelessGraniteBlock{
+			StatelessGraniteBlock: statelessUnsignedGraniteBlock{
+				StatelessBlock: statelessUnsignedBlock,
+				Epoch:          epoch,
+			},
+		}
+		metadata = &b.statelessBlockMetadata
+		signature = &b.Signature
+		block = b
 	}
-	var blockIntf SignedBlock = block
 
-	unsignedBytesWithEmptySignature, err := c.Marshal(version, &blockIntf)
+	unsignedBytesWithEmptySignature, err := Codec.Marshal(CodecVersion, &block)
 	if err != nil {
 		return nil, err
 	}
@@ -72,21 +104,34 @@ func Build(
 	// prefix to get the unsigned bytes.
 	lenUnsignedBytes := len(unsignedBytesWithEmptySignature) - wrappers.IntLen
 	unsignedBytes := unsignedBytesWithEmptySignature[:lenUnsignedBytes]
-	block.id = hashing.ComputeHash256Array(unsignedBytes)
 
-	header, err := BuildHeader(chainID, parentID, block.id)
+	id := hashing.ComputeHash256Array(unsignedBytes)
+	header, err := BuildHeader(chainID, parentID, id)
 	if err != nil {
 		return nil, err
 	}
 
 	headerHash := hashing.ComputeHash256(header.Bytes())
-	block.Signature, err = key.Sign(rand.Reader, headerHash, crypto.SHA256)
+	*signature, err = key.Sign(rand.Reader, headerHash, crypto.SHA256)
 	if err != nil {
 		return nil, err
 	}
 
-	block.bytes, err = c.Marshal(version, &blockIntf)
-	return block, err
+	// Marshal the final block with signature
+	finalBytes, err := Codec.Marshal(CodecVersion, &block)
+	if err != nil {
+		return nil, err
+	}
+
+	// Set the metadata
+	*metadata = statelessBlockMetadata{
+		id:        id,
+		timestamp: timestamp,
+		cert:      cert,
+		proposer:  ids.NodeIDFromCert(cert),
+		bytes:     finalBytes,
+	}
+	return block, nil
 }
 
 func BuildHeader(
@@ -100,7 +145,7 @@ func BuildHeader(
 		Body:   bodyID,
 	}
 
-	bytes, err := c.Marshal(version, &header)
+	bytes, err := Codec.Marshal(CodecVersion, &header)
 	header.bytes = bytes
 	return &header, err
 }
@@ -117,9 +162,10 @@ func BuildOption(
 		InnerBytes: innerBytes,
 	}
 
-	bytes, err := c.Marshal(version, &block)
+	bytes, err := Codec.Marshal(CodecVersion, &block)
 	if err != nil {
 		return nil, err
 	}
+
 	return block, block.initialize(bytes)
 }

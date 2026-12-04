@@ -1,12 +1,14 @@
-// (c) 2019-2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package linkeddb
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/ava-labs/avalanchego/cache"
+	"github.com/ava-labs/avalanchego/cache/lru"
 	"github.com/ava-labs/avalanchego/database"
 )
 
@@ -17,14 +19,13 @@ const (
 var (
 	headKey = []byte{0x01}
 
-	_ LinkedDB          = &linkedDB{}
-	_ database.Iterator = &iterator{}
+	_ LinkedDB          = (*linkedDB)(nil)
+	_ database.Iterator = (*iterator)(nil)
 )
 
 // LinkedDB provides a key value interface while allowing iteration.
 type LinkedDB interface {
-	database.KeyValueReader
-	database.KeyValueWriter
+	database.KeyValueReaderWriterDeleter
 
 	IsEmpty() (bool, error)
 	HeadKey() ([]byte, error)
@@ -35,7 +36,7 @@ type LinkedDB interface {
 }
 
 type linkedDB struct {
-	// lock ensure that this datastructure handles its thread safety correctly.
+	// lock ensure that this data structure handles its thread safety correctly.
 	lock sync.RWMutex
 
 	cacheLock sync.Mutex
@@ -43,7 +44,7 @@ type linkedDB struct {
 	headKeyIsSynced, headKeyExists, headKeyIsUpdated, updatedHeadKeyExists bool
 	headKey, updatedHeadKey                                                []byte
 	// these variables provide caching for the nodes.
-	nodeCache    cache.Cacher // key -> *node
+	nodeCache    cache.Cacher[string, *node] // key -> *node
 	updatedNodes map[string]*node
 
 	// db is the underlying database that this list is stored in.
@@ -62,14 +63,16 @@ type node struct {
 
 func New(db database.Database, cacheSize int) LinkedDB {
 	return &linkedDB{
-		nodeCache:    &cache.LRU{Size: cacheSize},
+		nodeCache:    lru.NewCache[string, *node](cacheSize),
 		updatedNodes: make(map[string]*node),
 		db:           db,
 		batch:        db.NewBatch(),
 	}
 }
 
-func NewDefault(db database.Database) LinkedDB { return New(db, defaultCacheSize) }
+func NewDefault(db database.Database) LinkedDB {
+	return New(db, defaultCacheSize)
+}
 
 func (ldb *linkedDB) Has(key []byte) (bool, error) {
 	ldb.lock.RLock()
@@ -95,7 +98,7 @@ func (ldb *linkedDB) Put(key, value []byte) error {
 	// If the key already has a node in the list, update that node.
 	existingNode, err := ldb.getNode(key)
 	if err == nil {
-		existingNode.Value = value
+		existingNode.Value = slices.Clone(value)
 		if err := ldb.putNode(key, existingNode); err != nil {
 			return err
 		}
@@ -106,7 +109,9 @@ func (ldb *linkedDB) Put(key, value []byte) error {
 	}
 
 	// The key isn't currently in the list, so we should add it as the head.
-	newHead := node{Value: value}
+	// Note we will copy the key so it's safe to store references to it.
+	key = slices.Clone(key)
+	newHead := node{Value: slices.Clone(value)}
 	if headKey, err := ldb.getHeadKey(); err == nil {
 		// The list currently has a head, so we need to update the old head.
 		oldHead, err := ldb.getNode(headKey)
@@ -228,7 +233,9 @@ func (ldb *linkedDB) Head() ([]byte, []byte, error) {
 
 // This iterator does not guarantee that keys are returned in lexicographic
 // order.
-func (ldb *linkedDB) NewIterator() database.Iterator { return &iterator{ldb: ldb} }
+func (ldb *linkedDB) NewIterator() database.Iterator {
+	return &iterator{ldb: ldb}
+}
 
 // NewIteratorWithStart returns an iterator that starts at [start].
 // This iterator does not guarantee that keys are returned in lexicographic
@@ -294,8 +301,7 @@ func (ldb *linkedDB) getNode(key []byte) (node, error) {
 	defer ldb.cacheLock.Unlock()
 
 	keyStr := string(key)
-	if nodeIntf, exists := ldb.nodeCache.Get(keyStr); exists {
-		n := nodeIntf.(*node)
+	if n, exists := ldb.nodeCache.Get(keyStr); exists {
 		if n == nil {
 			return node{}, database.ErrNotFound
 		}
@@ -304,16 +310,14 @@ func (ldb *linkedDB) getNode(key []byte) (node, error) {
 
 	nodeBytes, err := ldb.db.Get(nodeKey(key))
 	if err == database.ErrNotFound {
-		// Passing [nil] without the pointer cast would result in a panic when
-		// performing the type assertion in the above cache check.
-		ldb.nodeCache.Put(keyStr, (*node)(nil))
+		ldb.nodeCache.Put(keyStr, nil)
 		return node{}, err
 	}
 	if err != nil {
 		return node{}, err
 	}
 	n := node{}
-	_, err = c.Unmarshal(nodeBytes, &n)
+	_, err = Codec.Unmarshal(nodeBytes, &n)
 	if err == nil {
 		ldb.nodeCache.Put(keyStr, &n)
 	}
@@ -322,7 +326,7 @@ func (ldb *linkedDB) getNode(key []byte) (node, error) {
 
 func (ldb *linkedDB) putNode(key []byte, n node) error {
 	ldb.updatedNodes[string(key)] = &n
-	nodeBytes, err := c.Marshal(codecVersion, n)
+	nodeBytes, err := Codec.Marshal(CodecVersion, n)
 	if err != nil {
 		return err
 	}
@@ -336,9 +340,7 @@ func (ldb *linkedDB) deleteNode(key []byte) error {
 
 func (ldb *linkedDB) resetBatch() {
 	ldb.headKeyIsUpdated = false
-	for key := range ldb.updatedNodes {
-		delete(ldb.updatedNodes, key)
-	}
+	clear(ldb.updatedNodes)
 	ldb.batch.Reset()
 }
 
@@ -364,7 +366,6 @@ type iterator struct {
 	err                    error
 }
 
-// Next implements the Iterator interface
 func (it *iterator) Next() bool {
 	// If the iterator has been exhausted, there is no next value.
 	if it.exhausted {
@@ -417,10 +418,19 @@ func (it *iterator) Next() bool {
 	return true
 }
 
-func (it *iterator) Error() error  { return it.err }
-func (it *iterator) Key() []byte   { return it.key }
-func (it *iterator) Value() []byte { return it.value }
-func (it *iterator) Release()      {}
+func (it *iterator) Error() error {
+	return it.err
+}
+
+func (it *iterator) Key() []byte {
+	return it.key
+}
+
+func (it *iterator) Value() []byte {
+	return it.value
+}
+
+func (*iterator) Release() {}
 
 func nodeKey(key []byte) []byte {
 	newKey := make([]byte, len(key)+1)

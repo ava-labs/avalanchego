@@ -1,78 +1,95 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package router
 
 import (
-	"encoding/binary"
+	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/message"
+	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/snow/networking/benchlist"
+	"github.com/ava-labs/avalanchego/snow/networking/handler"
 	"github.com/ava-labs/avalanchego/snow/networking/timeout"
+	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
-	"github.com/ava-labs/avalanchego/utils/formatting"
-	"github.com/ava-labs/avalanchego/utils/hashing"
-	"github.com/ava-labs/avalanchego/utils/linkedhashmap"
+	"github.com/ava-labs/avalanchego/utils/linked"
 	"github.com/ava-labs/avalanchego/utils/logging"
-	"github.com/ava-labs/avalanchego/utils/timer"
-	"github.com/ava-labs/avalanchego/utils/wrappers"
-)
-
-const (
-	defaultCPUInterval = 15 * time.Second
+	"github.com/ava-labs/avalanchego/utils/set"
+	"github.com/ava-labs/avalanchego/utils/timer/mockable"
+	"github.com/ava-labs/avalanchego/version"
 )
 
 var (
-	errUnhealthy = errors.New("the router is not healthy")
+	errUnknownChain  = errors.New("received message for unknown chain")
+	errUnallowedNode = errors.New("received message from non-allowed node")
+	errClosing       = errors.New("router is closing")
 
-	_ Router = &ChainRouter{}
+	_ Router              = (*ChainRouter)(nil)
+	_ benchlist.Benchable = (*ChainRouter)(nil)
 )
 
 type requestEntry struct {
 	// When this request was registered
 	time time.Time
 	// The type of request that was made
-	msgType constants.MsgType
+	op message.Op
+	// The engine type of the request that was made
+	engineType p2p.EngineType
+
+	// handled is true iff the message was already handled by the router.
+	// When a peer is benched, the router immediately sends a failed response to the
+	// consensus engine and marks handled as true, so that it can send and track the request/response,
+	// but skip sending the response to consensus.
+	handled bool
+}
+
+type peer struct {
+	version *version.Application
+	// The subnets that this peer is currently tracking
+	trackedSubnets set.Set[ids.ID]
 }
 
 // ChainRouter routes incoming messages from the validator network
 // to the consensus engines that the messages are intended for.
 // Note that consensus engines are uniquely identified by the ID of the chain
 // that they are working on.
+// Invariant: P-chain must be registered before processing any messages
 type ChainRouter struct {
-	clock  timer.Clock
-	log    logging.Logger
-	lock   sync.Mutex
-	chains map[ids.ID]*Handler
+	clock         mockable.Clock
+	log           logging.Logger
+	lock          sync.Mutex
+	closing       bool
+	chainHandlers map[ids.ID]handler.Handler
 
 	// It is only safe to call [RegisterResponse] with the router lock held. Any
 	// other calls to the timeout manager with the router lock held could cause
 	// a deadlock because the timeout manager will call Benched and Unbenched.
 	timeoutManager *timeout.Manager
 
-	gossiper         *timer.Repeater
-	intervalNotifier *timer.Repeater
-	closeTimeout     time.Duration
-	peers            ids.ShortSet
+	closeTimeout time.Duration
+	myNodeID     ids.NodeID
+	peers        map[ids.NodeID]*peer
 	// node ID --> chains that node is benched on
 	// invariant: if a node is benched on any chain, it is treated as disconnected on all chains
-	benched        map[ids.ShortID]ids.Set
-	criticalChains ids.Set
-	onFatal        func(exitCode int)
-	metrics        *routerMetrics
+	benched                map[ids.NodeID]set.Set[ids.ID]
+	criticalChains         set.Set[ids.ID]
+	sybilProtectionEnabled bool
+	onFatal                func(exitCode int)
+	metrics                *routerMetrics
 	// Parameters for doing health checks
 	healthConfig HealthConfig
 	// aggregator of requests based on their time
-	timedRequests linkedhashmap.LinkedHashmap
-	// Last time at which there were no outstanding requests
-	lastTimeNoOutstanding time.Time
-	// Must only be accessed in method [createRequestID].
-	// [lock] must be held when [requestIDBytes] is accessed.
-	requestIDBytes []byte
+	timedRequests *linked.Hashmap[ids.RequestID, *requestEntry]
 }
 
 // Initialize the router.
@@ -80,907 +97,587 @@ type ChainRouter struct {
 // When this router receives an incoming message, it cancels the timeout in
 // [timeouts] associated with the request that caused the incoming message, if
 // applicable.
-//
-// This router also fires a gossip event every [gossipFrequency] to the engine,
-// notifying the engine it should gossip it's accepted set.
 func (cr *ChainRouter) Initialize(
-	nodeID ids.ShortID,
+	nodeID ids.NodeID,
 	log logging.Logger,
 	timeoutManager *timeout.Manager,
-	gossipFrequency time.Duration,
 	closeTimeout time.Duration,
-	criticalChains ids.Set,
+	criticalChains set.Set[ids.ID],
+	sybilProtectionEnabled bool,
+	trackedSubnets set.Set[ids.ID],
 	onFatal func(exitCode int),
 	healthConfig HealthConfig,
-	metricsNamespace string,
-	metricsRegisterer prometheus.Registerer,
+	reg prometheus.Registerer,
 ) error {
 	cr.log = log
-	cr.chains = make(map[ids.ID]*Handler)
+	cr.chainHandlers = make(map[ids.ID]handler.Handler)
 	cr.timeoutManager = timeoutManager
-	cr.gossiper = timer.NewRepeater(cr.Gossip, gossipFrequency)
-	cr.intervalNotifier = timer.NewRepeater(cr.EndInterval, defaultCPUInterval)
 	cr.closeTimeout = closeTimeout
-	cr.benched = make(map[ids.ShortID]ids.Set)
+	cr.benched = make(map[ids.NodeID]set.Set[ids.ID])
 	cr.criticalChains = criticalChains
+	cr.sybilProtectionEnabled = sybilProtectionEnabled
 	cr.onFatal = onFatal
-	cr.timedRequests = linkedhashmap.New()
-	cr.peers.Add(nodeID)
+	cr.timedRequests = linked.NewHashmap[ids.RequestID, *requestEntry]()
+	cr.peers = make(map[ids.NodeID]*peer)
 	cr.healthConfig = healthConfig
-	cr.requestIDBytes = make([]byte, 2*hashing.HashLen+wrappers.IntLen+wrappers.ByteLen) // Validator ID, Chain ID, Request ID, Msg Type
+
+	// Mark myself as connected
+	cr.myNodeID = nodeID
+	myself := &peer{
+		version: version.Current,
+	}
+	myself.trackedSubnets.Union(trackedSubnets)
+	myself.trackedSubnets.Add(constants.PrimaryNetworkID)
+	cr.peers[nodeID] = myself
 
 	// Register metrics
-	rMetrics, err := newRouterMetrics(metricsNamespace, metricsRegisterer)
+	rMetrics, err := newRouterMetrics(reg)
 	if err != nil {
 		return err
 	}
 	cr.metrics = rMetrics
-
-	go log.RecoverAndPanic(cr.gossiper.Dispatch)
-	go log.RecoverAndPanic(cr.intervalNotifier.Dispatch)
 	return nil
 }
 
-// Remove a request from [cr.requests]
-// Assumes [cr.lock] is held
-func (cr *ChainRouter) removeRequest(id ids.ID) {
-	cr.timedRequests.Delete(id)
-	cr.metrics.outstandingRequests.Set(float64(cr.timedRequests.Len()))
-}
-
-// RegisterRequest marks that we should expect to receive a reply from the given validator
-// regarding the given chain and the reply should have the given requestID.
-// The type of message we sent the validator was [msgType].
+// RegisterRequest marks that we should expect to receive a reply for a request
+// from the given node's [chainID] and
+// the reply should have the given requestID.
+//
+// The type of message we expect is [op].
+//
 // Every registered request must be cleared either by receiving a valid reply
-// and passing it to the appropriate chain or by a call to GetFailed, GetAncestorsFailed, etc.
-// This method registers a timeout that calls such methods if we don't get a reply in time.
+// and passing it to the appropriate chain or by a timeout.
+// This method registers a timeout that calls such methods if we don't get a
+// reply in time.
 func (cr *ChainRouter) RegisterRequest(
-	nodeID ids.ShortID,
+	ctx context.Context,
+	nodeID ids.NodeID,
 	chainID ids.ID,
 	requestID uint32,
-	msgType constants.MsgType,
+	op message.Op,
+	timeoutMsg *message.InboundMessage,
+	engineType p2p.EngineType,
 ) {
 	cr.lock.Lock()
+	if cr.closing {
+		cr.log.Debug("dropping request",
+			zap.Stringer("nodeID", nodeID),
+			zap.Stringer("chainID", chainID),
+			zap.Uint32("requestID", requestID),
+			zap.Stringer("messageOp", op),
+			zap.Error(errClosing),
+		)
+		cr.lock.Unlock()
+		return
+	}
 	// When we receive a response message type (Chits, Put, Accepted, etc.)
 	// we validate that we actually sent the corresponding request.
 	// Give this request a unique ID so we can do that validation.
-	uniqueRequestID := cr.createRequestID(nodeID, chainID, requestID, msgType)
-	if cr.timedRequests.Len() == 0 {
-		cr.lastTimeNoOutstanding = cr.clock.Time()
+	uniqueRequestID := ids.RequestID{
+		NodeID:    nodeID,
+		ChainID:   chainID,
+		RequestID: requestID,
+		Op:        byte(op),
 	}
 	// Add to the set of unfulfilled requests
-	cr.timedRequests.Put(uniqueRequestID, requestEntry{
-		time:    cr.clock.Time(),
-		msgType: msgType,
+	cr.timedRequests.Put(uniqueRequestID, &requestEntry{
+		time:       cr.clock.Time(),
+		op:         op,
+		engineType: engineType,
+		handled:    false,
 	})
 	cr.metrics.outstandingRequests.Set(float64(cr.timedRequests.Len()))
 	cr.lock.Unlock()
 
+	// Determine whether we should include the latency of this request in our
+	// measurements.
+	// - Don't measure messages from ourself since these don't go over the
+	//   network.
+	// - Don't measure Puts because an adversary can cause us to issue a Get
+	//   request to them and not respond, causing a timeout, skewing latency
+	//   measurements.
+	shouldMeasureLatency := nodeID != cr.myNodeID && op != message.PutOp
+
 	// Register a timeout to fire if we don't get a reply in time.
-	var timeoutHandler func() // Called upon timeout
-	switch msgType {
-	case constants.PullQueryMsg, constants.PushQueryMsg:
-		timeoutHandler = func() { cr.QueryFailed(nodeID, chainID, requestID) }
-	case constants.GetMsg:
-		timeoutHandler = func() { cr.GetFailed(nodeID, chainID, requestID) }
-	case constants.GetAncestorsMsg:
-		timeoutHandler = func() { cr.GetAncestorsFailed(nodeID, chainID, requestID) }
-	case constants.GetAcceptedMsg:
-		timeoutHandler = func() { cr.GetAcceptedFailed(nodeID, chainID, requestID) }
-	case constants.GetAcceptedFrontierMsg:
-		timeoutHandler = func() { cr.GetAcceptedFrontierFailed(nodeID, chainID, requestID) }
-	case constants.AppRequestMsg:
-		timeoutHandler = func() { cr.AppRequestFailed(nodeID, chainID, requestID) }
-	default:
-		// This should never happen
-		cr.log.Error("expected message type to be one of GetMsg, PullQueryMsg, PushQueryMsg, GetAcceptedFrontierMsg, GetAcceptedMsg, AppRequestMsg, but got %s", msgType)
+	cr.timeoutManager.RegisterRequest(
+		nodeID,
+		chainID,
+		shouldMeasureLatency,
+		uniqueRequestID,
+		func() {
+			// Note: timeout manager prepends this function with a notification to the benchlist manager
+			// of the failure (timeout).
+			cr.handleMessage(ctx, timeoutMsg, true, true)
+		},
+	)
+}
+
+func (cr *ChainRouter) HandleInbound(ctx context.Context, msg *message.InboundMessage) {
+	cr.handleMessage(ctx, msg, false, false)
+}
+
+func (cr *ChainRouter) HandleInternal(ctx context.Context, msg *message.InboundMessage) {
+	// handleMessage is called in a separate goroutine because internal messages
+	// may be sent while holding the chain's context lock. To enforce the
+	// expected lock ordering, we must not grab the chain router lock while
+	// holding the chain's context lock.
+	go cr.handleMessage(ctx, msg, true, false)
+}
+
+// handleMessage routes a message to the specified chain. Messages may be
+// unrequested, responses, or timeouts. The internal flag indicates whether the
+// message is being sent from an internal component, such as due to a timeout,
+// or if the message originated from a remote peer.
+func (cr *ChainRouter) handleMessage(ctx context.Context, msg *message.InboundMessage, internal, timeout bool) {
+	nodeID := msg.NodeID
+	op := msg.Op
+
+	m := msg.Message
+	chainID, err := message.GetChainID(m)
+	if err != nil {
+		cr.log.Debug("dropping message with invalid field",
+			zap.Stringer("nodeID", nodeID),
+			zap.Stringer("messageOp", op),
+			zap.String("field", "ChainID"),
+			zap.Error(err),
+		)
+
+		msg.OnFinishedHandling()
 		return
 	}
-	cr.timeoutManager.RegisterRequest(nodeID, chainID, msgType, uniqueRequestID, timeoutHandler)
+
+	cr.lock.Lock()
+	defer cr.lock.Unlock()
+
+	if cr.closing {
+		cr.log.Debug("dropping message",
+			zap.Stringer("messageOp", op),
+			zap.Stringer("nodeID", nodeID),
+			zap.Stringer("chainID", chainID),
+			zap.Error(errClosing),
+		)
+		msg.OnFinishedHandling()
+		return
+	}
+
+	// Get the chain, if it exists
+	chain, exists := cr.chainHandlers[chainID]
+	if !exists {
+		cr.log.Debug("dropping message",
+			zap.Stringer("messageOp", op),
+			zap.Stringer("nodeID", nodeID),
+			zap.Stringer("chainID", chainID),
+			zap.Error(errUnknownChain),
+		)
+		msg.OnFinishedHandling()
+		return
+	}
+
+	if !internal && !chain.ShouldHandle(nodeID) {
+		cr.log.Debug("dropping message",
+			zap.Stringer("messageOp", op),
+			zap.Stringer("nodeID", nodeID),
+			zap.Stringer("chainID", chainID),
+			zap.Error(errUnallowedNode),
+		)
+		msg.OnFinishedHandling()
+		return
+	}
+
+	chainCtx := chain.Context()
+	if message.UnrequestedOps.Contains(op) {
+		if chainCtx.Executing.Get() {
+			cr.log.Debug("dropping message and skipping queue",
+				zap.String("reason", "the chain is currently executing"),
+				zap.Stringer("messageOp", op),
+			)
+			cr.metrics.droppedRequests.Inc()
+			msg.OnFinishedHandling()
+			return
+		}
+
+		// Note: engineType is not guaranteed to be one of the explicitly named
+		// enum values. If it was not specified it defaults to UNSPECIFIED.
+		engineType, _ := message.GetEngineType(m)
+		chain.Push(
+			ctx,
+			handler.Message{
+				InboundMessage: msg,
+				EngineType:     engineType,
+			},
+		)
+		return
+	}
+
+	requestID, ok := message.GetRequestID(m)
+	if !ok {
+		cr.log.Debug("dropping message with invalid field",
+			zap.Stringer("nodeID", nodeID),
+			zap.Stringer("messageOp", op),
+			zap.String("field", "RequestID"),
+		)
+
+		msg.OnFinishedHandling()
+		return
+	}
+
+	if expectedResponse, isFailed := message.FailedToResponseOps[op]; isFailed {
+		uniqueRequestID := ids.RequestID{
+			NodeID:    nodeID,
+			ChainID:   chainID,
+			RequestID: requestID,
+			Op:        byte(expectedResponse),
+		}
+		req, exists := cr.timedRequests.Get(uniqueRequestID)
+		if !exists {
+			// This was a duplicated message
+			msg.OnFinishedHandling()
+			return
+		}
+
+		// External failures and timeout-fired failures both clear the
+		// outstanding request.
+		//
+		// External failures (`AppError`) also remove the request from the
+		// timeout-manager so the timeout callback does not fire later.
+		// Timeout-fired failures do not need to remove the request from the
+		// timeout-manager because we are currently executing the callback,
+		// which already clears the request.
+		//
+		// Early internal failures caused by benching, disconnect, or a request
+		// to self are delivered once, but the request remains outstanding
+		// until the real response arrives or the timeout fires.
+		switch {
+		case !internal:
+			cr.timeoutManager.RemoveRequest(uniqueRequestID)
+			fallthrough
+		case timeout:
+			cr.timedRequests.Delete(uniqueRequestID)
+			cr.metrics.outstandingRequests.Set(float64(cr.timedRequests.Len()))
+		}
+
+		if req.handled {
+			// This was a duplicated message
+			msg.OnFinishedHandling()
+			return
+		}
+
+		// Prevent duplicate handling of the request
+		req.handled = true
+
+		// Pass the failure to the chain
+		chain.Push(
+			ctx,
+			handler.Message{
+				InboundMessage: msg,
+				EngineType:     req.engineType,
+			},
+		)
+		return
+	}
+
+	if chainCtx.Executing.Get() {
+		cr.log.Debug("dropping message and skipping queue",
+			zap.String("reason", "the chain is currently executing"),
+			zap.Stringer("messageOp", op),
+		)
+		cr.metrics.droppedRequests.Inc()
+		msg.OnFinishedHandling()
+		return
+	}
+
+	uniqueRequestID, req := cr.clearRequest(op, nodeID, chainID, requestID)
+	if req == nil {
+		// We didn't request this message.
+		msg.OnFinishedHandling()
+		return
+	}
+
+	// Calculate how long it took [nodeID] to reply
+	latency := cr.clock.Time().Sub(req.time)
+
+	// Tell the timeout manager we got a response
+	cr.timeoutManager.RegisterResponse(nodeID, chainID, uniqueRequestID, req.op, latency)
+
+	if req.handled {
+		// This message was already marked as handled internally. Skip pushing
+		// to the chain.
+		msg.OnFinishedHandling()
+		return
+	}
+
+	// Pass the response to the chain
+	chain.Push(
+		ctx,
+		handler.Message{
+			InboundMessage: msg,
+			EngineType:     req.engineType,
+		},
+	)
 }
 
 // Shutdown shuts down this router
-func (cr *ChainRouter) Shutdown() {
+func (cr *ChainRouter) Shutdown(ctx context.Context) {
 	cr.log.Info("shutting down chain router")
 	cr.lock.Lock()
-	prevChains := cr.chains
-	cr.chains = map[ids.ID]*Handler{}
+	prevChains := cr.chainHandlers
+	cr.chainHandlers = map[ids.ID]handler.Handler{}
+	cr.closing = true
 	cr.lock.Unlock()
 
-	cr.gossiper.Stop()
-	cr.intervalNotifier.Stop()
-
 	for _, chain := range prevChains {
-		chain.StartShutdown()
+		chain.Stop(ctx)
 	}
 
-	ticker := time.NewTicker(cr.closeTimeout)
-	timedOut := false
+	ctx, cancel := context.WithTimeout(ctx, cr.closeTimeout)
+	defer cancel()
+
 	for _, chain := range prevChains {
-		select {
-		case <-chain.closed:
-		case <-ticker.C:
-			timedOut = true
+		shutdownDuration, err := chain.AwaitStopped(ctx)
+
+		chainLog := chain.Context().Log
+		if err != nil {
+			chainLog.Warn("timed out while shutting down",
+				zap.String("stack", utils.GetStacktrace(true)),
+				zap.Error(err),
+			)
+		} else {
+			chainLog.Info("chain shutdown",
+				zap.Duration("shutdownDuration", shutdownDuration),
+			)
 		}
 	}
-	if timedOut {
-		cr.log.Warn("timed out while shutting down the chains")
-	}
-	ticker.Stop()
 }
 
 // AddChain registers the specified chain so that incoming
 // messages can be routed to it
-func (cr *ChainRouter) AddChain(chain *Handler) {
+func (cr *ChainRouter) AddChain(ctx context.Context, chain handler.Handler) {
 	cr.lock.Lock()
 	defer cr.lock.Unlock()
 
 	chainID := chain.Context().ChainID
-	cr.log.Debug("registering chain %s with chain router", chainID)
-	chain.onCloseF = func() { cr.removeChain(chainID) }
-	cr.chains[chainID] = chain
+	if cr.closing {
+		cr.log.Debug("dropping add chain request",
+			zap.Stringer("chainID", chainID),
+			zap.Error(errClosing),
+		)
+		return
+	}
+	cr.log.Debug("registering chain with chain router",
+		zap.Stringer("chainID", chainID),
+	)
+	chain.SetOnStopped(func() {
+		cr.removeChain(ctx, chainID)
+	})
+	cr.chainHandlers[chainID] = chain
 
-	for validatorID := range cr.peers {
-		// If this validator is benched on any chain, treat them as disconnected on all chains
-		if _, benched := cr.benched[validatorID]; !benched {
-			chain.Connected(validatorID)
+	// Notify connected validators
+	subnetID := chain.Context().SubnetID
+	for validatorID, peer := range cr.peers {
+		// If this validator is benched on any chain, treat them as disconnected
+		// on all chains
+		_, benched := cr.benched[validatorID]
+		if benched {
+			continue
 		}
-	}
-}
 
-// RemoveChain removes the specified chain so that incoming
-// messages can't be routed to it
-func (cr *ChainRouter) removeChain(chainID ids.ID) {
-	cr.lock.Lock()
-	chain, exists := cr.chains[chainID]
-	if !exists {
-		cr.log.Debug("can't remove unknown chain %s", chainID)
-		cr.lock.Unlock()
-		return
-	}
-	delete(cr.chains, chainID)
-	cr.lock.Unlock()
-
-	chain.StartShutdown()
-
-	ticker := time.NewTicker(cr.closeTimeout)
-	select {
-	case <-chain.closed:
-	case <-ticker.C:
-		chain.Context().Log.Warn("timed out while shutting down")
-	}
-	ticker.Stop()
-
-	if cr.onFatal != nil && cr.criticalChains.Contains(chainID) {
-		go cr.onFatal(1)
-	}
-}
-
-// GetAcceptedFrontier routes an incoming GetAcceptedFrontier request from the
-// validator with ID [validatorID]  to the consensus engine working on the
-// chain with ID [chainID]
-func (cr *ChainRouter) GetAcceptedFrontier(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	deadline time.Time,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(validatorID) {
-		onFinishedHandling()
-		cr.log.Debug("GetAcceptedFrontier(%s, %s, %d) dropped", validatorID, chainID, requestID)
-		return
-	}
-
-	// Pass the message to the chain
-	chain.GetAcceptedFrontier(validatorID, requestID, deadline, onFinishedHandling)
-}
-
-// AcceptedFrontier routes an incoming AcceptedFrontier request from the
-// validator with ID [validatorID]  to the consensus engine working on the
-// chain with ID [chainID]
-func (cr *ChainRouter) AcceptedFrontier(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	containerIDs []ids.ID,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(validatorID) {
-		onFinishedHandling()
-		cr.log.Debug("AcceptedFrontier(%s, %s, %d, %s) dropped", validatorID, chainID, requestID, containerIDs)
-		return
-	}
-
-	// Create the request ID of the request we sent that this message is
-	// (allegedly) in response to.
-	uniqueRequestID := cr.createRequestID(validatorID, chainID, requestID, constants.GetAcceptedFrontierMsg)
-
-	// Mark that an outstanding request has been fulfilled
-	requestIntf, exists := cr.timedRequests.Get(uniqueRequestID)
-	if !exists {
-		onFinishedHandling()
-		// We didn't request this message. Ignore.
-		return
-	}
-	request := requestIntf.(requestEntry)
-	cr.removeRequest(uniqueRequestID)
-
-	// Calculate how long it took [validatorID] to reply
-	latency := cr.clock.Time().Sub(request.time)
-
-	// Tell the timeout manager we got a response
-	cr.timeoutManager.RegisterResponse(validatorID, chainID, uniqueRequestID, constants.GetAcceptedFrontierMsg, latency)
-
-	// Pass the response to the chain
-	chain.AcceptedFrontier(validatorID, requestID, containerIDs, onFinishedHandling)
-}
-
-// GetAcceptedFrontierFailed routes an incoming GetAcceptedFrontierFailed
-// request from the validator with ID [validatorID] to the consensus engine
-// working on the chain with ID [chainID]
-func (cr *ChainRouter) GetAcceptedFrontierFailed(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	// Create the request ID of the request we sent that this message is (allegedly) in response to.
-	uniqueRequestID := cr.createRequestID(validatorID, chainID, requestID, constants.GetAcceptedFrontierMsg)
-
-	// Remove the outstanding request
-	cr.removeRequest(uniqueRequestID)
-
-	chain, exists := cr.chains[chainID]
-	if !exists {
-		// Should only happen if node is shutting down
-		cr.log.Debug("GetAcceptedFrontierFailed(%s, %s, %d) dropped due to unknown chain", validatorID, chainID, requestID)
-		return
-	}
-	// Pass the response to the chain
-	chain.GetAcceptedFrontierFailed(validatorID, requestID)
-}
-
-// GetAccepted routes an incoming GetAccepted request from the
-// validator with ID [validatorID]  to the consensus engine working on the
-// chain with ID [chainID]
-func (cr *ChainRouter) GetAccepted(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	deadline time.Time,
-	containerIDs []ids.ID,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(validatorID) {
-		onFinishedHandling()
-		cr.log.Debug("GetAccepted(%s, %s, %d, %s) dropped", validatorID, chainID, requestID, containerIDs)
-		return
-	}
-
-	// Pass the message to the chain.
-	chain.GetAccepted(validatorID, requestID, deadline, containerIDs, onFinishedHandling)
-}
-
-// Accepted routes an incoming Accepted request from the validator with ID
-// [validatorID] to the consensus engine working on the chain with ID
-// [chainID]
-func (cr *ChainRouter) Accepted(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	containerIDs []ids.ID,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(validatorID) {
-		onFinishedHandling()
-		cr.log.Debug("Accepted(%s, %s, %d, %s) dropped", validatorID, chainID, requestID, containerIDs)
-		return
-	}
-
-	// Create the request ID of the request we sent that this message is (allegedly) in response to.
-	uniqueRequestID := cr.createRequestID(validatorID, chainID, requestID, constants.GetAcceptedMsg)
-
-	// Mark that an outstanding request has been fulfilled
-	requestIntf, exists := cr.timedRequests.Get(uniqueRequestID)
-	if !exists {
-		// We didn't request this message. Ignore.
-		onFinishedHandling()
-		return
-	}
-	request := requestIntf.(requestEntry)
-	cr.removeRequest(uniqueRequestID)
-
-	// Calculate how long it took [validatorID] to reply
-	latency := cr.clock.Time().Sub(request.time)
-
-	// Tell the timeout manager we got a response
-	cr.timeoutManager.RegisterResponse(validatorID, chainID, uniqueRequestID, constants.GetAcceptedMsg, latency)
-
-	// Pass the response to the chain
-	chain.Accepted(validatorID, requestID, containerIDs, onFinishedHandling)
-}
-
-// GetAcceptedFailed routes an incoming GetAcceptedFailed request from the
-// validator with ID [validatorID]  to the consensus engine working on the
-// chain with ID [chainID]
-func (cr *ChainRouter) GetAcceptedFailed(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	// Create the request ID of the request we sent that this message is (allegedly) in response to.
-	uniqueRequestID := cr.createRequestID(validatorID, chainID, requestID, constants.GetAcceptedMsg)
-
-	// Remove the outstanding request
-	cr.removeRequest(uniqueRequestID)
-
-	chain, exists := cr.chains[chainID]
-	if !exists {
-		// Should only happen when shutting down
-		cr.log.Debug("GetAcceptedFailed(%s, %s, %d) dropped due to unknown chain", validatorID, chainID, requestID)
-		return
-	}
-	// Pass the response to the chain
-	chain.GetAcceptedFailed(validatorID, requestID)
-}
-
-// GetAncestors routes an incoming GetAncestors message from the validator with ID [validatorID]
-// to the consensus engine working on the chain with ID [chainID]
-// The maximum number of ancestors to respond with is defined in snow/engine/common/bootstrapper.go
-func (cr *ChainRouter) GetAncestors(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	deadline time.Time,
-	containerID ids.ID,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(validatorID) {
-		onFinishedHandling()
-		cr.log.Debug("GetAncestors(%s, %s, %d) dropped", validatorID, chainID, requestID)
-		return
-	}
-
-	// Pass the message to the chain
-	chain.GetAncestors(validatorID, requestID, deadline, containerID, onFinishedHandling)
-}
-
-// MultiPut routes an incoming MultiPut message from the validator with ID [validatorID]
-// to the consensus engine working on the chain with ID [chainID]
-func (cr *ChainRouter) MultiPut(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	containers [][]byte,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(validatorID) {
-		cr.log.Debug("MultiPut(%s, %s, %d, %d) dropped", validatorID, chainID, requestID, len(containers))
-		onFinishedHandling()
-		return
-	}
-
-	// Create the request ID of the request we sent that this message is (allegedly) in response to.
-	uniqueRequestID := cr.createRequestID(validatorID, chainID, requestID, constants.GetAncestorsMsg)
-
-	// Mark that an outstanding request has been fulfilled
-	requestIntf, exists := cr.timedRequests.Get(uniqueRequestID)
-	if !exists {
-		// We didn't request this message. Ignore.
-		onFinishedHandling()
-		return
-	}
-	request := requestIntf.(requestEntry)
-	cr.removeRequest(uniqueRequestID)
-
-	// Calculate how long it took [validatorID] to reply
-	latency := cr.clock.Time().Sub(request.time)
-
-	// Tell the timeout manager we got a response
-	cr.timeoutManager.RegisterResponse(validatorID, chainID, uniqueRequestID, constants.GetAncestorsMsg, latency)
-
-	// Pass the response to the chain
-	chain.MultiPut(validatorID, requestID, containers, onFinishedHandling)
-}
-
-// GetAncestorsFailed routes an incoming GetAncestorsFailed message from the validator with ID [validatorID]
-// to the consensus engine working on the chain with ID [chainID]
-func (cr *ChainRouter) GetAncestorsFailed(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	// Create the request ID of the request we sent that this message is (allegedly) in response to.
-	uniqueRequestID := cr.createRequestID(validatorID, chainID, requestID, constants.GetAncestorsMsg)
-
-	// Remove the outstanding request
-	cr.removeRequest(uniqueRequestID)
-
-	chain, exists := cr.chains[chainID]
-	if !exists {
-		// Should only happen if shutting down
-		cr.log.Debug("GetAncestorsFailed(%s, %s, %d) dropped due to unknown chain", validatorID, chainID, requestID)
-		return
-	}
-	// Pass the response to the chain
-	chain.GetAncestorsFailed(validatorID, requestID)
-}
-
-// Get routes an incoming Get request from the validator with ID [validatorID]
-// to the consensus engine working on the chain with ID [chainID]
-func (cr *ChainRouter) Get(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	deadline time.Time,
-	containerID ids.ID,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(validatorID) {
-		cr.log.Debug("Get(%s, %s, %d, %s) dropped", validatorID, chainID, requestID, containerID)
-		onFinishedHandling()
-		return
-	}
-
-	// Pass the message to the chain
-	chain.Get(validatorID, requestID, deadline, containerID, onFinishedHandling)
-}
-
-// Put routes an incoming Put request from the validator with ID [validatorID]
-// to the consensus engine working on the chain with ID [chainID]
-func (cr *ChainRouter) Put(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	containerID ids.ID,
-	container []byte,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(validatorID) {
-		if requestID == constants.GossipMsgRequestID {
-			cr.log.Debug("Gossiped Put(%s, %s, %d, %s) dropped. Container: %s",
-				validatorID, chainID, requestID, containerID, formatting.DumpBytes{Bytes: container},
-			)
-		} else {
-			cr.log.Debug("Put(%s, %s, %d, %s) dropped", validatorID, chainID, requestID, containerID)
-			cr.log.Verbo("Container:\n%s", formatting.DumpBytes{Bytes: container})
+		// If this peer isn't running this chain, then we shouldn't mark them as
+		// connected
+		if !peer.trackedSubnets.Contains(subnetID) && cr.sybilProtectionEnabled {
+			continue
 		}
-		onFinishedHandling()
-		return
+
+		msg := message.InternalConnected(validatorID, peer.version)
+		chain.Push(ctx,
+			handler.Message{
+				InboundMessage: msg,
+				EngineType:     p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+			},
+		)
 	}
-
-	// If this is a gossip message pass to the chain
-	if requestID == constants.GossipMsgRequestID {
-		chain.Put(validatorID, requestID, containerID, container, onFinishedHandling)
-		return
-	}
-
-	// Create the request ID of the request we sent that this message is (allegedly) in response to.
-	uniqueRequestID := cr.createRequestID(validatorID, chainID, requestID, constants.GetMsg)
-
-	// Mark that an outstanding request has been fulfilled
-	requestIntf, exists := cr.timedRequests.Get(uniqueRequestID)
-	if !exists {
-		// We didn't request this message. Ignore.
-		onFinishedHandling()
-		return
-	}
-	request := requestIntf.(requestEntry)
-	cr.removeRequest(uniqueRequestID)
-
-	// Calculate how long it took [validatorID] to reply
-	latency := cr.clock.Time().Sub(request.time)
-
-	// Tell the timeout manager we got a response
-	cr.timeoutManager.RegisterResponse(validatorID, chainID, uniqueRequestID, constants.GetMsg, latency)
-
-	// Pass the response to the chain
-	chain.Put(validatorID, requestID, containerID, container, onFinishedHandling)
-}
-
-// GetFailed routes an incoming GetFailed message from the validator with ID [validatorID]
-// to the consensus engine working on the chain with ID [chainID]
-func (cr *ChainRouter) GetFailed(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	// Create the request ID of the request we sent that this message is (allegedly) in response to.
-	uniqueRequestID := cr.createRequestID(validatorID, chainID, requestID, constants.GetMsg)
-
-	// Remove the outstanding request
-	cr.removeRequest(uniqueRequestID)
-
-	chain, exists := cr.chains[chainID]
-	if !exists {
-		cr.log.Debug("GetFailed(%s, %s, %d) dropped due to unknown chain", validatorID, chainID, requestID)
-		return
-	}
-	// Pass the response to the chain
-	chain.GetFailed(validatorID, requestID)
-}
-
-// PushQuery routes an incoming PushQuery request from the validator with ID [validatorID]
-// to the consensus engine working on the chain with ID [chainID]
-func (cr *ChainRouter) PushQuery(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	deadline time.Time,
-	containerID ids.ID,
-	container []byte,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(validatorID) {
-		cr.log.Debug("PushQuery(%s, %s, %d, %s) dropped", validatorID, chainID, requestID, containerID)
-		cr.log.Verbo("container:\n%s", formatting.DumpBytes{Bytes: container})
-		onFinishedHandling()
-		return
-	}
-
-	// Pass the message to the chain
-	chain.PushQuery(validatorID, requestID, deadline, containerID, container, onFinishedHandling)
-}
-
-// PullQuery routes an incoming PullQuery request from the validator with ID [validatorID]
-// to the consensus engine working on the chain with ID [chainID]
-func (cr *ChainRouter) PullQuery(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	deadline time.Time,
-	containerID ids.ID,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(validatorID) {
-		cr.log.Debug("PullQuery(%s, %s, %d, %s) dropped", validatorID, chainID, requestID, containerID)
-		onFinishedHandling()
-		return
-	}
-
-	// Pass the message to the chain
-	chain.PullQuery(validatorID, requestID, deadline, containerID, onFinishedHandling)
-}
-
-// Chits routes an incoming Chits message from the validator with ID [validatorID]
-// to the consensus engine working on the chain with ID [chainID]
-func (cr *ChainRouter) Chits(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	votes []ids.ID,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(validatorID) {
-		cr.log.Debug("Chits(%s, %s, %d, %s) dropped", validatorID, chainID, requestID, votes)
-		onFinishedHandling()
-		return
-	}
-
-	// Create the request ID of the request we sent that this message is (allegedly) in response to.
-	// Note that we treat PullQueryMsg and PushQueryMsg the same for the sake of creating request IDs.
-	// See [createRequestID].
-	uniqueRequestID := cr.createRequestID(validatorID, chainID, requestID, constants.PullQueryMsg)
-
-	// Mark that an outstanding request has been fulfilled
-	requestIntf, exists := cr.timedRequests.Get(uniqueRequestID)
-	if !exists {
-		// We didn't request this message. Ignore.
-		onFinishedHandling()
-		return
-	}
-	request := requestIntf.(requestEntry)
-	cr.removeRequest(uniqueRequestID)
-
-	// Calculate how long it took [validatorID] to reply
-	latency := cr.clock.Time().Sub(request.time)
-
-	// Tell the timeout manager we got a response
-	cr.timeoutManager.RegisterResponse(validatorID, chainID, uniqueRequestID, request.msgType, latency)
-
-	// Pass the response to the chain
-	chain.Chits(validatorID, requestID, votes, onFinishedHandling)
-}
-
-// AppRequest routes an incoming application-level request from the given node
-// to the consensus engine working on the given chain
-func (cr *ChainRouter) AppRequest(
-	nodeID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	deadline time.Time,
-	appRequestBytes []byte,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(nodeID) {
-		cr.log.Debug("AppRequest(%s, %s, %d) dropped", nodeID, chainID, requestID)
-		cr.log.Verbo("dropped message: %s", formatting.DumpBytes{Bytes: appRequestBytes})
-		onFinishedHandling()
-		return
-	}
-
-	// Pass the message to the chain
-	chain.AppRequest(nodeID, requestID, deadline, appRequestBytes, onFinishedHandling)
-}
-
-// AppResponse routes an incoming application-level response from the given node
-// to the consensus engine working on the given chain
-func (cr *ChainRouter) AppResponse(
-	nodeID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-	appResponseBytes []byte,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(nodeID) {
-		cr.log.Debug("AppResponse(%s, %s, %d) dropped", nodeID, chainID, requestID)
-		cr.log.Verbo("dropped message: %s", formatting.DumpBytes{Bytes: appResponseBytes})
-		onFinishedHandling()
-		return
-	}
-
-	uniqueRequestID := cr.createRequestID(nodeID, chainID, requestID, constants.AppRequestMsg)
-
-	// Mark that an outstanding request has been fulfilled
-	requestIntf, exists := cr.timedRequests.Get(uniqueRequestID)
-	if !exists {
-		// We didn't request this message. Ignore.
-		onFinishedHandling()
-		return
-	}
-	request := requestIntf.(requestEntry)
-	cr.removeRequest(uniqueRequestID)
-
-	// Calculate how long it took [nodeID] to reply
-	latency := cr.clock.Time().Sub(request.time)
-
-	// Tell the timeout manager we got a response
-	cr.timeoutManager.RegisterResponse(nodeID, chainID, uniqueRequestID, request.msgType, latency)
-
-	// Pass the response to the chain
-	chain.AppResponse(nodeID, requestID, appResponseBytes, onFinishedHandling)
-}
-
-// AppRequestFailed notifies the given chain that it will not receive a response to its request
-// with the given ID to the given node.
-func (cr *ChainRouter) AppRequestFailed(nodeID ids.ShortID, chainID ids.ID, requestID uint32) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	uniqueRequestID := cr.createRequestID(nodeID, chainID, requestID, constants.AppRequestMsg)
-
-	// Remove the outstanding request
-	cr.removeRequest(uniqueRequestID)
-
-	chain, exists := cr.chains[chainID]
-	if !exists {
-		cr.log.Debug("AppRequestFailed(%s, %s, %d) dropped due to unknown chain", nodeID, chainID, requestID)
-		return
-	}
-	// Pass the response to the chain
-	chain.AppRequestFailed(nodeID, requestID)
-}
-
-// AppGossip routes an incoming application-level gossip message from the given node
-// to the consensus engine working on the given chain
-func (cr *ChainRouter) AppGossip(
-	nodeID ids.ShortID,
-	chainID ids.ID,
-	appGossipBytes []byte,
-	onFinishedHandling func(),
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	chain, exists := cr.chains[chainID]
-	if !exists || !chain.isValidator(nodeID) {
-		cr.log.Debug("AppGossip(%s, %s) dropped", nodeID, chainID)
-		cr.log.Verbo("dropped message: %s", formatting.DumpBytes{Bytes: appGossipBytes})
-		onFinishedHandling()
-		return
-	}
-
-	// Pass the message to the chain
-	chain.AppGossip(nodeID, appGossipBytes, onFinishedHandling)
-}
-
-// QueryFailed routes an incoming QueryFailed message from the validator with ID [validatorID]
-// to the consensus engine working on the chain with ID [chainID]
-func (cr *ChainRouter) QueryFailed(
-	validatorID ids.ShortID,
-	chainID ids.ID,
-	requestID uint32,
-) {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
-
-	// Create the request ID of the request we sent that this message is (allegedly) in response to.
-	// Note that we treat PullQueryMsg and PushQueryMsg the same for the sake of creating request IDs.
-	// See [createRequestID].
-	uniqueRequestID := cr.createRequestID(validatorID, chainID, requestID, constants.PullQueryMsg)
-
-	// Remove the outstanding request
-	cr.removeRequest(uniqueRequestID)
-
-	chain, exists := cr.chains[chainID]
-	if !exists {
-		cr.log.Debug("QueryFailed(%s, %s, %d) dropped due to unknown chain", validatorID, chainID, requestID)
-		return
-	}
-	// Pass the response to the chain
-	chain.QueryFailed(validatorID, requestID)
 }
 
 // Connected routes an incoming notification that a validator was just connected
-func (cr *ChainRouter) Connected(validatorID ids.ShortID) {
+func (cr *ChainRouter) Connected(nodeID ids.NodeID, nodeVersion *version.Application, subnetID ids.ID) {
 	cr.lock.Lock()
 	defer cr.lock.Unlock()
 
-	cr.peers.Add(validatorID)
-	// If this validator is benched on any chain, treat them as disconnected on all chains
-	if _, benched := cr.benched[validatorID]; benched {
+	if cr.closing {
+		cr.log.Debug("dropping connected message",
+			zap.Stringer("nodeID", nodeID),
+			zap.Error(errClosing),
+		)
 		return
 	}
 
-	// TODO: fire up an event when validator state changes i.e when they leave set, disconnect.
-	// we cannot put a subnet-only validator check here since Disconnected would not be handled properly.
-	for _, chain := range cr.chains {
-		chain.Connected(validatorID)
+	connectedPeer, exists := cr.peers[nodeID]
+	if !exists {
+		connectedPeer = &peer{
+			version: nodeVersion,
+		}
+		cr.peers[nodeID] = connectedPeer
+	}
+	connectedPeer.trackedSubnets.Add(subnetID)
+
+	// If this validator is benched on any chain, treat them as disconnected on all chains
+	if _, benched := cr.benched[nodeID]; benched {
+		return
+	}
+
+	msg := message.InternalConnected(nodeID, nodeVersion)
+
+	// TODO: fire up an event when validator state changes i.e when they leave
+	// set, disconnect. we cannot put an L1 validator check here since
+	// Disconnected would not be handled properly.
+	//
+	// When sybil protection is disabled, we only want this clause to happen
+	// once. Therefore, we only update the chains during the connection of the
+	// primary network, which is guaranteed to happen for every peer.
+	if cr.sybilProtectionEnabled || subnetID == constants.PrimaryNetworkID {
+		for _, chain := range cr.chainHandlers {
+			// If sybil protection is disabled, send a Connected message to
+			// every chain when connecting to the primary network.
+			if subnetID == chain.Context().SubnetID || !cr.sybilProtectionEnabled {
+				chain.Push(
+					context.TODO(),
+					handler.Message{
+						InboundMessage: msg,
+						EngineType:     p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+					},
+				)
+			}
+		}
 	}
 }
 
 // Disconnected routes an incoming notification that a validator was connected
-func (cr *ChainRouter) Disconnected(validatorID ids.ShortID) {
+func (cr *ChainRouter) Disconnected(nodeID ids.NodeID) {
 	cr.lock.Lock()
 	defer cr.lock.Unlock()
 
-	cr.peers.Remove(validatorID)
-	if _, benched := cr.benched[validatorID]; benched {
+	if cr.closing {
+		cr.log.Debug("dropping disconnected message",
+			zap.Stringer("nodeID", nodeID),
+			zap.Error(errClosing),
+		)
 		return
 	}
 
-	// TODO: fire up an event when validator state changes i.e when they leave set, disconnect.
-	// we cannot put a subnet-only validator check here since if a validator connects then it leaves validator-set, it would not be disconnected properly.
-	for _, chain := range cr.chains {
-		chain.Disconnected(validatorID)
+	peer := cr.peers[nodeID]
+	delete(cr.peers, nodeID)
+	if _, benched := cr.benched[nodeID]; benched {
+		return
+	}
+
+	msg := message.InternalDisconnected(nodeID)
+
+	// TODO: fire up an event when validator state changes i.e when they leave
+	// set, disconnect. we cannot put an L1 validator check here since
+	// if a validator connects then it leaves validator-set, it would not be
+	// disconnected properly.
+	for _, chain := range cr.chainHandlers {
+		if peer.trackedSubnets.Contains(chain.Context().SubnetID) || !cr.sybilProtectionEnabled {
+			chain.Push(
+				context.TODO(),
+				handler.Message{
+					InboundMessage: msg,
+					EngineType:     p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+				})
+		}
 	}
 }
 
 // Benched routes an incoming notification that a validator was benched
-func (cr *ChainRouter) Benched(chainID ids.ID, validatorID ids.ShortID) {
+func (cr *ChainRouter) Benched(chainID ids.ID, nodeID ids.NodeID) {
 	cr.lock.Lock()
 	defer cr.lock.Unlock()
 
-	benchedChains, exists := cr.benched[validatorID]
+	if cr.closing {
+		cr.log.Debug("dropping benched message",
+			zap.Stringer("nodeID", nodeID),
+			zap.Stringer("chainID", chainID),
+			zap.Error(errClosing),
+		)
+		return
+	}
+
+	benchedChains, exists := cr.benched[nodeID]
 	benchedChains.Add(chainID)
-	cr.benched[validatorID] = benchedChains
-	if exists || !cr.peers.Contains(validatorID) {
+	cr.benched[nodeID] = benchedChains
+	peer, hasPeer := cr.peers[nodeID]
+	if exists || !hasPeer {
 		// If the set already existed, then the node was previously benched.
 		return
 	}
 
-	for _, chain := range cr.chains {
-		chain.Disconnected(validatorID)
+	// This will disconnect the node from all subnets when issued to P-chain.
+	// Even if there is no chain in the subnet.
+	msg := message.InternalDisconnected(nodeID)
+
+	for _, chain := range cr.chainHandlers {
+		if peer.trackedSubnets.Contains(chain.Context().SubnetID) || !cr.sybilProtectionEnabled {
+			chain.Push(
+				context.TODO(),
+				handler.Message{
+					InboundMessage: msg,
+					EngineType:     p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+				})
+		}
 	}
 }
 
 // Unbenched routes an incoming notification that a validator was just unbenched
-func (cr *ChainRouter) Unbenched(chainID ids.ID, validatorID ids.ShortID) {
+func (cr *ChainRouter) Unbenched(chainID ids.ID, nodeID ids.NodeID) {
 	cr.lock.Lock()
 	defer cr.lock.Unlock()
 
-	benchedChains := cr.benched[validatorID]
-	benchedChains.Remove(chainID)
-	if benchedChains.Len() == 0 {
-		delete(cr.benched, validatorID)
-	} else {
-		cr.benched[validatorID] = benchedChains
-		return // This node is still benched
-	}
-
-	if !cr.peers.Contains(validatorID) {
+	if cr.closing {
+		cr.log.Debug("dropping unbenched message",
+			zap.Stringer("nodeID", nodeID),
+			zap.Stringer("chainID", chainID),
+			zap.Error(errClosing),
+		)
 		return
 	}
 
-	for _, chain := range cr.chains {
-		chain.Connected(validatorID)
+	benchedChains := cr.benched[nodeID]
+	benchedChains.Remove(chainID)
+	if benchedChains.Len() != 0 {
+		cr.benched[nodeID] = benchedChains
+		return // This node is still benched
 	}
-}
 
-// Gossip accepted containers
-func (cr *ChainRouter) Gossip() {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
+	delete(cr.benched, nodeID)
 
-	for _, chain := range cr.chains {
-		chain.Gossip()
+	peer, found := cr.peers[nodeID]
+	if !found {
+		return
 	}
-}
 
-// EndInterval notifies the chains that the current CPU interval has ended
-// TODO remove?
-func (cr *ChainRouter) EndInterval() {
-	cr.lock.Lock()
-	defer cr.lock.Unlock()
+	msg := message.InternalConnected(nodeID, peer.version)
 
-	for _, chain := range cr.chains {
-		chain.endInterval()
+	for _, chain := range cr.chainHandlers {
+		if peer.trackedSubnets.Contains(chain.Context().SubnetID) || !cr.sybilProtectionEnabled {
+			chain.Push(
+				context.TODO(),
+				handler.Message{
+					InboundMessage: msg,
+					EngineType:     p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+				})
+		}
 	}
 }
 
 // HealthCheck returns results of router health checks. Returns:
 // 1) Information about health check results
 // 2) An error if the health check reports unhealthy
-func (cr *ChainRouter) HealthCheck() (interface{}, error) {
+func (cr *ChainRouter) HealthCheck(context.Context) (interface{}, error) {
 	cr.lock.Lock()
 	defer cr.lock.Unlock()
 
 	numOutstandingReqs := cr.timedRequests.Len()
-	healthy := numOutstandingReqs <= cr.healthConfig.MaxOutstandingRequests
+	isOutstandingReqs := numOutstandingReqs <= cr.healthConfig.MaxOutstandingRequests
+	healthy := isOutstandingReqs
 	details := map[string]interface{}{
 		"outstandingRequests": numOutstandingReqs,
 	}
@@ -989,32 +686,86 @@ func (cr *ChainRouter) HealthCheck() (interface{}, error) {
 	now := cr.clock.Time()
 	processingRequest := now
 	if _, longestRunning, exists := cr.timedRequests.Oldest(); exists {
-		processingRequest = longestRunning.(requestEntry).time
+		processingRequest = longestRunning.time
 	}
 	timeReqRunning := now.Sub(processingRequest)
-	healthy = healthy && timeReqRunning <= cr.healthConfig.MaxOutstandingDuration
+	isOutstanding := timeReqRunning <= cr.healthConfig.MaxOutstandingDuration
+	healthy = healthy && isOutstanding
 	details["longestRunningRequest"] = timeReqRunning.String()
 	cr.metrics.longestRunningRequest.Set(float64(timeReqRunning))
 
 	if !healthy {
+		var errorReasons []string
+		if !isOutstandingReqs {
+			errorReasons = append(errorReasons, fmt.Sprintf("number of outstanding requests %d > %d", numOutstandingReqs, cr.healthConfig.MaxOutstandingRequests))
+		}
+		if !isOutstanding {
+			errorReasons = append(errorReasons, fmt.Sprintf("time for outstanding requests %s > %s", timeReqRunning, cr.healthConfig.MaxOutstandingDuration))
+		}
 		// The router is not healthy
-		return details, errUnhealthy
+		return details, fmt.Errorf("the router is not healthy reason: %s", strings.Join(errorReasons, ", "))
 	}
 	return details, nil
 }
 
-// Assumes [cr.lock] is held.
-// Assumes [constants.msgType] is an alias of byte.
-func (cr *ChainRouter) createRequestID(nodeID ids.ShortID, chainID ids.ID, requestID uint32, msgType constants.MsgType) ids.ID {
-	// If we receive Chits, they may be in response to either a PullQuery or a PushQuery.
-	// Treat PullQuery and PushQuery messages as being the same for the sake of validating
-	// that Chits we receive are in response to a query (either push or pull) that we sent.
-	if msgType == constants.PullQueryMsg {
-		msgType = constants.PushQueryMsg
+// RemoveChain removes the specified chain so that incoming
+// messages can't be routed to it
+func (cr *ChainRouter) removeChain(ctx context.Context, chainID ids.ID) {
+	cr.lock.Lock()
+	chain, exists := cr.chainHandlers[chainID]
+	if !exists {
+		cr.log.Debug("can't remove unknown chain",
+			zap.Stringer("chainID", chainID),
+		)
+		cr.lock.Unlock()
+		return
 	}
-	copy(cr.requestIDBytes, nodeID[:])
-	copy(cr.requestIDBytes[hashing.HashLen:], chainID[:])
-	binary.BigEndian.PutUint32(cr.requestIDBytes[2*hashing.HashLen:], requestID)
-	cr.requestIDBytes[2*hashing.HashLen+wrappers.IntLen] = byte(msgType)
-	return hashing.ComputeHash256Array(cr.requestIDBytes)
+	delete(cr.chainHandlers, chainID)
+	cr.lock.Unlock()
+
+	chain.Stop(ctx)
+
+	ctx, cancel := context.WithTimeout(ctx, cr.closeTimeout)
+	shutdownDuration, err := chain.AwaitStopped(ctx)
+	cancel()
+
+	chainLog := chain.Context().Log
+	if err != nil {
+		chainLog.Warn("timed out while shutting down",
+			zap.String("stack", utils.GetStacktrace(true)),
+			zap.Error(err),
+		)
+	} else {
+		chainLog.Info("chain shutdown",
+			zap.Duration("shutdownDuration", shutdownDuration),
+		)
+	}
+
+	if cr.onFatal != nil && cr.criticalChains.Contains(chainID) {
+		go cr.onFatal(1)
+	}
+}
+
+func (cr *ChainRouter) clearRequest(
+	op message.Op,
+	nodeID ids.NodeID,
+	chainID ids.ID,
+	requestID uint32,
+) (ids.RequestID, *requestEntry) {
+	// Create the request ID of the request we sent that this message is (allegedly) in response to.
+	uniqueRequestID := ids.RequestID{
+		NodeID:    nodeID,
+		ChainID:   chainID,
+		RequestID: requestID,
+		Op:        byte(op),
+	}
+	// Mark that an outstanding request has been fulfilled
+	request, exists := cr.timedRequests.Get(uniqueRequestID)
+	if !exists {
+		return uniqueRequestID, nil
+	}
+
+	cr.timedRequests.Delete(uniqueRequestID)
+	cr.metrics.outstandingRequests.Set(float64(cr.timedRequests.Len()))
+	return uniqueRequestID, request
 }

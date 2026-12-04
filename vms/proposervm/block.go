@@ -1,22 +1,33 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package proposervm
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"time"
 
+	"go.uber.org/zap"
+
+	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/snow/choices"
+	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
+	"github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/vms/proposervm/acp181"
 	"github.com/ava-labs/avalanchego/vms/proposervm/block"
 	"github.com/ava-labs/avalanchego/vms/proposervm/proposer"
+
+	smblock "github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 )
 
 const (
 	// allowable block issuance in the future
-	maxSkew = 10 * time.Second
+	maxSkew                         = 10 * time.Second
+	bootstrappingWarningGracePeriod = 5 * time.Minute
 )
 
 var (
@@ -27,9 +38,13 @@ var (
 	errPChainHeightNotMonotonic = errors.New("non monotonically increasing P-chain height")
 	errPChainHeightNotReached   = errors.New("block P-chain height larger than current P-chain height")
 	errTimeTooAdvanced          = errors.New("time is too far advanced")
+	errEpochMismatch            = errors.New("epoch mismatch")
 	errProposerWindowNotStarted = errors.New("proposer window hasn't started")
+	errUnexpectedProposer       = errors.New("unexpected proposer for current window")
+	errProposerMismatch         = errors.New("proposer mismatch")
 	errProposersNotActivated    = errors.New("proposers haven't been activated yet")
 	errPChainHeightTooLow       = errors.New("block P-chain height is too low")
+	errEpochNotZero             = errors.New("epoch must not be provided prior to granite")
 )
 
 type Block interface {
@@ -37,19 +52,27 @@ type Block interface {
 
 	getInnerBlk() snowman.Block
 
-	verifyPreForkChild(child *preForkBlock) error
-	verifyPostForkChild(child *postForkBlock) error
-	verifyPostForkOption(child *postForkOption) error
+	// After a state sync, we may need to update last accepted block data
+	// without propagating any changes to the innerVM.
+	// acceptOuterBlk and acceptInnerBlk allow controlling acceptance of outer
+	// and inner blocks.
+	acceptOuterBlk() error
+	acceptInnerBlk(context.Context) error
 
-	buildChild() (Block, error)
+	verifyPreForkChild(ctx context.Context, child *preForkBlock) error
+	verifyPostForkChild(ctx context.Context, child *postForkBlock) error
+	verifyPostForkOption(ctx context.Context, child *postForkOption) error
 
-	pChainHeight() (uint64, error)
+	buildChild(context.Context) (Block, error)
+
+	pChainHeight(context.Context) (uint64, error)
+	pChainEpoch(context.Context) (block.Epoch, error)
+	selectChildPChainHeight(context.Context) (uint64, error)
 }
 
 type PostForkBlock interface {
 	Block
 
-	setStatus(choices.Status)
 	getStatelessBlk() block.Block
 	setInnerBlk(snowman.Block)
 }
@@ -58,7 +81,6 @@ type PostForkBlock interface {
 type postForkCommonComponents struct {
 	vm       *VM
 	innerBlk snowman.Block
-	status   choices.Status
 }
 
 // Return the inner block's height
@@ -76,8 +98,15 @@ func (p *postForkCommonComponents) Height() uint64 {
 // 7) [child]'s timestamp is within its proposer's window
 // 8) [child] has a valid signature from its proposer
 // 9) [child]'s inner block is valid
-func (p *postForkCommonComponents) Verify(parentTimestamp time.Time, parentPChainHeight uint64, child *postForkBlock) error {
-	if err := verifyIsNotOracleBlock(p.innerBlk); err != nil {
+// 10) [child] has the expected epoch
+func (p *postForkCommonComponents) Verify(
+	ctx context.Context,
+	parentTimestamp time.Time,
+	parentPChainHeight uint64,
+	parentEpoch block.Epoch,
+	child *postForkBlock,
+) error {
+	if err := verifyIsNotOracleBlock(ctx, p.innerBlk); err != nil {
 		return err
 	}
 
@@ -102,50 +131,81 @@ func (p *postForkCommonComponents) Verify(parentTimestamp time.Time, parentPChai
 		return errTimeTooAdvanced
 	}
 
-	// If the node is currently bootstrapping - we don't assume that the P-chain
-	// has been synced up to this point yet.
-	if p.vm.ctx.IsBootstrapped() {
-		childID := child.ID()
-		currentPChainHeight, err := p.vm.ctx.ValidatorState.GetCurrentHeight()
+	childEpoch := child.PChainEpoch()
+	if p.vm.consensusState == snow.NormalOp {
+		// Some L1s that missed the Granite upgrade accepted blocks without
+		// epochs enabled. By enforcing this check only after syncing, new nodes
+		// are able to join the network.
+		if expected := acp181.NewEpoch(p.vm.Upgrades, parentPChainHeight, parentEpoch, parentTimestamp, childTimestamp); childEpoch != expected {
+			return fmt.Errorf("%w: epoch %v != expected %v", errEpochMismatch, childEpoch, expected)
+		}
+
+		// If the node is currently syncing - we don't assume that the P-chain
+		// has been synced up to this point yet.
+		currentPChainHeight, err := p.vm.ctx.ValidatorState.GetCurrentHeight(ctx)
 		if err != nil {
-			p.vm.ctx.Log.Error("failed to get current P-Chain height while processing %s: %s",
-				childID, err)
+			logUnexpectedPChainError(p.vm.ctx.Log, err, "block verification failed",
+				zap.String("reason", "failed to get current P-Chain height"),
+				zap.Stringer("blkID", child.ID()),
+			)
 			return err
 		}
 		if childPChainHeight > currentPChainHeight {
-			return errPChainHeightNotReached
+			return fmt.Errorf("%w: %d > %d",
+				errPChainHeightNotReached,
+				childPChainHeight,
+				currentPChainHeight,
+			)
 		}
 
-		childHeight := child.Height()
-		proposerID := child.Proposer()
-		minDelay, err := p.vm.Windower.Delay(childHeight, parentPChainHeight, proposerID)
+		var shouldHaveProposer bool
+		if p.vm.Upgrades.IsDurangoActivated(parentTimestamp) {
+			shouldHaveProposer, err = p.verifyPostDurangoBlockDelay(ctx, parentTimestamp, parentPChainHeight, child)
+		} else {
+			shouldHaveProposer, err = p.verifyPreDurangoBlockDelay(ctx, parentTimestamp, parentPChainHeight, child)
+		}
 		if err != nil {
 			return err
 		}
 
-		delay := childTimestamp.Sub(parentTimestamp)
-		if delay < minDelay {
-			return errProposerWindowNotStarted
+		hasProposer := child.SignedBlock.Proposer() != ids.EmptyNodeID
+		if shouldHaveProposer != hasProposer {
+			return fmt.Errorf("%w: shouldHaveProposer (%v) != hasProposer (%v)", errProposerMismatch, shouldHaveProposer, hasProposer)
 		}
 
-		// Verify the signature of the node
-		shouldHaveProposer := delay < proposer.MaxDelay
-		if err := child.SignedBlock.Verify(shouldHaveProposer, p.vm.ctx.ChainID); err != nil {
-			return err
-		}
-
-		p.vm.ctx.Log.Debug("verified post-fork block %s - parent timestamp %v, expected delay %v, block timestamp %v",
-			childID, parentTimestamp, minDelay, childTimestamp)
+		p.vm.ctx.Log.Debug("verified post-fork block",
+			zap.Stringer("blkID", child.ID()),
+			zap.Time("parentTimestamp", parentTimestamp),
+			zap.Time("blockTimestamp", childTimestamp),
+		)
 	}
 
-	return p.vm.verifyAndRecordInnerBlk(child)
+	var contextPChainHeight uint64
+	switch {
+	case p.vm.Upgrades.IsGraniteActivated(childTimestamp):
+		contextPChainHeight = childEpoch.PChainHeight
+	case p.vm.Upgrades.IsEtnaActivated(childTimestamp):
+		contextPChainHeight = childPChainHeight
+	default:
+		contextPChainHeight = parentPChainHeight
+	}
+
+	return p.vm.verifyAndRecordInnerBlk(
+		ctx,
+		&smblock.Context{
+			PChainHeight: contextPChainHeight,
+		},
+		child,
+	)
 }
 
 // Return the child (a *postForkBlock) of this block
 func (p *postForkCommonComponents) buildChild(
+	ctx context.Context,
 	parentID ids.ID,
 	parentTimestamp time.Time,
 	parentPChainHeight uint64,
+	parentEpoch block.Epoch,
 ) (Block, error) {
 	// Child's timestamp is the later of now and this block's timestamp
 	newTimestamp := p.vm.Time().Truncate(time.Second)
@@ -155,66 +215,91 @@ func (p *postForkCommonComponents) buildChild(
 
 	// The child's P-Chain height is proposed as the optimal P-Chain height that
 	// is at least the parent's P-Chain height
-	pChainHeight, err := p.vm.optimalPChainHeight(parentPChainHeight)
+	pChainHeight, err := p.vm.selectChildPChainHeight(ctx, parentPChainHeight)
+	if err != nil {
+		logUnexpectedPChainError(p.vm.ctx.Log, err, "unexpected build block failure",
+			zap.String("reason", "failed to calculate optimal P-chain height"),
+			zap.Stringer("parentID", parentID),
+		)
+		return nil, err
+	}
+
+	var shouldBuildSignedBlock bool
+	if p.vm.Upgrades.IsDurangoActivated(parentTimestamp) {
+		shouldBuildSignedBlock, err = p.shouldBuildSignedBlockPostDurango(
+			ctx,
+			parentID,
+			parentTimestamp,
+			parentPChainHeight,
+			newTimestamp,
+		)
+	} else {
+		shouldBuildSignedBlock, err = p.shouldBuildSignedBlockPreDurango(
+			ctx,
+			parentID,
+			parentTimestamp,
+			parentPChainHeight,
+			newTimestamp,
+		)
+	}
 	if err != nil {
 		return nil, err
 	}
 
-	delay := newTimestamp.Sub(parentTimestamp)
-	if delay < proposer.MaxDelay {
-		parentHeight := p.innerBlk.Height()
-		proposerID := p.vm.ctx.NodeID
-		minDelay, err := p.vm.Windower.Delay(parentHeight+1, parentPChainHeight, proposerID)
-		if err != nil {
-			return nil, err
-		}
+	epoch := acp181.NewEpoch(p.vm.Upgrades, parentPChainHeight, parentEpoch, parentTimestamp, newTimestamp)
 
-		if delay < minDelay {
-			// It's not our turn to propose a block yet. This is likely caused
-			// by having previously notified the consensus engine to attempt to
-			// build a block on top of a block that is no longer the preferred
-			// block.
-			p.vm.ctx.Log.Debug("build block dropped; parent timestamp %s, expected delay %s, block timestamp %s",
-				parentTimestamp, minDelay, newTimestamp)
-
-			// In case the inner VM only issued one pendingTxs message, we
-			// should attempt to re-handle that once it is our turn to build the
-			// block.
-			p.vm.notifyInnerBlockReady()
-			return nil, errProposerWindowNotStarted
-		}
+	var contextPChainHeight uint64
+	switch {
+	case p.vm.Upgrades.IsGraniteActivated(newTimestamp):
+		contextPChainHeight = epoch.PChainHeight
+	case p.vm.Upgrades.IsEtnaActivated(newTimestamp):
+		contextPChainHeight = pChainHeight
+	default:
+		contextPChainHeight = parentPChainHeight
 	}
 
-	innerBlock, err := p.vm.ChainVM.BuildBlock()
+	var innerBlock snowman.Block
+	if p.vm.blockBuilderVM != nil {
+		innerBlock, err = p.vm.blockBuilderVM.BuildBlockWithContext(ctx, &smblock.Context{
+			PChainHeight: contextPChainHeight,
+		})
+	} else {
+		innerBlock, err = p.vm.ChainVM.BuildBlock(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
 
 	// Build the child
 	var statelessChild block.SignedBlock
-	if delay >= proposer.MaxDelay {
-		statelessChild, err = block.BuildUnsigned(
-			parentID,
-			newTimestamp,
-			pChainHeight,
-			innerBlock.Bytes(),
-		)
-		if err != nil {
-			return nil, err
-		}
-	} else {
+	if shouldBuildSignedBlock {
 		statelessChild, err = block.Build(
 			parentID,
 			newTimestamp,
 			pChainHeight,
-			p.vm.ctx.StakingCertLeaf,
+			epoch,
+			p.vm.StakingCertLeaf,
 			innerBlock.Bytes(),
 			p.vm.ctx.ChainID,
-			p.vm.ctx.StakingLeafSigner,
+			p.vm.StakingLeafSigner,
 		)
-		if err != nil {
-			return nil, err
-		}
+	} else {
+		statelessChild, err = block.BuildUnsigned(
+			parentID,
+			newTimestamp,
+			pChainHeight,
+			epoch,
+			innerBlock.Bytes(),
+		)
+	}
+	if err != nil {
+		p.vm.ctx.Log.Error("unexpected build block failure",
+			zap.String("reason", "failed to generate proposervm block header"),
+			zap.Stringer("parentID", parentID),
+			zap.Stringer("blkID", innerBlock.ID()),
+			zap.Error(err),
+		)
+		return nil, err
 	}
 
 	child := &postForkBlock{
@@ -222,14 +307,19 @@ func (p *postForkCommonComponents) buildChild(
 		postForkCommonComponents: postForkCommonComponents{
 			vm:       p.vm,
 			innerBlk: innerBlock,
-			status:   choices.Processing,
 		},
 	}
 
-	p.vm.ctx.Log.Info("built block %s - parent timestamp %v, block timestamp %v",
-		child.ID(), parentTimestamp, newTimestamp)
-	// Persist the child
-	return child, p.vm.storePostForkBlock(child)
+	p.vm.ctx.Log.Info("built block",
+		zap.Stringer("blkID", child.ID()),
+		zap.Stringer("innerBlkID", innerBlock.ID()),
+		zap.Uint64("height", child.Height()),
+		zap.Uint64("pChainHeight", pChainHeight),
+		zap.Time("parentTimestamp", parentTimestamp),
+		zap.Time("blockTimestamp", newTimestamp),
+		zap.Reflect("epoch", epoch),
+	)
+	return child, nil
 }
 
 func (p *postForkCommonComponents) getInnerBlk() snowman.Block {
@@ -240,27 +330,221 @@ func (p *postForkCommonComponents) setInnerBlk(innerBlk snowman.Block) {
 	p.innerBlk = innerBlk
 }
 
-func verifyIsOracleBlock(b snowman.Block) error {
+func verifyIsOracleBlock(ctx context.Context, b snowman.Block) error {
 	oracle, ok := b.(snowman.OracleBlock)
 	if !ok {
-		return errUnexpectedBlockType
+		return fmt.Errorf(
+			"%w: expected block %s to be a snowman.OracleBlock but it's a %T",
+			errUnexpectedBlockType, b.ID(), b,
+		)
 	}
-	_, err := oracle.Options()
+	_, err := oracle.Options(ctx)
 	return err
 }
 
-func verifyIsNotOracleBlock(b snowman.Block) error {
+func verifyIsNotOracleBlock(ctx context.Context, b snowman.Block) error {
 	oracle, ok := b.(snowman.OracleBlock)
 	if !ok {
 		return nil
 	}
-	_, err := oracle.Options()
+	_, err := oracle.Options(ctx)
 	switch err {
 	case nil:
-		return errUnexpectedBlockType
+		return fmt.Errorf(
+			"%w: expected block %s not to be an oracle block but it's a %T",
+			errUnexpectedBlockType, b.ID(), b,
+		)
 	case snowman.ErrNotOracle:
 		return nil
 	default:
 		return err
 	}
+}
+
+func (p *postForkCommonComponents) verifyPreDurangoBlockDelay(
+	ctx context.Context,
+	parentTimestamp time.Time,
+	parentPChainHeight uint64,
+	blk *postForkBlock,
+) (bool, error) {
+	var (
+		blkTimestamp = blk.Timestamp()
+		childHeight  = blk.Height()
+		proposerID   = blk.Proposer()
+	)
+	minDelay, err := p.vm.Windower.Delay(
+		ctx,
+		childHeight,
+		parentPChainHeight,
+		proposerID,
+		proposer.MaxVerifyWindows,
+	)
+	if err != nil {
+		p.vm.ctx.Log.Error("unexpected block verification failure",
+			zap.String("reason", "failed to calculate required timestamp delay"),
+			zap.Stringer("blkID", blk.ID()),
+			zap.Error(err),
+		)
+		return false, err
+	}
+
+	delay := blkTimestamp.Sub(parentTimestamp)
+	if delay < minDelay {
+		return false, fmt.Errorf("%w: delay %s < minDelay %s", errProposerWindowNotStarted, delay, minDelay)
+	}
+
+	return delay < proposer.MaxVerifyDelay, nil
+}
+
+func (p *postForkCommonComponents) verifyPostDurangoBlockDelay(
+	ctx context.Context,
+	parentTimestamp time.Time,
+	parentPChainHeight uint64,
+	blk *postForkBlock,
+) (bool, error) {
+	var (
+		blkTimestamp = blk.Timestamp()
+		blkHeight    = blk.Height()
+		currentSlot  = proposer.TimeToSlot(parentTimestamp, blkTimestamp)
+		proposerID   = blk.Proposer()
+	)
+	// populate the slot for the block.
+	blk.slot = &currentSlot
+
+	// find the expected proposer
+	expectedProposerID, err := p.vm.Windower.ExpectedProposer(
+		ctx,
+		blkHeight,
+		parentPChainHeight,
+		currentSlot,
+	)
+	switch {
+	case errors.Is(err, proposer.ErrAnyoneCanPropose):
+		return false, nil // block should be unsigned
+	case err != nil:
+		logUnexpectedPChainError(p.vm.ctx.Log, err, "unexpected block verification failure",
+			zap.String("reason", "failed to calculate expected proposer"),
+			zap.Stringer("blkID", blk.ID()),
+		)
+		return false, err
+	case expectedProposerID == proposerID:
+		return true, nil // block should be signed
+	default:
+		return false, fmt.Errorf("%w: slot %d expects %s", errUnexpectedProposer, currentSlot, expectedProposerID)
+	}
+}
+
+func (p *postForkCommonComponents) shouldBuildSignedBlockPostDurango(
+	ctx context.Context,
+	parentID ids.ID,
+	parentTimestamp time.Time,
+	parentPChainHeight uint64,
+	newTimestamp time.Time,
+) (bool, error) {
+	parentHeight := p.innerBlk.Height()
+	currentSlot := proposer.TimeToSlot(parentTimestamp, newTimestamp)
+	expectedProposerID, err := p.vm.Windower.ExpectedProposer(
+		ctx,
+		parentHeight+1,
+		parentPChainHeight,
+		currentSlot,
+	)
+	switch {
+	case errors.Is(err, proposer.ErrAnyoneCanPropose):
+		return false, nil // build an unsigned block
+	case errors.Is(err, validators.ErrUnfinalizedHeight):
+		p.logWarnOrError()("build block failed, validator set not yet finalized",
+			zap.String("reason", "failed to calculate expected proposer"),
+			zap.Uint64("parentPChainHeight", parentPChainHeight),
+			zap.Stringer("parentID", parentID),
+			zap.Error(err),
+		)
+		return false, err
+	case err != nil:
+		logUnexpectedPChainError(p.vm.ctx.Log, err, "unexpected build block failure",
+			zap.String("reason", "failed to calculate expected proposer"),
+			zap.Stringer("parentID", parentID),
+		)
+		return false, err
+	case expectedProposerID == p.vm.ctx.NodeID:
+		return true, nil // build a signed block
+	}
+
+	// It's not our turn to propose a block yet. This is likely caused by having
+	// previously notified the consensus engine to attempt to build a block on
+	// top of a block that is no longer the preferred block.
+	p.vm.ctx.Log.Debug("build block dropped",
+		zap.Time("parentTimestamp", parentTimestamp),
+		zap.Time("blockTimestamp", newTimestamp),
+		zap.Uint64("slot", currentSlot),
+		zap.Stringer("expectedProposer", expectedProposerID),
+	)
+	return false, fmt.Errorf("%w: slot %d expects %s", errUnexpectedProposer, currentSlot, expectedProposerID)
+}
+
+func (p *postForkCommonComponents) shouldBuildSignedBlockPreDurango(
+	ctx context.Context,
+	parentID ids.ID,
+	parentTimestamp time.Time,
+	parentPChainHeight uint64,
+	newTimestamp time.Time,
+) (bool, error) {
+	delay := newTimestamp.Sub(parentTimestamp)
+	if delay >= proposer.MaxBuildDelay {
+		return false, nil // time for any node to build an unsigned block
+	}
+
+	parentHeight := p.innerBlk.Height()
+	proposerID := p.vm.ctx.NodeID
+	minDelay, err := p.vm.Windower.Delay(ctx, parentHeight+1, parentPChainHeight, proposerID, proposer.MaxBuildWindows)
+	if err != nil {
+		p.vm.ctx.Log.Error("unexpected build block failure",
+			zap.String("reason", "failed to calculate required timestamp delay"),
+			zap.Stringer("parentID", parentID),
+			zap.Error(err),
+		)
+		return false, err
+	}
+
+	if delay >= minDelay {
+		// it's time for this node to propose a block. It'll be signed or
+		// unsigned depending on the delay
+		return delay < proposer.MaxVerifyDelay, nil
+	}
+
+	// It's not our turn to propose a block yet. This is likely caused by having
+	// previously notified the consensus engine to attempt to build a block on
+	// top of a block that is no longer the preferred block.
+	p.vm.ctx.Log.Debug("build block dropped",
+		zap.Time("parentTimestamp", parentTimestamp),
+		zap.Duration("minDelay", minDelay),
+		zap.Time("blockTimestamp", newTimestamp),
+	)
+	return false, fmt.Errorf("%w: delay %s < minDelay %s", errProposerWindowNotStarted, delay, minDelay)
+}
+
+func (p *postForkCommonComponents) logWarnOrError() func(msg string, fields ...zap.Field) {
+	timeSinceBootstrapping := p.vm.Clock.Time().Sub(p.vm.finishedBootstrappingAt)
+	if p.vm.finishedBootstrappingAt.IsZero() || timeSinceBootstrapping < bootstrappingWarningGracePeriod {
+		return p.vm.ctx.Log.Warn
+	}
+	return p.vm.ctx.Log.Error
+}
+
+// logUnexpectedPChainError logs an unexpected P-chain failure: Warn when err
+// wraps database.ErrClosed, Error otherwise.
+//
+// ErrClosed is expected during VM shutdown because the P-chain can stop and
+// close its DB before chains that consult it finish stopping. Logging at Warn
+// avoids noise in that normal path. If ErrClosed happens during normal
+// operation, the failure will still be surfaced elsewhere.
+func logUnexpectedPChainError(log logging.Logger, err error, msg string, fields ...zap.Field) {
+	// Caller skip so the caller field points at the call site, not here.
+	log = log.WithOptions(zap.AddCallerSkip(1))
+	fields = append(fields, zap.Error(err))
+	if errors.Is(err, database.ErrClosed) {
+		log.Warn(msg, fields...)
+		return
+	}
+	log.Error(msg, fields...)
 }

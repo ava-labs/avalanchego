@@ -1,432 +1,935 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package sender
 
 import (
-	"fmt"
-	"time"
+	"context"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/message"
+	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/networking/router"
 	"github.com/ava-labs/avalanchego/snow/networking/timeout"
-	"github.com/ava-labs/avalanchego/utils/constants"
-	"github.com/ava-labs/avalanchego/utils/formatting"
-	"github.com/prometheus/client_golang/prometheus"
+	"github.com/ava-labs/avalanchego/subnets"
+	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/utils/set"
 )
 
-// Sender is a wrapper around an ExternalSender.
+const opLabel = "op"
+
+var (
+	_ common.Sender = (*sender)(nil)
+
+	opLabels = []string{opLabel}
+)
+
+// sender is a wrapper around an ExternalSender.
 // Messages to this node are put directly into [router] rather than
 // being sent over the network via the wrapped ExternalSender.
-// Sender registers outbound requests with [router] so that [router]
+// sender registers outbound requests with [router] so that [router]
 // fires a timeout if we don't get a response to the request.
-type Sender struct {
-	ctx      *snow.Context
+type sender struct {
+	ctx        *snow.ConsensusContext
+	msgCreator message.OutboundMsgBuilder
+
 	sender   ExternalSender // Actually does the sending over the network
-	router   router.Router
+	router   router.InternalHandler
 	timeouts *timeout.Manager
 
-	// Request message type --> Counts how many of that request
-	// have failed because the node was benched
-	failedDueToBench map[constants.MsgType]prometheus.Counter
+	// Counts how many request have failed because the node was benched
+	failedDueToBench *prometheus.CounterVec // op
+
+	engineType p2p.EngineType
+	subnet     subnets.Subnet
 }
 
-// Initialize this sender
-func (s *Sender) Initialize(
-	ctx *snow.Context,
-	sender ExternalSender,
-	router router.Router,
+func New(
+	ctx *snow.ConsensusContext,
+	msgCreator message.OutboundMsgBuilder,
+	externalSender ExternalSender,
+	router router.InternalHandler,
 	timeouts *timeout.Manager,
-	metricsNamespace string,
-	metricsRegisterer prometheus.Registerer,
-) error {
-	s.ctx = ctx
-	s.sender = sender
-	s.router = router
-	s.timeouts = timeouts
-
-	// Register metrics
-	// Message type --> String representation for metrics
-	requestTypes := map[constants.MsgType]string{
-		constants.GetMsg:                 "get",
-		constants.GetAcceptedMsg:         "get_accepted",
-		constants.GetAcceptedFrontierMsg: "get_accepted_frontier",
-		constants.GetAncestorsMsg:        "get_ancestors",
-		constants.PullQueryMsg:           "pull_query",
-		constants.PushQueryMsg:           "push_query",
-		constants.AppRequestMsg:          "app_request",
-	}
-
-	s.failedDueToBench = make(map[constants.MsgType]prometheus.Counter, len(requestTypes))
-
-	for msgType, asStr := range requestTypes {
-		counter := prometheus.NewCounter(
+	engineType p2p.EngineType,
+	subnet subnets.Subnet,
+	reg prometheus.Registerer,
+) (common.Sender, error) {
+	s := &sender{
+		ctx:        ctx,
+		msgCreator: msgCreator,
+		sender:     externalSender,
+		router:     router,
+		timeouts:   timeouts,
+		failedDueToBench: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
-				Namespace: metricsNamespace,
-				Name:      fmt.Sprintf("%s_failed_benched", asStr),
-				Help:      fmt.Sprintf("# of times a %s request was not sent because the node was benched", asStr),
+				Name: "failed_benched",
+				Help: "requests dropped because a node was benched",
 			},
-		)
-		if err := metricsRegisterer.Register(counter); err != nil {
-			return fmt.Errorf("couldn't register metric for %s: %w", msgType, err)
-		}
-		s.failedDueToBench[msgType] = counter
+			opLabels,
+		),
+		engineType: engineType,
+		subnet:     subnet,
 	}
-	return nil
+	return s, reg.Register(s.failedDueToBench)
 }
 
-// Context of this sender
-func (s *Sender) Context() *snow.Context { return s.ctx }
-
-func (s *Sender) SendGetAcceptedFrontier(nodeIDs ids.ShortSet, requestID uint32) {
-	// Sending a message to myself. No need to send it over the network.
-	// Just put it right into the router. Asynchronously to avoid deadlock.
-	if nodeIDs.Contains(s.ctx.NodeID) {
-		nodeIDs.Remove(s.ctx.NodeID)
-		// Note that this timeout duration won't exactly match the one that gets registered. That's OK.
-		timeoutDuration := s.timeouts.TimeoutDuration()
-		// Tell the router to expect a reply message from this node
-		s.router.RegisterRequest(s.ctx.NodeID, s.ctx.ChainID, requestID, constants.GetAcceptedFrontierMsg)
-		go s.router.GetAcceptedFrontier(s.ctx.NodeID, s.ctx.ChainID, requestID, time.Now().Add(timeoutDuration), func() {})
-	}
-
-	// Try to send the messages over the network.
-	// Note that this timeout duration won't exactly match the one that gets
-	// registered. That's OK.
-	timeoutDuration := s.timeouts.TimeoutDuration()
-	s.sender.SendGetAcceptedFrontier(nodeIDs, s.ctx.ChainID, requestID, timeoutDuration)
-
-	// Tell the router to expect a reply message from these validators.
-	// We register timeouts for all validators, regardless of if the message
-	// failed to be sent, to avoid busy looping when disconnected from the
-	// internet
+func (s *sender) SendGetStateSummaryFrontier(ctx context.Context, nodeIDs set.Set[ids.NodeID], requestID uint32) {
+	ctx = context.WithoutCancel(ctx)
 	for nodeID := range nodeIDs {
-		s.router.RegisterRequest(nodeID, s.ctx.ChainID, requestID, constants.GetAcceptedFrontierMsg)
-	}
-}
-
-func (s *Sender) SendAcceptedFrontier(nodeID ids.ShortID, requestID uint32, containerIDs []ids.ID) {
-	if nodeID == s.ctx.NodeID {
-		go s.router.AcceptedFrontier(nodeID, s.ctx.ChainID, requestID, containerIDs, func() {})
-	} else {
-		s.sender.SendAcceptedFrontier(nodeID, s.ctx.ChainID, requestID, containerIDs)
-	}
-}
-
-func (s *Sender) SendGetAccepted(nodeIDs ids.ShortSet, requestID uint32, containerIDs []ids.ID) {
-	// Sending a message to myself. No need to send it over the network.
-	// Just put it right into the router. Asynchronously to avoid deadlock.
-	if nodeIDs.Contains(s.ctx.NodeID) {
-		nodeIDs.Remove(s.ctx.NodeID)
-		// Note that this timeout duration won't exactly match the one that gets registered. That's OK.
-		timeoutDuration := s.timeouts.TimeoutDuration()
-		// Tell the router to expect a reply message from this node
-		s.router.RegisterRequest(s.ctx.NodeID, s.ctx.ChainID, requestID, constants.GetAcceptedMsg)
-		go s.router.GetAccepted(s.ctx.NodeID, s.ctx.ChainID, requestID, time.Now().Add(timeoutDuration), containerIDs, func() {})
-	}
-
-	// Try to send the messages over the network.
-	// Note that this timeout duration won't exactly match the one that gets
-	// registered. That's OK.
-	timeoutDuration := s.timeouts.TimeoutDuration()
-	s.sender.SendGetAccepted(nodeIDs, s.ctx.ChainID, requestID, timeoutDuration, containerIDs)
-
-	// Tell the router to expect a reply message from these validators
-	// We register timeouts for all validators, regardless of if the message
-	// failed to be sent, to avoid busy looping when disconnected from the
-	// internet
-	for nodeID := range nodeIDs {
-		s.router.RegisterRequest(nodeID, s.ctx.ChainID, requestID, constants.GetAcceptedMsg)
-	}
-}
-
-func (s *Sender) SendAccepted(nodeID ids.ShortID, requestID uint32, containerIDs []ids.ID) {
-	if nodeID == s.ctx.NodeID {
-		go s.router.Accepted(nodeID, s.ctx.ChainID, requestID, containerIDs, func() {})
-	} else {
-		s.sender.SendAccepted(nodeID, s.ctx.ChainID, requestID, containerIDs)
-	}
-}
-
-func (s *Sender) SendGetAncestors(nodeID ids.ShortID, requestID uint32, containerID ids.ID) {
-	s.ctx.Log.Verbo("Sending GetAncestors to node %s. RequestID: %d. ContainerID: %s", nodeID.PrefixedString(constants.NodeIDPrefix), requestID, containerID)
-	// Sending a GetAncestors to myself will always fail
-	if nodeID == s.ctx.NodeID {
-		go s.router.GetAncestorsFailed(nodeID, s.ctx.ChainID, requestID)
-		return
-	}
-
-	// [nodeID] may be benched. That is, they've been unresponsive
-	// so we don't even bother sending requests to them. We just have them immediately fail.
-	if s.timeouts.IsBenched(nodeID, s.ctx.ChainID) {
-		s.failedDueToBench[constants.GetAncestorsMsg].Inc() // update metric
-		s.timeouts.RegisterRequestToUnreachableValidator()
-		go s.router.GetAncestorsFailed(nodeID, s.ctx.ChainID, requestID)
-		return
-	}
-
-	// Note that this timeout duration won't exactly match the one that gets registered. That's OK.
-	timeoutDuration := s.timeouts.TimeoutDuration()
-	sent := s.sender.SendGetAncestors(nodeID, s.ctx.ChainID, requestID, timeoutDuration, containerID)
-
-	if sent {
-		// Tell the router to expect a reply message from this node
-		s.router.RegisterRequest(nodeID, s.ctx.ChainID, requestID, constants.GetAncestorsMsg)
-		return
-	}
-	s.timeouts.RegisterRequestToUnreachableValidator()
-	go s.router.GetAncestorsFailed(nodeID, s.ctx.ChainID, requestID)
-}
-
-// SendMultiPut sends a MultiPut message to the consensus engine running on the specified chain
-// on the specified node.
-// The MultiPut message gives the recipient the contents of several containers.
-func (s *Sender) SendMultiPut(nodeID ids.ShortID, requestID uint32, containers [][]byte) {
-	s.ctx.Log.Verbo("Sending MultiPut to node %s. RequestID: %d. NumContainers: %d", nodeID, requestID, len(containers))
-	s.sender.SendMultiPut(nodeID, s.ctx.ChainID, requestID, containers)
-}
-
-// SendGet sends a Get message to the consensus engine running on the specified
-// chain to the specified node. The Get message signifies that this
-// consensus engine would like the recipient to send this consensus engine the
-// specified container.
-func (s *Sender) SendGet(nodeID ids.ShortID, requestID uint32, containerID ids.ID) {
-	s.ctx.Log.Verbo("Sending Get to node %s. RequestID: %d. ContainerID: %s", nodeID.PrefixedString(constants.NodeIDPrefix), requestID, containerID)
-
-	// Sending a Get to myself will always fail
-	if nodeID == s.ctx.NodeID {
-		go s.router.GetFailed(nodeID, s.ctx.ChainID, requestID)
-		return
-	}
-
-	// [nodeID] may be benched. That is, they've been unresponsive
-	// so we don't even bother sending requests to them. We just have them immediately fail.
-	if s.timeouts.IsBenched(nodeID, s.ctx.ChainID) {
-		s.failedDueToBench[constants.GetMsg].Inc() // update metric
-		s.timeouts.RegisterRequestToUnreachableValidator()
-		go s.router.GetFailed(nodeID, s.ctx.ChainID, requestID)
-		return
-	}
-
-	// Note that this timeout duration won't exactly match the one that gets registered. That's OK.
-	timeoutDuration := s.timeouts.TimeoutDuration()
-	sent := s.sender.SendGet(nodeID, s.ctx.ChainID, requestID, timeoutDuration, containerID)
-
-	if sent {
-		// Tell the router to expect a reply message from this node
-		s.router.RegisterRequest(nodeID, s.ctx.ChainID, requestID, constants.GetMsg)
-		return
-	}
-	s.timeouts.RegisterRequestToUnreachableValidator()
-	go s.router.GetFailed(nodeID, s.ctx.ChainID, requestID)
-}
-
-// SendPut sends a Put message to the consensus engine running on the specified chain
-// on the specified node.
-// The Put message signifies that this consensus engine is giving to the recipient
-// the contents of the specified container.
-func (s *Sender) SendPut(nodeID ids.ShortID, requestID uint32, containerID ids.ID, container []byte) {
-	s.ctx.Log.Verbo("Sending Put to node %s. RequestID: %d. ContainerID: %s", nodeID.PrefixedString(constants.NodeIDPrefix), requestID, containerID)
-	s.sender.SendPut(nodeID, s.ctx.ChainID, requestID, containerID, container)
-}
-
-// SendPushQuery sends a PushQuery message to the consensus engines running on the specified chains
-// on the specified nodes.
-// The PushQuery message signifies that this consensus engine would like each node to send
-// their preferred frontier given the existence of the specified container.
-func (s *Sender) SendPushQuery(nodeIDs ids.ShortSet, requestID uint32, containerID ids.ID, container []byte) {
-	s.ctx.Log.Verbo("Sending PushQuery to nodes %v. RequestID: %d. ContainerID: %s", nodeIDs, requestID, containerID)
-
-	// Note that this timeout duration won't exactly match the one that gets registered. That's OK.
-	timeoutDuration := s.timeouts.TimeoutDuration()
-
-	// Sending a message to myself. No need to send it over the network.
-	// Just put it right into the router. Do so asynchronously to avoid deadlock.
-	if nodeIDs.Contains(s.ctx.NodeID) {
-		nodeIDs.Remove(s.ctx.NodeID)
-		// Tell the router to expect a reply message from this node
-		s.router.RegisterRequest(s.ctx.NodeID, s.ctx.ChainID, requestID, constants.PushQueryMsg)
-		go s.router.PushQuery(
-			s.ctx.NodeID,
+		s.router.RegisterRequest(
+			ctx,
+			nodeID,
 			s.ctx.ChainID,
 			requestID,
-			time.Now().Add(timeoutDuration),
-			containerID,
-			container,
-			func() {},
+			message.StateSummaryFrontierOp,
+			message.InternalGetStateSummaryFrontierFailed(
+				nodeID,
+				s.ctx.ChainID,
+				requestID,
+			),
+			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
 		)
 	}
 
-	// Some of [nodeIDs] may be benched. That is, they've been unresponsive
-	// so we don't even bother sending messages to them. We just have them immediately fail.
-	for nodeID := range nodeIDs {
-		if s.timeouts.IsBenched(nodeID, s.ctx.ChainID) {
-			s.failedDueToBench[constants.PushQueryMsg].Inc() // update metric
-			nodeIDs.Remove(nodeID)
-			s.timeouts.RegisterRequestToUnreachableValidator()
-			// Immediately register a failure. Do so asynchronously to avoid deadlock.
-			go s.router.QueryFailed(nodeID, s.ctx.ChainID, requestID)
-		}
-	}
-
-	// Try to send the messages over the network.
-	// [sentTo] are the IDs of validators who may receive the message.
-	sentTo := s.sender.SendPushQuery(nodeIDs, s.ctx.ChainID, requestID, timeoutDuration, containerID, container)
-
-	// Set timeouts so that if we don't hear back from these validators, we register a failure.
-	for _, nodeID := range sentTo {
-		// Tell the router to expect a reply message from this validator
-		s.router.RegisterRequest(nodeID, s.ctx.ChainID, requestID, constants.PushQueryMsg)
-		nodeIDs.Remove(nodeID)
-	}
-
-	// Register failures for nodes we didn't even send a request to.
-	for nodeID := range nodeIDs {
-		s.timeouts.RegisterRequestToUnreachableValidator()
-		go s.router.QueryFailed(nodeID, s.ctx.ChainID, requestID)
-	}
-}
-
-// SendPullQuery sends a PullQuery message to the consensus engines running on the specified chains
-// on the specified nodes.
-// The PullQuery message signifies that this consensus engine would like each node to send
-// their preferred frontier.
-func (s *Sender) SendPullQuery(nodeIDs ids.ShortSet, requestID uint32, containerID ids.ID) {
-	s.ctx.Log.Verbo("Sending PullQuery. RequestID: %d. ContainerID: %s", requestID, containerID)
-
-	// Note that this timeout duration won't exactly match the one that gets registered. That's OK.
-	timeoutDuration := s.timeouts.TimeoutDuration()
-
-	// Sending a message to myself. No need to send it over the network.
-	// Just put it right into the router. Do so asynchronously to avoid deadlock.
+	// The deadline is used as a best-effort communication to the peer for when
+	// we expect the message by. It's not guaranteed to exactly match our
+	// registered timeout.
+	deadline := s.timeouts.TimeoutDuration()
 	if nodeIDs.Contains(s.ctx.NodeID) {
 		nodeIDs.Remove(s.ctx.NodeID)
-		// Register a timeout in case I don't respond to myself
-		s.router.RegisterRequest(s.ctx.NodeID, s.ctx.ChainID, requestID, constants.PullQueryMsg)
-		go s.router.PullQuery(
-			s.ctx.NodeID,
+		s.router.HandleInternal(
+			ctx,
+			message.InboundGetStateSummaryFrontier(
+				s.ctx.ChainID,
+				requestID,
+				deadline,
+				s.ctx.NodeID,
+			),
+		)
+	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.GetStateSummaryFrontierOp),
+		zap.Uint32("requestID", requestID),
+		zap.Duration("deadline", deadline),
+	)
+	to := common.SendConfig{
+		NodeIDs: nodeIDs,
+	}
+	msg, err := s.msgCreator.GetStateSummaryFrontier(
+		s.ctx.ChainID,
+		requestID,
+		deadline,
+	)
+	s.sendUnlessError(log, to, msg, err)
+}
+
+func (s *sender) SendStateSummaryFrontier(ctx context.Context, nodeID ids.NodeID, requestID uint32, summary []byte) {
+	ctx = context.WithoutCancel(ctx)
+	if nodeID == s.ctx.NodeID {
+		s.router.HandleInternal(
+			ctx,
+			message.InboundStateSummaryFrontier(
+				s.ctx.ChainID,
+				requestID,
+				summary,
+				nodeID,
+			),
+		)
+		return
+	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.StateSummaryFrontierOp),
+		zap.Uint32("requestID", requestID),
+		zap.Int("summaryLen", len(summary)),
+	)
+	to := common.SendConfig{
+		NodeIDs: set.Of(nodeID),
+	}
+	msg, err := s.msgCreator.StateSummaryFrontier(
+		s.ctx.ChainID,
+		requestID,
+		summary,
+	)
+	s.sendUnlessError(log, to, msg, err)
+}
+
+func (s *sender) SendGetAcceptedStateSummary(ctx context.Context, nodeIDs set.Set[ids.NodeID], requestID uint32, heights []uint64) {
+	ctx = context.WithoutCancel(ctx)
+	for nodeID := range nodeIDs {
+		s.router.RegisterRequest(
+			ctx,
+			nodeID,
 			s.ctx.ChainID,
 			requestID,
-			time.Now().Add(timeoutDuration),
-			containerID,
-			func() {},
+			message.AcceptedStateSummaryOp,
+			message.InternalGetAcceptedStateSummaryFailed(
+				nodeID,
+				s.ctx.ChainID,
+				requestID,
+			),
+			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
 		)
 	}
 
-	// Some of the nodes in [nodeIDs] may be benched. That is, they've been unresponsive
-	// so we don't even bother sending messages to them. We just have them immediately fail.
-	for nodeID := range nodeIDs {
-		if s.timeouts.IsBenched(nodeID, s.ctx.ChainID) {
-			s.failedDueToBench[constants.PullQueryMsg].Inc() // update metric
-			nodeIDs.Remove(nodeID)
-			s.timeouts.RegisterRequestToUnreachableValidator()
-			// Immediately register a failure. Do so asynchronously to avoid deadlock.
-			go s.router.QueryFailed(nodeID, s.ctx.ChainID, requestID)
-		}
-	}
-
-	// Try to send the messages over the network.
-	// [sentTo] are the IDs of nodes who may receive the message.
-	sentTo := s.sender.SendPullQuery(nodeIDs, s.ctx.ChainID, requestID, timeoutDuration, containerID)
-
-	// Set timeouts so that if we don't hear back from these nodes, we register a failure.
-	for _, nodeID := range sentTo {
-		s.router.RegisterRequest(nodeID, s.ctx.ChainID, requestID, constants.PullQueryMsg)
-		nodeIDs.Remove(nodeID)
-	}
-
-	// Register failures for nodes we didn't even send a request to.
-	for nodeID := range nodeIDs {
-		s.timeouts.RegisterRequestToUnreachableValidator()
-		go s.router.QueryFailed(nodeID, s.ctx.ChainID, requestID)
-	}
-}
-
-// SendAppRequest sends an application-level request to the given nodes.
-// The meaning of this request, and how it should be handled, is defined by the VM.
-func (s *Sender) SendAppRequest(nodeIDs ids.ShortSet, requestID uint32, appRequestBytes []byte) error {
-	s.ctx.Log.Verbo("Sending AppRequest. RequestID: %d. Message: %s", requestID, formatting.DumpBytes{Bytes: appRequestBytes})
-
-	// Note that this timeout duration won't exactly match the one that gets registered. That's OK.
-	timeoutDuration := s.timeouts.TimeoutDuration()
-
-	// Sending a message to myself. No need to send it over the network.
-	// Just put it right into the router. Do so asynchronously to avoid deadlock.
+	// The deadline is used as a best-effort communication to the peer for when
+	// we expect the message by. It's not guaranteed to exactly match our
+	// registered timeout.
+	deadline := s.timeouts.TimeoutDuration()
 	if nodeIDs.Contains(s.ctx.NodeID) {
 		nodeIDs.Remove(s.ctx.NodeID)
-		// Register a timeout in case I don't respond to myself
-		s.router.RegisterRequest(s.ctx.NodeID, s.ctx.ChainID, requestID, constants.AppRequestMsg)
-		go s.router.AppRequest(s.ctx.NodeID, s.ctx.ChainID, requestID, time.Now().Add(timeoutDuration), appRequestBytes, func() {})
+		s.router.HandleInternal(
+			ctx,
+			message.InboundGetAcceptedStateSummary(
+				s.ctx.ChainID,
+				requestID,
+				heights,
+				deadline,
+				s.ctx.NodeID,
+			),
+		)
 	}
 
-	// Some of the nodes in [nodeIDs] may be benched. That is, they've been unresponsive
-	// so we don't even bother sending messages to them. We just have them immediately fail.
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.GetAcceptedStateSummaryOp),
+		zap.Uint32("requestID", requestID),
+		zap.Duration("deadline", deadline),
+		zap.Uint64s("heights", heights),
+	)
+	to := common.SendConfig{
+		NodeIDs: nodeIDs,
+	}
+	msg, err := s.msgCreator.GetAcceptedStateSummary(
+		s.ctx.ChainID,
+		requestID,
+		deadline,
+		heights,
+	)
+	s.sendUnlessError(log, to, msg, err)
+}
+
+func (s *sender) SendAcceptedStateSummary(ctx context.Context, nodeID ids.NodeID, requestID uint32, summaryIDs []ids.ID) {
+	ctx = context.WithoutCancel(ctx)
+	if nodeID == s.ctx.NodeID {
+		s.router.HandleInternal(
+			ctx,
+			message.InboundAcceptedStateSummary(
+				s.ctx.ChainID,
+				requestID,
+				summaryIDs,
+				nodeID,
+			),
+		)
+		return
+	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.AcceptedStateSummaryOp),
+		zap.Uint32("requestID", requestID),
+		zap.Stringers("summaryIDs", summaryIDs),
+	)
+	to := common.SendConfig{
+		NodeIDs: set.Of(nodeID),
+	}
+	msg, err := s.msgCreator.AcceptedStateSummary(
+		s.ctx.ChainID,
+		requestID,
+		summaryIDs,
+	)
+	s.sendUnlessError(log, to, msg, err)
+}
+
+func (s *sender) SendGetAcceptedFrontier(ctx context.Context, nodeIDs set.Set[ids.NodeID], requestID uint32) {
+	ctx = context.WithoutCancel(ctx)
 	for nodeID := range nodeIDs {
-		if s.timeouts.IsBenched(nodeID, s.ctx.ChainID) {
-			s.failedDueToBench[constants.AppRequestMsg].Inc() // update metric
-			nodeIDs.Remove(nodeID)
-			s.timeouts.RegisterRequestToUnreachableValidator()
-			// Immediately register a failure. Do so asynchronously to avoid deadlock.
-			go s.router.AppRequestFailed(nodeID, s.ctx.ChainID, requestID)
+		s.router.RegisterRequest(
+			ctx,
+			nodeID,
+			s.ctx.ChainID,
+			requestID,
+			message.AcceptedFrontierOp,
+			message.InternalGetAcceptedFrontierFailed(
+				nodeID,
+				s.ctx.ChainID,
+				requestID,
+			),
+			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		)
+	}
+
+	// The deadline is used as a best-effort communication to the peer for when
+	// we expect the message by. It's not guaranteed to exactly match our
+	// registered timeout.
+	deadline := s.timeouts.TimeoutDuration()
+	if nodeIDs.Contains(s.ctx.NodeID) {
+		nodeIDs.Remove(s.ctx.NodeID)
+		s.router.HandleInternal(
+			ctx,
+			message.InboundGetAcceptedFrontier(
+				s.ctx.ChainID,
+				requestID,
+				deadline,
+				s.ctx.NodeID,
+			),
+		)
+	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.GetAcceptedFrontierOp),
+		zap.Uint32("requestID", requestID),
+		zap.Duration("deadline", deadline),
+	)
+	to := common.SendConfig{
+		NodeIDs: nodeIDs,
+	}
+	msg, err := s.msgCreator.GetAcceptedFrontier(
+		s.ctx.ChainID,
+		requestID,
+		deadline,
+	)
+	s.sendUnlessError(log, to, msg, err)
+}
+
+func (s *sender) SendAcceptedFrontier(ctx context.Context, nodeID ids.NodeID, requestID uint32, containerID ids.ID) {
+	ctx = context.WithoutCancel(ctx)
+	if nodeID == s.ctx.NodeID {
+		s.router.HandleInternal(
+			ctx,
+			message.InboundAcceptedFrontier(
+				s.ctx.ChainID,
+				requestID,
+				containerID,
+				nodeID,
+			),
+		)
+		return
+	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.AcceptedFrontierOp),
+		zap.Uint32("requestID", requestID),
+		zap.Stringer("containerID", containerID),
+	)
+	to := common.SendConfig{
+		NodeIDs: set.Of(nodeID),
+	}
+	msg, err := s.msgCreator.AcceptedFrontier(
+		s.ctx.ChainID,
+		requestID,
+		containerID,
+	)
+	s.sendUnlessError(log, to, msg, err)
+}
+
+func (s *sender) SendGetAccepted(ctx context.Context, nodeIDs set.Set[ids.NodeID], requestID uint32, containerIDs []ids.ID) {
+	ctx = context.WithoutCancel(ctx)
+	for nodeID := range nodeIDs {
+		s.router.RegisterRequest(
+			ctx,
+			nodeID,
+			s.ctx.ChainID,
+			requestID,
+			message.AcceptedOp,
+			message.InternalGetAcceptedFailed(
+				nodeID,
+				s.ctx.ChainID,
+				requestID,
+			),
+			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		)
+	}
+
+	// The deadline is used as a best-effort communication to the peer for when
+	// we expect the message by. It's not guaranteed to exactly match our
+	// registered timeout.
+	deadline := s.timeouts.TimeoutDuration()
+	if nodeIDs.Contains(s.ctx.NodeID) {
+		nodeIDs.Remove(s.ctx.NodeID)
+		s.router.HandleInternal(
+			ctx,
+			message.InboundGetAccepted(
+				s.ctx.ChainID,
+				requestID,
+				deadline,
+				containerIDs,
+				s.ctx.NodeID,
+			),
+		)
+	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.GetAcceptedOp),
+		zap.Uint32("requestID", requestID),
+		zap.Duration("deadline", deadline),
+		zap.Stringers("containerIDs", containerIDs),
+	)
+	to := common.SendConfig{
+		NodeIDs: nodeIDs,
+	}
+	msg, err := s.msgCreator.GetAccepted(
+		s.ctx.ChainID,
+		requestID,
+		deadline,
+		containerIDs,
+	)
+	s.sendUnlessError(log, to, msg, err)
+}
+
+func (s *sender) SendAccepted(ctx context.Context, nodeID ids.NodeID, requestID uint32, containerIDs []ids.ID) {
+	ctx = context.WithoutCancel(ctx)
+	if nodeID == s.ctx.NodeID {
+		s.router.HandleInternal(
+			ctx,
+			message.InboundAccepted(
+				s.ctx.ChainID,
+				requestID,
+				containerIDs,
+				nodeID,
+			),
+		)
+		return
+	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.AcceptedOp),
+		zap.Uint32("requestID", requestID),
+		zap.Stringers("containerIDs", containerIDs),
+	)
+	to := common.SendConfig{
+		NodeIDs: set.Of(nodeID),
+	}
+	msg, err := s.msgCreator.Accepted(s.ctx.ChainID, requestID, containerIDs)
+	s.sendUnlessError(log, to, msg, err)
+}
+
+func (s *sender) SendGetAncestors(ctx context.Context, nodeID ids.NodeID, requestID uint32, containerID ids.ID) {
+	ctx = context.WithoutCancel(ctx)
+	getFailed := message.InternalGetAncestorsFailed(
+		nodeID,
+		s.ctx.ChainID,
+		requestID,
+		s.engineType,
+	)
+	s.router.RegisterRequest(
+		ctx,
+		nodeID,
+		s.ctx.ChainID,
+		requestID,
+		message.AncestorsOp,
+		getFailed,
+		s.engineType,
+	)
+
+	// Sending a GetAncestors to myself will fail. To avoid constantly sending
+	// myself requests when not connected to any peers, we rely on the timeout
+	// firing to deliver the GetAncestorsFailed message.
+	if nodeID == s.ctx.NodeID {
+		return
+	}
+
+	// The deadline is used as a best-effort communication to the peer for when
+	// we expect the message by. It's not guaranteed to exactly match our
+	// registered timeout.
+	deadline := s.timeouts.TimeoutDuration()
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.GetAncestorsOp),
+		zap.Uint32("requestID", requestID),
+		zap.Duration("deadline", deadline),
+		zap.Stringer("containerID", containerID),
+		zap.Stringer("engineType", s.engineType),
+	)
+	to := common.SendConfig{
+		NodeIDs: set.Of(nodeID),
+	}
+	msg, err := s.msgCreator.GetAncestors(
+		s.ctx.ChainID,
+		requestID,
+		deadline,
+		containerID,
+		s.engineType,
+	)
+	sent := s.sendUnlessError(log, to, msg, err)
+
+	switch {
+	case s.timeouts.IsBenched(s.ctx.ChainID, nodeID):
+		s.failedDueToBench.With(prometheus.Labels{
+			opLabel: message.GetAncestorsOp.String(),
+		}).Inc()
+		fallthrough
+	case sent.Len() == 0:
+		s.router.HandleInternal(ctx, getFailed)
+	}
+}
+
+func (s *sender) SendAncestors(_ context.Context, nodeID ids.NodeID, requestID uint32, containers [][]byte) {
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.AncestorsOp),
+		zap.Uint32("requestID", requestID),
+		zap.Int("numContainers", len(containers)),
+	)
+	to := common.SendConfig{
+		NodeIDs: set.Of(nodeID),
+	}
+	msg, err := s.msgCreator.Ancestors(s.ctx.ChainID, requestID, containers)
+	s.sendUnlessError(log, to, msg, err)
+}
+
+func (s *sender) SendGet(ctx context.Context, nodeID ids.NodeID, requestID uint32, containerID ids.ID) {
+	ctx = context.WithoutCancel(ctx)
+	getFailed := message.InternalGetFailed(
+		nodeID,
+		s.ctx.ChainID,
+		requestID,
+	)
+	s.router.RegisterRequest(
+		ctx,
+		nodeID,
+		s.ctx.ChainID,
+		requestID,
+		message.PutOp,
+		getFailed,
+		p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+	)
+
+	// Sending a Get to myself always fails.
+	if nodeID == s.ctx.NodeID {
+		s.router.HandleInternal(ctx, getFailed)
+		return
+	}
+
+	// The deadline is used as a best-effort communication to the peer for when
+	// we expect the message by. It's not guaranteed to exactly match our
+	// registered timeout.
+	deadline := s.timeouts.TimeoutDuration()
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.GetOp),
+		zap.Uint32("requestID", requestID),
+		zap.Duration("deadline", deadline),
+		zap.Stringer("containerID", containerID),
+	)
+	to := common.SendConfig{
+		NodeIDs: set.Of(nodeID),
+	}
+	msg, err := s.msgCreator.Get(
+		s.ctx.ChainID,
+		requestID,
+		deadline,
+		containerID,
+	)
+	sent := s.sendUnlessError(log, to, msg, err)
+	switch {
+	case s.timeouts.IsBenched(s.ctx.ChainID, nodeID):
+		s.failedDueToBench.With(prometheus.Labels{
+			opLabel: message.GetOp.String(),
+		}).Inc()
+		fallthrough
+	case sent.Len() == 0:
+		s.router.HandleInternal(ctx, getFailed)
+	}
+}
+
+func (s *sender) SendPut(_ context.Context, nodeID ids.NodeID, requestID uint32, container []byte) {
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.PutOp),
+		zap.Uint32("requestID", requestID),
+		zap.Int("containerLen", len(container)),
+	)
+	to := common.SendConfig{
+		NodeIDs: set.Of(nodeID),
+	}
+	msg, err := s.msgCreator.Put(s.ctx.ChainID, requestID, container)
+	s.sendUnlessError(log, to, msg, err)
+}
+
+func (s *sender) SendPushQuery(
+	ctx context.Context,
+	nodeIDs set.Set[ids.NodeID],
+	requestID uint32,
+	container []byte,
+	requestedHeight uint64,
+) {
+	ctx = context.WithoutCancel(ctx)
+	for nodeID := range nodeIDs {
+		s.router.RegisterRequest(
+			ctx,
+			nodeID,
+			s.ctx.ChainID,
+			requestID,
+			message.ChitsOp,
+			message.InternalQueryFailed(
+				nodeID,
+				s.ctx.ChainID,
+				requestID,
+			),
+			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		)
+	}
+
+	// The deadline is used as a best-effort communication to the peer for when
+	// we expect the message by. It's not guaranteed to exactly match our
+	// registered timeout.
+	deadline := s.timeouts.TimeoutDuration()
+	if nodeIDs.Contains(s.ctx.NodeID) {
+		nodeIDs.Remove(s.ctx.NodeID)
+		s.router.HandleInternal(
+			ctx,
+			message.InboundPushQuery(
+				s.ctx.ChainID,
+				requestID,
+				deadline,
+				container,
+				requestedHeight,
+				s.ctx.NodeID,
+			),
+		)
+	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.PushQueryOp),
+		zap.Uint32("requestID", requestID),
+		zap.Duration("deadline", deadline),
+		zap.Int("containerLen", len(container)),
+		zap.Uint64("requestedHeight", requestedHeight),
+	)
+	to := common.SendConfig{
+		NodeIDs: nodeIDs,
+	}
+	msg, err := s.msgCreator.PushQuery(
+		s.ctx.ChainID,
+		requestID,
+		deadline,
+		container,
+		requestedHeight,
+	)
+	sent := s.sendUnlessError(log, to, msg, err)
+	for nodeID := range nodeIDs {
+		switch {
+		case s.timeouts.IsBenched(s.ctx.ChainID, nodeID):
+			s.failedDueToBench.With(prometheus.Labels{
+				opLabel: message.PushQueryOp.String(),
+			}).Inc()
+			fallthrough
+		case !sent.Contains(nodeID):
+			s.router.HandleInternal(
+				ctx,
+				message.InternalQueryFailed(
+					nodeID,
+					s.ctx.ChainID,
+					requestID,
+				),
+			)
 		}
 	}
+}
 
-	// Try to send the messages over the network.
-	// [sentTo] are the IDs of nodes who may receive the message.
-	sentTo := s.sender.SendAppRequest(nodeIDs, s.ctx.ChainID, requestID, timeoutDuration, appRequestBytes)
-
-	// Set timeouts so that if we don't hear back from these nodes, we register a failure.
-	for _, nodeID := range sentTo {
-		s.router.RegisterRequest(nodeID, s.ctx.ChainID, requestID, constants.AppRequestMsg)
-		nodeIDs.Remove(nodeID)
-	}
-
-	// Register failures for nodes we didn't even send a request to.
+func (s *sender) SendPullQuery(
+	ctx context.Context,
+	nodeIDs set.Set[ids.NodeID],
+	requestID uint32,
+	containerID ids.ID,
+	requestedHeight uint64,
+) {
+	ctx = context.WithoutCancel(ctx)
 	for nodeID := range nodeIDs {
-		s.timeouts.RegisterRequestToUnreachableValidator()
-		go s.router.AppRequestFailed(nodeID, s.ctx.ChainID, requestID)
+		s.router.RegisterRequest(
+			ctx,
+			nodeID,
+			s.ctx.ChainID,
+			requestID,
+			message.ChitsOp,
+			message.InternalQueryFailed(
+				nodeID,
+				s.ctx.ChainID,
+				requestID,
+			),
+			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		)
 	}
-	return nil
+
+	// The deadline is used as a best-effort communication to the peer for when
+	// we expect the message by. It's not guaranteed to exactly match our
+	// registered timeout.
+	deadline := s.timeouts.TimeoutDuration()
+	if nodeIDs.Contains(s.ctx.NodeID) {
+		nodeIDs.Remove(s.ctx.NodeID)
+		s.router.HandleInternal(
+			ctx,
+			message.InboundPullQuery(
+				s.ctx.ChainID,
+				requestID,
+				deadline,
+				containerID,
+				requestedHeight,
+				s.ctx.NodeID,
+			),
+		)
+	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.PullQueryOp),
+		zap.Uint32("requestID", requestID),
+		zap.Duration("deadline", deadline),
+		zap.Stringer("containerID", containerID),
+		zap.Uint64("requestedHeight", requestedHeight),
+	)
+	to := common.SendConfig{
+		NodeIDs: nodeIDs,
+	}
+	msg, err := s.msgCreator.PullQuery(
+		s.ctx.ChainID,
+		requestID,
+		deadline,
+		containerID,
+		requestedHeight,
+	)
+	sent := s.sendUnlessError(log, to, msg, err)
+	for nodeID := range nodeIDs {
+		switch {
+		case s.timeouts.IsBenched(s.ctx.ChainID, nodeID):
+			s.failedDueToBench.With(prometheus.Labels{
+				opLabel: message.PullQueryOp.String(),
+			}).Inc()
+			fallthrough
+		case !sent.Contains(nodeID):
+			s.router.HandleInternal(
+				ctx,
+				message.InternalQueryFailed(
+					nodeID,
+					s.ctx.ChainID,
+					requestID,
+				),
+			)
+		}
+	}
 }
 
-// SendAppResponse sends a response to an application-level request from the
-// given node
-func (s *Sender) SendAppResponse(nodeID ids.ShortID, requestID uint32, appResponseBytes []byte) error {
+func (s *sender) SendChits(
+	ctx context.Context,
+	nodeID ids.NodeID,
+	requestID uint32,
+	preferredID ids.ID,
+	preferredIDAtHeight ids.ID,
+	acceptedID ids.ID,
+	acceptedHeight uint64,
+) {
+	ctx = context.WithoutCancel(ctx)
 	if nodeID == s.ctx.NodeID {
-		go s.router.AppResponse(nodeID, s.ctx.ChainID, requestID, appResponseBytes, func() {})
-	} else {
-		s.sender.SendAppResponse(nodeID, s.ctx.ChainID, requestID, appResponseBytes)
+		s.router.HandleInternal(
+			ctx,
+			message.InboundChits(
+				s.ctx.ChainID,
+				requestID,
+				preferredID,
+				preferredIDAtHeight,
+				acceptedID,
+				nodeID,
+			),
+		)
+		return
+	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.ChitsOp),
+		zap.Uint32("requestID", requestID),
+		zap.Stringer("preferredID", preferredID),
+		zap.Stringer("preferredIDAtHeight", preferredIDAtHeight),
+		zap.Stringer("acceptedID", acceptedID),
+		zap.Uint64("acceptedHeight", acceptedHeight),
+	)
+	to := common.SendConfig{
+		NodeIDs: set.Of(nodeID),
+	}
+	msg, err := s.msgCreator.Chits(
+		s.ctx.ChainID,
+		requestID,
+		preferredID,
+		preferredIDAtHeight,
+		acceptedID,
+		acceptedHeight,
+	)
+	s.sendUnlessError(log, to, msg, err)
+}
+
+func (s *sender) SendAppRequest(ctx context.Context, nodeIDs set.Set[ids.NodeID], requestID uint32, bytes []byte) error {
+	ctx = context.WithoutCancel(ctx)
+	for nodeID := range nodeIDs {
+		s.router.RegisterRequest(
+			ctx,
+			nodeID,
+			s.ctx.ChainID,
+			requestID,
+			message.AppResponseOp,
+			message.InboundAppError(
+				nodeID,
+				s.ctx.ChainID,
+				requestID,
+				common.ErrTimeout.Code,
+				common.ErrTimeout.Message,
+			),
+			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		)
+	}
+
+	// The deadline is used as a best-effort communication to the peer for when
+	// we expect the message by. It's not guaranteed to exactly match our
+	// registered timeout.
+	deadline := s.timeouts.TimeoutDuration()
+	if nodeIDs.Contains(s.ctx.NodeID) {
+		nodeIDs.Remove(s.ctx.NodeID)
+		s.router.HandleInternal(
+			ctx,
+			message.InboundAppRequest(
+				s.ctx.ChainID,
+				requestID,
+				deadline,
+				bytes,
+				s.ctx.NodeID,
+			),
+		)
+	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.AppRequestOp),
+		zap.Uint32("requestID", requestID),
+		zap.Duration("deadline", deadline),
+		zap.Int("payloadLen", len(bytes)),
+	)
+	to := common.SendConfig{
+		NodeIDs: nodeIDs,
+	}
+	msg, err := s.msgCreator.AppRequest(
+		s.ctx.ChainID,
+		requestID,
+		deadline,
+		bytes,
+	)
+	sent := s.sendUnlessError(log, to, msg, err)
+	for nodeID := range nodeIDs {
+		switch {
+		case s.timeouts.IsBenched(s.ctx.ChainID, nodeID):
+			s.failedDueToBench.With(prometheus.Labels{
+				opLabel: message.AppRequestOp.String(),
+			}).Inc()
+			fallthrough
+		case !sent.Contains(nodeID):
+			s.router.HandleInternal(
+				ctx,
+				message.InboundAppError(
+					nodeID,
+					s.ctx.ChainID,
+					requestID,
+					common.ErrTimeout.Code,
+					common.ErrTimeout.Message,
+				),
+			)
+		}
 	}
 	return nil
 }
 
-// SendAppGossip sends an application-level gossip message to peers.
-func (s *Sender) SendAppGossip(appResponseBytes []byte) error {
-	s.sender.SendAppGossip(s.ctx.SubnetID, s.ctx.ChainID, appResponseBytes, s.ctx.IsValidatorOnly())
-	return nil
-}
-
-// SendAppGossip sends an application-level gossip message to specified peers.
-func (s *Sender) SendAppGossipSpecific(nodeIDs ids.ShortSet, appResponseBytes []byte) error {
-	s.sender.SendAppGossipSpecific(nodeIDs, s.ctx.SubnetID, s.ctx.ChainID, appResponseBytes, s.ctx.IsValidatorOnly())
-	return nil
-}
-
-// SendChits sends chits
-func (s *Sender) SendChits(nodeID ids.ShortID, requestID uint32, votes []ids.ID) {
-	s.ctx.Log.Verbo("Sending Chits to node %s. RequestID: %d. Votes: %s", nodeID.PrefixedString(constants.NodeIDPrefix), requestID, votes)
-	// If [nodeID] is myself, send this message directly
-	// to my own router rather than sending it over the network
+func (s *sender) SendAppResponse(ctx context.Context, nodeID ids.NodeID, requestID uint32, bytes []byte) error {
+	ctx = context.WithoutCancel(ctx)
 	if nodeID == s.ctx.NodeID {
-		go s.router.Chits(nodeID, s.ctx.ChainID, requestID, votes, func() {})
-	} else {
-		s.sender.SendChits(nodeID, s.ctx.ChainID, requestID, votes)
+		s.router.HandleInternal(
+			ctx,
+			message.InboundAppResponse(
+				s.ctx.ChainID,
+				requestID,
+				bytes,
+				nodeID,
+			),
+		)
+		return nil
 	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.AppResponseOp),
+		zap.Uint32("requestID", requestID),
+		zap.Int("payloadLen", len(bytes)),
+	)
+	to := common.SendConfig{
+		NodeIDs: set.Of(nodeID),
+	}
+	msg, err := s.msgCreator.AppResponse(
+		s.ctx.ChainID,
+		requestID,
+		bytes,
+	)
+	s.sendUnlessError(log, to, msg, err)
+	return nil
 }
 
-// SendGossip gossips the provided container
-func (s *Sender) SendGossip(containerID ids.ID, container []byte) {
-	s.ctx.Log.Verbo("Gossiping %s", containerID)
-	s.sender.SendGossip(s.ctx.SubnetID, s.ctx.ChainID, containerID, container, s.ctx.IsValidatorOnly())
+func (s *sender) SendAppError(ctx context.Context, nodeID ids.NodeID, requestID uint32, errorCode int32, errorMessage string) error {
+	ctx = context.WithoutCancel(ctx)
+	if nodeID == s.ctx.NodeID {
+		s.router.HandleInternal(
+			ctx,
+			message.InboundAppError(
+				nodeID,
+				s.ctx.ChainID,
+				requestID,
+				errorCode,
+				errorMessage,
+			),
+		)
+		return nil
+	}
+
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.AppErrorOp),
+		zap.Uint32("requestID", requestID),
+		zap.Int32("errorCode", errorCode),
+		zap.String("errorMessage", errorMessage),
+	)
+	to := common.SendConfig{
+		NodeIDs: set.Of(nodeID),
+	}
+	msg, err := s.msgCreator.AppError(
+		s.ctx.ChainID,
+		requestID,
+		errorCode,
+		errorMessage,
+	)
+	s.sendUnlessError(log, to, msg, err)
+	return nil
+}
+
+func (s *sender) SendAppGossip(
+	_ context.Context,
+	to common.SendConfig,
+	bytes []byte,
+) error {
+	log := s.ctx.Log.With(
+		zap.Stringer("messageOp", message.AppGossipOp),
+		zap.Int("payloadLen", len(bytes)),
+	)
+	msg, err := s.msgCreator.AppGossip(s.ctx.ChainID, bytes)
+	s.sendUnlessError(log, to, msg, err)
+	return nil
+}
+
+func (s *sender) sendUnlessError(
+	log logging.Logger,
+	to common.SendConfig,
+	msg *message.OutboundMessage,
+	err error,
+) set.Set[ids.NodeID] {
+	if err != nil {
+		log.Error("failed to build message",
+			zap.Error(err),
+		)
+		return nil
+	}
+	sent := s.sender.Send(msg, to, s.ctx.SubnetID, s.subnet)
+	log.Debug("sent message",
+		zap.Reflect("to", to),
+		zap.Reflect("sent", sent),
+	)
+	return sent
 }

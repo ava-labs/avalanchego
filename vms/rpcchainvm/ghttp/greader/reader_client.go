@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package greader
@@ -8,21 +8,21 @@ import (
 	"errors"
 	"io"
 
-	"github.com/ava-labs/avalanchego/vms/rpcchainvm/ghttp/greader/greaderproto"
+	readerpb "github.com/ava-labs/avalanchego/proto/pb/io/reader"
 )
 
-var _ io.Reader = &Client{}
+var _ io.Reader = (*Client)(nil)
 
 // Client is a reader that talks over RPC.
-type Client struct{ client greaderproto.ReaderClient }
+type Client struct{ client readerpb.ReaderClient }
 
 // NewClient returns a reader connected to a remote reader
-func NewClient(client greaderproto.ReaderClient) *Client {
+func NewClient(client readerpb.ReaderClient) *Client {
 	return &Client{client: client}
 }
 
 func (c *Client) Read(p []byte) (int, error) {
-	resp, err := c.client.Read(context.Background(), &greaderproto.ReadRequest{
+	resp, err := c.client.Read(context.Background(), &readerpb.ReadRequest{
 		Length: int32(len(p)),
 	})
 	if err != nil {
@@ -31,8 +31,14 @@ func (c *Client) Read(p []byte) (int, error) {
 
 	copy(p, resp.Read)
 
-	if resp.Errored {
-		err = errors.New(resp.Error)
+	if resp.Error != nil {
+		// Sentinel errors must be special-cased through an error code
+		switch resp.Error.ErrorCode {
+		case readerpb.ErrorCode_ERROR_CODE_EOF:
+			err = io.EOF
+		default:
+			err = errors.New(resp.Error.Message)
+		}
 	}
 	return len(resp.Read), err
 }

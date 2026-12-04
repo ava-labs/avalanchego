@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package avax
@@ -6,23 +6,24 @@ package avax
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/codec"
 	"github.com/ava-labs/avalanchego/codec/linearcodec"
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/utils/wrappers"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 )
 
+const trackChecksum = false
+
 func TestUTXOState(t *testing.T) {
-	assert := assert.New(t)
+	require := require.New(t)
+
 	txID := ids.GenerateTestID()
 	assetID := ids.GenerateTestID()
 	addr := ids.GenerateTestShortID()
-	utxoID := ids.GenerateTestID()
 	utxo := &UTXO{
 		UTXOID: UTXOID{
 			TxID:        txID,
@@ -38,60 +39,56 @@ func TestUTXOState(t *testing.T) {
 			},
 		},
 	}
+	utxoID := utxo.InputID()
 
 	c := linearcodec.NewDefault()
 	manager := codec.NewDefaultManager()
 
-	errs := wrappers.Errs{}
-	errs.Add(
-		c.RegisterType(&secp256k1fx.MintOutput{}),
-		c.RegisterType(&secp256k1fx.TransferOutput{}),
-		c.RegisterType(&secp256k1fx.Input{}),
-		c.RegisterType(&secp256k1fx.TransferInput{}),
-		c.RegisterType(&secp256k1fx.Credential{}),
-		manager.RegisterCodec(codecVersion, c),
-	)
-	assert.NoError(errs.Err)
+	require.NoError(c.RegisterType(&secp256k1fx.MintOutput{}))
+	require.NoError(c.RegisterType(&secp256k1fx.TransferOutput{}))
+	require.NoError(c.RegisterType(&secp256k1fx.Input{}))
+	require.NoError(c.RegisterType(&secp256k1fx.TransferInput{}))
+	require.NoError(c.RegisterType(&secp256k1fx.Credential{}))
+	require.NoError(manager.RegisterCodec(codecVersion, c))
 
 	db := memdb.New()
-	s := NewUTXOState(db, manager)
-
-	_, err := s.GetUTXO(utxoID)
-	assert.Equal(database.ErrNotFound, err)
+	s, err := NewUTXOState(db, manager, trackChecksum)
+	require.NoError(err)
 
 	_, err = s.GetUTXO(utxoID)
-	assert.Equal(database.ErrNotFound, err)
+	require.Equal(database.ErrNotFound, err)
 
-	err = s.DeleteUTXO(utxoID)
-	assert.Equal(database.ErrNotFound, err)
+	_, err = s.GetUTXO(utxoID)
+	require.Equal(database.ErrNotFound, err)
 
-	err = s.PutUTXO(utxoID, utxo)
-	assert.NoError(err)
+	require.NoError(s.DeleteUTXO(utxoID))
+
+	require.NoError(s.PutUTXO(utxo))
 
 	utxoIDs, err := s.UTXOIDs(addr[:], ids.Empty, 5)
-	assert.NoError(err)
-	assert.Equal([]ids.ID{utxoID}, utxoIDs)
+	require.NoError(err)
+	require.Equal([]ids.ID{utxoID}, utxoIDs)
 
 	readUTXO, err := s.GetUTXO(utxoID)
-	assert.NoError(err)
-	assert.Equal(utxo, readUTXO)
+	require.NoError(err)
+	require.Equal(utxo, readUTXO)
 
-	err = s.DeleteUTXO(utxoID)
-	assert.NoError(err)
+	require.NoError(s.DeleteUTXO(utxoID))
 
 	_, err = s.GetUTXO(utxoID)
-	assert.Equal(database.ErrNotFound, err)
+	require.Equal(database.ErrNotFound, err)
 
-	err = s.PutUTXO(utxoID, utxo)
-	assert.NoError(err)
+	require.NoError(s.PutUTXO(utxo))
 
-	s = NewUTXOState(db, manager)
+	s, err = NewUTXOState(db, manager, trackChecksum)
+	require.NoError(err)
 
 	readUTXO, err = s.GetUTXO(utxoID)
-	assert.NoError(err)
-	assert.Equal(utxo, readUTXO)
+	require.NoError(err)
+	require.Equal(utxoID, readUTXO.InputID())
+	require.Equal(utxo, readUTXO)
 
 	utxoIDs, err = s.UTXOIDs(addr[:], ids.Empty, 5)
-	assert.NoError(err)
-	assert.Equal([]ids.ID{utxoID}, utxoIDs)
+	require.NoError(err)
+	require.Equal([]ids.ID{utxoID}, utxoIDs)
 }

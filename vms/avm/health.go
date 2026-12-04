@@ -1,10 +1,11 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package avm
 
-// Health implements the common.VM interface
-// TODO add health checks
-func (vm *VM) HealthCheck() (interface{}, error) {
+import "context"
+
+// TODO: add health checks
+func (*VM) HealthCheck(context.Context) (interface{}, error) {
 	return nil, nil
 }

@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package secp256k1fx
@@ -23,19 +23,14 @@ func (op *MintOperation) InitCtx(ctx *snow.Context) {
 	op.TransferOutput.OutputOwners.InitCtx(ctx)
 }
 
-func (op *MintOperation) Cost() (uint64, error) {
-	return op.MintInput.Cost()
-}
-
 func (op *MintOperation) Outs() []verify.State {
 	return []verify.State{&op.MintOutput, &op.TransferOutput}
 }
 
 func (op *MintOperation) Verify() error {
-	switch {
-	case op == nil:
+	if op == nil {
 		return errNilMintOperation
-	default:
-		return verify.All(&op.MintInput, &op.MintOutput, &op.TransferOutput)
 	}
+
+	return verify.All(&op.MintInput, &op.MintOutput, &op.TransferOutput)
 }

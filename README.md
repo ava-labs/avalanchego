@@ -12,34 +12,47 @@ a blockchains platform with high throughput, and blazing fast transactions.
 Avalanche is an incredibly lightweight protocol, so the minimum computer requirements are quite modest.
 Note that as network usage increases, hardware requirements may change.
 
-- CPU: Equivalent of 8 AWS vCPU
-- RAM: 16 GB
-- Storage: 200 GB
-- OS: Ubuntu 18.04/20.04 or MacOS >= Catalina
-- Network: Reliable IPv4 or IPv6 network connection, with an open public port.
-- Software Dependencies:
-  - [Go](https://golang.org/doc/install) version >= 1.16.8 and set up [`$GOPATH`](https://github.com/golang/go/wiki/SettingGOPATH).
-  - [gcc](https://gcc.gnu.org/)
-  - g++
+The minimum recommended hardware specification for nodes connected to Mainnet is:
 
-### Native Install
+- CPU: Equivalent of 8 AWS vCPU
+- RAM: 16 GiB
+- Storage: 1 TiB
+  - Nodes running for very long periods of time or nodes with custom configurations may observe higher storage requirements.
+- OS: Ubuntu 22.04/24.04 or macOS >= 12
+- Network: Reliable IPv4 or IPv6 network connection, with an open public port.
+
+If you plan to build AvalancheGo from source, you will also need the following software:
+
+- [Go](https://golang.org/doc/install) version >= 1.26.10
+- [gcc](https://gcc.gnu.org/)
+- g++
+
+### Building From Source
+
+#### Clone The Repository
 
 Clone the AvalancheGo repository:
 
 ```sh
-go get -v -d github.com/ava-labs/avalanchego/...
-cd $GOPATH/src/github.com/ava-labs/avalanchego
+git clone git@github.com:ava-labs/avalanchego.git
+cd avalanchego
 ```
 
-#### Building the Avalanche Executable
+This will clone and checkout the `master` branch.
 
-Build Avalanche using the build script:
+#### Building AvalancheGo
+
+Build AvalancheGo by running the build task:
 
 ```sh
-./scripts/build.sh
+./scripts/run_task.sh build
 ```
 
-The Avalanche binary, named `avalanchego`, is in the `build` directory.
+The `avalanchego` binary is now in the `build` directory. To run:
+
+```sh
+./build/avalanchego
+```
 
 ### Binary Repository
 
@@ -47,29 +60,20 @@ Install AvalancheGo using an `apt` repository.
 
 #### Adding the APT Repository
 
-If you have already added the APT repository, you do not need to add it again.
+If you already have the APT repository added, you do not need to add it again.
 
-To add the repository on Ubuntu 18.04 (Bionic), run:
-
-```sh
-sudo su -
-wget -O - https://downloads.avax.network/avalanchego.gpg.key | apt-key add -
-echo "deb https://downloads.avax.network/apt bionic main" > /etc/apt/sources.list.d/avalanche.list
-exit
-```
-
-To add the repository on Ubuntu 20.04 (Focal), run:
+To add the repository on Ubuntu, run:
 
 ```sh
 sudo su -
-wget -O - https://downloads.avax.network/avalanchego.gpg.key | apt-key add -
-echo "deb https://downloads.avax.network/apt focal main" > /etc/apt/sources.list.d/avalanche.list
+wget -qO - https://downloads.avax.network/avalanchego.gpg.key | tee /etc/apt/trusted.gpg.d/avalanchego.asc
+source /etc/os-release && echo "deb https://downloads.avax.network/apt $UBUNTU_CODENAME main" > /etc/apt/sources.list.d/avalanche.list
 exit
 ```
 
 #### Installing the Latest Version
 
-After adding the APT repository, install avalanchego by running:
+After adding the APT repository, install `avalanchego` by running:
 
 ```sh
 sudo apt update
@@ -84,12 +88,12 @@ The Avalanche binary to be executed is named `avalanchego`.
 
 ### Docker Install
 
-Make sure docker is installed on the machine - so commands like `docker run` etc. are available.
+Make sure Docker is installed on the machine - so commands like `docker run` etc. are available.
 
-Building the docker image of latest avalanchego branch can be done by running:
+Building the Docker image of latest `avalanchego` branch can be done by running:
 
 ```sh
-./scripts/build_image.sh
+./scripts/run_task.sh build-image
 ```
 
 To check the built image, run:
@@ -98,7 +102,7 @@ To check the built image, run:
 docker image ls
 ```
 
-The image should be tagged as `avaplatform/avalanchego:xxxxxxxx`, where `xxxxxxxx` is the shortened commit of the Avalanche source it was built from. To run the avalanche node, run:
+The image should be tagged as `avaplatform/avalanchego:xxxxxxxx`, where `xxxxxxxx` is the shortened commit of the Avalanche source it was built from. To run the Avalanche node, run:
 
 ```sh
 docker run -ti -p 9650:9650 -p 9651:9651 avaplatform/avalanchego:xxxxxxxx /avalanchego/build/avalanchego
@@ -128,31 +132,40 @@ To connect to the Fuji Testnet, run:
 
 ### Creating a Local Testnet
 
-To create a single node testnet, run:
+The [avalanche-cli](https://github.com/ava-labs/avalanche-cli) is the easiest way to start a local network.
 
 ```sh
-./build/avalanchego --network-id=local --staking-enabled=false --snow-sample-size=1 --snow-quorum-size=1
+avalanche network start
+avalanche network status
 ```
 
-This launches an Avalanche network with one node.
+## Bootstrapping
+
+A node needs to catch up to the latest network state before it can participate in consensus and serve API calls. This process (called bootstrapping) currently takes several days for a new node connected to Mainnet.
+
+A node will not [report healthy](https://build.avax.network/docs/api-reference/health-api) until it is done bootstrapping.
+
+Improvements that reduce the amount of time it takes to bootstrap are under development.
+
+The bottleneck during bootstrapping is typically database IO. Using a more powerful CPU or increasing the database IOPS on the computer running a node will decrease the amount of time bootstrapping takes.
 
 ## Generating Code
 
-Avalanchego uses multiple tools to generate efficient and boilerplate code.
+AvalancheGo uses multiple tools to generate efficient and boilerplate code.
 
 ### Running protobuf codegen
 
-To regenerate the protobuf go code, run `scripts/protobuf_codegen.sh` from the root of the repo.
+To regenerate the protobuf go code, run `scripts/run_task.sh generate-protobuf` from the root of the repo.
 
 This should only be necessary when upgrading protobuf versions or modifying .proto definition files.
 
-To use this script, you must have [protoc](https://grpc.io/docs/protoc-installation/) (v3.17.3), protoc-gen-go (v1.26.0) and protoc-gen-go-grpc (v1.1.0) installed. protoc must be on your $PATH.
+To use this script, you must have [buf](https://docs.buf.build/installation) (v1.31.0), protoc-gen-go (v1.33.0) and protoc-gen-go-grpc (v1.3.0) installed.
 
-To install the protoc dependencies:
+To install the buf dependencies:
 
 ```sh
-go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.26
-go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.1
+go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.33.0
+go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.3.0
 ```
 
 If you have not already, you may need to add `$GOPATH/bin` to your `$PATH`:
@@ -161,26 +174,86 @@ If you have not already, you may need to add `$GOPATH/bin` to your `$PATH`:
 export PATH="$PATH:$(go env GOPATH)/bin"
 ```
 
-If you extract protoc to ~/software/protobuf/, the following should work:
+If you extract buf to ~/software/buf/bin, the following should work:
 
 ```sh
-export PATH=$PATH:~/software/protobuf/bin/:~/go/bin
+export PATH=$PATH:~/software/buf/bin/:~/go/bin
 go get google.golang.org/protobuf/cmd/protoc-gen-go
 go get google.golang.org/protobuf/cmd/protoc-gen-go-grpc
-scripts/protobuf_codegen.sh
+scripts/run_task.sh generate-protobuf
 ```
 
 For more information, refer to the [GRPC Golang Quick Start Guide](https://grpc.io/docs/languages/go/quickstart/).
 
-### Running protobuf codegen from docker
+### Running mock codegen
 
-```sh
-docker build -t avalanche:protobuf_codegen -f Dockerfile.protoc .
-docker run -t -i -v $(pwd):/opt/avalanche -w/opt/avalanche avalanche:protobuf_codegen bash -c "scripts/protobuf_codegen.sh"
-```
+See [the Contributing document autogenerated mocks section](CONTRIBUTING.md####Autogenerated-mocks).
+
+## Documentation
+
+In-repo documentation conventions are described in
+[`docs/documentation-guidelines.md`](docs/documentation-guidelines.md). New
+feature documentation, package-level docs, and maintainer-oriented context
+should follow that guide.
+
+## Versioning
+
+### Version Semantics
+
+AvalancheGo is first and foremost a client for the Avalanche network. The versioning of AvalancheGo follows that of the Avalanche network.
+
+- `v0.x.x` indicates a development network version.
+- `v1.x.x` indicates a production network version.
+- `vx.[Upgrade].x` indicates the number of network upgrades that have occurred.
+- `vx.x.[Patch]` indicates the number of client upgrades that have occurred since the last network upgrade.
+
+### Library Compatibility Guarantees
+
+Because AvalancheGo's version denotes the network version, it is expected that interfaces exported by AvalancheGo's packages may change in `Patch` version updates.
+
+AvalancheGo is organized as multiple Go modules that must be consumed together at matching versions. For guidance on depending on these modules in your Go projects, see [Depending on AvalancheGo Modules](docs/external_consumption.md).
+
+### API Compatibility Guarantees
+
+APIs exposed when running AvalancheGo will maintain backwards compatibility, unless the functionality is explicitly deprecated and announced when removed.
+
+## Supported Platforms
+
+AvalancheGo can run on different platforms, with different support tiers:
+
+- **Tier 1**: Fully supported by the maintainers, guaranteed to pass all tests including e2e and stress tests.
+- **Tier 2**: Passes all unit and integration tests but not necessarily e2e tests.
+- **Tier 3**: Builds but lightly tested (or not), considered _experimental_.
+- **Not supported**: May not build and not tested, considered _unsafe_. To be supported in the future.
+
+The following table lists currently supported platforms and their corresponding
+AvalancheGo support tiers:
+
+| Architecture | Operating system | Support tier  |
+| :----------: | :--------------: | :-----------: |
+|    amd64     |      Linux       |       1       |
+|    arm64     |      Linux       |       1       |
+|    arm64     |      Darwin      |       2       |
+|    amd64     |      Darwin      | Not supported |
+|    amd64     |     Windows      | Not supported |
+|     arm      |      Linux       | Not supported |
+|     i386     |      Linux       | Not supported |
+
+To officially support a new platform, one must satisfy the following requirements:
+
+| AvalancheGo continuous integration | Tier 1  | Tier 2  | Tier 3  |
+| ---------------------------------- | :-----: | :-----: | :-----: |
+| Build passes                       | &check; | &check; | &check; |
+| Unit and integration tests pass    | &check; | &check; |         |
+| End-to-end and stress tests pass   | &check; |         |         |
 
 ## Security Bugs
 
 **We and our community welcome responsible disclosures.**
 
-If you've discovered a security vulnerability, please report it via our [bug bounty program](https://hackenproof.com/avalanche/). Valid reports will be eligible for a reward (terms and conditions apply).
+Please refer to our [Security Policy](SECURITY.md) and [Security Advisories](https://github.com/ava-labs/avalanchego/security/advisories).
+
+## Licenses
+
+Unless otherwise stated, all code in this repository is licensed under BSD-3. See our [licensing](LICENSE) for more details. Specifically, [grafted repositories](graft/) may use
+a different license, and one must refer to that project's README and LICENSE for more details

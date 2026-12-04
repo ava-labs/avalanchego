@@ -1,0 +1,56 @@
+name: Load test on self-hosted runners
+
+# This workflow runs load tests against our Kubernetes cluster
+on:
+  workflow_dispatch:
+    inputs:
+      avalanchego_image:
+        description: 'AvalancheGo image to test'
+        required: false
+        type: string
+      exclusive_scheduling:
+        description: 'Enable exclusive scheduling'
+        required: false
+        default: false
+        type: boolean
+      duration:
+        description: "Load test duration: e.g. 5m, 10m, 1h..."
+        required: false
+
+jobs:
+  load_test:
+    name: Run load test on self-hosted runners
+    runs-on: avalanche-avalanchego-runner
+    container:
+      image: ghcr.io/actions/actions-runner:2.325.0
+    steps:
+      - name: Install dependencies
+        shell: bash
+        # The xz-utils might be present on some containers
+        run: |
+          if ! command -v xz &> /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xz-utils
+          fi
+      - uses: actions/checkout@v5
+      - name: Run load test
+        uses: ./.github/actions/run-monitored-tmpnet-cmd
+        with:
+          # This task invocation is an exception to the usual "named task without
+          # extra flags" rule because it is only triggerable by workflow_dispatch.
+          # The task still works with its defaults, and the forwarded flags can also
+          # be used when running test-load-kube locally.
+          run: >-
+            ./scripts/run_task.sh test-load-kube --
+            ${{ inputs.avalanchego_image && format('--kube-image {0}', inputs.avalanchego_image) || '' }}
+            ${{ inputs.exclusive_scheduling == 'true' && '--kube-use-exclusive-scheduling' || '' }}
+            ${{ inputs.duration && format('--load-timeout {0}', inputs.duration) || '' }}
+          artifact_prefix: self-hosted-load-test${{ inputs.exclusive_scheduling == 'true' && '-exclusive' || '' }}
+          prometheus_url: ${{ secrets.PROMETHEUS_URL || '' }}
+          prometheus_push_url: ${{ secrets.PROMETHEUS_PUSH_URL || '' }}
+          prometheus_username: ${{ secrets.PROMETHEUS_USERNAME || '' }}
+          prometheus_password: ${{ secrets.PROMETHEUS_PASSWORD || '' }}
+          loki_url: ${{ secrets.LOKI_URL || '' }}
+          loki_push_url: ${{ secrets.LOKI_PUSH_URL || '' }}
+          loki_username: ${{ secrets.LOKI_USERNAME || '' }}
+          loki_password: ${{ secrets.LOKI_PASSWORD || '' }}

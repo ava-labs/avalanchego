@@ -1,4 +1,4 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package state
@@ -8,18 +8,17 @@ import (
 
 	"github.com/ava-labs/avalanchego/codec"
 	"github.com/ava-labs/avalanchego/codec/linearcodec"
-	"github.com/ava-labs/avalanchego/codec/reflectcodec"
 )
 
-const version = 0
+const CodecVersion = 0
 
-var c codec.Manager
+var Codec codec.Manager
 
 func init() {
-	lc := linearcodec.New(reflectcodec.DefaultTagName, math.MaxUint32)
-	c = codec.NewManager(math.MaxInt32)
+	lc := linearcodec.NewDefault()
+	Codec = codec.NewManager(math.MaxInt32)
 
-	err := c.RegisterCodec(version, lc)
+	err := Codec.RegisterCodec(CodecVersion, lc)
 	if err != nil {
 		panic(err)
 	}

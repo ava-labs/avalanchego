@@ -1,9 +1,11 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package choices
 
 import (
+	"context"
+
 	"github.com/ava-labs/avalanchego/ids"
 )
 
@@ -22,12 +24,14 @@ type Decidable interface {
 	// Accept this element.
 	//
 	// This element will be accepted by every correct node in the network.
-	Accept() error
+	// All subsequent Status calls return Accepted.
+	Accept(context.Context) error
 
 	// Reject this element.
 	//
 	// This element will not be accepted by any correct node in the network.
-	Reject() error
+	// All subsequent Status calls return Rejected.
+	Reject(context.Context) error
 
 	// Status returns this element's current status.
 	//
@@ -36,5 +40,7 @@ type Decidable interface {
 	// ID, Rejected should be returned. If the contents of this element are
 	// unknown, then Unknown should be returned. Otherwise, Processing should be
 	// returned.
+	//
+	// TODO: Consider allowing Status to return an error.
 	Status() Status
 }

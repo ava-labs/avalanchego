@@ -1,0 +1,31 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+
+package(default_visibility = [
+    "//graft/coreth:__subpackages__",
+    "//graft/coreth:external_consumers",
+])
+
+go_library(
+    name = "precompiletest",
+    srcs = [
+        "test_precompile.go",
+        "test_predicate.go",
+    ],
+    importpath = "github.com/ava-labs/avalanchego/graft/coreth/precompile/precompiletest",
+    deps = [
+        "//graft/coreth/precompile/contract",
+        "//graft/evm/precompileconfig",
+        "//graft/evm/predicate",
+        "//snow",
+        "//snow/snowtest",
+        "//utils/set",
+        "//vms/evm/imp/cchain/cparams",
+        "//vms/evm/imp/cchain/libevm/extstate",
+        "@com_github_ava_labs_libevm//common",
+        "@com_github_ava_labs_libevm//core/rawdb",
+        "@com_github_ava_labs_libevm//core/state",
+        "@com_github_ava_labs_libevm//core/vm",
+        "@com_github_ava_labs_libevm//libevm",
+        "@com_github_stretchr_testify//require",
+    ],
+)

@@ -1,105 +1,37 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package avm
 
 import (
-	"fmt"
 	"math/rand"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/utils/crypto"
+	"github.com/ava-labs/avalanchego/upgrade"
+	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 )
 
-func BenchmarkLoadUser(b *testing.B) {
-	runLoadUserBenchmark := func(b *testing.B, numKeys int) {
-		// This will segfault instead of failing gracefully if there's an error
-		_, _, vm, _ := GenesisVM(nil)
-		ctx := vm.ctx
-		defer func() {
-			if err := vm.Shutdown(); err != nil {
-				b.Fatal(err)
-			}
-			ctx.Lock.Unlock()
-		}()
+// getAllUTXOsBenchmark is a helper func to benchmark the GetAllUTXOs depending on the size
+func getAllUTXOsBenchmark(b *testing.B, utxoCount int, randSrc rand.Source) {
+	require := require.New(b)
 
-		db, err := vm.ctx.Keystore.GetDatabase(username, password)
-		if err != nil {
-			b.Fatalf("Failed to get user keystore db: %s", err)
-		}
-
-		user := userState{vm: vm}
-		factory := crypto.FactorySECP256K1R{}
-
-		addresses := make([]ids.ShortID, numKeys)
-		for i := 0; i < numKeys; i++ {
-			skIntf, err := factory.NewPrivateKey()
-			if err != nil {
-				b.Fatalf("problem generating private key: %s", err)
-			}
-			sk := skIntf.(*crypto.PrivateKeySECP256K1R)
-
-			if err := user.SetKey(db, sk); err != nil {
-				b.Fatalf("problem saving private key: %s", err)
-			}
-			addresses[i] = sk.PublicKey().Address()
-		}
-
-		if err := user.SetAddresses(db, addresses); err != nil {
-			b.Fatalf("problem saving address: %s", err)
-		}
-
-		b.ResetTimer()
-
-		fromAddrs := ids.ShortSet{}
-		for n := 0; n < b.N; n++ {
-			addrIndex := n % numKeys
-			fromAddrs.Clear()
-			fromAddrs.Add(addresses[addrIndex])
-			if _, _, err := vm.LoadUser(username, password, fromAddrs); err != nil {
-				b.Fatalf("Failed to load user: %s", err)
-			}
-		}
-
-		b.StopTimer()
-
-		if err := db.Close(); err != nil {
-			b.Fatal(err)
-		}
-	}
-
-	benchmarkSize := []int{10, 100, 1000, 10000}
-	for _, numKeys := range benchmarkSize {
-		b.Run(fmt.Sprintf("NumKeys=%d", numKeys), func(b *testing.B) {
-			runLoadUserBenchmark(b, numKeys)
-		})
-	}
-}
-
-// GetAllUTXOsBenchmark is a helper func to benchmark the GetAllUTXOs depending on the size
-func GetAllUTXOsBenchmark(b *testing.B, utxoCount int) {
-	_, _, vm, _ := GenesisVM(b)
-	ctx := vm.ctx
-	defer func() {
-		if err := vm.Shutdown(); err != nil {
-			b.Fatal(err)
-		}
-		ctx.Lock.Unlock()
-	}()
+	env := setup(b, &envConfig{fork: upgrade.Latest})
+	defer env.vm.ctx.Lock.Unlock()
 
 	addr := ids.GenerateTestShortID()
 
-	// #nosec G404
 	for i := 0; i < utxoCount; i++ {
 		utxo := &avax.UTXO{
 			UTXOID: avax.UTXOID{
 				TxID:        ids.GenerateTestID(),
-				OutputIndex: rand.Uint32(),
+				OutputIndex: uint32(randSrc.Int63()),
 			},
-			Asset: avax.Asset{ID: ids.ID{'y', 'e', 'e', 't'}},
+			Asset: avax.Asset{ID: env.vm.ctx.AVAXAssetID},
 			Out: &secp256k1fx.TransferOutput{
 				Amt: 100000,
 				OutputOwners: secp256k1fx.OutputOwners{
@@ -110,31 +42,19 @@ func GetAllUTXOsBenchmark(b *testing.B, utxoCount int) {
 			},
 		}
 
-		if err := vm.state.PutUTXO(utxo.InputID(), utxo); err != nil {
-			b.Fatal(err)
-		}
+		env.vm.state.AddUTXO(utxo)
 	}
+	require.NoError(env.vm.state.Commit())
 
-	addrsSet := ids.ShortSet{}
-	addrsSet.Add(addr)
-
-	var (
-		err               error
-		notPaginatedUTXOs []*avax.UTXO
-	)
+	addrsSet := set.Of(addr)
 
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
 		// Fetch all UTXOs older version
-		notPaginatedUTXOs, err = vm.getAllUTXOs(addrsSet)
-		if err != nil {
-			b.Fatal(err)
-		}
-
-		if len(notPaginatedUTXOs) != utxoCount {
-			b.Fatalf("Wrong number of utxos. Expected (%d) returned (%d)", utxoCount, len(notPaginatedUTXOs))
-		}
+		notPaginatedUTXOs, err := avax.GetAllUTXOs(env.vm.state, addrsSet)
+		require.NoError(err)
+		require.Len(notPaginatedUTXOs, utxoCount)
 	}
 }
 
@@ -143,14 +63,24 @@ func BenchmarkGetUTXOs(b *testing.B) {
 		name      string
 		utxoCount int
 	}{
-		{"100", 100},
-		{"10k", 10000},
-		{"100k", 100000},
+		{
+			name:      "100",
+			utxoCount: 100,
+		},
+		{
+			name:      "10k",
+			utxoCount: 10_000,
+		},
+		{
+			name:      "100k",
+			utxoCount: 100_000,
+		},
 	}
 
-	for _, count := range tests {
+	for testIdx, count := range tests {
+		randSrc := rand.NewSource(int64(testIdx))
 		b.Run(count.name, func(b *testing.B) {
-			GetAllUTXOsBenchmark(b, count.utxoCount)
+			getAllUTXOsBenchmark(b, count.utxoCount, randSrc)
 		})
 	}
 }

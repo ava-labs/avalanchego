@@ -1,45 +1,71 @@
-// (c) 2021 Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package config
 
 import (
-	"flag"
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
+const EnvPrefix = "avago"
+
+var DashesToUnderscores = strings.NewReplacer("-", "_")
+
+func EnvVarName(prefix string, key string) string {
+	// e.g. MY_PREFIX, network-id -> MY_PREFIX_NETWORK_ID
+	return strings.ToUpper(prefix + "_" + DashesToUnderscores.Replace(key))
+}
+
 // BuildViper returns the viper environment from parsing config file from
 // default search paths and any parsed command line flags
-func BuildViper(fs *flag.FlagSet, args []string) (*viper.Viper, error) {
-	pfs, err := buildPFlagSet(fs)
-	if err != nil {
+func BuildViper(fs *pflag.FlagSet, args []string) (*viper.Viper, error) {
+	if err := deprecateFlags(fs); err != nil {
 		return nil, err
 	}
-	if err := pfs.Parse(args); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
 
 	v := viper.New()
 	v.AutomaticEnv()
-	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
-	v.SetEnvPrefix("avago")
-	if err := v.BindPFlags(pfs); err != nil {
+	v.SetEnvKeyReplacer(DashesToUnderscores)
+	v.SetEnvPrefix(EnvPrefix)
+	if err := v.BindPFlags(fs); err != nil {
 		return nil, err
 	}
-	if v.IsSet(ConfigFileKey) {
-		v.SetConfigFile(os.ExpandEnv(v.GetString(ConfigFileKey)))
+
+	// load node configs from flags or file, depending on which flags are set
+	switch {
+	case v.IsSet(ConfigContentKey):
+		configContentB64 := v.GetString(ConfigContentKey)
+		configBytes, err := base64.StdEncoding.DecodeString(configContentB64)
+		if err != nil {
+			return nil, fmt.Errorf("unable to decode base64 content: %w", err)
+		}
+
+		v.SetConfigType(v.GetString(ConfigContentTypeKey))
+		if err := v.ReadConfig(bytes.NewBuffer(configBytes)); err != nil {
+			return nil, err
+		}
+
+	case v.IsSet(ConfigFileKey):
+		filename := getExpandedArg(v, ConfigFileKey)
+		v.SetConfigFile(filename)
 		if err := v.ReadInConfig(); err != nil {
 			return nil, err
 		}
 	}
 
 	// Config deprecations must be after v.ReadInConfig
-	deprecateConfigs(v, fs.Output())
+	deprecateConfigs(v, os.Stdout)
 	return v, nil
 }
 

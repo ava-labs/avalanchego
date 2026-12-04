@@ -1,96 +1,128 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package bootstrap
 
 import (
 	"bytes"
+	"context"
 	"errors"
-	"fmt"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/database/prefixdb"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/choices"
 	"github.com/ava-labs/avalanchego/snow/consensus/avalanche"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowstorm"
-	"github.com/ava-labs/avalanchego/snow/engine/avalanche/vertex"
+	"github.com/ava-labs/avalanchego/snow/engine/avalanche/bootstrap/queue"
+	"github.com/ava-labs/avalanchego/snow/engine/avalanche/getter"
+	"github.com/ava-labs/avalanchego/snow/engine/avalanche/vertex/vertextest"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/engine/common/queue"
+	"github.com/ava-labs/avalanchego/snow/engine/common/tracker"
+	"github.com/ava-labs/avalanchego/snow/engine/enginetest"
+	"github.com/ava-labs/avalanchego/snow/snowtest"
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/utils/constants"
+	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/utils/set"
+	"github.com/ava-labs/avalanchego/version"
+
+	p2ppb "github.com/ava-labs/avalanchego/proto/pb/p2p"
 )
 
 var (
 	errUnknownVertex       = errors.New("unknown vertex")
 	errParsedUnknownVertex = errors.New("parsed unknown vertex")
+	errUnknownTx           = errors.New("unknown tx")
 )
 
-func newConfig(t *testing.T) (Config, ids.ShortID, *common.SenderTest, *vertex.TestManager, *vertex.TestVM) {
-	ctx := snow.DefaultContextTest()
+type testTx struct {
+	snowstorm.Tx
 
-	peers := validators.NewSet()
-	db := memdb.New()
-	sender := &common.SenderTest{T: t}
-	manager := vertex.NewTestManager(t)
-	vm := &vertex.TestVM{}
-	vm.T = t
+	tx *snowstorm.TestTx
+}
 
-	isBootstrapped := false
-	subnet := &common.SubnetTest{
-		T:               t,
-		IsBootstrappedF: func() bool { return isBootstrapped },
-		BootstrappedF:   func(ids.ID) { isBootstrapped = true },
+func (t *testTx) Accept(ctx context.Context) error {
+	if err := t.Tx.Accept(ctx); err != nil {
+		return err
 	}
+	t.tx.DependenciesV = nil
+	return nil
+}
+
+func newConfig(t *testing.T) (Config, ids.NodeID, *enginetest.Sender, *vertextest.Manager, *vertextest.VM) {
+	require := require.New(t)
+
+	snowCtx := snowtest.Context(t, snowtest.CChainID)
+	ctx := snowtest.ConsensusContext(snowCtx)
+
+	vdrs := validators.NewManager()
+	db := memdb.New()
+	sender := &enginetest.Sender{T: t}
+	manager := vertextest.NewManager(t)
+	vm := &vertextest.VM{}
+	vm.T = t
 
 	sender.Default(true)
 	manager.Default(true)
 	vm.Default(true)
 
-	sender.CantSendGetAcceptedFrontier = false
+	peer := ids.GenerateTestNodeID()
+	require.NoError(vdrs.AddStaker(constants.PrimaryNetworkID, peer, nil, ids.Empty, 1))
 
-	peer := ids.GenerateTestShortID()
-	if err := peers.AddWeight(peer, 1); err != nil {
-		t.Fatal(err)
-	}
+	vtxBlocker, err := queue.NewWithMissing(prefixdb.New([]byte("vtx"), db), "vtx", prometheus.NewRegistry())
+	require.NoError(err)
 
-	vtxBlocker, err := queue.NewWithMissing(prefixdb.New([]byte("vtx"), db), ctx.Namespace+"_vtx", ctx.Metrics)
-	if err != nil {
-		t.Fatal(err)
-	}
-	txBlocker, err := queue.New(prefixdb.New([]byte("tx"), db), ctx.Namespace+"_tx", ctx.Metrics)
-	if err != nil {
-		t.Fatal(err)
-	}
+	txBlocker, err := queue.New(prefixdb.New([]byte("tx"), db), "tx", prometheus.NewRegistry())
+	require.NoError(err)
 
-	commonConfig := common.Config{
-		Ctx:                           ctx,
-		Validators:                    peers,
-		Beacons:                       peers,
-		SampleK:                       peers.Len(),
-		Alpha:                         peers.Weight()/2 + 1,
-		Sender:                        sender,
-		Subnet:                        subnet,
-		Timer:                         &common.TimerTest{},
-		MultiputMaxContainersSent:     2000,
-		MultiputMaxContainersReceived: 2000,
-	}
+	peerTracker := tracker.NewPeers()
+	totalWeight, err := vdrs.TotalWeight(constants.PrimaryNetworkID)
+	require.NoError(err)
+	startupTracker := tracker.NewStartup(peerTracker, totalWeight/2+1)
+	vdrs.RegisterSetCallbackListener(constants.PrimaryNetworkID, startupTracker)
+
+	avaGetHandler, err := getter.New(manager, sender, ctx.Log, time.Second, 2000, prometheus.NewRegistry())
+	require.NoError(err)
+
+	p2pTracker, err := peertracker.New(
+		logging.NoLog{},
+		"",
+		prometheus.NewRegistry(),
+		nil,
+		version.Current,
+	)
+	require.NoError(err)
+
+	p2pTracker.Connected(peer, version.Current)
 
 	return Config{
-		Config:     commonConfig,
-		VtxBlocked: vtxBlocker,
-		TxBlocked:  txBlocker,
-		Manager:    manager,
-		VM:         vm,
+		AllGetsServer:                  avaGetHandler,
+		Ctx:                            ctx,
+		StartupTracker:                 startupTracker,
+		Sender:                         sender,
+		PeerTracker:                    p2pTracker,
+		AncestorsMaxContainersReceived: 2000,
+		VtxBlocked:                     vtxBlocker,
+		TxBlocked:                      txBlocker,
+		Manager:                        manager,
+		VM:                             vm,
+		Haltable:                       &common.Halter{},
 	}, peer, sender, manager, vm
 }
 
-// Three vertices in the accepted frontier. None have parents. No need to fetch anything
+// Three vertices in the accepted frontier. None have parents. No need to fetch
+// anything
 func TestBootstrapperSingleFrontier(t *testing.T) {
+	require := require.New(t)
+
 	config, _, _, manager, vm := newConfig(t)
 
 	vtxID0 := ids.Empty.Prefix(0)
@@ -114,33 +146,39 @@ func TestBootstrapperSingleFrontier(t *testing.T) {
 			IDV:     vtxID1,
 			StatusV: choices.Processing,
 		},
-		HeightV: 0,
+		ParentsV: []avalanche.Vertex{
+			vtx0,
+		},
+		HeightV: 1,
 		BytesV:  vtxBytes1,
 	}
-	vtx2 := &avalanche.TestVertex{
+	vtx2 := &avalanche.TestVertex{ // vtx2 is the stop vertex
 		TestDecidable: choices.TestDecidable{
 			IDV:     vtxID2,
 			StatusV: choices.Processing,
 		},
-		HeightV: 0,
+		ParentsV: []avalanche.Vertex{
+			vtx1,
+		},
+		HeightV: 2,
 		BytesV:  vtxBytes2,
 	}
 
-	bs := Bootstrapper{}
-	finished := new(bool)
-	err := bs.Initialize(
+	config.StopVertexID = vtxID2
+	bs, err := New(
 		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s_bs", constants.PlatformName, config.Ctx.ChainID),
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_DAG,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
 		prometheus.NewRegistry(),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
-	acceptedIDs := []ids.ID{vtxID0, vtxID1, vtxID2}
-
-	manager.GetVtxF = func(vtxID ids.ID) (avalanche.Vertex, error) {
+	manager.GetVtxF = func(_ context.Context, vtxID ids.ID) (avalanche.Vertex, error) {
 		switch vtxID {
 		case vtxID0:
 			return vtx0, nil
@@ -150,11 +188,11 @@ func TestBootstrapperSingleFrontier(t *testing.T) {
 			return vtx2, nil
 		default:
 			t.Fatal(errUnknownVertex)
-			panic(errUnknownVertex)
+			return nil, errUnknownVertex
 		}
 	}
 
-	manager.ParseVtxF = func(vtxBytes []byte) (avalanche.Vertex, error) {
+	manager.ParseVtxF = func(_ context.Context, vtxBytes []byte) (avalanche.Vertex, error) {
 		switch {
 		case bytes.Equal(vtxBytes, vtxBytes0):
 			return vtx0, nil
@@ -162,34 +200,40 @@ func TestBootstrapperSingleFrontier(t *testing.T) {
 			return vtx1, nil
 		case bytes.Equal(vtxBytes, vtxBytes2):
 			return vtx2, nil
+		default:
+			t.Fatal(errParsedUnknownVertex)
+			return nil, errParsedUnknownVertex
 		}
-		t.Fatal(errParsedUnknownVertex)
-		return nil, errParsedUnknownVertex
 	}
 
-	vm.CantBootstrapping = false
-	vm.CantBootstrapped = false
-
-	if err := bs.ForceAccepted(acceptedIDs); err != nil {
-		t.Fatal(err)
+	manager.StopVertexAcceptedF = func(context.Context) (bool, error) {
+		return vtx2.Status() == choices.Accepted, nil
 	}
 
-	switch {
-	case !*finished:
-		t.Fatalf("Bootstrapping should have finished")
-	case vtx0.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	case vtx1.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	case vtx2.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
+	manager.EdgeF = func(context.Context) []ids.ID {
+		require.Equal(choices.Accepted, vtx2.Status())
+		return []ids.ID{vtxID2}
 	}
+
+	vm.LinearizeF = func(_ context.Context, stopVertexID ids.ID) error {
+		require.Equal(vtxID2, stopVertexID)
+		return nil
+	}
+
+	vm.CantSetState = false
+	require.NoError(bs.Start(t.Context(), 0))
+	require.Equal(snow.NormalOp, config.Ctx.State.Get().State)
+	require.Equal(choices.Accepted, vtx0.Status())
+	require.Equal(choices.Accepted, vtx1.Status())
+	require.Equal(choices.Accepted, vtx2.Status())
 }
 
 // Accepted frontier has one vertex, which has one vertex as a dependency.
-// Requests again and gets an unexpected vertex.
-// Requests again and gets the expected vertex and an additional vertex that should not be accepted.
+// Requests again and gets an unexpected vertex. Requests again and gets the
+// expected vertex and an additional vertex that should not be accepted.
 func TestBootstrapperByzantineResponses(t *testing.T) {
+	require := require.New(t)
+
 	config, peerID, sender, manager, vm := newConfig(t)
 
 	vtxID0 := ids.Empty.Prefix(0)
@@ -208,7 +252,7 @@ func TestBootstrapperByzantineResponses(t *testing.T) {
 		HeightV: 0,
 		BytesV:  vtxBytes0,
 	}
-	vtx1 := &avalanche.TestVertex{
+	vtx1 := &avalanche.TestVertex{ // vtx1 is the stop vertex
 		TestDecidable: choices.TestDecidable{
 			IDV:     vtxID1,
 			StatusV: choices.Processing,
@@ -227,21 +271,21 @@ func TestBootstrapperByzantineResponses(t *testing.T) {
 		BytesV:  vtxBytes2,
 	}
 
-	bs := Bootstrapper{}
-	finished := new(bool)
-	err := bs.Initialize(
+	config.StopVertexID = vtxID1
+	bs, err := New(
 		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s_bs", constants.PlatformName, config.Ctx.ChainID),
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_DAG,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
 		prometheus.NewRegistry(),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
-	acceptedIDs := []ids.ID{vtxID1}
-
-	manager.GetVtxF = func(vtxID ids.ID) (avalanche.Vertex, error) {
+	manager.GetVtxF = func(_ context.Context, vtxID ids.ID) (avalanche.Vertex, error) {
 		switch vtxID {
 		case vtxID1:
 			return vtx1, nil
@@ -249,25 +293,21 @@ func TestBootstrapperByzantineResponses(t *testing.T) {
 			return nil, errUnknownVertex
 		default:
 			t.Fatal(errUnknownVertex)
-			panic(errUnknownVertex)
+			return nil, errUnknownVertex
 		}
 	}
 
 	requestID := new(uint32)
 	reqVtxID := ids.Empty
-	sender.SendGetAncestorsF = func(vdr ids.ShortID, reqID uint32, vtxID ids.ID) {
-		switch {
-		case vdr != peerID:
-			t.Fatalf("Should have requested vertex from %s, requested from %s",
-				peerID, vdr)
-		case vtxID != vtxID0:
-			t.Fatalf("should have requested vtx0")
-		}
+	sender.SendGetAncestorsF = func(_ context.Context, vdr ids.NodeID, reqID uint32, vtxID ids.ID) {
+		require.Equal(peerID, vdr)
+		require.Equal(vtxID0, vtxID)
+
 		*requestID = reqID
 		reqVtxID = vtxID
 	}
 
-	manager.ParseVtxF = func(vtxBytes []byte) (avalanche.Vertex, error) {
+	manager.ParseVtxF = func(_ context.Context, vtxBytes []byte) (avalanche.Vertex, error) {
 		switch {
 		case bytes.Equal(vtxBytes, vtxBytes0):
 			vtx0.StatusV = choices.Processing
@@ -278,31 +318,22 @@ func TestBootstrapperByzantineResponses(t *testing.T) {
 		case bytes.Equal(vtxBytes, vtxBytes2):
 			vtx2.StatusV = choices.Processing
 			return vtx2, nil
+		default:
+			t.Fatal(errParsedUnknownVertex)
+			return nil, errParsedUnknownVertex
 		}
-		t.Fatal(errParsedUnknownVertex)
-		return nil, errParsedUnknownVertex
 	}
-	vm.CantBootstrapping = false
 
-	if err := bs.ForceAccepted(acceptedIDs); err != nil { // should request vtx0
-		t.Fatal(err)
-	} else if reqVtxID != vtxID0 {
-		t.Fatalf("should have requested vtxID0 but requested %s", reqVtxID)
-	}
+	vm.CantSetState = false
+	require.NoError(bs.Start(t.Context(), 0)) // should request vtx0
+	require.Equal(vtxID0, reqVtxID)
 
 	oldReqID := *requestID
-	err = bs.MultiPut(peerID, *requestID, [][]byte{vtxBytes2})
-	switch {
-	case err != nil: // send unexpected vertex
-		t.Fatal(err)
-	case *requestID == oldReqID:
-		t.Fatal("should have issued new request")
-	case reqVtxID != vtxID0:
-		t.Fatalf("should have requested vtxID0 but requested %s", reqVtxID)
-	}
+	require.NoError(bs.Ancestors(t.Context(), peerID, *requestID, [][]byte{vtxBytes2})) // send unexpected vertex
+	require.NotEqual(oldReqID, *requestID)                                              // should have sent a new request
 
 	oldReqID = *requestID
-	manager.GetVtxF = func(vtxID ids.ID) (avalanche.Vertex, error) {
+	manager.GetVtxF = func(_ context.Context, vtxID ids.ID) (avalanche.Vertex, error) {
 		switch vtxID {
 		case vtxID1:
 			return vtx1, nil
@@ -310,36 +341,37 @@ func TestBootstrapperByzantineResponses(t *testing.T) {
 			return vtx0, nil
 		default:
 			t.Fatal(errUnknownVertex)
-			panic(errUnknownVertex)
+			return nil, errUnknownVertex
 		}
 	}
 
-	vm.CantBootstrapped = false
-
-	if err := bs.MultiPut(peerID, *requestID, [][]byte{vtxBytes0, vtxBytes2}); err != nil { // send expected vertex and vertex that should not be accepted
-		t.Fatal(err)
+	manager.StopVertexAcceptedF = func(context.Context) (bool, error) {
+		return vtx1.Status() == choices.Accepted, nil
 	}
 
-	switch {
-	case *requestID != oldReqID:
-		t.Fatal("should not have issued new request")
-	case !*finished:
-		t.Fatalf("Bootstrapping should have finished")
-	case vtx0.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	case vtx1.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
+	manager.EdgeF = func(context.Context) []ids.ID {
+		require.Equal(choices.Accepted, vtx1.Status())
+		return []ids.ID{vtxID1}
 	}
-	if vtx2.Status() == choices.Accepted {
-		t.Fatalf("Vertex should not have been accepted")
+
+	vm.LinearizeF = func(_ context.Context, stopVertexID ids.ID) error {
+		require.Equal(vtxID1, stopVertexID)
+		return nil
 	}
+
+	require.NoError(bs.Ancestors(t.Context(), peerID, *requestID, [][]byte{vtxBytes0, vtxBytes2})) // send expected vertex and vertex that should not be accepted
+	require.Equal(oldReqID, *requestID)                                                            // shouldn't have sent a new request
+	require.Equal(snow.NormalOp, config.Ctx.State.Get().State)
+	require.Equal(choices.Accepted, vtx0.Status())
+	require.Equal(choices.Accepted, vtx1.Status())
+	require.Equal(choices.Processing, vtx2.Status())
 }
 
 // Vertex has a dependency and tx has a dependency
 func TestBootstrapperTxDependencies(t *testing.T) {
-	config, peerID, sender, manager, vm := newConfig(t)
+	require := require.New(t)
 
-	utxos := []ids.ID{ids.GenerateTestID(), ids.GenerateTestID()}
+	config, peerID, sender, manager, vm := newConfig(t)
 
 	txID0 := ids.GenerateTestID()
 	txID1 := ids.GenerateTestID()
@@ -347,14 +379,13 @@ func TestBootstrapperTxDependencies(t *testing.T) {
 	txBytes0 := []byte{0}
 	txBytes1 := []byte{1}
 
-	tx0 := &snowstorm.TestTx{
+	innerTx0 := &snowstorm.TestTx{
 		TestDecidable: choices.TestDecidable{
 			IDV:     txID0,
 			StatusV: choices.Processing,
 		},
 		BytesV: txBytes0,
 	}
-	tx0.InputIDsV = append(tx0.InputIDsV, utxos[0])
 
 	// Depends on tx0
 	tx1 := &snowstorm.TestTx{
@@ -362,24 +393,28 @@ func TestBootstrapperTxDependencies(t *testing.T) {
 			IDV:     txID1,
 			StatusV: choices.Processing,
 		},
-		DependenciesV: []snowstorm.Tx{tx0},
+		DependenciesV: set.Of(innerTx0.IDV),
 		BytesV:        txBytes1,
 	}
-	tx1.InputIDsV = append(tx1.InputIDsV, utxos[1])
+
+	tx0 := &testTx{
+		Tx: innerTx0,
+		tx: tx1,
+	}
 
 	vtxID0 := ids.GenerateTestID()
 	vtxID1 := ids.GenerateTestID()
 
 	vtxBytes0 := []byte{2}
 	vtxBytes1 := []byte{3}
-	vm.ParseTxF = func(b []byte) (snowstorm.Tx, error) {
+	vm.ParseTxF = func(_ context.Context, b []byte) (snowstorm.Tx, error) {
 		switch {
 		case bytes.Equal(b, txBytes0):
 			return tx0, nil
 		case bytes.Equal(b, txBytes1):
 			return tx1, nil
 		default:
-			return nil, errors.New("wrong tx")
+			return nil, errUnknownTx
 		}
 	}
 
@@ -392,7 +427,7 @@ func TestBootstrapperTxDependencies(t *testing.T) {
 		TxsV:    []snowstorm.Tx{tx1},
 		BytesV:  vtxBytes0,
 	}
-	vtx1 := &avalanche.TestVertex{
+	vtx1 := &avalanche.TestVertex{ // vtx1 is the stop vertex
 		TestDecidable: choices.TestDecidable{
 			IDV:     vtxID1,
 			StatusV: choices.Processing,
@@ -403,31 +438,32 @@ func TestBootstrapperTxDependencies(t *testing.T) {
 		BytesV:   vtxBytes1,
 	}
 
-	bs := Bootstrapper{}
-	finished := new(bool)
-	err := bs.Initialize(
+	config.StopVertexID = vtxID1
+	bs, err := New(
 		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s_bs", constants.PlatformName, config.Ctx.ChainID),
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_DAG,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
 		prometheus.NewRegistry(),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
-	acceptedIDs := []ids.ID{vtxID1}
-
-	manager.ParseVtxF = func(vtxBytes []byte) (avalanche.Vertex, error) {
+	manager.ParseVtxF = func(_ context.Context, vtxBytes []byte) (avalanche.Vertex, error) {
 		switch {
 		case bytes.Equal(vtxBytes, vtxBytes1):
 			return vtx1, nil
 		case bytes.Equal(vtxBytes, vtxBytes0):
 			return vtx0, nil
+		default:
+			t.Fatal(errParsedUnknownVertex)
+			return nil, errParsedUnknownVertex
 		}
-		t.Fatal(errParsedUnknownVertex)
-		return nil, errParsedUnknownVertex
 	}
-	manager.GetVtxF = func(vtxID ids.ID) (avalanche.Vertex, error) {
+	manager.GetVtxF = func(_ context.Context, vtxID ids.ID) (avalanche.Vertex, error) {
 		switch vtxID {
 		case vtxID1:
 			return vtx1, nil
@@ -435,305 +471,60 @@ func TestBootstrapperTxDependencies(t *testing.T) {
 			return nil, errUnknownVertex
 		default:
 			t.Fatal(errUnknownVertex)
-			panic(errUnknownVertex)
+			return nil, errUnknownVertex
 		}
 	}
 
 	reqIDPtr := new(uint32)
-	sender.SendGetAncestorsF = func(vdr ids.ShortID, reqID uint32, vtxID ids.ID) {
-		if vdr != peerID {
-			t.Fatalf("Should have requested vertex from %s, requested from %s", peerID, vdr)
-		}
-		switch vtxID {
-		case vtxID0:
-		default:
-			t.Fatal(errUnknownVertex)
-		}
+	sender.SendGetAncestorsF = func(_ context.Context, vdr ids.NodeID, reqID uint32, vtxID ids.ID) {
+		require.Equal(peerID, vdr)
+		require.Equal(vtxID0, vtxID)
 
 		*reqIDPtr = reqID
 	}
 
-	vm.CantBootstrapping = false
+	vm.CantSetState = false
+	require.NoError(bs.Start(t.Context(), 0))
 
-	if err := bs.ForceAccepted(acceptedIDs); err != nil { // should request vtx0
-		t.Fatal(err)
-	}
-
-	manager.ParseVtxF = func(vtxBytes []byte) (avalanche.Vertex, error) {
+	manager.ParseVtxF = func(_ context.Context, vtxBytes []byte) (avalanche.Vertex, error) {
 		switch {
 		case bytes.Equal(vtxBytes, vtxBytes1):
 			return vtx1, nil
 		case bytes.Equal(vtxBytes, vtxBytes0):
 			vtx0.StatusV = choices.Processing
 			return vtx0, nil
-		}
-		t.Fatal(errParsedUnknownVertex)
-		return nil, errParsedUnknownVertex
-	}
-
-	vm.CantBootstrapped = false
-
-	if err := bs.MultiPut(peerID, *reqIDPtr, [][]byte{vtxBytes0}); err != nil {
-		t.Fatal(err)
-	}
-
-	if !*finished {
-		t.Fatalf("Should have finished bootstrapping")
-	}
-	if tx0.Status() != choices.Accepted {
-		t.Fatalf("Tx should be accepted")
-	}
-	if tx1.Status() != choices.Accepted {
-		t.Fatalf("Tx should be accepted")
-	}
-
-	if vtx0.Status() != choices.Accepted {
-		t.Fatalf("Vertex should be accepted")
-	}
-	if vtx1.Status() != choices.Accepted {
-		t.Fatalf("Vertex should be accepted")
-	}
-}
-
-// Unfulfilled tx dependency
-func TestBootstrapperMissingTxDependency(t *testing.T) {
-	config, peerID, sender, manager, vm := newConfig(t)
-
-	utxos := []ids.ID{ids.GenerateTestID(), ids.GenerateTestID()}
-
-	txID0 := ids.GenerateTestID()
-	txID1 := ids.GenerateTestID()
-
-	txBytes1 := []byte{1}
-
-	tx0 := &snowstorm.TestTx{TestDecidable: choices.TestDecidable{
-		IDV:     txID0,
-		StatusV: choices.Unknown,
-	}}
-
-	tx1 := &snowstorm.TestTx{
-		TestDecidable: choices.TestDecidable{
-			IDV:     txID1,
-			StatusV: choices.Processing,
-		},
-		DependenciesV: []snowstorm.Tx{tx0},
-		BytesV:        txBytes1,
-	}
-	tx1.InputIDsV = append(tx1.InputIDsV, utxos[1])
-
-	vtxID0 := ids.GenerateTestID()
-	vtxID1 := ids.GenerateTestID()
-
-	vtxBytes0 := []byte{2}
-	vtxBytes1 := []byte{3}
-
-	vtx0 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID0,
-			StatusV: choices.Unknown,
-		},
-		HeightV: 0,
-		BytesV:  vtxBytes0,
-	}
-	vtx1 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID1,
-			StatusV: choices.Processing,
-		},
-		ParentsV: []avalanche.Vertex{vtx0}, // depends on vtx0
-		HeightV:  1,
-		TxsV:     []snowstorm.Tx{tx1},
-		BytesV:   vtxBytes1,
-	}
-
-	bs := Bootstrapper{}
-	finished := new(bool)
-	err := bs.Initialize(
-		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s_bs", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	acceptedIDs := []ids.ID{vtxID1}
-
-	manager.GetVtxF = func(vtxID ids.ID) (avalanche.Vertex, error) {
-		switch vtxID {
-		case vtxID1:
-			return vtx1, nil
-		case vtxID0:
-			return nil, errUnknownVertex
 		default:
-			t.Fatal(errUnknownVertex)
-			panic(errUnknownVertex)
+			t.Fatal(errParsedUnknownVertex)
+			return nil, errParsedUnknownVertex
 		}
 	}
-	manager.ParseVtxF = func(vtxBytes []byte) (avalanche.Vertex, error) {
-		switch {
-		case bytes.Equal(vtxBytes, vtxBytes1):
-			return vtx1, nil
-		case bytes.Equal(vtxBytes, vtxBytes0):
-			vtx0.StatusV = choices.Processing
-			return vtx0, nil
-		}
-		t.Fatal(errParsedUnknownVertex)
-		return nil, errParsedUnknownVertex
+
+	manager.StopVertexAcceptedF = func(context.Context) (bool, error) {
+		return vtx1.Status() == choices.Accepted, nil
 	}
 
-	reqIDPtr := new(uint32)
-	sender.SendGetAncestorsF = func(vdr ids.ShortID, reqID uint32, vtxID ids.ID) {
-		if vdr != peerID {
-			t.Fatalf("Should have requested vertex from %s, requested from %s", peerID, vdr)
-		}
-		switch {
-		case vtxID == vtxID0:
-		default:
-			t.Fatalf("Requested wrong vertex")
-		}
-
-		*reqIDPtr = reqID
+	manager.EdgeF = func(context.Context) []ids.ID {
+		require.Equal(choices.Accepted, vtx1.Status())
+		return []ids.ID{vtxID1}
 	}
 
-	vm.CantBootstrapping = false
-
-	if err := bs.ForceAccepted(acceptedIDs); err != nil { // should request vtx1
-		t.Fatal(err)
+	vm.LinearizeF = func(_ context.Context, stopVertexID ids.ID) error {
+		require.Equal(vtxID1, stopVertexID)
+		return nil
 	}
 
-	vm.CantBootstrapped = false
-
-	if err := bs.MultiPut(peerID, *reqIDPtr, [][]byte{vtxBytes0}); err != nil {
-		t.Fatal(err)
-	}
-
-	if !*finished {
-		t.Fatalf("Bootstrapping should have finished")
-	}
-	if tx0.Status() != choices.Unknown { // never saw this tx
-		t.Fatalf("Tx should be unknown")
-	}
-	if tx1.Status() != choices.Processing { // can't accept because we don't have tx0
-		t.Fatalf("Tx should be processing")
-	}
-
-	if vtx0.Status() != choices.Accepted {
-		t.Fatalf("Vertex should be accepted")
-	}
-	if vtx1.Status() != choices.Processing { // can't accept because we don't have tx1 accepted
-		t.Fatalf("Vertex should be processing")
-	}
+	require.NoError(bs.Ancestors(t.Context(), peerID, *reqIDPtr, [][]byte{vtxBytes0}))
+	require.Equal(snow.NormalOp, config.Ctx.State.Get().State)
+	require.Equal(choices.Accepted, tx0.Status())
+	require.Equal(choices.Accepted, tx1.Status())
+	require.Equal(choices.Accepted, vtx0.Status())
+	require.Equal(choices.Accepted, vtx1.Status())
 }
 
-func TestBootstrapperAcceptedFrontier(t *testing.T) {
-	config, _, _, manager, _ := newConfig(t)
+// Ancestors only contains 1 of the two needed vertices; have to issue another GetAncestors
+func TestBootstrapperIncompleteAncestors(t *testing.T) {
+	require := require.New(t)
 
-	vtxID0 := ids.GenerateTestID()
-	vtxID1 := ids.GenerateTestID()
-	vtxID2 := ids.GenerateTestID()
-
-	bs := Bootstrapper{}
-	err := bs.Initialize(
-		config,
-		nil,
-		fmt.Sprintf("%s_%s_bs", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	manager.EdgeF = func() []ids.ID {
-		return []ids.ID{
-			vtxID0,
-			vtxID1,
-		}
-	}
-
-	accepted, err := bs.CurrentAcceptedFrontier()
-	if err != nil {
-		t.Fatal(err)
-	}
-	acceptedSet := ids.Set{}
-	acceptedSet.Add(accepted...)
-
-	manager.EdgeF = nil
-
-	if !acceptedSet.Contains(vtxID0) {
-		t.Fatalf("Vtx should be accepted")
-	}
-	if !acceptedSet.Contains(vtxID1) {
-		t.Fatalf("Vtx should be accepted")
-	}
-	if acceptedSet.Contains(vtxID2) {
-		t.Fatalf("Vtx shouldn't be accepted")
-	}
-}
-
-func TestBootstrapperFilterAccepted(t *testing.T) {
-	config, _, _, manager, _ := newConfig(t)
-
-	vtxID0 := ids.GenerateTestID()
-	vtxID1 := ids.GenerateTestID()
-	vtxID2 := ids.GenerateTestID()
-
-	vtx0 := &avalanche.TestVertex{TestDecidable: choices.TestDecidable{
-		IDV:     vtxID0,
-		StatusV: choices.Accepted,
-	}}
-	vtx1 := &avalanche.TestVertex{TestDecidable: choices.TestDecidable{
-		IDV:     vtxID1,
-		StatusV: choices.Accepted,
-	}}
-
-	bs := Bootstrapper{}
-	finished := new(bool)
-	err := bs.Initialize(
-		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s_bs", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	vtxIDs := []ids.ID{vtxID0, vtxID1, vtxID2}
-
-	manager.GetVtxF = func(vtxID ids.ID) (avalanche.Vertex, error) {
-		switch vtxID {
-		case vtxID0:
-			return vtx0, nil
-		case vtxID1:
-			return vtx1, nil
-		case vtxID2:
-			return nil, errUnknownVertex
-		}
-		t.Fatal(errUnknownVertex)
-		return nil, errUnknownVertex
-	}
-
-	accepted := bs.FilterAccepted(vtxIDs)
-	acceptedSet := ids.Set{}
-	acceptedSet.Add(accepted...)
-
-	manager.GetVtxF = nil
-
-	if !acceptedSet.Contains(vtxID0) {
-		t.Fatalf("Vtx should be accepted")
-	}
-	if !acceptedSet.Contains(vtxID1) {
-		t.Fatalf("Vtx should be accepted")
-	}
-	if acceptedSet.Contains(vtxID2) {
-		t.Fatalf("Vtx shouldn't be accepted")
-	}
-}
-
-// MultiPut only contains 1 of the two needed vertices; have to issue another GetAncestors
-func TestBootstrapperIncompleteMultiPut(t *testing.T) {
 	config, peerID, sender, manager, vm := newConfig(t)
 
 	vtxID0 := ids.Empty.Prefix(0)
@@ -761,7 +552,7 @@ func TestBootstrapperIncompleteMultiPut(t *testing.T) {
 		HeightV:  1,
 		BytesV:   vtxBytes1,
 	}
-	vtx2 := &avalanche.TestVertex{
+	vtx2 := &avalanche.TestVertex{ // vtx2 is the stop vertex
 		TestDecidable: choices.TestDecidable{
 			IDV:     vtxID2,
 			StatusV: choices.Processing,
@@ -771,595 +562,211 @@ func TestBootstrapperIncompleteMultiPut(t *testing.T) {
 		BytesV:   vtxBytes2,
 	}
 
-	bs := Bootstrapper{}
-	finished := new(bool)
-	err := bs.Initialize(
+	config.StopVertexID = vtxID2
+	bs, err := New(
 		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s_bs", constants.PlatformName, config.Ctx.ChainID),
+		func(context.Context, uint32) error {
+			config.Ctx.State.Set(snow.EngineState{
+				Type:  p2ppb.EngineType_ENGINE_TYPE_DAG,
+				State: snow.NormalOp,
+			})
+			return nil
+		},
 		prometheus.NewRegistry(),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
-	acceptedIDs := []ids.ID{vtxID2}
-
-	manager.GetVtxF = func(vtxID ids.ID) (avalanche.Vertex, error) {
-		switch {
-		case vtxID == vtxID0:
+	manager.GetVtxF = func(_ context.Context, vtxID ids.ID) (avalanche.Vertex, error) {
+		switch vtxID {
+		case vtxID0:
 			return nil, errUnknownVertex
-		case vtxID == vtxID1:
+		case vtxID1:
 			return nil, errUnknownVertex
-		case vtxID == vtxID2:
+		case vtxID2:
 			return vtx2, nil
 		default:
 			t.Fatal(errUnknownVertex)
-			panic(errUnknownVertex)
+			return nil, errUnknownVertex
 		}
 	}
-	manager.ParseVtxF = func(vtxBytes []byte) (avalanche.Vertex, error) {
+	manager.ParseVtxF = func(_ context.Context, vtxBytes []byte) (avalanche.Vertex, error) {
 		switch {
 		case bytes.Equal(vtxBytes, vtxBytes0):
 			vtx0.StatusV = choices.Processing
 			return vtx0, nil
-
 		case bytes.Equal(vtxBytes, vtxBytes1):
 			vtx1.StatusV = choices.Processing
 			return vtx1, nil
 		case bytes.Equal(vtxBytes, vtxBytes2):
 			return vtx2, nil
+		default:
+			t.Fatal(errParsedUnknownVertex)
+			return nil, errParsedUnknownVertex
 		}
-		t.Fatal(errParsedUnknownVertex)
-		return nil, errParsedUnknownVertex
 	}
 	reqIDPtr := new(uint32)
 	requested := ids.Empty
-	sender.SendGetAncestorsF = func(vdr ids.ShortID, reqID uint32, vtxID ids.ID) {
-		if vdr != peerID {
-			t.Fatalf("Should have requested vertex from %s, requested from %s", peerID, vdr)
-		}
-		switch vtxID {
-		case vtxID1, vtxID0:
-		default:
-			t.Fatal(errUnknownVertex)
-		}
+	sender.SendGetAncestorsF = func(_ context.Context, vdr ids.NodeID, reqID uint32, vtxID ids.ID) {
+		require.Equal(peerID, vdr)
+		require.Contains([]ids.ID{vtxID1, vtxID0}, vtxID)
+
 		*reqIDPtr = reqID
 		requested = vtxID
 	}
 
-	vm.CantBootstrapping = false
+	vm.CantSetState = false
+	require.NoError(bs.Start(t.Context(), 0)) // should request vtx1
+	require.Equal(vtxID1, requested)
 
-	if err := bs.ForceAccepted(acceptedIDs); err != nil { // should request vtx1
-		t.Fatal(err)
-	} else if requested != vtxID1 {
-		t.Fatal("requested wrong vtx")
+	require.NoError(bs.Ancestors(t.Context(), peerID, *reqIDPtr, [][]byte{vtxBytes1})) // Provide vtx1; should request vtx0
+	require.Equal(snow.Bootstrapping, bs.Context().State.Get().State)
+	require.Equal(vtxID0, requested)
+
+	manager.StopVertexAcceptedF = func(context.Context) (bool, error) {
+		return vtx2.Status() == choices.Accepted, nil
 	}
 
-	err = bs.MultiPut(peerID, *reqIDPtr, [][]byte{vtxBytes1})
-	switch {
-	case err != nil: // Provide vtx1; should request vtx0
-		t.Fatal(err)
-	case bs.Ctx.IsBootstrapped():
-		t.Fatalf("should not have finished")
-	case requested != vtxID0:
-		t.Fatal("should hae requested vtx0")
+	manager.EdgeF = func(context.Context) []ids.ID {
+		require.Equal(choices.Accepted, vtx2.Status())
+		return []ids.ID{vtxID2}
 	}
 
-	vm.CantBootstrapped = false
-
-	err = bs.MultiPut(peerID, *reqIDPtr, [][]byte{vtxBytes0})
-	switch {
-	case err != nil: // Provide vtx0; can finish now
-		t.Fatal(err)
-	case !bs.Ctx.IsBootstrapped():
-		t.Fatal("should have finished")
-	case vtx0.Status() != choices.Accepted:
-		t.Fatal("should be accepted")
-	case vtx1.Status() != choices.Accepted:
-		t.Fatal("should be accepted")
-	case vtx2.Status() != choices.Accepted:
-		t.Fatal("should be accepted")
+	vm.LinearizeF = func(_ context.Context, stopVertexID ids.ID) error {
+		require.Equal(vtxID2, stopVertexID)
+		return nil
 	}
+
+	require.NoError(bs.Ancestors(t.Context(), peerID, *reqIDPtr, [][]byte{vtxBytes0})) // Provide vtx0; can finish now
+	require.Equal(snow.NormalOp, bs.Context().State.Get().State)
+	require.Equal(choices.Accepted, vtx0.Status())
+	require.Equal(choices.Accepted, vtx1.Status())
+	require.Equal(choices.Accepted, vtx2.Status())
 }
 
-func TestBootstrapperFinalized(t *testing.T) {
-	config, peerID, sender, manager, vm := newConfig(t)
+func TestBootstrapperLateAncestorsDoesNotReLinearize(t *testing.T) {
+	// This test tests a scenario where the stop vertex arrives and the bootstrapper sends
+	// two GetAncestors requests for its two unknown parents.
+	// The first response arrives and is enough to linearize, and the bootstrapper linearizes the VM.
+	// The second response arrives late and must not linearize the VM again.
 
-	vtxID0 := ids.Empty.Prefix(0)
-	vtxID1 := ids.Empty.Prefix(1)
+	require := require.New(t)
 
-	vtxBytes0 := []byte{0}
-	vtxBytes1 := []byte{1}
+	snowCtx := snowtest.Context(t, snowtest.XChainID)
+	ctx := snowtest.ConsensusContext(snowCtx)
 
-	vtx0 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID0,
-			StatusV: choices.Unknown,
-		},
-		HeightV: 0,
-		BytesV:  vtxBytes0,
-	}
-	vtx1 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID1,
-			StatusV: choices.Unknown,
-		},
-		ParentsV: []avalanche.Vertex{vtx0},
-		HeightV:  1,
-		BytesV:   vtxBytes1,
-	}
-
-	bs := Bootstrapper{}
-	finished := new(bool)
-	err := bs.Initialize(
-		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s_bs", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	acceptedIDs := []ids.ID{vtxID0, vtxID1}
-
-	parsedVtx0 := false
-	parsedVtx1 := false
-	manager.GetVtxF = func(vtxID ids.ID) (avalanche.Vertex, error) {
-		switch vtxID {
-		case vtxID0:
-			if parsedVtx0 {
-				return vtx0, nil
-			}
-			return nil, errUnknownVertex
-		case vtxID1:
-			if parsedVtx1 {
-				return vtx1, nil
-			}
-			return nil, errUnknownVertex
-		default:
-			t.Fatal(errUnknownVertex)
-			panic(errUnknownVertex)
-		}
-	}
-	manager.ParseVtxF = func(vtxBytes []byte) (avalanche.Vertex, error) {
-		switch {
-		case bytes.Equal(vtxBytes, vtxBytes0):
-			vtx0.StatusV = choices.Processing
-			parsedVtx0 = true
-			return vtx0, nil
-		case bytes.Equal(vtxBytes, vtxBytes1):
-			vtx1.StatusV = choices.Processing
-			parsedVtx1 = true
-			return vtx1, nil
-		}
-		t.Fatal(errUnknownVertex)
-		return nil, errUnknownVertex
-	}
-
-	requestIDs := map[ids.ID]uint32{}
-	sender.SendGetAncestorsF = func(vdr ids.ShortID, reqID uint32, vtxID ids.ID) {
-		if vdr != peerID {
-			t.Fatalf("Should have requested block from %s, requested from %s", peerID, vdr)
-		}
-		requestIDs[vtxID] = reqID
-	}
-
-	vm.CantBootstrapping = false
-
-	if err := bs.ForceAccepted(acceptedIDs); err != nil { // should request vtx0 and vtx1
-		t.Fatal(err)
-	}
-
-	reqID, ok := requestIDs[vtxID1]
-	if !ok {
-		t.Fatalf("should have requested vtx1")
-	}
-
-	vm.CantBootstrapped = false
-
-	if err := bs.MultiPut(peerID, reqID, [][]byte{vtxBytes1, vtxBytes0}); err != nil {
-		t.Fatal(err)
-	}
-
-	reqID, ok = requestIDs[vtxID0]
-	if !ok {
-		t.Fatalf("should have requested vtx0")
-	}
-
-	err = bs.GetAncestorsFailed(peerID, reqID)
-	switch {
-	case err != nil:
-		t.Fatal(err)
-	case !*finished:
-		t.Fatalf("Bootstrapping should have finished")
-	case vtx0.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	case vtx1.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	}
-}
-
-// Test that MultiPut accepts the parents of the first vertex returned
-func TestBootstrapperAcceptsMultiPutParents(t *testing.T) {
-	config, peerID, sender, manager, vm := newConfig(t)
-
-	vtxID0 := ids.Empty.Prefix(0)
-	vtxID1 := ids.Empty.Prefix(1)
-	vtxID2 := ids.Empty.Prefix(2)
-
-	vtxBytes0 := []byte{0}
-	vtxBytes1 := []byte{1}
-	vtxBytes2 := []byte{2}
+	// vtx2 is the stop vertex and it has two parents in the DAG, vtx0 and vtx1:
+	//    vtx0
+	//    / \
+	//   /  vtx1
+	//   |  /
+	//  vtx2
 
 	vtx0 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID0,
-			StatusV: choices.Unknown,
-		},
-		HeightV: 0,
-		BytesV:  vtxBytes0,
+		TestDecidable: choices.TestDecidable{IDV: ids.GenerateTestID(), StatusV: choices.Unknown},
+		HeightV:       0,
+		BytesV:        []byte{0},
 	}
 	vtx1 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID1,
-			StatusV: choices.Unknown,
-		},
-		ParentsV: []avalanche.Vertex{vtx0},
-		HeightV:  1,
-		BytesV:   vtxBytes1,
+		TestDecidable: choices.TestDecidable{IDV: ids.GenerateTestID(), StatusV: choices.Unknown},
+		ParentsV:      []avalanche.Vertex{vtx0},
+		HeightV:       1,
+		BytesV:        []byte{1},
 	}
 	vtx2 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID2,
-			StatusV: choices.Unknown,
-		},
-		ParentsV: []avalanche.Vertex{vtx1},
-		HeightV:  2,
-		BytesV:   vtxBytes2,
+		TestDecidable: choices.TestDecidable{IDV: ids.GenerateTestID(), StatusV: choices.Processing},
+		ParentsV:      []avalanche.Vertex{vtx1, vtx0},
+		HeightV:       2,
+		BytesV:        []byte{2},
+	}
+	vtxs := []*avalanche.TestVertex{vtx0, vtx1, vtx2}
+
+	manager := vertextest.NewManager(t)
+	manager.Default(true)
+	manager.GetVtxF = func(_ context.Context, vtxID ids.ID) (avalanche.Vertex, error) {
+		for _, vtx := range vtxs {
+			if vtx.ID() == vtxID && vtx.Status() != choices.Unknown {
+				return vtx, nil
+			}
+		}
+		return nil, errUnknownVertex
+	}
+	manager.ParseVtxF = func(_ context.Context, vtxBytes []byte) (avalanche.Vertex, error) {
+		for _, vtx := range vtxs {
+			if bytes.Equal(vtx.Bytes(), vtxBytes) {
+				if vtx.Status() == choices.Unknown {
+					vtx.StatusV = choices.Processing
+				}
+				return vtx, nil
+			}
+		}
+		return nil, errUnknownVertex
+	}
+	manager.StopVertexAcceptedF = func(context.Context) (bool, error) {
+		return false, nil
+	}
+	manager.EdgeF = func(context.Context) []ids.ID {
+		return []ids.ID{vtx2.ID()}
 	}
 
-	bs := Bootstrapper{}
-	finished := new(bool)
-	err := bs.Initialize(
-		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s_bs", constants.PlatformName, config.Ctx.ChainID),
+	linearizeCalls := 0
+	vm := &vertextest.VM{}
+	vm.T = t
+	vm.Default(true)
+	vm.CantSetState = false
+	vm.LinearizeF = func(context.Context, ids.ID) error {
+		linearizeCalls++
+		return nil
+	}
+
+	// The bootstrapper only accepts an Ancestors response whose (nodeID, requestID)
+	// matches a request it sent, and it expects the first vertex in the response to
+	// be the one that request asked for. Request IDs are assigned in the order vertices
+	// are popped from a set, so which ID belongs to which vertex differs between runs.
+	var peer ids.NodeID
+	requestIDs := make(map[ids.ID]uint32)
+	sender := &enginetest.Sender{T: t}
+	sender.Default(true)
+	sender.SendGetAncestorsF = func(_ context.Context, nodeID ids.NodeID, requestID uint32, vtxID ids.ID) {
+		peer = nodeID
+		requestIDs[vtxID] = requestID
+	}
+
+	db := memdb.New()
+	vtxBlocked, err := queue.NewWithMissing(prefixdb.New([]byte("vtx"), db), "vtx", prometheus.NewRegistry())
+	require.NoError(err)
+	txBlocked, err := queue.New(prefixdb.New([]byte("tx"), db), "tx", prometheus.NewRegistry())
+	require.NoError(err)
+	peerTracker, err := peertracker.New(logging.NoLog{}, "", prometheus.NewRegistry(), nil, version.Current)
+	require.NoError(err)
+
+	bs, err := New(
+		Config{
+			Ctx:                            ctx,
+			Sender:                         sender,
+			PeerTracker:                    peerTracker,
+			AncestorsMaxContainersReceived: 2000,
+			VtxBlocked:                     vtxBlocked,
+			TxBlocked:                      txBlocked,
+			Manager:                        manager,
+			VM:                             vm,
+			StopVertexID:                   vtx2.ID(),
+			Haltable:                       &common.Halter{},
+		},
+		func(context.Context, uint32) error { return nil },
 		prometheus.NewRegistry(),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
-	acceptedIDs := []ids.ID{vtxID2}
+	// Both parents of the stop vertex are unknown, so two requests go out.
+	require.NoError(bs.Start(t.Context(), 0))
+	require.Len(requestIDs, 2)
 
-	parsedVtx0 := false
-	parsedVtx1 := false
-	parsedVtx2 := false
-	manager.GetVtxF = func(vtxID ids.ID) (avalanche.Vertex, error) {
-		switch vtxID {
-		case vtxID0:
-			if parsedVtx0 {
-				return vtx0, nil
-			}
-			return nil, errUnknownVertex
-		case vtxID1:
-			if parsedVtx1 {
-				return vtx1, nil
-			}
-			return nil, errUnknownVertex
-		case vtxID2:
-			if parsedVtx2 {
-				return vtx2, nil
-			}
-		default:
-			t.Fatal(errUnknownVertex)
-			panic(errUnknownVertex)
-		}
-		return nil, errUnknownVertex
-	}
-	manager.ParseVtxF = func(vtxBytes []byte) (avalanche.Vertex, error) {
-		switch {
-		case bytes.Equal(vtxBytes, vtxBytes0):
-			vtx0.StatusV = choices.Processing
-			parsedVtx0 = true
-			return vtx0, nil
-		case bytes.Equal(vtxBytes, vtxBytes1):
-			vtx1.StatusV = choices.Processing
-			parsedVtx1 = true
-			return vtx1, nil
-		case bytes.Equal(vtxBytes, vtxBytes2):
-			vtx2.StatusV = choices.Processing
-			parsedVtx2 = true
-			return vtx2, nil
-		}
-		t.Fatal(errUnknownVertex)
-		return nil, errUnknownVertex
-	}
+	// The response for vtx1 also carries vtx0. Nothing is missing afterwards,
+	// so the bootstrapper linearizes the VM.
+	require.NoError(bs.Ancestors(t.Context(), peer, requestIDs[vtx1.ID()], [][]byte{vtx1.Bytes(), vtx0.Bytes()}))
+	require.Equal(1, linearizeCalls)
 
-	requestIDs := map[ids.ID]uint32{}
-	sender.SendGetAncestorsF = func(vdr ids.ShortID, reqID uint32, vtxID ids.ID) {
-		if vdr != peerID {
-			t.Fatalf("Should have requested block from %s, requested from %s", peerID, vdr)
-		}
-		requestIDs[vtxID] = reqID
-	}
-
-	vm.CantBootstrapping = false
-
-	if err := bs.ForceAccepted(acceptedIDs); err != nil { // should request vtx2
-		t.Fatal(err)
-	}
-
-	reqID, ok := requestIDs[vtxID2]
-	if !ok {
-		t.Fatalf("should have requested vtx2")
-	}
-
-	vm.CantBootstrapped = false
-
-	if err := bs.MultiPut(peerID, reqID, [][]byte{vtxBytes2, vtxBytes1, vtxBytes0}); err != nil {
-		t.Fatal(err)
-	}
-
-	switch {
-	case !*finished:
-		t.Fatalf("Bootstrapping should have finished")
-	case vtx0.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	case vtx1.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	case vtx2.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	}
-}
-
-func TestRestartBootstrapping(t *testing.T) {
-	config, peerID, sender, manager, vm := newConfig(t)
-
-	vtxID0 := ids.GenerateTestID()
-	vtxID1 := ids.GenerateTestID()
-	vtxID2 := ids.GenerateTestID()
-	vtxID3 := ids.GenerateTestID()
-	vtxID4 := ids.GenerateTestID()
-	vtxID5 := ids.GenerateTestID()
-
-	vtxBytes0 := []byte{0}
-	vtxBytes1 := []byte{1}
-	vtxBytes2 := []byte{2}
-	vtxBytes3 := []byte{3}
-	vtxBytes4 := []byte{4}
-	vtxBytes5 := []byte{5}
-
-	vtx0 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID0,
-			StatusV: choices.Unknown,
-		},
-		HeightV: 0,
-		BytesV:  vtxBytes0,
-	}
-	vtx1 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID1,
-			StatusV: choices.Unknown,
-		},
-		ParentsV: []avalanche.Vertex{vtx0},
-		HeightV:  1,
-		BytesV:   vtxBytes1,
-	}
-	vtx2 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID2,
-			StatusV: choices.Unknown,
-		},
-		ParentsV: []avalanche.Vertex{vtx1},
-		HeightV:  2,
-		BytesV:   vtxBytes2,
-	}
-	vtx3 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID3,
-			StatusV: choices.Unknown,
-		},
-		ParentsV: []avalanche.Vertex{vtx2},
-		HeightV:  3,
-		BytesV:   vtxBytes3,
-	}
-	vtx4 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID4,
-			StatusV: choices.Unknown,
-		},
-		ParentsV: []avalanche.Vertex{vtx2},
-		HeightV:  3,
-		BytesV:   vtxBytes4,
-	}
-	vtx5 := &avalanche.TestVertex{
-		TestDecidable: choices.TestDecidable{
-			IDV:     vtxID5,
-			StatusV: choices.Unknown,
-		},
-		ParentsV: []avalanche.Vertex{vtx4},
-		HeightV:  4,
-		BytesV:   vtxBytes5,
-	}
-
-	bs := Bootstrapper{}
-	finished := new(bool)
-	err := bs.Initialize(
-		config,
-		func() error { *finished = true; return nil },
-		fmt.Sprintf("%s_%s_bs", constants.PlatformName, config.Ctx.ChainID),
-		prometheus.NewRegistry(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	parsedVtx0 := false
-	parsedVtx1 := false
-	parsedVtx2 := false
-	parsedVtx3 := false
-	parsedVtx4 := false
-	parsedVtx5 := false
-	manager.GetVtxF = func(vtxID ids.ID) (avalanche.Vertex, error) {
-		switch vtxID {
-		case vtxID0:
-			if parsedVtx0 {
-				return vtx0, nil
-			}
-			return nil, errUnknownVertex
-		case vtxID1:
-			if parsedVtx1 {
-				return vtx1, nil
-			}
-			return nil, errUnknownVertex
-		case vtxID2:
-			if parsedVtx2 {
-				return vtx2, nil
-			}
-		case vtxID3:
-			if parsedVtx3 {
-				return vtx3, nil
-			}
-		case vtxID4:
-			if parsedVtx4 {
-				return vtx4, nil
-			}
-		case vtxID5:
-			if parsedVtx5 {
-				return vtx5, nil
-			}
-		default:
-			t.Fatal(errUnknownVertex)
-			panic(errUnknownVertex)
-		}
-		return nil, errUnknownVertex
-	}
-	manager.ParseVtxF = func(vtxBytes []byte) (avalanche.Vertex, error) {
-		switch {
-		case bytes.Equal(vtxBytes, vtxBytes0):
-			vtx0.StatusV = choices.Processing
-			parsedVtx0 = true
-			return vtx0, nil
-		case bytes.Equal(vtxBytes, vtxBytes1):
-			vtx1.StatusV = choices.Processing
-			parsedVtx1 = true
-			return vtx1, nil
-		case bytes.Equal(vtxBytes, vtxBytes2):
-			vtx2.StatusV = choices.Processing
-			parsedVtx2 = true
-			return vtx2, nil
-		case bytes.Equal(vtxBytes, vtxBytes3):
-			vtx3.StatusV = choices.Processing
-			parsedVtx3 = true
-			return vtx3, nil
-		case bytes.Equal(vtxBytes, vtxBytes4):
-			vtx4.StatusV = choices.Processing
-			parsedVtx4 = true
-			return vtx4, nil
-		case bytes.Equal(vtxBytes, vtxBytes5):
-			vtx5.StatusV = choices.Processing
-			parsedVtx5 = true
-			return vtx5, nil
-		}
-		t.Fatal(errUnknownVertex)
-		return nil, errUnknownVertex
-	}
-
-	requestIDs := map[ids.ID]uint32{}
-	sender.SendGetAncestorsF = func(vdr ids.ShortID, reqID uint32, vtxID ids.ID) {
-		if vdr != peerID {
-			t.Fatalf("Should have requested block from %s, requested from %s", peerID, vdr)
-		}
-		requestIDs[vtxID] = reqID
-	}
-
-	vm.CantBootstrapping = false
-
-	if err := bs.ForceAccepted([]ids.ID{vtxID3, vtxID4}); err != nil { // should request vtx3 and vtx4
-		t.Fatal(err)
-	}
-
-	vtx3ReqID, ok := requestIDs[vtxID3]
-	if !ok {
-		t.Fatal("should have requested vtx4")
-	}
-	_, ok = requestIDs[vtxID4]
-	if !ok {
-		t.Fatal("should have requested vtx4")
-	}
-
-	if err := bs.MultiPut(peerID, vtx3ReqID, [][]byte{vtxBytes3, vtxBytes2}); err != nil {
-		t.Fatal(err)
-	}
-
-	_, ok = requestIDs[vtxID1]
-	if !ok {
-		t.Fatal("should have requested vtx1")
-	}
-
-	if removed := bs.OutstandingRequests.RemoveAny(vtxID4); !removed {
-		t.Fatal("expected to find outstanding requested for vtx4")
-	}
-
-	if removed := bs.OutstandingRequests.RemoveAny(vtxID1); !removed {
-		t.Fatal("expected to find outstanding requested for vtx1")
-	}
-	bs.needToFetch.Clear()
-	requestIDs = map[ids.ID]uint32{}
-
-	if err := bs.ForceAccepted([]ids.ID{vtxID5, vtxID3}); err != nil {
-		t.Fatal(err)
-	}
-
-	vtx1ReqID, ok := requestIDs[vtxID1]
-	if !ok {
-		t.Fatal("should have re-requested vtx1 from pending on prior run")
-	}
-	_, ok = requestIDs[vtxID4]
-	if !ok {
-		t.Fatal("should have re-requested vtx4 from pending on prior run")
-	}
-	vtx5ReqID, ok := requestIDs[vtxID5]
-	if !ok {
-		t.Fatal("should have requested vtx5")
-	}
-	if _, ok := requestIDs[vtxID3]; ok {
-		t.Fatal("should not have re-requested vtx3 since it has been processed")
-	}
-
-	if err := bs.MultiPut(peerID, vtx5ReqID, [][]byte{vtxBytes5, vtxBytes4, vtxBytes2, vtxBytes1}); err != nil {
-		t.Fatal(err)
-	}
-
-	_, ok = requestIDs[vtxID0]
-	if !ok {
-		t.Fatal("should have requested vtx0 after multiput ended prior to it")
-	}
-
-	vm.CantBootstrapped = false
-
-	if err := bs.MultiPut(peerID, vtx1ReqID, [][]byte{vtxBytes1, vtxBytes0}); err != nil {
-		t.Fatal(err)
-	}
-
-	switch {
-	case !*finished:
-		t.Fatalf("Bootstrapping should have finished")
-	case vtx0.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	case vtx1.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	case vtx2.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	case vtx3.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	case vtx4.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	case vtx5.Status() != choices.Accepted:
-		t.Fatalf("Vertex should be accepted")
-	}
+	// The response for vtx0 arrives after linearization and must not linearize again.
+	require.NoError(bs.Ancestors(t.Context(), peer, requestIDs[vtx0.ID()], [][]byte{vtx0.Bytes()}))
+	require.Equal(1, linearizeCalls, "late ancestors response should not linearize the VM again")
 }

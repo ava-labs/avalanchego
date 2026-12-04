@@ -1,352 +1,509 @@
-// (c) 2019-2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package benchlist
 
 import (
-	"container/heap"
+	"cmp"
+	"errors"
 	"fmt"
-	"math/rand"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/validators"
-	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/utils/buffer"
+	"github.com/ava-labs/avalanchego/utils/heap"
+	"github.com/ava-labs/avalanchego/utils/math"
+	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/utils/timer"
-
-	safemath "github.com/ava-labs/avalanchego/utils/math"
 )
 
-// If a peer consistently does not respond to queries, it will
-// increase latencies on the network whenever that peer is polled.
-// If we cannot terminate the poll early, then the poll will wait
-// the full timeout before finalizing the poll and making progress.
-// This can increase network latencies to an undesirable level.
+const (
+	DefaultHalflife           = time.Minute
+	DefaultUnbenchProbability = .2
+	DefaultBenchProbability   = .5
+	DefaultBenchDuration      = 5 * time.Minute
 
-// Therefore, nodes that consistently fail are "benched" such that
-// queries to that node fail immediately to avoid waiting up to
-// the full network timeout for a response.
-type Benchlist interface {
-	// RegisterResponse registers the response to a query message
-	RegisterResponse(validatorID ids.ShortID)
-	// RegisterFailure registers that we didn't receive a response within the timeout
-	RegisterFailure(validatorID ids.ShortID)
-	// IsBenched returns true if messages to [validatorID]
-	// should not be sent over the network and should immediately fail.
-	IsBenched(validatorID ids.ShortID) bool
+	success float64 = 0
+	failure float64 = 1
+
+	eventQueueInitSize = 16
+)
+
+// Config defines the configuration for a benchlist
+type Config struct {
+	Halflife           time.Duration `json:"halflife"`
+	UnbenchProbability float64       `json:"unbenchProbability"`
+	BenchProbability   float64       `json:"benchProbability"`
+	BenchDuration      time.Duration `json:"benchDuration"`
+	MaxPortion         float64       `json:"maxPortion"`
 }
 
-// Data about a validator who is benched
-type benchData struct {
-	benchedUntil time.Time
-	validatorID  ids.ShortID
-	index        int
+// event is a raw success/failure observation sent from any goroutine to the
+// single consumer goroutine that owns all mutable node state. The observation
+// time is captured at enqueue so the EWMA sees accurate timestamps even if the
+// consumer goroutine is temporarily blocked.
+type event struct {
+	nodeID ids.NodeID
+	value  float64   // success=0, failure=1
+	time   time.Time // wall-clock time of the observation
 }
 
-// Implements heap.Interface. Each element is a benched validator
-type benchedQueue []*benchData
-
-func (bq benchedQueue) Len() int           { return len(bq) }
-func (bq benchedQueue) Less(i, j int) bool { return bq[i].benchedUntil.Before(bq[j].benchedUntil) }
-func (bq benchedQueue) Swap(i, j int) {
-	bq[i], bq[j] = bq[j], bq[i]
-	bq[i].index = i
-	bq[j].index = j
+// node tracks failure probability and bench state for a single node.
+// Owned exclusively by the consumer goroutine — no external synchronization.
+type node struct {
+	nodeID             ids.NodeID
+	failureProbability math.Averager
+	isBenched          bool
 }
 
-// Push adds an item to this  queue. x must have type *benchData
-func (bq *benchedQueue) Push(x interface{}) {
-	item := x.(*benchData)
-	item.index = len(*bq)
-	*bq = append(*bq, item)
-}
-
-// Pop returns the validator that should leave the bench next
-func (bq *benchedQueue) Pop() interface{} {
-	n := len(*bq)
-	item := (*bq)[n-1]
-	(*bq)[n-1] = nil // make sure the item is freed from memory
-	*bq = (*bq)[:n-1]
-	return item
-}
-
-type failureStreak struct {
-	// Time of first consecutive timeout
-	firstFailure time.Time
-	// Number of consecutive message timeouts
-	consecutive int
-}
-
+// If a remote node does not respond to a request, the local node waits for a
+// timeout. This can cause elevated latencies if the local node frequently sends
+// requests to the remote node.
+//
+// Therefore, we attempt to project whether or not a node is likely to respond
+// to a query. If a node is projected to fail, it is "benched". While it is
+// benched, queries to that node fail immediately to avoid waiting up to the
+// full network timeout.
+//
+// If a node remains benched for longer than [benchDuration], it is
+// automatically unbenched to give it another chance.
+//
+// All mutable state (nodes map, EWMA, timeout heap) is owned by a single
+// consumer goroutine. Producers (RegisterResponse/RegisterFailure) enqueue
+// events on an unbounded queue so they never block. IsBenched reads a
+// published snapshot of the benched set.
 type benchlist struct {
-	lock sync.RWMutex
-	// This is the benchlist for chain [chainID]
-	chainID ids.ID
-	log     logging.Logger
-	metrics metrics
-
-	// Fires when the next validator should leave the bench
-	// Calls [update] when it fires
-	timer *timer.Timer
-
-	// Tells the time. Can be faked for testing.
-	clock timer.Clock
-
-	// notified when a node is benched or unbenched
+	ctx       *snow.ConsensusContext
 	benchable Benchable
 
-	// Validator set of the network
-	vdrs validators.Set
+	vdrs          validators.Manager
+	numBenched    prometheus.Gauge
+	weightBenched prometheus.Gauge
 
-	// Validator ID --> Consecutive failure information
-	// [streaklock] must be held when touching [failureStreaks]
-	streaklock     sync.Mutex
-	failureStreaks map[ids.ShortID]failureStreak
+	halflife           time.Duration
+	unbenchProbability float64
+	benchProbability   float64
+	benchDuration      time.Duration
+	maxPortion         float64
 
-	// IDs of validators that are currently benched
-	benchlistSet ids.ShortSet
+	// Event queue: producers push observations; the single consumer goroutine
+	// pops and processes them. The queue is unbounded so producers never block.
+	eventsMu   sync.Mutex
+	events     buffer.Deque[event]
+	eventReady chan struct{} // capacity 1
 
-	// Min heap containing benched validators and their endtimes
-	// Pop() returns the next validator to leave
-	benchedQueue benchedQueue
+	// Owned by run goroutine only. All accesses are safe without additional
+	// synchronization because external goroutines communicate observations via
+	// [events], and these fields are only read/written while processing those
+	// queued events (or timer fires) in [run].
+	nodes       map[ids.NodeID]*node
+	timeoutHeap heap.Map[ids.NodeID, time.Time]
 
-	// A validator will be benched if [threshold] messages in a row
-	// to them time out and the first of those messages was more than
-	// [minimumFailingDuration] ago
-	threshold              int
-	minimumFailingDuration time.Duration
+	// Protects only the benched set snapshot. Written by the consumer goroutine
+	// after each state transition; read by IsBenched on any goroutine.
+	lock    sync.RWMutex
+	benched set.Set[ids.NodeID]
 
-	// A benched validator will be benched for between [duration/2] and [duration]
-	duration time.Duration
-
-	// The maximum percentage of total network stake that may be benched
-	// Must be in [0,1)
-	maxPortion float64
+	shutdownOnce sync.Once
+	shutdownChan chan struct{}
+	shutdownDone chan struct{}
 }
 
-// NewBenchlist returns a new Benchlist
-func NewBenchlist(
-	chainID ids.ID,
-	log logging.Logger,
+func newBenchlist(
+	ctx *snow.ConsensusContext,
 	benchable Benchable,
-	validators validators.Set,
-	threshold int,
-	minimumFailingDuration,
-	duration time.Duration,
-	maxPortion float64,
-	namespace string,
-	registerer prometheus.Registerer,
-) (Benchlist, error) {
-	if maxPortion < 0 || maxPortion >= 1 {
-		return nil, fmt.Errorf("max portion of benched stake must be in [0,1) but got %f", maxPortion)
+	validators validators.Manager,
+	config Config,
+	reg prometheus.Registerer,
+) (*benchlist, error) {
+	if config.MaxPortion < 0 || config.MaxPortion >= 1 {
+		return nil, fmt.Errorf("max portion of benched stake must be in [0,1) but got %f", config.MaxPortion)
 	}
-	benchlist := &benchlist{
-		chainID:                chainID,
-		log:                    log,
-		failureStreaks:         make(map[ids.ShortID]failureStreak),
-		benchlistSet:           ids.ShortSet{},
-		benchable:              benchable,
-		vdrs:                   validators,
-		threshold:              threshold,
-		minimumFailingDuration: minimumFailingDuration,
-		duration:               duration,
-		maxPortion:             maxPortion,
+
+	b := &benchlist{
+		ctx:       ctx,
+		benchable: benchable,
+
+		vdrs: validators,
+		numBenched: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "benched_num",
+			Help: "Number of currently benched validators",
+		}),
+		weightBenched: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "benched_weight",
+			Help: "Weight of currently benched validators",
+		}),
+
+		halflife:           config.Halflife,
+		unbenchProbability: config.UnbenchProbability,
+		benchProbability:   config.BenchProbability,
+		benchDuration:      config.BenchDuration,
+		maxPortion:         config.MaxPortion,
+		events:             buffer.NewUnboundedDeque[event](eventQueueInitSize),
+		eventReady:         make(chan struct{}, 1),
+		nodes:              make(map[ids.NodeID]*node),
+		timeoutHeap:        heap.NewMap[ids.NodeID, time.Time](time.Time.Before),
+		shutdownChan:       make(chan struct{}),
+		shutdownDone:       make(chan struct{}),
 	}
-	benchlist.timer = timer.NewTimer(benchlist.update)
-	go benchlist.timer.Dispatch()
-	return benchlist, benchlist.metrics.Initialize(registerer, namespace)
-}
 
-// Update removes benched validators whose time on the bench is over
-func (b *benchlist) update() {
-	b.lock.Lock()
-	defer b.lock.Unlock()
-
-	now := b.clock.Time()
-	for {
-		// [next] is nil when no more validators should
-		// leave the bench at this time
-		next := b.nextToLeave(now)
-		if next == nil {
-			break
-		}
-		b.remove(next)
-	}
-	// Set next time update will be called
-	b.setNextLeaveTime()
-}
-
-// Remove [validator] from the benchlist
-// Assumes [b.lock] is held
-func (b *benchlist) remove(validator *benchData) {
-	// Update state
-	id := validator.validatorID
-	b.log.Debug("removing validator %s from benchlist", id)
-	heap.Remove(&b.benchedQueue, validator.index)
-	b.benchlistSet.Remove(id)
-	b.benchable.Unbenched(b.chainID, id)
-
-	// Update metrics
-	b.metrics.numBenched.Set(float64(b.benchedQueue.Len()))
-	benchedStake, err := b.vdrs.SubsetWeight(b.benchlistSet)
+	err := errors.Join(
+		reg.Register(b.numBenched),
+		reg.Register(b.weightBenched),
+	)
 	if err != nil {
-		// This should never happen
-		b.log.Error("couldn't get benched stake: %w", err)
-		return
+		return nil, err
 	}
-	b.metrics.weightBenched.Set(float64(benchedStake))
+
+	go b.run()
+	return b, nil
 }
 
-// Returns the next validator that should leave
-// the bench at time [now]. nil if no validator should.
-// Assumes [b.lock] is held
-func (b *benchlist) nextToLeave(now time.Time) *benchData {
-	if b.benchedQueue.Len() == 0 {
-		return nil
-	}
-	next := b.benchedQueue[0]
-	if now.Before(next.benchedUntil) {
-		return nil
-	}
-	return next
+// --- Public API (any goroutine) ---
+
+// RegisterResponse notes that we received a response from nodeID prior to the
+// timeout firing.
+func (b *benchlist) RegisterResponse(nodeID ids.NodeID) {
+	b.enqueue(event{nodeID: nodeID, value: success, time: time.Now()})
 }
 
-// Set [b.timer] to fire when the next validator should leave the bench
-// Assumes [b.lock] is held
-func (b *benchlist) setNextLeaveTime() {
-	if b.benchedQueue.Len() == 0 {
-		b.timer.Cancel()
-		return
-	}
-	now := b.clock.Time()
-	next := b.benchedQueue[0]
-	nextLeave := next.benchedUntil.Sub(now)
-	b.timer.SetTimeoutIn(nextLeave)
+// RegisterFailure notes that a request to nodeID timed out.
+func (b *benchlist) RegisterFailure(nodeID ids.NodeID) {
+	b.enqueue(event{nodeID: nodeID, value: failure, time: time.Now()})
 }
 
-// IsBenched returns true if messages to [validatorID]
-// should not be sent over the network and should immediately fail.
-func (b *benchlist) IsBenched(validatorID ids.ShortID) bool {
+// enqueue adds the event to the unbounded queue and signals the consumer.
+// Never blocks.
+func (b *benchlist) enqueue(ev event) {
+	b.eventsMu.Lock()
+	b.events.PushRight(ev)
+	b.eventsMu.Unlock()
+	select {
+	case b.eventReady <- struct{}{}:
+	default:
+	}
+}
+
+// IsBenched returns true if messages to nodeID should immediately fail.
+func (b *benchlist) IsBenched(nodeID ids.NodeID) bool {
 	b.lock.RLock()
 	defer b.lock.RUnlock()
-	return b.isBenched(validatorID)
+	return b.benched.Contains(nodeID)
 }
 
-// isBenched checks if [validatorID] is currently benched
-// and calls cleanup if its benching period has elapsed
-// Assumes [b.lock] is held.
-func (b *benchlist) isBenched(validatorID ids.ShortID) bool {
-	if _, ok := b.benchlistSet[validatorID]; ok {
-		return true
+// --- Consumer goroutine (single owner of all mutable node state) ---
+
+// run is the consumer goroutine. It owns the nodes map, timeout heap, and is
+// the only goroutine that calls Benched/Unbenched on the benchable.
+func (b *benchlist) run() {
+	defer close(b.shutdownDone)
+
+	t := timer.StoppedTimer()
+	defer t.Stop()
+
+	for {
+		select {
+		case <-b.shutdownChan:
+			return
+		case <-b.eventReady:
+		case <-t.C:
+		}
+
+		b.processEvents()
+		b.processTimeouts()
+		b.updateMetrics()
+		b.resetTimer(t)
 	}
-	return false
 }
 
-// RegisterResponse notes that we received a response from validator [validatorID]
-func (b *benchlist) RegisterResponse(validatorID ids.ShortID) {
-	b.streaklock.Lock()
-	defer b.streaklock.Unlock()
-	delete(b.failureStreaks, validatorID)
+func (b *benchlist) shutdown() {
+	b.shutdownOnce.Do(func() {
+		close(b.shutdownChan)
+		<-b.shutdownDone
+	})
 }
 
-// RegisterResponse notes that a request to validator [validatorID] timed out
-func (b *benchlist) RegisterFailure(validatorID ids.ShortID) {
-	b.lock.Lock()
-	defer b.lock.Unlock()
+// processEvents drains all queued observations and applies them.
+func (b *benchlist) processEvents() {
+	for {
+		b.eventsMu.Lock()
+		ev, ok := b.events.PopLeft()
+		b.eventsMu.Unlock()
+		if !ok {
+			return
+		}
+		b.processObservation(ev)
+	}
+}
 
-	if b.benchlistSet.Contains(validatorID) {
-		// This validator is benched. Ignore failures until they're not.
+// processObservation updates a node's EWMA and transitions bench state if the
+// failure probability crosses a threshold.
+func (b *benchlist) processObservation(ev event) {
+	nodeID := ev.nodeID
+
+	n, ok := b.nodes[nodeID]
+	if b.vdrs.GetWeight(b.ctx.SubnetID, nodeID) == 0 {
+		// Don't track non-validators unless they're currently benched. If they
+		// aren't benched, prune any stale entry to avoid excess memory pressure.
+		if ok && !n.isBenched {
+			delete(b.nodes, nodeID)
+		}
 		return
 	}
-
-	b.streaklock.Lock()
-	failureStreak := b.failureStreaks[validatorID]
-	// Increment consecutive failures
-	failureStreak.consecutive++
-	now := b.clock.Time()
-	// Update first failure time
-	if failureStreak.firstFailure.IsZero() {
-		// This is the first consecutive failure
-		failureStreak.firstFailure = now
+	if !ok {
+		n = &node{
+			nodeID:             nodeID,
+			failureProbability: b.newFailureProbabilityAverager(ev.time),
+		}
+		b.nodes[nodeID] = n
 	}
-	b.failureStreaks[validatorID] = failureStreak
-	b.streaklock.Unlock()
 
-	if failureStreak.consecutive >= b.threshold && now.After(failureStreak.firstFailure.Add(b.minimumFailingDuration)) {
-		b.bench(validatorID)
+	n.failureProbability.Observe(ev.value, ev.time)
+	p := n.failureProbability.Read()
+
+	switch {
+	case !n.isBenched && p > b.benchProbability:
+		if !b.tryMakeRoom(nodeID, p) {
+			return
+		}
+
+		n.isBenched = true
+		b.timeoutHeap.Push(nodeID, time.Now().Add(b.benchDuration))
+
+		b.lock.Lock()
+		b.benched.Add(nodeID)
+		b.lock.Unlock()
+
+		b.ctx.Log.Debug("benching node",
+			zap.Stringer("nodeID", nodeID),
+			zap.Float64("failureProbability", p),
+		)
+		b.benchable.Benched(b.ctx.ChainID, nodeID)
+	case n.isBenched && p < b.unbenchProbability:
+		n.isBenched = false
+		b.timeoutHeap.Remove(nodeID)
+
+		b.lock.Lock()
+		b.benched.Remove(nodeID)
+		b.lock.Unlock()
+
+		b.ctx.Log.Debug("unbenching node",
+			zap.Stringer("nodeID", nodeID),
+			zap.Float64("failureProbability", p),
+		)
+		b.benchable.Unbenched(b.ctx.ChainID, nodeID)
 	}
 }
 
-// Assumes [b.lock] is held
-// Assumes [validatorID] is not already benched
-func (b *benchlist) bench(validatorID ids.ShortID) {
-	benchedStake, err := b.vdrs.SubsetWeight(b.benchlistSet)
+// processTimeouts unbenches any nodes whose bench duration has expired.
+// Timeout-based unbench gives the node a clean EWMA slate so that a single
+// failure after unbenching doesn't immediately re-bench it.
+func (b *benchlist) processTimeouts() {
+	now := time.Now()
+	for {
+		nodeID, deadline, ok := b.timeoutHeap.Peek()
+		if !ok || deadline.After(now) {
+			break
+		}
+		b.timeoutHeap.Pop()
+
+		n, exists := b.nodes[nodeID]
+		if !exists || !n.isBenched {
+			continue
+		}
+
+		n.isBenched = false
+		oldFailureProbability := n.failureProbability.Read()
+		n.failureProbability = b.newFailureProbabilityAverager(now)
+
+		b.lock.Lock()
+		b.benched.Remove(nodeID)
+		b.lock.Unlock()
+
+		b.ctx.Log.Debug("unbenching node due to timeout",
+			zap.Stringer("nodeID", nodeID),
+			zap.Float64("oldFailureProbability", oldFailureProbability),
+		)
+		b.benchable.Unbenched(b.ctx.ChainID, nodeID)
+	}
+}
+
+// newFailureProbabilityAverager creates a failure probability averager with an
+// optimistic prior to slightly favor newly tracked nodes.
+func (b *benchlist) newFailureProbabilityAverager(now time.Time) math.Averager {
+	return math.NewAverager(success, b.halflife, now)
+}
+
+// tryMakeRoom checks whether benching nodeID fits within maxPortion.
+// If it fits directly, returns true. If not, it attempts greedy eviction:
+// find the least-failing set of benched nodes whose probability is strictly below
+// incomingFailureProbability, verify the stake swap fits, unbench the
+// victim, and return true. Returns false if benching is not possible.
+func (b *benchlist) tryMakeRoom(nodeID ids.NodeID, incomingFailureProbability float64) bool {
+	incomingStake := b.vdrs.GetWeight(b.ctx.SubnetID, nodeID)
+	if incomingStake == 0 {
+		return false
+	}
+
+	benchedStake, err := b.benchedStake()
 	if err != nil {
-		// This should never happen
-		b.log.Error("couldn't get benched stake: %w. Resetting benchlist", err)
-		return
+		return false
 	}
 
-	validatorStake, isVdr := b.vdrs.GetWeight(validatorID)
-	if !isVdr {
-		// We might want to bench a non-validator because they don't respond to
-		// my Get requests, but we choose to only bench validators.
-		return
-	}
-
-	newBenchedStake, err := safemath.Add64(benchedStake, validatorStake)
+	totalStake, err := b.vdrs.TotalWeight(b.ctx.SubnetID)
 	if err != nil {
-		// This should never happen
-		b.log.Error("overflow calculating new benched stake with validator %s", validatorID)
-		return
+		b.ctx.Log.Error("error calculating total stake",
+			zap.Stringer("subnetID", b.ctx.SubnetID),
+			zap.Error(err),
+		)
+		return false
 	}
 
-	totalStake := b.vdrs.Weight()
 	maxBenchedStake := float64(totalStake) * b.maxPortion
 
-	if float64(newBenchedStake) > maxBenchedStake {
-		b.log.Debug(
-			"not benching %s because benched stake (%f) would exceed max (%f)",
-			validatorID,
-			float64(newBenchedStake),
-			maxBenchedStake,
+	// Fast path: benching fits directly without eviction.
+	newBenchedStake, err := math.Add(benchedStake, incomingStake)
+	if err != nil {
+		b.ctx.Log.Error("overflow calculating new benched stake",
+			zap.Stringer("nodeID", nodeID),
+			zap.Uint64("benchedStake", benchedStake),
+			zap.Uint64("incomingStake", incomingStake),
 		)
-		return
+		return false
+	}
+	if float64(newBenchedStake) <= maxBenchedStake {
+		return true
 	}
 
-	// Validator is benched for between [b.duration]/2 and [b.duration]
-	now := b.clock.Time()
-	minBenchDuration := b.duration / 2
-	minBenchedUntil := now.Add(minBenchDuration)
-	maxBenchedUntil := now.Add(b.duration)
-	diff := maxBenchedUntil.Sub(minBenchedUntil)
-	benchedUntil := minBenchedUntil.Add(time.Duration(rand.Float64() * float64(diff))) // #nosec G404
+	// If benching exceeds the max portion, we must evict >= targetEvictStake
+	// so that benching the incoming node does not exceed the max portion.
+	targetEvictStake := newBenchedStake - uint64(maxBenchedStake)
 
-	// Add to benchlist times with randomized delay
-	b.benchlistSet.Add(validatorID)
-	b.benchable.Benched(b.chainID, validatorID)
+	// TODO: If this path shows up hot, avoid the O(n) scan/sort here by keeping
+	// benched nodes in a structure ordered by failure probability. We currently
+	// prefer simpler per-observation bookkeeping and pay this cost only when
+	// attempting to a bench a node while the the benchlist is at capacity.
+	// Scan the currently benched nodes and find all potential eviction candidates.
+	var candidates []*node
+	for _, node := range b.nodes {
+		if !node.isBenched || node.failureProbability.Read() >= incomingFailureProbability {
+			continue
+		}
 
-	b.streaklock.Lock()
-	delete(b.failureStreaks, validatorID)
-	b.streaklock.Unlock()
+		candidates = append(candidates, node)
+	}
+	// Sort the candidates in ascending order of failure probability.
+	// We want to select nodes in ascending order of failure probability, so that we
+	// evict nodes from the benchlist with the lowest failure probability => maximize
+	// probability of successful queries.
+	slices.SortFunc(candidates, func(a, b *node) int {
+		return cmp.Compare(a.failureProbability.Read(), b.failureProbability.Read())
+	})
 
-	heap.Push(
-		&b.benchedQueue,
-		&benchData{validatorID: validatorID, benchedUntil: benchedUntil},
+	// Select a sufficient set of candidates to evict to make room for the incoming node.
+	var (
+		evictedStake uint64
+		evictNodes   []*node
 	)
-	b.log.Debug(
-		"benching validator %s for %s after %d consecutive failed queries.",
-		validatorID,
-		benchedUntil.Sub(now),
-		b.threshold,
-	)
+	for i, candidate := range candidates {
+		candidateStake := b.vdrs.GetWeight(b.ctx.SubnetID, candidate.nodeID)
+		newEvictedStake, err := math.Add(evictedStake, candidateStake)
+		if err != nil {
+			b.ctx.Log.Error("benchlist evicted stake overflow",
+				zap.Uint64("evictedStake", evictedStake),
+				zap.Uint64("candidateStake", candidateStake),
+			)
+			return false
+		}
+		evictedStake = newEvictedStake
+		evictNodes = candidates[:i+1]
+		if evictedStake >= targetEvictStake {
+			break
+		}
+	}
 
-	// Set [b.timer] to fire when next validator should leave bench
-	b.setNextLeaveTime()
+	// If we couldn't evict enough stake to make room for the incoming node, skip
+	// benching it and return early.
+	if evictedStake < targetEvictStake {
+		b.ctx.Log.Debug("not benching node",
+			zap.String("reason", "benched stake would exceed max"),
+			zap.Stringer("nodeID", nodeID),
+			zap.Float64("incomingFailureProbability", incomingFailureProbability),
+			zap.Float64("benchedStake", float64(newBenchedStake)),
+			zap.Float64("maxBenchedStake", maxBenchedStake),
+			zap.Float64("evictableStake", float64(evictedStake)),
+			zap.Float64("targetEvictStake", float64(targetEvictStake)),
+		)
+		return false
+	}
 
-	// Update metrics
-	b.metrics.numBenched.Set(float64(b.benchedQueue.Len()))
-	b.metrics.weightBenched.Set(float64(newBenchedStake))
+	// Evict the selected candidates from the benchlist
+	for _, evictNode := range evictNodes {
+		evictNode.isBenched = false
+		b.timeoutHeap.Remove(evictNode.nodeID)
+		b.lock.Lock()
+		b.benched.Remove(evictNode.nodeID)
+		b.lock.Unlock()
+		b.benchable.Unbenched(b.ctx.ChainID, evictNode.nodeID)
+	}
+
+	return true
+}
+
+// benchedStake returns the total stake weight of currently benched validators.
+func (b *benchlist) benchedStake() (uint64, error) {
+	var benchedNodeIDs set.Set[ids.NodeID]
+	b.lock.RLock()
+	benchedNodeIDs.Union(b.benched)
+	b.lock.RUnlock()
+
+	weight, err := b.vdrs.SubsetWeight(b.ctx.SubnetID, benchedNodeIDs)
+	if err != nil {
+		b.ctx.Log.Error("error calculating benched stake",
+			zap.Stringer("subnetID", b.ctx.SubnetID),
+			zap.Error(err),
+		)
+	}
+	return weight, err
+}
+
+// resetTimer stops the timer and resets it to fire at the earliest deadline in
+// the timeout heap. If the heap is empty, the timer remains stopped and will be
+// reset when the next event arrives.
+func (b *benchlist) resetTimer(timer *time.Timer) {
+	if !timer.Stop() {
+		// The default case is required because the run loop may have
+		// already consumed the timer value via case <-timer.C.
+		// If the timer has not delivered yet and we hit the default
+		// path, it will trigger an extra iteration through the for loop
+		// in run. This extra iteration does not cause an issue.
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+
+	if _, deadline, ok := b.timeoutHeap.Peek(); ok {
+		timer.Reset(time.Until(deadline))
+	}
+}
+
+func (b *benchlist) updateMetrics() {
+	b.lock.RLock()
+	numBenched := float64(b.benched.Len())
+	b.lock.RUnlock()
+	b.numBenched.Set(numBenched)
+
+	weight, err := b.benchedStake()
+	if err != nil {
+		return
+	}
+	b.weightBenched.Set(float64(weight))
 }

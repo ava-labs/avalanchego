@@ -1,50 +1,115 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package rpcchainvm
 
 import (
-	"golang.org/x/net/context"
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"google.golang.org/grpc"
-
-	"github.com/hashicorp/go-plugin"
+	"google.golang.org/grpc/health"
 
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
-	"github.com/ava-labs/avalanchego/vms/rpcchainvm/vmproto"
+	"github.com/ava-labs/avalanchego/utils"
+	"github.com/ava-labs/avalanchego/version"
+	"github.com/ava-labs/avalanchego/vms/rpcchainvm/grpcutils"
+	"github.com/ava-labs/avalanchego/vms/rpcchainvm/gruntime"
+	"github.com/ava-labs/avalanchego/vms/rpcchainvm/runtime"
+
+	vmpb "github.com/ava-labs/avalanchego/proto/pb/vm"
+	runtimepb "github.com/ava-labs/avalanchego/proto/pb/vm/runtime"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
 
-// Handshake is a common handshake that is shared by plugin and host.
-var Handshake = plugin.HandshakeConfig{
-	ProtocolVersion:  7,
-	MagicCookieKey:   "VM_PLUGIN",
-	MagicCookieValue: "dynamic",
-}
+const defaultRuntimeDialTimeout = 5 * time.Second
 
-// PluginMap is the map of plugins we can dispense.
-var PluginMap = map[string]plugin.Plugin{
-	"vm": &Plugin{},
-}
+// The address of the Runtime server is expected to be passed via ENV `runtime.EngineAddressKey`.
+// This address is used by the Runtime client to send Initialize RPC to server.
+//
+// Serve starts the RPC Chain VM server and performs a handshake with the VM runtime service.
+func Serve(ctx context.Context, vm block.ChainVM, opts ...grpcutils.ServerOption) error {
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(signals)
 
-// Plugin is the implementation of plugin.Plugin so we can serve/consume this.
-// We also implement GRPCPlugin so that this plugin can be served over gRPC.
-type Plugin struct {
-	plugin.NetRPCUnsupportedPlugin
-	// Concrete implementation, written in Go. This is only used for plugins
-	// that are written in Go.
-	vm block.ChainVM
-}
+	var allowShutdown utils.Atomic[bool]
+	server := newVMServer(vm, &allowShutdown, opts...)
+	go func(ctx context.Context) {
+		defer func() {
+			server.GracefulStop()
+			fmt.Println("vm server: graceful termination success")
+		}()
 
-// New creates a new plugin from the provided VM
-func New(vm block.ChainVM) *Plugin { return &Plugin{vm: vm} }
+		for {
+			select {
+			case s := <-signals:
+				// We drop all signals until our parent process has notified us
+				// that we are shutting down. Once we are in the shutdown
+				// workflow, we will gracefully exit upon receiving a SIGTERM.
+				if !allowShutdown.Get() {
+					fmt.Printf("runtime engine: ignoring signal: %s\n", s)
+					continue
+				}
 
-// GRPCServer registers a new GRPC server.
-func (p *Plugin) GRPCServer(broker *plugin.GRPCBroker, s *grpc.Server) error {
-	vmproto.RegisterVMServer(s, NewServer(p.vm, broker))
+				switch s {
+				case syscall.SIGINT:
+					fmt.Printf("runtime engine: ignoring signal: %s\n", s)
+				case syscall.SIGTERM:
+					fmt.Printf("runtime engine: received shutdown signal: %s\n", s)
+					return
+				}
+			case <-ctx.Done():
+				fmt.Println("runtime engine: context has been cancelled")
+				return
+			}
+		}
+	}(ctx)
+
+	// address of Runtime server from ENV
+	runtimeAddr := os.Getenv(runtime.EngineAddressKey)
+	if runtimeAddr == "" {
+		return fmt.Errorf("required env var missing: %q", runtime.EngineAddressKey)
+	}
+
+	clientConn, err := grpcutils.Dial(runtimeAddr)
+	if err != nil {
+		return fmt.Errorf("failed to create client conn: %w", err)
+	}
+
+	client := gruntime.NewClient(runtimepb.NewRuntimeClient(clientConn))
+
+	listener, err := grpcutils.NewListener()
+	if err != nil {
+		return fmt.Errorf("failed to create new listener: %w", err)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, defaultRuntimeDialTimeout)
+	defer cancel()
+	err = client.Initialize(ctx, version.RPCChainVMProtocol, listener.Addr().String())
+	if err != nil {
+		_ = listener.Close()
+		return fmt.Errorf("failed to initialize vm runtime: %w", err)
+	}
+
+	// start RPC Chain VM server
+	grpcutils.Serve(listener, server)
+
 	return nil
 }
 
-// GRPCClient returns a new GRPC client
-func (p *Plugin) GRPCClient(ctx context.Context, broker *plugin.GRPCBroker, c *grpc.ClientConn) (interface{}, error) {
-	return NewClient(vmproto.NewVMClient(c), broker), nil
+// Returns an RPC Chain VM server serving health and VM services.
+func newVMServer(vm block.ChainVM, allowShutdown *utils.Atomic[bool], opts ...grpcutils.ServerOption) *grpc.Server {
+	server := grpcutils.NewServer(opts...)
+	vmpb.RegisterVMServer(server, NewServer(vm, allowShutdown))
+
+	health := health.NewServer()
+	health.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+	healthpb.RegisterHealthServer(server, health)
+
+	return server
 }

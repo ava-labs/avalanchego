@@ -1,0 +1,18 @@
+# The version is supplied as a build argument rather than hard-coded
+# to minimize the cost of version changes.
+ARG GO_VERSION=INVALID # This value is not intended to be used but silences a warning
+
+FROM golang:$GO_VERSION-bookworm
+
+# Dependencies are served from the host's local module-proxy cache.
+ENV GOPROXY=file:///gomodproxy,off
+
+WORKDIR /build
+# Copy graft if it exists to support local replace directives
+RUN --mount=type=bind,source=.,target=/context \
+    if [ -d /context/graft ]; then cp -r /context/graft ./graft; fi
+# Copy the code into the container
+COPY . .
+
+# Ensure pre-existing builds are not available for inclusion in the final image
+RUN [ -d ./build ] && rm -rf ./build/* || true

@@ -1,41 +1,37 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package vertex
 
 import (
+	"errors"
+
 	"github.com/ava-labs/avalanchego/codec"
 	"github.com/ava-labs/avalanchego/codec/linearcodec"
+	"github.com/ava-labs/avalanchego/codec/reflectcodec"
 	"github.com/ava-labs/avalanchego/utils/units"
-	"github.com/ava-labs/avalanchego/utils/wrappers"
 )
 
 const (
+	CodecVersion            uint16 = 0
+	CodecVersionWithStopVtx uint16 = 1
+
 	// maxSize is the maximum allowed vertex size. It is necessary to deter DoS
 	maxSize = units.MiB
-
-	// noEpochTransitionsCodecVersion is the codec version that was used when
-	// there were no epoch transitions
-	noEpochTransitionsCodecVersion = uint16(0)
-
-	// apricotCodecVersion is the codec version that was used when we added
-	// epoch transitions
-	apricotCodecVersion = uint16(1)
 )
 
-var c codec.Manager
+var Codec codec.Manager
 
 func init() {
-	codecV0 := linearcodec.New("serializeV0", maxSize)
-	codecV1 := linearcodec.New("serializeV1", maxSize)
-	c = codec.NewManager(maxSize)
+	lc0 := linearcodec.New([]string{reflectcodec.DefaultTagName + "V0"})
+	lc1 := linearcodec.New([]string{reflectcodec.DefaultTagName + "V1"})
 
-	errs := wrappers.Errs{}
-	errs.Add(
-		c.RegisterCodec(noEpochTransitionsCodecVersion, codecV0),
-		c.RegisterCodec(apricotCodecVersion, codecV1),
+	Codec = codec.NewManager(maxSize)
+	err := errors.Join(
+		Codec.RegisterCodec(CodecVersion, lc0),
+		Codec.RegisterCodec(CodecVersionWithStopVtx, lc1),
 	)
-	if errs.Errored() {
-		panic(errs.Err)
+	if err != nil {
+		panic(err)
 	}
 }

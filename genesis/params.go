@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package genesis
@@ -7,7 +7,14 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/utils/constants"
+	"github.com/ava-labs/avalanchego/vms/components/gas"
+	"github.com/ava-labs/avalanchego/vms/platformvm/reward"
+	"github.com/ava-labs/avalanchego/vms/platformvm/validators/fee"
 )
+
+// ACP267UptimeRequirement is the 90% Primary Network uptime requirement
+// introduced by ACP-267.
+const ACP267UptimeRequirement = .9
 
 type StakingConfig struct {
 	// Staking uptime requirements
@@ -28,46 +35,23 @@ type StakingConfig struct {
 	// MaxStakeDuration is the maximum amount of time a validator can validate
 	// for in a single period.
 	MaxStakeDuration time.Duration `json:"maxStakeDuration"`
-	// StakeMintingPeriod is the amount of time for a consumption period.
-	StakeMintingPeriod time.Duration `json:"stakeMintingPeriod"`
+	// HeliconMinStakeDuration is the minimum staking duration for the primary
+	// network after the Helicon upgrade (ACP-273).
+	HeliconMinStakeDuration time.Duration `json:"heliconMinStakeDuration"`
+	// RewardConfig is the config for the reward function.
+	RewardConfig reward.Config `json:"rewardConfig"`
 }
 
 type TxFeeConfig struct {
-	// Transaction fee
-	TxFee uint64 `json:"txFee"`
-	// Transaction fee for create asset transactions
-	CreateAssetTxFee uint64 `json:"createAssetTxFee"`
-	// Transaction fee for create subnet transactions
-	CreateSubnetTxFee uint64 `json:"createSubnetTxFee"`
-	// Transaction fee for create blockchain transactions
-	CreateBlockchainTxFee uint64 `json:"createBlockchainTxFee"`
-}
-
-type EpochConfig struct {
-	// EpochFirstTransition is the time that the transition from epoch 0 to 1
-	// should occur.
-	EpochFirstTransition time.Time `json:"epochFirstTransition"`
-	// EpochDuration is the amount of time that an epoch runs for.
-	EpochDuration time.Duration `json:"epochDuration"`
+	CreateAssetTxFee   uint64     `json:"createAssetTxFee"`
+	TxFee              uint64     `json:"txFee"`
+	DynamicFeeConfig   gas.Config `json:"dynamicFeeConfig"`
+	ValidatorFeeConfig fee.Config `json:"validatorFeeConfig"`
 }
 
 type Params struct {
 	StakingConfig
 	TxFeeConfig
-	EpochConfig
-}
-
-func GetEpochConfig(networkID uint32) EpochConfig {
-	switch networkID {
-	case constants.MainnetID:
-		return MainnetParams.EpochConfig
-	case constants.FujiID:
-		return FujiParams.EpochConfig
-	case constants.LocalID:
-		return LocalParams.EpochConfig
-	default:
-		return LocalParams.EpochConfig
-	}
 }
 
 func GetTxFeeConfig(networkID uint32) TxFeeConfig {

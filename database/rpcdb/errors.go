@@ -1,30 +1,28 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package rpcdb
 
 import (
 	"github.com/ava-labs/avalanchego/database"
+
+	rpcdbpb "github.com/ava-labs/avalanchego/proto/pb/rpcdb"
 )
 
 var (
-	errCodeToError = map[uint32]error{
-		1: database.ErrClosed,
-		2: database.ErrNotFound,
-		3: database.ErrAvoidCorruption,
+	ErrEnumToError = map[rpcdbpb.Error]error{
+		rpcdbpb.Error_ERROR_CLOSED:    database.ErrClosed,
+		rpcdbpb.Error_ERROR_NOT_FOUND: database.ErrNotFound,
 	}
-	errorToErrCode = map[error]uint32{
-		database.ErrClosed:          1,
-		database.ErrNotFound:        2,
-		database.ErrAvoidCorruption: 3,
+	ErrorToErrEnum = map[error]rpcdbpb.Error{
+		database.ErrClosed:   rpcdbpb.Error_ERROR_CLOSED,
+		database.ErrNotFound: rpcdbpb.Error_ERROR_NOT_FOUND,
 	}
 )
 
-func errorToRPCError(err error) error {
-	switch err {
-	case database.ErrClosed, database.ErrNotFound, database.ErrAvoidCorruption:
+func ErrorToRPCError(err error) error {
+	if _, ok := ErrorToErrEnum[err]; ok {
 		return nil
-	default:
-		return err
 	}
+	return err
 }

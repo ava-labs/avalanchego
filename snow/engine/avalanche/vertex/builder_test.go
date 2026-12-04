@@ -1,4 +1,4 @@
-// (c) 2019-2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package vertex
@@ -6,49 +6,43 @@ package vertex
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/ids"
 )
 
-func TestBuildInvalid(t *testing.T) {
+func TestBuildDuplicateTxs(t *testing.T) {
+	require := require.New(t)
+
 	chainID := ids.ID{1}
 	height := uint64(2)
-	epoch := uint32(0)
 	parentIDs := []ids.ID{{4}, {5}}
-	txs := [][]byte{{7}, {6}}
-	restrictions := []ids.ID{{8}, {9}}
+	txs := [][]byte{{6}, {6}}
 	_, err := Build(
 		chainID,
 		height,
-		epoch,
 		parentIDs,
 		txs,
-		restrictions,
 	)
-	assert.Error(t, err, "build should have errored because restrictions were provided in epoch 0")
+	require.ErrorIs(err, errInvalidTxs)
 }
 
 func TestBuildValid(t *testing.T) {
+	require := require.New(t)
+
 	chainID := ids.ID{1}
 	height := uint64(2)
-	epoch := uint32(0)
 	parentIDs := []ids.ID{{4}, {5}}
 	txs := [][]byte{{7}, {6}}
-	restrictions := []ids.ID{}
 	vtx, err := Build(
 		chainID,
 		height,
-		epoch,
 		parentIDs,
 		txs,
-		restrictions,
 	)
-	assert.NoError(t, err)
-	assert.Equal(t, chainID, vtx.ChainID())
-	assert.Equal(t, height, vtx.Height())
-	assert.Equal(t, epoch, vtx.Epoch())
-	assert.Equal(t, parentIDs, vtx.ParentIDs())
-	assert.Equal(t, txs, vtx.Txs())
-	assert.Equal(t, restrictions, vtx.Restrictions())
+	require.NoError(err)
+	require.Equal(chainID, vtx.ChainID())
+	require.Equal(height, vtx.Height())
+	require.Equal(parentIDs, vtx.ParentIDs())
+	require.Equal(txs, vtx.Txs())
 }

@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package poll
@@ -7,30 +7,31 @@ import (
 	"fmt"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils/bag"
+	"github.com/ava-labs/avalanchego/utils/formatting"
 )
 
 // Set is a collection of polls
 type Set interface {
 	fmt.Stringer
 
-	Add(requestID uint32, vdrs ids.ShortBag) bool
-	Vote(requestID uint32, vdr ids.ShortID, vote ids.ID) []ids.Bag
-	Drop(requestID uint32, vdr ids.ShortID) []ids.Bag
+	Add(requestID uint32, vdrs bag.Bag[ids.NodeID]) bool
+	Vote(requestID uint32, vdr ids.NodeID, vote ids.ID) []bag.Bag[ids.ID]
+	Drop(requestID uint32, vdr ids.NodeID) []bag.Bag[ids.ID]
 	Len() int
 }
 
 // Poll is an outstanding poll
 type Poll interface {
-	fmt.Stringer
-	PrefixedString(string) string
+	formatting.PrefixedStringer
 
-	Vote(vdr ids.ShortID, vote ids.ID)
-	Drop(vdr ids.ShortID)
+	Vote(vdr ids.NodeID, vote ids.ID)
+	Drop(vdr ids.NodeID)
 	Finished() bool
-	Result() ids.Bag
+	Result() bag.Bag[ids.ID]
 }
 
 // Factory creates a new Poll
 type Factory interface {
-	New(vdrs ids.ShortBag) Poll
+	New(vdrs bag.Bag[ids.NodeID]) Poll
 }

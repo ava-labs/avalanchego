@@ -1,4 +1,4 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package state
@@ -15,15 +15,13 @@ const (
 var (
 	lastAcceptedKey = []byte{lastAcceptedByte}
 
-	_ ChainState = &chainState{}
+	_ ChainState = (*chainState)(nil)
 )
 
 type ChainState interface {
 	SetLastAccepted(blkID ids.ID) error
 	DeleteLastAccepted() error
 	GetLastAccepted() (ids.ID, error)
-
-	clearCache() // useful for UTs
 }
 
 type chainState struct {
@@ -54,16 +52,12 @@ func (s *chainState) GetLastAccepted() (ids.ID, error) {
 	}
 	lastAcceptedBytes, err := s.db.Get(lastAcceptedKey)
 	if err != nil {
-		return ids.ID{}, err
+		return ids.Empty, err
 	}
 	lastAccepted, err := ids.ToID(lastAcceptedBytes)
 	if err != nil {
-		return ids.ID{}, err
+		return ids.Empty, err
 	}
 	s.lastAccepted = lastAccepted
 	return lastAccepted, nil
-}
-
-func (s *chainState) clearCache() {
-	s.lastAccepted = ids.Empty
 }

@@ -1,28 +1,31 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package versiondb
 
 import (
-	"sort"
+	"context"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/database/memdb"
-	"github.com/ava-labs/avalanchego/database/nodb"
-	"github.com/ava-labs/avalanchego/utils"
-)
-
-const (
-	iterativeDeleteThreshold = 512
 )
 
 var (
-	_ database.Database = &Database{}
-	_ database.Batch    = &batch{}
-	_ database.Iterator = &iterator{}
+	_ database.Database = (*Database)(nil)
+	_ Commitable        = (*Database)(nil)
+	_ database.Batch    = (*batch)(nil)
+	_ database.Iterator = (*iterator)(nil)
 )
+
+// Commitable defines the interface that specifies that something may be
+// committed.
+type Commitable interface {
+	// Commit writes all the queued operations to the underlying data structure.
+	Commit() error
+}
 
 // Database implements the Database interface by living on top of another
 // database, writing changes to the underlying database only when commit is
@@ -39,7 +42,7 @@ type valueDelete struct {
 	delete bool
 }
 
-// New returns a new prefixed database
+// New returns a new versioned database
 func New(db database.Database) *Database {
 	return &Database{
 		mem:   make(map[string]valueDelete, memdb.DefaultSize),
@@ -48,7 +51,6 @@ func New(db database.Database) *Database {
 	}
 }
 
-// Has implements the database.Database interface
 func (db *Database) Has(key []byte) (bool, error) {
 	db.lock.RLock()
 	defer db.lock.RUnlock()
@@ -62,7 +64,6 @@ func (db *Database) Has(key []byte) (bool, error) {
 	return db.db.Has(key)
 }
 
-// Get implements the database.Database interface
 func (db *Database) Get(key []byte) ([]byte, error) {
 	db.lock.RLock()
 	defer db.lock.RUnlock()
@@ -74,12 +75,11 @@ func (db *Database) Get(key []byte) ([]byte, error) {
 		if val.delete {
 			return nil, database.ErrNotFound
 		}
-		return utils.CopyBytes(val.value), nil
+		return slices.Clone(val.value), nil
 	}
 	return db.db.Get(key)
 }
 
-// Put implements the database.Database interface
 func (db *Database) Put(key, value []byte) error {
 	db.lock.Lock()
 	defer db.lock.Unlock()
@@ -87,11 +87,10 @@ func (db *Database) Put(key, value []byte) error {
 	if db.mem == nil {
 		return database.ErrClosed
 	}
-	db.mem[string(key)] = valueDelete{value: value}
+	db.mem[string(key)] = valueDelete{value: slices.Clone(value)}
 	return nil
 }
 
-// Delete implements the database.Database interface
 func (db *Database) Delete(key []byte) error {
 	db.lock.Lock()
 	defer db.lock.Unlock()
@@ -103,31 +102,30 @@ func (db *Database) Delete(key []byte) error {
 	return nil
 }
 
-// NewBatch implements the database.Database interface
-func (db *Database) NewBatch() database.Batch { return &batch{db: db} }
+func (db *Database) NewBatch() database.Batch {
+	return &batch{db: db}
+}
 
-// NewIterator implements the database.Database interface
 func (db *Database) NewIterator() database.Iterator {
 	return db.NewIteratorWithStartAndPrefix(nil, nil)
 }
 
-// NewIteratorWithStart implements the database.Database interface
 func (db *Database) NewIteratorWithStart(start []byte) database.Iterator {
 	return db.NewIteratorWithStartAndPrefix(start, nil)
 }
 
-// NewIteratorWithPrefix implements the database.Database interface
 func (db *Database) NewIteratorWithPrefix(prefix []byte) database.Iterator {
 	return db.NewIteratorWithStartAndPrefix(nil, prefix)
 }
 
-// NewIteratorWithStartAndPrefix implements the database.Database interface
 func (db *Database) NewIteratorWithStartAndPrefix(start, prefix []byte) database.Iterator {
 	db.lock.RLock()
 	defer db.lock.RUnlock()
 
 	if db.mem == nil {
-		return &nodb.Iterator{Err: database.ErrClosed}
+		return &database.IteratorError{
+			Err: database.ErrClosed,
+		}
 	}
 
 	startString := string(start)
@@ -138,31 +136,20 @@ func (db *Database) NewIteratorWithStartAndPrefix(start, prefix []byte) database
 			keys = append(keys, key)
 		}
 	}
-	sort.Strings(keys) // Keys need to be in sorted order
+	slices.Sort(keys) // Keys need to be in sorted order
 	values := make([]valueDelete, len(keys))
 	for i, key := range keys {
 		values[i] = db.mem[key]
 	}
 
 	return &iterator{
+		db:       db,
 		Iterator: db.db.NewIteratorWithStartAndPrefix(start, prefix),
 		keys:     keys,
 		values:   values,
 	}
 }
 
-// Stat implements the database.Database interface
-func (db *Database) Stat(stat string) (string, error) {
-	db.lock.RLock()
-	defer db.lock.RUnlock()
-
-	if db.mem == nil {
-		return "", database.ErrClosed
-	}
-	return db.db.Stat(stat)
-}
-
-// Compact implements the database.Database interface
 func (db *Database) Compact(start, limit []byte) error {
 	db.lock.Lock()
 	defer db.lock.Unlock()
@@ -221,15 +208,7 @@ func (db *Database) Abort() {
 }
 
 func (db *Database) abort() {
-	// If there are a lot of keys, clear the map by just allocating a new one
-	if len(db.mem) > iterativeDeleteThreshold {
-		db.mem = make(map[string]valueDelete, memdb.DefaultSize)
-		return
-	}
-	// If there aren't many keys, clear the map iteratively
-	for key := range db.mem {
-		delete(db.mem, key)
-	}
+	clear(db.mem)
 }
 
 // CommitBatch returns a batch that contains all uncommitted puts/deletes.
@@ -264,7 +243,6 @@ func (db *Database) commitBatch() (database.Batch, error) {
 	return db.batch, nil
 }
 
-// Close implements the database.Database interface
 func (db *Database) Close() error {
 	db.lock.Lock()
 	defer db.lock.Unlock()
@@ -278,36 +256,29 @@ func (db *Database) Close() error {
 	return nil
 }
 
-type keyValue struct {
-	key    []byte
-	value  []byte
-	delete bool
+func (db *Database) isClosed() bool {
+	db.lock.RLock()
+	defer db.lock.RUnlock()
+
+	return db.db == nil
+}
+
+func (db *Database) HealthCheck(ctx context.Context) (interface{}, error) {
+	db.lock.RLock()
+	defer db.lock.RUnlock()
+
+	if db.mem == nil {
+		return nil, database.ErrClosed
+	}
+	return db.db.HealthCheck(ctx)
 }
 
 type batch struct {
-	db     *Database
-	writes []keyValue
-	size   int
+	database.BatchOps
+
+	db *Database
 }
 
-// Put implements the Database interface
-func (b *batch) Put(key, value []byte) error {
-	b.writes = append(b.writes, keyValue{utils.CopyBytes(key), utils.CopyBytes(value), false})
-	b.size += len(key) + len(value)
-	return nil
-}
-
-// Delete implements the Database interface
-func (b *batch) Delete(key []byte) error {
-	b.writes = append(b.writes, keyValue{utils.CopyBytes(key), nil, true})
-	b.size += len(key)
-	return nil
-}
-
-// Size implements the Database interface
-func (b *batch) Size() int { return b.size }
-
-// Write implements the Database interface
 func (b *batch) Write() error {
 	b.db.lock.Lock()
 	defer b.db.lock.Unlock()
@@ -316,48 +287,27 @@ func (b *batch) Write() error {
 		return database.ErrClosed
 	}
 
-	for _, kv := range b.writes {
-		b.db.mem[string(kv.key)] = valueDelete{
-			value:  kv.value,
-			delete: kv.delete,
+	for _, op := range b.Ops {
+		b.db.mem[string(op.Key)] = valueDelete{
+			value:  op.Value,
+			delete: op.Delete,
 		}
 	}
 	return nil
 }
 
-// Reset implements the Database interface
-func (b *batch) Reset() {
-	if cap(b.writes) > len(b.writes)*database.MaxExcessCapacityFactor {
-		b.writes = make([]keyValue, 0, cap(b.writes)/database.CapacityReductionFactor)
-	} else {
-		b.writes = b.writes[:0]
-	}
-	b.size = 0
+func (b *batch) Inner() database.Batch {
+	return b
 }
-
-// Replay implements the Database interface
-func (b *batch) Replay(w database.KeyValueWriter) error {
-	for _, kv := range b.writes {
-		if kv.delete {
-			if err := w.Delete(kv.key); err != nil {
-				return err
-			}
-		} else if err := w.Put(kv.key, kv.value); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// Inner returns itself
-func (b *batch) Inner() database.Batch { return b }
 
 // iterator walks over both the in memory database and the underlying database
 // at the same time.
 type iterator struct {
+	db *Database
 	database.Iterator
 
 	key, value []byte
+	err        error
 
 	keys   []string
 	values []valueDelete
@@ -369,6 +319,14 @@ type iterator struct {
 // iterator is exhausted. We must pay careful attention to set the proper values
 // based on if the in memory db or the underlying db should be read next
 func (it *iterator) Next() bool {
+	// Short-circuit and set an error if the underlying database has been closed.
+	if it.db.isClosed() {
+		it.key = nil
+		it.value = nil
+		it.err = database.ErrClosed
+		return false
+	}
+
 	if !it.initialized {
 		it.exhausted = !it.Iterator.Next()
 		it.initialized = true
@@ -384,7 +342,9 @@ func (it *iterator) Next() bool {
 			nextKey := it.keys[0]
 			nextValue := it.values[0]
 
+			it.keys[0] = ""
 			it.keys = it.keys[1:]
+			it.values[0].value = nil
 			it.values = it.values[1:]
 
 			if !nextValue.delete {
@@ -406,7 +366,9 @@ func (it *iterator) Next() bool {
 			dbStringKey := string(dbKey)
 			switch {
 			case memKey < dbStringKey:
+				it.keys[0] = ""
 				it.keys = it.keys[1:]
+				it.values[0].value = nil
 				it.values = it.values[1:]
 
 				if !memValue.delete {
@@ -420,7 +382,9 @@ func (it *iterator) Next() bool {
 				it.exhausted = !it.Iterator.Next()
 				return true
 			default:
+				it.keys[0] = ""
 				it.keys = it.keys[1:]
+				it.values[0].value = nil
 				it.values = it.values[1:]
 				it.exhausted = !it.Iterator.Next()
 
@@ -434,13 +398,21 @@ func (it *iterator) Next() bool {
 	}
 }
 
-// Key implements the Iterator interface
-func (it *iterator) Key() []byte { return it.key }
+func (it *iterator) Error() error {
+	if it.err != nil {
+		return it.err
+	}
+	return it.Iterator.Error()
+}
 
-// Value implements the Iterator interface
-func (it *iterator) Value() []byte { return it.value }
+func (it *iterator) Key() []byte {
+	return it.key
+}
 
-// Release implements the Iterator interface
+func (it *iterator) Value() []byte {
+	return it.value
+}
+
 func (it *iterator) Release() {
 	it.key = nil
 	it.value = nil

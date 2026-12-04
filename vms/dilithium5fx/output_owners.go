@@ -1,4 +1,4 @@
-// (c) 2019-2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package dilithium5fx
@@ -9,8 +9,10 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
-	"github.com/ava-labs/avalanchego/utils/formatting"
+	"github.com/ava-labs/avalanchego/utils/formatting/address"
+	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/vms/components/verify"
 )
 
@@ -20,18 +22,19 @@ var (
 	errOutputUnoptimized    = errors.New("output representation should be optimized")
 	errAddrsNotSortedUnique = errors.New("addresses not sorted and unique")
 	errMarshal              = errors.New("cannot marshal without ctx")
-
-	_ verify.State = &OutputOwners{}
 )
 
 type OutputOwners struct {
+	verify.IsNotState `json:"-"`
+
 	Locktime  uint64        `serialize:"true" json:"locktime"`
 	Threshold uint32        `serialize:"true" json:"threshold"`
 	Addrs     []ids.ShortID `serialize:"true" json:"addresses"`
+
 	// ctx is used in MarshalJSON to convert Addrs into human readable
 	// format with ChainID and NetworkID. Unexported because we don't use
 	// it outside this object.
-	ctx *snow.Context `serialize:"false"`
+	ctx *snow.Context
 }
 
 // InitCtx assigns the OutputOwners.ctx object to given [ctx] object
@@ -54,7 +57,7 @@ func (out *OutputOwners) MarshalJSON() ([]byte, error) {
 }
 
 // Fields returns JSON keys in a map that can be used with marshal JSON
-// to serialise OutputOwners struct
+// to serialize OutputOwners struct
 func (out *OutputOwners) Fields() (map[string]interface{}, error) {
 	addrsLen := len(out.Addrs)
 
@@ -94,10 +97,8 @@ func (out *OutputOwners) Addresses() [][]byte {
 }
 
 // AddressesSet returns addresses as a set
-func (out *OutputOwners) AddressesSet() ids.ShortSet {
-	set := ids.NewShortSet(len(out.Addrs))
-	set.Add(out.Addrs...)
-	return set
+func (out *OutputOwners) AddressesSet() set.Set[ids.ShortID] {
+	return set.Of(out.Addrs...)
 }
 
 // Equals returns true if the provided owners create the same condition
@@ -125,16 +126,16 @@ func (out *OutputOwners) Verify() error {
 		return errOutputUnspendable
 	case out.Threshold == 0 && len(out.Addrs) > 0:
 		return errOutputUnoptimized
-	case !ids.IsSortedAndUniqueShortIDs(out.Addrs):
+	case !utils.IsSortedAndUnique(out.Addrs):
 		return errAddrsNotSortedUnique
 	default:
 		return nil
 	}
 }
 
-func (out *OutputOwners) VerifyState() error { return out.Verify() }
-
-func (out *OutputOwners) Sort() { ids.SortShortIDs(out.Addrs) }
+func (out *OutputOwners) Sort() {
+	utils.Sort(out.Addrs)
+}
 
 // formatAddress formats a given [addr] into human readable format using
 // [ChainID] and [NetworkID] from the provided [ctx].
@@ -145,5 +146,5 @@ func formatAddress(ctx *snow.Context, addr ids.ShortID) (string, error) {
 	}
 
 	hrp := constants.GetHRP(ctx.NetworkID)
-	return formatting.FormatAddress(chainIDAlias, hrp, addr.Bytes())
+	return address.Format(chainIDAlias, hrp, addr.Bytes())
 }

@@ -1,83 +1,152 @@
 name: build-linux-release
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to include in artifact name'
+        required: true
   push:
     tags:
-      - '*'
+      - "*"
 
 jobs:
   build-x86_64-binaries-tarball:
-    runs-on: ubuntu-18.04
+    runs-on: ubuntu-22.04
+    permissions:
+      id-token: write
+      contents: read
 
     steps:
-    - uses: actions/checkout@v2
-    - uses: actions/setup-go@v2
-      with:
-         go-version: '1.17.1' # The Go version to download (if necessary) and use.
-    - run: go version
+      - uses: actions/checkout@v5
 
-    - name: Build the avalanchego binaries 
-      run: ./scripts/build.sh 
+      - uses: ./.github/actions/setup-go-for-project
 
-    - name: Install aws cli
-      run: |
-        sudo apt update
-        sudo apt-get install awscli
+      - run: go version
 
-    - name: Get the version
-      id: get_version
-      run: echo ::set-output name=VERSION::${GITHUB_REF/refs\/tags\//}
-      shell: bash
+      - name: Build the avalanchego binaries
+        run: ./scripts/run_task.sh build
 
-    - name: Configure AWS credentials
-      uses: aws-actions/configure-aws-credentials@v1
-      with:
-        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        aws-region: us-east-1
+      - name: Build subnet-evm plugin
+        working-directory: ./graft/subnet-evm
+        run: ./scripts/run_task.sh build
 
-    - name: Create tgz package structure
-      run: ./.github/workflows/build-tgz-pkg.sh
-      env:
-        TAG: ${{ steps.get_version.outputs.VERSION }}
-        BUCKET: ${{ secrets.BUCKET }}
-        ARCH: "amd64"
-        RELEASE: "focal"
+      - name: Install aws cli
+        run: sudo snap install aws-cli --classic
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_SA_ROLE_ARN }}
+          role-session-name: githubrolesession
+          aws-region: us-east-1
+
+      - name: Try to get tag from git
+        if: "${{ github.event.inputs.tag == '' }}"
+        id: get_tag_from_git
+        run: |
+          echo "TAG=${GITHUB_REF/refs\/tags\//}" >> "$GITHUB_ENV"
+        shell: bash
+
+      - name: Try to get tag from workflow dispatch
+        if: "${{ github.event.inputs.tag != '' }}"
+        id: get_tag_from_workflow
+        run: |
+          echo "TAG=${{ github.event.inputs.tag }}" >> "$GITHUB_ENV"
+        shell: bash
+
+      - name: Create tgz package structure and upload to S3
+        run: ./scripts/workflow-build-tgz-pkg.sh
+        env:
+          PKG_ROOT: /tmp/avalanchego
+          TAG: ${{ env.TAG }}
+          BUCKET: ${{ secrets.BUCKET }}
+          ARCH: "amd64"
+          RELEASE: "jammy"
+
+      - name: Save avalanchego as Github artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: avalanchego-amd64
+          path: /tmp/avalanchego/avalanchego-linux-amd64-${{ env.TAG }}.tar.gz
+
+      - name: Save subnet-evm as Github artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: subnet-evm-amd64
+          path: /tmp/avalanchego/subnet-evm-linux-amd64-${{ env.TAG }}.tar.gz
+
+      - name: Cleanup
+        run: |
+          rm -rf ./build
+          rm -rf /tmp/avalanchego
 
   build-arm64-binaries-tarball:
-    runs-on: [self-hosted, linux, ARM64, bionic]
+    runs-on: ubuntu-22.04-arm
+    permissions:
+      id-token: write
+      contents: read
 
     steps:
-    - uses: actions/checkout@v2
-    - uses: actions/setup-go@v2
-      with:
-         go-version: '1.17.1' # The Go version to download (if necessary) and use.
-    - run: go version
+      - uses: actions/checkout@v5
 
-    - name: Build the avalanchego binaries
-      run: ./scripts/build.sh
+      - uses: ./.github/actions/setup-go-for-project
 
-    - name: Install aws cli
-      run: |
-        sudo apt update
-        sudo apt-get install awscli
+      - run: go version
 
-    - name: Get the version
-      id: get_version
-      run: echo ::set-output name=VERSION::${GITHUB_REF/refs\/tags\//}
-      shell: bash
+      - name: Build the avalanchego binaries
+        run: ./scripts/run_task.sh build
 
-    - name: Configure AWS credentials
-      uses: aws-actions/configure-aws-credentials@v1
-      with:
-        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        aws-region: us-east-1
+      - name: Build subnet-evm plugin
+        working-directory: ./graft/subnet-evm
+        run: ./scripts/run_task.sh build
 
-    - name: Create tgz package structure
-      run: ./.github/workflows/build-tgz-pkg.sh
-      env:
-        TAG: ${{ steps.get_version.outputs.VERSION }}
-        BUCKET: ${{ secrets.BUCKET }}
-        ARCH: "arm64"
-        RELEASE: "focal"
+      - name: Install aws cli
+        run: sudo snap install aws-cli --classic
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_SA_ROLE_ARN }}
+          role-session-name: githubrolesession
+          aws-region: us-east-1
+
+      - name: Try to get tag from git
+        if: "${{ github.event.inputs.tag == '' }}"
+        id: get_tag_from_git
+        run: |
+          echo "TAG=${GITHUB_REF/refs\/tags\//}" >> "$GITHUB_ENV"
+        shell: bash
+
+      - name: Try to get tag from workflow dispatch
+        if: "${{ github.event.inputs.tag != '' }}"
+        id: get_tag_from_workflow
+        run: |
+          echo "TAG=${{ github.event.inputs.tag }}" >> "$GITHUB_ENV"
+        shell: bash
+
+      - name: Create tgz package structure and upload to S3
+        run: ./scripts/workflow-build-tgz-pkg.sh
+        env:
+          PKG_ROOT: /tmp/avalanchego
+          TAG: ${{ env.TAG }}
+          BUCKET: ${{ secrets.BUCKET }}
+          ARCH: "arm64"
+          RELEASE: "jammy"
+
+      - name: Save avalanchego as Github artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: avalanchego-arm64
+          path: /tmp/avalanchego/avalanchego-linux-arm64-${{ env.TAG }}.tar.gz
+
+      - name: Save subnet-evm as Github artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: subnet-evm-arm64
+          path: /tmp/avalanchego/subnet-evm-linux-arm64-${{ env.TAG }}.tar.gz
+
+      - name: Cleanup
+        run: |
+          rm -rf ./build
+          rm -rf /tmp/avalanchego

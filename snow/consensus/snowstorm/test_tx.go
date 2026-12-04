@@ -1,31 +1,36 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package snowstorm
 
 import (
+	"context"
+
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/choices"
+	"github.com/ava-labs/avalanchego/utils/set"
 )
+
+var _ Tx = (*TestTx)(nil)
 
 // TestTx is a useful test tx
 type TestTx struct {
 	choices.TestDecidable
 
-	DependenciesV []Tx
-	InputIDsV     []ids.ID
-	VerifyV       error
-	BytesV        []byte
+	DependenciesV    set.Set[ids.ID]
+	DependenciesErrV error
+	VerifyV          error
+	BytesV           []byte
 }
 
-// Dependencies implements the Tx interface
-func (t *TestTx) Dependencies() []Tx { return t.DependenciesV }
+func (t *TestTx) MissingDependencies() (set.Set[ids.ID], error) {
+	return t.DependenciesV, t.DependenciesErrV
+}
 
-// InputIDs implements the Tx interface
-func (t *TestTx) InputIDs() []ids.ID { return t.InputIDsV }
+func (t *TestTx) Verify(context.Context) error {
+	return t.VerifyV
+}
 
-// Verify implements the Tx interface
-func (t *TestTx) Verify() error { return t.VerifyV }
-
-// Bytes returns the bits
-func (t *TestTx) Bytes() []byte { return t.BytesV }
+func (t *TestTx) Bytes() []byte {
+	return t.BytesV
+}

@@ -1,23 +1,20 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package avm
 
 import (
-	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/vms"
+	"github.com/ava-labs/avalanchego/vms/avm/config"
 )
 
-// ID that this VM uses when labeled
-var (
-	ID = ids.ID{'a', 'v', 'm'}
-)
+var _ vms.Factory = (*Factory)(nil)
 
 type Factory struct {
-	TxFee            uint64
-	CreateAssetTxFee uint64
+	config.Config
 }
 
-func (f *Factory) New(*snow.Context) (interface{}, error) {
-	return &VM{Factory: *f}, nil
+func (f *Factory) New(logging.Logger) (interface{}, error) {
+	return &VM{Config: f.Config}, nil
 }

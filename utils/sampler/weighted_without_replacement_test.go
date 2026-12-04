@@ -1,171 +1,87 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package sampler
 
 import (
-	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	safemath "github.com/ava-labs/avalanchego/utils/math"
 )
 
-var (
-	weightedWithoutReplacementSamplers = []struct {
-		name    string
-		sampler WeightedWithoutReplacement
-	}{
-		{
-			name: "generic with replacer and best",
-			sampler: &weightedWithoutReplacementGeneric{
-				u: &uniformReplacer{},
-				w: &weightedBest{
-					samplers: []Weighted{
-						&weightedArray{},
-						&weightedHeap{},
-						&weightedUniform{
-							maxWeight: 1024,
-						},
-					},
-					benchmarkIterations: 30,
-				},
-			},
-		},
-	}
-	weightedWithoutReplacementTests = []struct {
-		name string
-		test func(*testing.T, WeightedWithoutReplacement)
-	}{
-		{
-			name: "initialize overflow",
-			test: WeightedWithoutReplacementInitializeOverflowTest,
-		},
-		{
-			name: "out of range",
-			test: WeightedWithoutReplacementOutOfRangeTest,
-		},
-		{
-			name: "empty without weight",
-			test: WeightedWithoutReplacementEmptyWithoutWeightTest,
-		},
-		{
-			name: "empty",
-			test: WeightedWithoutReplacementEmptyTest,
-		},
-		{
-			name: "singleton",
-			test: WeightedWithoutReplacementSingletonTest,
-		},
-		{
-			name: "with zero",
-			test: WeightedWithoutReplacementWithZeroTest,
-		},
-		{
-			name: "distribution",
-			test: WeightedWithoutReplacementDistributionTest,
-		},
-	}
-)
-
-func TestAllWeightedWithoutReplacement(t *testing.T) {
-	for _, s := range weightedWithoutReplacementSamplers {
-		for _, test := range weightedWithoutReplacementTests {
-			t.Run(fmt.Sprintf("sampler %s test %s", s.name, test.name), func(t *testing.T) {
-				test.test(t, s.sampler)
-			})
-		}
-	}
-}
-
-func WeightedWithoutReplacementInitializeOverflowTest(
-	t *testing.T,
-	s WeightedWithoutReplacement,
-) {
+func TestWeightedWithoutReplacementInitializeOverflow(t *testing.T) {
+	s := NewWeightedWithoutReplacement()
 	err := s.Initialize([]uint64{1, math.MaxUint64})
-	assert.Error(t, err, "should have reported an overflow error")
+	require.ErrorIs(t, err, safemath.ErrOverflow)
 }
 
-func WeightedWithoutReplacementOutOfRangeTest(
-	t *testing.T,
-	s WeightedWithoutReplacement,
-) {
-	err := s.Initialize([]uint64{1})
-	assert.NoError(t, err)
+func TestWeightedWithoutReplacementOutOfRange(t *testing.T) {
+	require := require.New(t)
+	s := NewWeightedWithoutReplacement()
 
-	_, err = s.Sample(2)
-	assert.Error(t, err, "should have reported an out of range error")
+	require.NoError(s.Initialize([]uint64{1}))
+
+	_, ok := s.Sample(2)
+	require.False(ok)
 }
 
-func WeightedWithoutReplacementEmptyWithoutWeightTest(
-	t *testing.T,
-	s WeightedWithoutReplacement,
-) {
-	err := s.Initialize(nil)
-	assert.NoError(t, err)
+func TestWeightedWithoutReplacementEmptyWithoutWeight(t *testing.T) {
+	require := require.New(t)
+	s := NewWeightedWithoutReplacement()
 
-	indices, err := s.Sample(0)
-	assert.NoError(t, err)
-	assert.Len(t, indices, 0, "shouldn't have selected any elements")
+	require.NoError(s.Initialize(nil))
+
+	indices, ok := s.Sample(0)
+	require.True(ok)
+	require.Empty(indices)
 }
 
-func WeightedWithoutReplacementEmptyTest(
-	t *testing.T,
-	s WeightedWithoutReplacement,
-) {
-	err := s.Initialize([]uint64{1})
-	assert.NoError(t, err)
+func TestWeightedWithoutReplacementEmpty(t *testing.T) {
+	require := require.New(t)
+	s := NewWeightedWithoutReplacement()
 
-	indices, err := s.Sample(0)
-	assert.NoError(t, err)
-	assert.Len(t, indices, 0, "shouldn't have selected any elements")
+	require.NoError(s.Initialize([]uint64{1}))
+
+	indices, ok := s.Sample(0)
+	require.True(ok)
+	require.Empty(indices)
 }
 
-func WeightedWithoutReplacementSingletonTest(
-	t *testing.T,
-	s WeightedWithoutReplacement,
-) {
-	err := s.Initialize([]uint64{1})
-	assert.NoError(t, err)
+func TestWeightedWithoutReplacementSingleton(t *testing.T) {
+	require := require.New(t)
+	s := NewWeightedWithoutReplacement()
 
-	indices, err := s.Sample(1)
-	assert.NoError(t, err)
-	assert.Equal(t, []int{0}, indices, "should have selected the first element")
+	require.NoError(s.Initialize([]uint64{1}))
+
+	indices, ok := s.Sample(1)
+	require.True(ok)
+	require.Equal([]int{0}, indices)
 }
 
-func WeightedWithoutReplacementWithZeroTest(
-	t *testing.T,
-	s WeightedWithoutReplacement,
-) {
-	err := s.Initialize([]uint64{0, 1})
-	assert.NoError(t, err)
+func TestWeightedWithoutReplacementWithZero(t *testing.T) {
+	require := require.New(t)
+	s := NewWeightedWithoutReplacement()
 
-	indices, err := s.Sample(1)
-	assert.NoError(t, err)
-	assert.Equal(
-		t,
-		[]int{1},
-		indices,
-		"should have selected the second element",
-	)
+	require.NoError(s.Initialize([]uint64{0, 1}))
+
+	indices, ok := s.Sample(1)
+	require.True(ok)
+	require.Equal([]int{1}, indices)
 }
 
-func WeightedWithoutReplacementDistributionTest(
-	t *testing.T,
-	s WeightedWithoutReplacement,
-) {
-	err := s.Initialize([]uint64{1, 1, 2})
-	assert.NoError(t, err)
+func TestWeightedWithoutReplacementDistribution(t *testing.T) {
+	require := require.New(t)
+	s := NewWeightedWithoutReplacement()
 
-	indices, err := s.Sample(4)
-	assert.NoError(t, err)
+	require.NoError(s.Initialize([]uint64{1, 1, 2}))
 
-	sort.Ints(indices)
-	assert.Equal(
-		t,
-		[]int{0, 1, 2, 2},
-		indices,
-		"should have selected all the elements",
-	)
+	indices, ok := s.Sample(4)
+	require.True(ok)
+
+	slices.Sort(indices)
+	require.Equal([]int{0, 1, 2, 2}, indices)
 }

@@ -1,4 +1,4 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package state
@@ -7,26 +7,29 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/database/memdb"
+	"github.com/ava-labs/avalanchego/database/versiondb"
 )
 
 func TestState(t *testing.T) {
-	a := assert.New(t)
+	a := require.New(t)
 
 	db := memdb.New()
-	s := New(db)
+	vdb := versiondb.New(db)
+	s := New(vdb)
 
 	testBlockState(a, s)
 	testChainState(a, s)
 }
 
 func TestMeteredState(t *testing.T) {
-	a := assert.New(t)
+	a := require.New(t)
 
 	db := memdb.New()
-	s, err := NewMetered(db, "", prometheus.NewRegistry())
+	vdb := versiondb.New(db)
+	s, err := NewMetered(vdb, "", prometheus.NewRegistry())
 	a.NoError(err)
 
 	testBlockState(a, s)

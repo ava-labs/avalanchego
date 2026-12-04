@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package snowball
@@ -8,30 +8,41 @@ import (
 	"strings"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils/bag"
 )
 
 var (
-	_ node = &unaryNode{}
-	_ node = &binaryNode{}
+	_ Consensus = (*Tree)(nil)
+	_ node      = (*unaryNode)(nil)
+	_ node      = (*binaryNode)(nil)
 )
 
-// TreeFactory implements Factory by returning a tree struct
-type TreeFactory struct{}
+func NewTree(factory Factory, params Parameters, choice ids.ID) Consensus {
+	t := &Tree{
+		params:  params,
+		factory: factory,
+	}
+	t.node = &unaryNode{
+		tree:         t,
+		preference:   choice,
+		commonPrefix: ids.NumBits, // The initial state has no conflicts
+		snow:         factory.NewUnary(params),
+	}
 
-// New implements Factory
-func (TreeFactory) New() Consensus { return &Tree{} }
+	return t
+}
 
-// Tree implements the snowball interface by using a modified patricia tree.
+// Tree implements the Consensus interface by using a modified patricia tree.
 type Tree struct {
-	// node is the root that represents the first snowball instance in the tree,
-	// and contains references to all the other snowball instances in the tree.
+	// node is the root that represents the first snow instance in the tree,
+	// and contains references to all the other snow instances in the tree.
 	node
 
-	// params contains all the configurations of a snowball instance
+	// params contains all the configurations of a snow instance
 	params Parameters
 
 	// shouldReset is used as an optimization to prevent needless tree
-	// traversals. If a snowball instance does not get an alpha majority, that
+	// traversals. If a snow instance does not get an alpha majority, that
 	// instance needs to reset by calling RecordUnsuccessfulPoll. Because the
 	// tree splits votes based on the branch, when an instance doesn't get an
 	// alpha majority none of the children of this instance can get an alpha
@@ -40,27 +51,11 @@ type Tree struct {
 	// that any later traversal into this sub-tree should call
 	// RecordUnsuccessfulPoll before performing any other action.
 	shouldReset bool
+
+	// factory is used to produce new snow instances as needed
+	factory Factory
 }
 
-// Initialize implements the Consensus interface
-func (t *Tree) Initialize(params Parameters, choice ids.ID) {
-	t.params = params
-
-	snowball := &unarySnowball{}
-	snowball.Initialize(params.BetaVirtuous)
-
-	t.node = &unaryNode{
-		tree:         t,
-		preference:   choice,
-		commonPrefix: ids.NumBits, // The initial state has no conflicts
-		snowball:     snowball,
-	}
-}
-
-// Parameters implements the Consensus interface
-func (t *Tree) Parameters() Parameters { return t.params }
-
-// Add implements the Consensus interface
 func (t *Tree) Add(choice ids.ID) {
 	prefix := t.node.DecidedPrefix()
 	// Make sure that we haven't already decided against this new id
@@ -69,29 +64,34 @@ func (t *Tree) Add(choice ids.ID) {
 	}
 }
 
-// RecordPoll implements the Consensus interface
-func (t *Tree) RecordPoll(votes ids.Bag) {
+func (t *Tree) RecordPoll(votes bag.Bag[ids.ID]) bool {
 	// Get the assumed decided prefix of the root node.
 	decidedPrefix := t.node.DecidedPrefix()
 
 	// If any of the bits differ from the preference in this prefix, the vote is
 	// for a rejected operation. So, we filter out these invalid votes.
-	filteredVotes := votes.Filter(0, decidedPrefix, t.Preference())
+	preference := t.Preference()
+	filteredVotes := votes.Filter(func(id ids.ID) bool {
+		return ids.EqualSubset(0, decidedPrefix, preference, id)
+	})
 
 	// Now that the votes have been restricted to valid votes, pass them into
-	// the first snowball instance
-	t.node = t.node.RecordPoll(filteredVotes, t.shouldReset)
+	// the first snow instance
+	var successful bool
+	t.node, successful = t.node.RecordPoll(filteredVotes, t.shouldReset)
 
-	// Because we just passed the reset into the snowball instance, we should no
+	// Because we just passed the reset into the snow instance, we should no
 	// longer reset.
 	t.shouldReset = false
+	return successful
 }
 
-// RecordUnsuccessfulPoll implements the Consensus interface
-func (t *Tree) RecordUnsuccessfulPoll() { t.shouldReset = true }
+func (t *Tree) RecordUnsuccessfulPoll() {
+	t.shouldReset = true
+}
 
 func (t *Tree) String() string {
-	builder := strings.Builder{}
+	sb := strings.Builder{}
 
 	prefixes := []string{""}
 	nodes := []node{t.node}
@@ -107,9 +107,9 @@ func (t *Tree) String() string {
 
 		s, newNodes := node.Printable()
 
-		builder.WriteString(prefix)
-		builder.WriteString(s)
-		builder.WriteString("\n")
+		sb.WriteString(prefix)
+		sb.WriteString(s)
+		sb.WriteString("\n")
 
 		newPrefix := prefix + "    "
 		for range newNodes {
@@ -118,7 +118,7 @@ func (t *Tree) String() string {
 		nodes = append(nodes, newNodes...)
 	}
 
-	return strings.TrimSuffix(builder.String(), "\n")
+	return strings.TrimSuffix(sb.String(), "\n")
 }
 
 type node interface {
@@ -127,9 +127,11 @@ type node interface {
 	// Return the number of assumed decided bits of this node
 	DecidedPrefix() int
 	// Adds a new choice to vote on
+	// Returns the new node
 	Add(newChoice ids.ID) node
 	// Apply the votes, reset the model if needed
-	RecordPoll(votes ids.Bag, shouldReset bool) (newChild node)
+	// Returns the new node and whether the vote was successful
+	RecordPoll(votes bag.Bag[ids.ID], shouldReset bool) (newChild node, successful bool)
 	// Returns true if consensus has been reached on this node
 	Finalized() bool
 
@@ -137,7 +139,7 @@ type node interface {
 }
 
 // unary is a node with either no children, or a single child. It handles the
-// voting on a range of identical, virtuous, snowball instances.
+// voting on a range of identical, unary, snow instances.
 type unaryNode struct {
 	// tree references the tree that contains this node
 	tree *Tree
@@ -153,8 +155,8 @@ type unaryNode struct {
 	// references
 	commonPrefix int // Will be in the range (decidedPrefix, 256)
 
-	// snowball wraps the snowball logic
-	snowball UnarySnowball
+	// snow wraps the unary decision logic
+	snow Unary
 
 	// shouldReset is used as an optimization to prevent needless tree
 	// traversals. It is the continuation of shouldReset in the Tree struct.
@@ -165,18 +167,26 @@ type unaryNode struct {
 	child node
 }
 
-func (u *unaryNode) Preference() ids.ID { return u.preference }
-func (u *unaryNode) DecidedPrefix() int { return u.decidedPrefix }
+func (u *unaryNode) Preference() ids.ID {
+	return u.preference
+}
 
+func (u *unaryNode) DecidedPrefix() int {
+	return u.decidedPrefix
+}
+
+//nolint:gci,gofmt,gofumpt // this comment is formatted as intended
+//
 // This is by far the most complicated function in this algorithm.
 // The intuition is that this instance represents a series of consecutive unary
 // snowball instances, and this function's purpose is convert one of these unary
 // snowball instances into a binary snowball instance.
 // There are 5 possible cases.
-// 1. None of these instances should be split, we should attempt to split a
-//    child
 //
-//        For example, attempting to insert the value "00001" in this node:
+//  1. None of these instances should be split, we should attempt to split a
+//     child
+//
+//     For example, attempting to insert the value "00001" in this node:
 //
 //                       +-------------------+ <-- This node will not be split
 //                       |                   |
@@ -186,7 +196,7 @@ func (u *unaryNode) DecidedPrefix() int { return u.decidedPrefix }
 //                                 ^
 //                                 |
 //
-//        Results in:
+//     Results in:
 //
 //                       +-------------------+
 //                       |                   |
@@ -196,13 +206,14 @@ func (u *unaryNode) DecidedPrefix() int { return u.decidedPrefix }
 //                                 ^
 //                                 |
 //
-// 2. This instance represents a series of only one unary instance and it must
-//    be split
-//       This will return a binary choice, with one child the same as my child,
-//       and another (possibly nil child) representing a new chain to the end of
-//       the hash
+//  2. This instance represents a series of only one unary instance and it must
+//     be split.
 //
-//        For example, attempting to insert the value "1" in this tree:
+//     This will return a binary choice, with one child the same as my child,
+//     and another (possibly nil child) representing a new chain to the end of
+//     the hash
+//
+//     For example, attempting to insert the value "1" in this tree:
 //
 //                       +-------------------+
 //                       |                   |
@@ -210,7 +221,7 @@ func (u *unaryNode) DecidedPrefix() int { return u.decidedPrefix }
 //                       |                   |
 //                       +-------------------+
 //
-//        Results in:
+//     Results in:
 //
 //                       +-------------------+
 //                       |         |         |
@@ -218,12 +229,13 @@ func (u *unaryNode) DecidedPrefix() int { return u.decidedPrefix }
 //                       |         |         |
 //                       +-------------------+
 //
-// 3. This instance must be split on the first bit
-//       This will return a binary choice, with one child equal to this instance
-//       with decidedPrefix increased by one, and another representing a new
-//       chain to the end of the hash
+//  3. This instance must be split on the first bit
 //
-//        For example, attempting to insert the value "10" in this tree:
+//     This will return a binary choice, with one child equal to this instance
+//     with decidedPrefix increased by one, and another representing a new
+//     chain to the end of the hash
+//
+//     For example, attempting to insert the value "10" in this tree:
 //
 //                       +-------------------+
 //                       |                   |
@@ -231,7 +243,7 @@ func (u *unaryNode) DecidedPrefix() int { return u.decidedPrefix }
 //                       |                   |
 //                       +-------------------+
 //
-//        Results in:
+//     Results in:
 //
 //                       +-------------------+
 //                       |         |         |
@@ -246,13 +258,14 @@ func (u *unaryNode) DecidedPrefix() int { return u.decidedPrefix }
 //            |                   | |                   |
 //            +-------------------+ +-------------------+
 //
-// 4. This instance must be split on the last bit
-//       This will modify this unary choice. The commonPrefix is decreased by
-//       one. The child is set to a binary instance that has a child equal to
-//       the current child and another child equal to a new unary instance to
-//       the end of the hash
+//  4. This instance must be split on the last bit
 //
-//        For example, attempting to insert the value "01" in this tree:
+//     This will modify this unary choice. The commonPrefix is decreased by
+//     one. The child is set to a binary instance that has a child equal to
+//     the current child and another child equal to a new unary instance to
+//     the end of the hash
+//
+//     For example, attempting to insert the value "01" in this tree:
 //
 //                       +-------------------+
 //                       |                   |
@@ -260,7 +273,7 @@ func (u *unaryNode) DecidedPrefix() int { return u.decidedPrefix }
 //                       |                   |
 //                       +-------------------+
 //
-//        Results in:
+//     Results in:
 //
 //                       +-------------------+
 //                       |                   |
@@ -275,14 +288,15 @@ func (u *unaryNode) DecidedPrefix() int { return u.decidedPrefix }
 //                       |         |         |
 //                       +-------------------+
 //
-// 5. This instance must be split on an interior bit
-//       This will modify this unary choice. The commonPrefix is set to the
-//       interior bit. The child is set to a binary instance that has a child
-//       equal to this unary choice with the decidedPrefix equal to the interior
-//       bit and another child equal to a new unary instance to the end of the
-//       hash
+//  5. This instance must be split on an interior bit
 //
-//        For example, attempting to insert the value "010" in this tree:
+//     This will modify this unary choice. The commonPrefix is set to the
+//     interior bit. The child is set to a binary instance that has a child
+//     equal to this unary choice with the decidedPrefix equal to the interior
+//     bit and another child equal to a new unary instance to the end of the
+//     hash
+//
+//     For example, attempting to insert the value "010" in this tree:
 //
 //                       +-------------------+
 //                       |                   |
@@ -290,7 +304,7 @@ func (u *unaryNode) DecidedPrefix() int { return u.decidedPrefix }
 //                       |                   |
 //                       +-------------------+
 //
-//        Results in:
+//     Results in:
 //
 //                       +-------------------+
 //                       |                   |
@@ -316,8 +330,8 @@ func (u *unaryNode) Add(newChoice ids.ID) node {
 		return u // Only happens if the tree is finalized, or it's a leaf node
 	}
 
-	if index, found := ids.FirstDifferenceSubset(
-		u.decidedPrefix, u.commonPrefix, u.preference, newChoice); !found {
+	index, found := ids.FirstDifferenceSubset(u.decidedPrefix, u.commonPrefix, u.preference, newChoice)
+	if !found {
 		// If the first difference doesn't exist, then this node shouldn't be
 		// split
 		if u.child != nil {
@@ -328,120 +342,119 @@ func (u *unaryNode) Add(newChoice ids.ID) node {
 		}
 		// if u.child is nil, then we are attempting to add the same choice into
 		// the tree, which should be a noop
-	} else {
-		// The difference was found, so this node must be split
+		return u
+	}
 
-		bit := u.preference.Bit(uint(index)) // The currently preferred bit
-		b := &binaryNode{
-			tree:        u.tree,
-			bit:         index,
-			snowball:    u.snowball.Extend(u.tree.params.BetaRogue, bit),
-			shouldReset: [2]bool{u.shouldReset, u.shouldReset},
+	// The difference was found, so this node must be split
+	bit := u.preference.Bit(uint(index)) // The currently preferred bit
+	b := &binaryNode{
+		tree:        u.tree,
+		bit:         index,
+		snow:        u.snow.Extend(bit),
+		shouldReset: [2]bool{u.shouldReset, u.shouldReset},
+	}
+	b.preferences[bit] = u.preference
+	b.preferences[1-bit] = newChoice
+
+	newChildSnow := u.tree.factory.NewUnary(u.tree.params)
+	newChild := &unaryNode{
+		tree:          u.tree,
+		preference:    newChoice,
+		decidedPrefix: index + 1,   // The new child assumes this branch has decided in its favor
+		commonPrefix:  ids.NumBits, // The new child has no conflicts under this branch
+		snow:          newChildSnow,
+	}
+
+	switch {
+	case u.decidedPrefix == u.commonPrefix-1:
+		// This node was only voting over one bit. (Case 2. from above)
+		b.children[bit] = u.child
+		if u.child != nil {
+			b.children[1-bit] = newChild
 		}
-		b.preferences[bit] = u.preference
-		b.preferences[1-bit] = newChoice
-
-		newChildSnowball := &unarySnowball{}
-		newChildSnowball.Initialize(u.tree.params.BetaVirtuous)
-		newChild := &unaryNode{
+		return b
+	case index == u.decidedPrefix:
+		// This node was split on the first bit. (Case 3. from above)
+		u.decidedPrefix++
+		b.children[bit] = u
+		b.children[1-bit] = newChild
+		return b
+	case index == u.commonPrefix-1:
+		// This node was split on the last bit. (Case 4. from above)
+		u.commonPrefix--
+		b.children[bit] = u.child
+		if u.child != nil {
+			b.children[1-bit] = newChild
+		}
+		u.child = b
+		return u
+	default:
+		// This node was split on an interior bit. (Case 5. from above)
+		originalDecidedPrefix := u.decidedPrefix
+		u.decidedPrefix = index + 1
+		b.children[bit] = u
+		b.children[1-bit] = newChild
+		return &unaryNode{
 			tree:          u.tree,
-			preference:    newChoice,
-			decidedPrefix: index + 1,   // The new child assumes this branch has decided in it's favor
-			commonPrefix:  ids.NumBits, // The new child has no conflicts under this branch
-			snowball:      newChildSnowball,
-		}
-
-		switch {
-		case u.decidedPrefix == u.commonPrefix-1:
-			// This node was only voting over one bit. (Case 2. from above)
-			b.children[bit] = u.child
-			if u.child != nil {
-				b.children[1-bit] = newChild
-			}
-			return b
-		case index == u.decidedPrefix:
-			// This node was split on the first bit. (Case 3. from above)
-			u.decidedPrefix++
-			b.children[bit] = u
-			b.children[1-bit] = newChild
-			return b
-		case index == u.commonPrefix-1:
-			// This node was split on the last bit. (Case 4. from above)
-			u.commonPrefix--
-			b.children[bit] = u.child
-			if u.child != nil {
-				b.children[1-bit] = newChild
-			}
-			u.child = b
-			return u
-		default:
-			// This node was split on an interior bit. (Case 5. from above)
-			originalDecidedPrefix := u.decidedPrefix
-			u.decidedPrefix = index + 1
-			b.children[bit] = u
-			b.children[1-bit] = newChild
-			return &unaryNode{
-				tree:          u.tree,
-				preference:    u.preference,
-				decidedPrefix: originalDecidedPrefix,
-				commonPrefix:  index,
-				snowball:      u.snowball.Clone(),
-				child:         b,
-			}
+			preference:    u.preference,
+			decidedPrefix: originalDecidedPrefix,
+			commonPrefix:  index,
+			snow:          u.snow.Clone(),
+			child:         b,
 		}
 	}
-	return u // Do nothing, the choice was already rejected
 }
 
-func (u *unaryNode) RecordPoll(votes ids.Bag, reset bool) node {
+func (u *unaryNode) RecordPoll(votes bag.Bag[ids.ID], reset bool) (node, bool) {
 	// We are guaranteed that the votes are of IDs that have previously been
 	// added. This ensures that the provided votes all have the same bits in the
 	// range [u.decidedPrefix, u.commonPrefix) as in u.preference.
 
 	// If my parent didn't get enough votes previously, then neither did I
 	if reset {
-		u.snowball.RecordUnsuccessfulPoll()
+		u.snow.RecordUnsuccessfulPoll()
 		u.shouldReset = true // Make sure my child is also reset correctly
 	}
 
-	// If I got enough votes this time
-	if votes.Len() >= u.tree.params.Alpha {
-		u.snowball.RecordSuccessfulPoll()
-
-		if u.child != nil {
-			// We are guaranteed that u.commonPrefix will equal
-			// u.child.DecidedPrefix(). Otherwise, there must have been a
-			// decision under this node, which isn't possible because
-			// beta1 <= beta2. That means that filtering the votes between
-			// u.commonPrefix and u.child.DecidedPrefix() would always result in
-			// the same set being returned.
-
-			// If I'm now decided, return my child
-			if u.Finalized() {
-				return u.child.RecordPoll(votes, u.shouldReset)
-			}
-			u.child = u.child.RecordPoll(votes, u.shouldReset)
-			// The child's preference may have changed
-			u.preference = u.child.Preference()
-		}
-		// Now that I have passed my votes to my child, I don't need to reset
-		// them
-		u.shouldReset = false
-	} else {
-		// I didn't get enough votes, I must reset and my child must reset as
-		// well
-		u.snowball.RecordUnsuccessfulPoll()
+	numVotes := votes.Len()
+	if numVotes < u.tree.params.AlphaPreference {
+		u.snow.RecordUnsuccessfulPoll()
 		u.shouldReset = true
+		return u, false
 	}
 
-	return u
+	u.snow.RecordPoll(numVotes)
+
+	if u.child != nil {
+		// We are guaranteed that u.commonPrefix will equal
+		// u.child.DecidedPrefix(). Otherwise, there must have been a
+		// decision under this node, which isn't possible because
+		// beta1 <= beta2. That means that filtering the votes between
+		// u.commonPrefix and u.child.DecidedPrefix() would always result in
+		// the same set being returned.
+
+		newChild, _ := u.child.RecordPoll(votes, u.shouldReset)
+		if u.Finalized() {
+			// If I'm now decided, return my child
+			return newChild, true
+		}
+
+		// The child's preference may have changed
+		u.preference = u.child.Preference()
+	}
+	// Now that I have passed my votes to my child, I don't need to reset
+	// them
+	u.shouldReset = false
+	return u, true
 }
 
-func (u *unaryNode) Finalized() bool { return u.snowball.Finalized() }
+func (u *unaryNode) Finalized() bool {
+	return u.snow.Finalized()
+}
 
 func (u *unaryNode) Printable() (string, []node) {
 	s := fmt.Sprintf("%s Bits = [%d, %d)",
-		u.snowball, u.decidedPrefix, u.commonPrefix)
+		u.snow, u.decidedPrefix, u.commonPrefix)
 	if u.child == nil {
 		return s, nil
 	}
@@ -449,7 +462,7 @@ func (u *unaryNode) Printable() (string, []node) {
 }
 
 // binaryNode is a node with either no children, or two children. It handles the
-// voting of a single, rogue, snowball instance.
+// voting of a single, binary, snow instance.
 type binaryNode struct {
 	// tree references the tree that contains this node
 	tree *Tree
@@ -461,8 +474,8 @@ type binaryNode struct {
 	// bit is the index in the id of the choice this node is deciding on
 	bit int // Will be in the range [0, 256)
 
-	// snowball wraps the snowball logic
-	snowball BinarySnowball
+	// snow wraps the binary decision logic
+	snow Binary
 
 	// shouldReset is used as an optimization to prevent needless tree
 	// traversals. It is the continuation of shouldReset in the Tree struct.
@@ -473,8 +486,13 @@ type binaryNode struct {
 	children [2]node
 }
 
-func (b *binaryNode) Preference() ids.ID { return b.preferences[b.snowball.Preference()] }
-func (b *binaryNode) DecidedPrefix() int { return b.bit }
+func (b *binaryNode) Preference() ids.ID {
+	return b.preferences[b.snow.Preference()]
+}
+
+func (b *binaryNode) DecidedPrefix() int {
+	return b.bit
+}
 
 func (b *binaryNode) Add(id ids.ID) node {
 	bit := id.Bit(uint(b.bit))
@@ -482,9 +500,7 @@ func (b *binaryNode) Add(id ids.ID) node {
 	// If child is nil, then we are running an instance on the last bit. Finding
 	// two hashes that are equal up to the last bit would be really cool though.
 	// Regardless, the case is handled
-	if child != nil &&
-		// + 1 is used because we already explicitly check the p.bit bit
-		ids.EqualSubset(b.bit+1, child.DecidedPrefix(), b.preferences[bit], id) {
+	if child != nil {
 		b.children[bit] = child.Add(id)
 	}
 	// If child is nil, then the id has already been added to the tree, so
@@ -494,57 +510,56 @@ func (b *binaryNode) Add(id ids.ID) node {
 	return b
 }
 
-func (b *binaryNode) RecordPoll(votes ids.Bag, reset bool) node {
+func (b *binaryNode) RecordPoll(votes bag.Bag[ids.ID], reset bool) (node, bool) {
 	// The list of votes we are passed is split into votes for bit 0 and votes
 	// for bit 1
-	splitVotes := votes.Split(uint(b.bit))
+	splitVotes := votes.Split(func(id ids.ID) bool {
+		return id.Bit(uint(b.bit)) == 1
+	})
 
 	bit := 0
 	// We only care about which bit is set if a successful poll can happen
-	if splitVotes[1].Len() >= b.tree.params.Alpha {
+	if splitVotes[1].Len() >= b.tree.params.AlphaPreference {
 		bit = 1
 	}
 
 	if reset {
-		b.snowball.RecordUnsuccessfulPoll()
+		b.snow.RecordUnsuccessfulPoll()
 		b.shouldReset[bit] = true
 		// 1-bit isn't set here because it is set below anyway
 	}
 	b.shouldReset[1-bit] = true // They didn't get the threshold of votes
 
 	prunedVotes := splitVotes[bit]
-	// If this bit got alpha votes, it was a successful poll
-	if prunedVotes.Len() >= b.tree.params.Alpha {
-		b.snowball.RecordSuccessfulPoll(bit)
-
-		if child := b.children[bit]; child != nil {
-			// The votes are filtered to ensure that they are votes that should
-			// count for the child
-			filteredVotes := prunedVotes.Filter(
-				b.bit+1, child.DecidedPrefix(), b.preferences[bit])
-
-			if b.snowball.Finalized() {
-				// If we are decided here, that means we must have decided due
-				// to this poll. Therefore, we must have decided on bit.
-				return child.RecordPoll(filteredVotes, b.shouldReset[bit])
-			}
-			newChild := child.RecordPoll(filteredVotes, b.shouldReset[bit])
-			b.children[bit] = newChild
-			b.preferences[bit] = newChild.Preference()
-		}
-		b.shouldReset[bit] = false // We passed the reset down
-	} else {
-		b.snowball.RecordUnsuccessfulPoll()
+	numVotes := prunedVotes.Len()
+	if numVotes < b.tree.params.AlphaPreference {
+		b.snow.RecordUnsuccessfulPoll()
 		// The winning child didn't get enough votes either
 		b.shouldReset[bit] = true
+		return b, false
 	}
-	return b
+
+	b.snow.RecordPoll(numVotes, bit)
+
+	if child := b.children[bit]; child != nil {
+		newChild, _ := child.RecordPoll(prunedVotes, b.shouldReset[bit])
+		if b.snow.Finalized() {
+			// If we are decided here, that means we must have decided due
+			// to this poll. Therefore, we must have decided on bit.
+			return newChild, true
+		}
+		b.preferences[bit] = newChild.Preference()
+	}
+	b.shouldReset[bit] = false // We passed the reset down
+	return b, true
 }
 
-func (b *binaryNode) Finalized() bool { return b.snowball.Finalized() }
+func (b *binaryNode) Finalized() bool {
+	return b.snow.Finalized()
+}
 
 func (b *binaryNode) Printable() (string, []node) {
-	s := fmt.Sprintf("%s Bit = %d", b.snowball, b.bit)
+	s := fmt.Sprintf("%s Bit = %d", b.snow, b.bit)
 	if b.children[0] == nil {
 		return s, nil
 	}

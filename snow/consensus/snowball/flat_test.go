@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package snowball
@@ -6,67 +6,56 @@ package snowball
 import (
 	"testing"
 
-	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/require"
 
-	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils/bag"
 )
 
-func TestFlatParams(t *testing.T) { ParamsTest(t, FlatFactory{}) }
-
 func TestFlat(t *testing.T) {
+	require := require.New(t)
+
 	params := Parameters{
-		Metrics: prometheus.NewRegistry(),
-		K:       2, Alpha: 2, BetaVirtuous: 1, BetaRogue: 2,
+		K:               3,
+		AlphaPreference: 2,
+		AlphaConfidence: 3,
+		Beta:            2,
 	}
-	f := Flat{}
-	f.Initialize(params, Red)
+	f := NewFlat(SnowballFactory, params, Red)
 	f.Add(Green)
 	f.Add(Blue)
 
-	if pref := f.Preference(); pref != Red {
-		t.Fatalf("Wrong preference. Expected %s got %s", Red, pref)
-	} else if f.Finalized() {
-		t.Fatalf("Finalized too early")
-	}
+	require.Equal(Red, f.Preference())
+	require.False(f.Finalized())
 
-	twoBlue := ids.Bag{}
-	twoBlue.Add(Blue, Blue)
-	f.RecordPoll(twoBlue)
+	threeBlue := bag.Of(Blue, Blue, Blue)
+	require.True(f.RecordPoll(threeBlue))
+	require.Equal(Blue, f.Preference())
+	require.False(f.Finalized())
 
-	if pref := f.Preference(); pref != Blue {
-		t.Fatalf("Wrong preference. Expected %s got %s", Red, pref)
-	} else if f.Finalized() {
-		t.Fatalf("Finalized too early")
-	}
+	twoGreen := bag.Of(Green, Green)
+	require.True(f.RecordPoll(twoGreen))
+	require.Equal(Blue, f.Preference())
+	require.False(f.Finalized())
 
-	oneRedOneBlue := ids.Bag{}
-	twoBlue.Add(Red, Blue)
-	f.RecordPoll(oneRedOneBlue)
+	threeGreen := bag.Of(Green, Green, Green)
+	require.True(f.RecordPoll(threeGreen))
+	require.Equal(Green, f.Preference())
+	require.False(f.Finalized())
 
-	if pref := f.Preference(); pref != Blue {
-		t.Fatalf("Wrong preference. Expected %s got %s", Red, pref)
-	} else if f.Finalized() {
-		t.Fatalf("Finalized too early")
-	}
+	// Reset the confidence from previous round
+	oneEach := bag.Of(Red, Green, Blue)
+	require.False(f.RecordPoll(oneEach))
+	require.Equal(Green, f.Preference())
+	require.False(f.Finalized())
 
-	f.RecordPoll(twoBlue)
+	require.True(f.RecordPoll(threeGreen))
+	require.Equal(Green, f.Preference())
+	require.False(f.Finalized()) // Not finalized before Beta rounds
 
-	if pref := f.Preference(); pref != Blue {
-		t.Fatalf("Wrong preference. Expected %s got %s", Red, pref)
-	} else if f.Finalized() {
-		t.Fatalf("Finalized too early")
-	}
+	require.True(f.RecordPoll(threeGreen))
+	require.Equal(Green, f.Preference())
+	require.True(f.Finalized())
 
-	f.RecordPoll(twoBlue)
-
-	if pref := f.Preference(); pref != Blue {
-		t.Fatalf("Wrong preference. Expected %s got %s", Red, pref)
-	} else if !f.Finalized() {
-		t.Fatalf("Finalized too late")
-	}
-
-	expected := "SB(Preference = TtF4d2QWbk5vzQGTEPrN48x6vwgAoAmKQ9cbp79inpQmcRKES, NumSuccessfulPolls = 3, SF(Confidence = 2, Finalized = true, SL(Preference = TtF4d2QWbk5vzQGTEPrN48x6vwgAoAmKQ9cbp79inpQmcRKES)))"
-	if str := f.String(); str != expected {
-		t.Fatalf("Wrong state. Expected:\n%s\nGot:\n%s", expected, str)
-	}
+	expected := "SB(Preference = 2mcwQKiD8VEspmMJpL1dc7okQQ5dDVAWeCBZ7FWBFAbxpv3t7w, PreferenceStrength = 4, SF(Confidence = [2], Finalized = true, SL(Preference = 2mcwQKiD8VEspmMJpL1dc7okQQ5dDVAWeCBZ7FWBFAbxpv3t7w)))"
+	require.Equal(expected, f.String())
 }

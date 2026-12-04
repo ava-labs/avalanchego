@@ -1,11 +1,9 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package formatting
 
-import (
-	"fmt"
-)
+import "fmt"
 
 // PrefixedStringer extends a stringer that adds a prefix
 type PrefixedStringer interface {

@@ -1,18 +1,17 @@
-// (c) 2019-2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package dilithium5fx
 
 import (
 	"encoding/hex"
-	"fmt"
 	"testing"
 	"time"
 
 	"github.com/ava-labs/avalanchego/codec/linearcodec"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/utils/crypto"
-	"github.com/ava-labs/avalanchego/utils/formatting"
+	"github.com/ava-labs/avalanchego/utils/cb58"
+	"github.com/ava-labs/avalanchego/utils/crypto/dilithium5"
 	"github.com/ava-labs/avalanchego/utils/logging"
 )
 
@@ -23,7 +22,7 @@ var (
 		0xbc, 0x73, 0x38, 0xbe, 0xe8, 0x93, 0xab, 0x8b,
 		0x1d, 0xae, 0x47, 0xfc,
 	}
-	sigBytes = [crypto.DILITHIUM5SigLen]byte{ // signature of addr on txBytes
+	sigBytes = [dilithium5.SignatureLen]byte{ // signature of addr on txBytes
 		0x0c, 0x67, 0x7c, 0xc7, 0xc5, 0xab, 0x7f, 0x52,
 		0xe5, 0x84, 0x4c, 0xf0, 0x88, 0x1e, 0x91, 0x99,
 		0xdd, 0x39, 0x5c, 0x05, 0xd3, 0x61, 0x13, 0xf5,
@@ -600,7 +599,7 @@ var (
 		0x00, 0x00, 0x00, 0x06, 0x0a, 0x0e, 0x17, 0x1c,
 		0x25, 0x29, 0x30,
 	}
-	keyBytes = [crypto.DILITHIUM5PKeyLen]byte{ // public key of addr on txBytes
+	keyBytes = [dilithium5.PublicKeyLen]byte{ // public key of addr on txBytes
 		0x10, 0x95, 0x28, 0xe5, 0x67, 0x9e, 0xb7, 0x0a,
 		0xee, 0x3f, 0xa7, 0x45, 0x43, 0x41, 0xf9, 0xbb,
 		0x75, 0x62, 0x8a, 0xfd, 0xcf, 0xe7, 0x38, 0xc4,
@@ -928,18 +927,20 @@ var (
 	}
 
 	addr2     ids.ShortID
-	sig2Bytes [crypto.DILITHIUM5SigLen]byte  // signature of addr2 on txBytes
-	key2Bytes [crypto.DILITHIUM5PKeyLen]byte // public key of addr2 on txBytes
+	sig2Bytes [dilithium5.SignatureLen]byte // signature of addr2 on txBytes
+	key2Bytes [dilithium5.PublicKeyLen]byte // public key of addr2 on txBytes
 )
 
 func init() {
-	b, err := formatting.Decode(formatting.CB58, "owe88QHHh7q6j3FqgRvpLZetptJJkj84DVnfbQv5SBmQpmikb")
+	b, err := cb58.Decode("owe88QHHh7q6j3FqgRvpLZetptJJkj84DVnfbQv5SBmQpmikb", dilithium5.SeedLen)
 	if err != nil {
 		panic(err)
 	}
-	f := crypto.FactoryDILITHIUM5{}
-
-	pk, sk := f.NewKeyFromSeed(b)
+	sk, err := dilithium5.NewPrivateKeyFromSeed(b)
+	if err != nil {
+		panic(err)
+	}
+	pk := sk.PublicKey()
 	addr2 = pk.Address()
 	sig2, _ := sk.Sign(txBytes)
 	copy(sig2Bytes[:], sig2)
@@ -947,9 +948,7 @@ func init() {
 }
 
 func TestInit(t *testing.T) {
-	f := crypto.FactoryDILITHIUM5{}
-
-	pk2, err := f.NewPrivateKey()
+	pk2, err := dilithium5.NewPrivateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -959,13 +958,11 @@ func TestInit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fmt.Println(hex.Dump(pk2.PublicKey().Address().Bytes()))
-	fmt.Printf("LMAO\n")
-	fmt.Println(hex.Dump(pk2.PublicKey().Bytes()))
-	fmt.Printf("LMAO\n")
-	fmt.Println(hex.Dump(sig2))
+	t.Log("address", hex.Dump(pk2.PublicKey().Address().Bytes()))
+	t.Log("public key", hex.Dump(pk2.PublicKey().Bytes()))
+	t.Log("signature", hex.Dump(sig2))
 
-	pk, err := f.ToPublicKey(keyBytes[:])
+	pk, err := dilithium5.ToPublicKey(keyBytes[:])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -973,7 +970,7 @@ func TestInit(t *testing.T) {
 		t.Fatalf("signature or public key of addr is invalid")
 	}
 
-	pk, err = f.ToPublicKey(key2Bytes[:])
+	pk, err = dilithium5.ToPublicKey(key2Bytes[:])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1008,7 +1005,7 @@ func TestFxVerifyTransfer(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
@@ -1019,7 +1016,7 @@ func TestFxVerifyTransfer(t *testing.T) {
 	if err := fx.Bootstrapped(); err != nil {
 		t.Fatal(err)
 	}
-	tx := &TestTx{Bytes: txBytes}
+	tx := &TestTx{UnsignedBytes: txBytes}
 	out := &TransferOutput{
 		Amt: 1,
 		OutputOwners: OutputOwners{
@@ -1056,7 +1053,7 @@ func TestFxVerifyTransferNilTx(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
@@ -1097,12 +1094,12 @@ func TestFxVerifyTransferNilOutput(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
 	}
-	tx := &TestTx{Bytes: txBytes}
+	tx := &TestTx{UnsignedBytes: txBytes}
 	in := &TransferInput{
 		Amt: 1,
 		Input: Input{
@@ -1129,12 +1126,12 @@ func TestFxVerifyTransferNilInput(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
 	}
-	tx := &TestTx{Bytes: txBytes}
+	tx := &TestTx{UnsignedBytes: txBytes}
 	out := &TransferOutput{
 		Amt: 1,
 		OutputOwners: OutputOwners{
@@ -1165,12 +1162,12 @@ func TestFxVerifyTransferNilCredential(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
 	}
-	tx := &TestTx{Bytes: txBytes}
+	tx := &TestTx{UnsignedBytes: txBytes}
 	out := &TransferOutput{
 		Amt: 1,
 		OutputOwners: OutputOwners{
@@ -1199,12 +1196,12 @@ func TestFxVerifyTransferInvalidOutput(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
 	}
-	tx := &TestTx{Bytes: txBytes}
+	tx := &TestTx{UnsignedBytes: txBytes}
 	out := &TransferOutput{
 		Amt: 1,
 		OutputOwners: OutputOwners{
@@ -1241,12 +1238,12 @@ func TestFxVerifyTransferWrongAmounts(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
 	}
-	tx := &TestTx{Bytes: txBytes}
+	tx := &TestTx{UnsignedBytes: txBytes}
 	out := &TransferOutput{
 		Amt: 1,
 		OutputOwners: OutputOwners{
@@ -1283,12 +1280,12 @@ func TestFxVerifyTransferTimelocked(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
 	}
-	tx := &TestTx{Bytes: txBytes}
+	tx := &TestTx{UnsignedBytes: txBytes}
 	out := &TransferOutput{
 		Amt: 1,
 		OutputOwners: OutputOwners{
@@ -1325,12 +1322,12 @@ func TestFxVerifyTransferTooManySigners(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
 	}
-	tx := &TestTx{Bytes: txBytes}
+	tx := &TestTx{UnsignedBytes: txBytes}
 	out := &TransferOutput{
 		Amt: 1,
 		OutputOwners: OutputOwners{
@@ -1367,12 +1364,12 @@ func TestFxVerifyTransferTooFewSigners(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
 	}
-	tx := &TestTx{Bytes: txBytes}
+	tx := &TestTx{UnsignedBytes: txBytes}
 	out := &TransferOutput{
 		Amt: 1,
 		OutputOwners: OutputOwners{
@@ -1404,12 +1401,12 @@ func TestFxVerifyTransferMismatchedSigners(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
 	}
-	tx := &TestTx{Bytes: txBytes}
+	tx := &TestTx{UnsignedBytes: txBytes}
 	out := &TransferOutput{
 		Amt: 1,
 		OutputOwners: OutputOwners{
@@ -1447,7 +1444,7 @@ func TestFxVerifyTransferInvalidSignature(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
@@ -1455,7 +1452,7 @@ func TestFxVerifyTransferInvalidSignature(t *testing.T) {
 	if err := fx.Bootstrapping(); err != nil {
 		t.Fatal(err)
 	}
-	tx := &TestTx{Bytes: txBytes}
+	tx := &TestTx{UnsignedBytes: txBytes}
 	out := &TransferOutput{
 		Amt: 1,
 		OutputOwners: OutputOwners{
@@ -1497,7 +1494,7 @@ func TestFxVerifyTransferWrongSigner(t *testing.T) {
 		Log:   logging.NoLog{},
 	}
 	date := time.Date(2019, time.January, 19, 16, 25, 17, 3, time.UTC)
-	vm.CLK.Set(date)
+	vm.Clk.Set(date)
 	fx := Fx{}
 	if err := fx.Initialize(&vm); err != nil {
 		t.Fatal(err)
@@ -1505,7 +1502,7 @@ func TestFxVerifyTransferWrongSigner(t *testing.T) {
 	if err := fx.Bootstrapping(); err != nil {
 		t.Fatal(err)
 	}
-	tx := &TestTx{Bytes: txBytes}
+	tx := &TestTx{UnsignedBytes: txBytes}
 	out := &TransferOutput{
 		Amt: 1,
 		OutputOwners: OutputOwners{

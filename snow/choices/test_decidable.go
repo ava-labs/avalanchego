@@ -1,13 +1,16 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package choices
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/ava-labs/avalanchego/ids"
 )
+
+var _ Decidable = (*TestDecidable)(nil)
 
 // TestDecidable is a test Decidable
 type TestDecidable struct {
@@ -16,14 +19,14 @@ type TestDecidable struct {
 	StatusV          Status
 }
 
-// ID implements the Decidable interface
-func (d *TestDecidable) ID() ids.ID { return d.IDV }
+func (d *TestDecidable) ID() ids.ID {
+	return d.IDV
+}
 
-// Accept implements the Decidable interface
-func (d *TestDecidable) Accept() error {
+func (d *TestDecidable) Accept(context.Context) error {
 	switch d.StatusV {
 	case Unknown, Rejected:
-		return fmt.Errorf("invalid state transaition from %s to %s",
+		return fmt.Errorf("invalid state transition from %s to %s",
 			d.StatusV, Accepted)
 	default:
 		d.StatusV = Accepted
@@ -31,11 +34,10 @@ func (d *TestDecidable) Accept() error {
 	}
 }
 
-// Reject implements the Decidable interface
-func (d *TestDecidable) Reject() error {
+func (d *TestDecidable) Reject(context.Context) error {
 	switch d.StatusV {
 	case Unknown, Accepted:
-		return fmt.Errorf("invalid state transaition from %s to %s",
+		return fmt.Errorf("invalid state transition from %s to %s",
 			d.StatusV, Rejected)
 	default:
 		d.StatusV = Rejected
@@ -43,5 +45,10 @@ func (d *TestDecidable) Reject() error {
 	}
 }
 
-// Status implements the Decidable interface
-func (d *TestDecidable) Status() Status { return d.StatusV }
+func (d *TestDecidable) Status() Status {
+	return d.StatusV
+}
+
+func (d *TestDecidable) SetStatus(status Status) {
+	d.StatusV = status
+}

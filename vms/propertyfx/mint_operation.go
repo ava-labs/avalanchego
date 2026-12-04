@@ -1,4 +1,4 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package propertyfx
@@ -24,10 +24,6 @@ func (op *MintOperation) InitCtx(ctx *snow.Context) {
 	op.OwnedOutput.OutputOwners.InitCtx(ctx)
 }
 
-func (op *MintOperation) Cost() (uint64, error) {
-	return op.MintInput.Cost()
-}
-
 func (op *MintOperation) Outs() []verify.State {
 	return []verify.State{
 		&op.MintOutput,
@@ -36,10 +32,9 @@ func (op *MintOperation) Outs() []verify.State {
 }
 
 func (op *MintOperation) Verify() error {
-	switch {
-	case op == nil:
+	if op == nil {
 		return errNilMintOperation
-	default:
-		return verify.All(&op.MintInput, &op.MintOutput, &op.OwnedOutput)
 	}
+
+	return verify.All(&op.MintInput, &op.MintOutput, &op.OwnedOutput)
 }

@@ -1,17 +1,16 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package secp256k1fx
 
 import (
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestFactory(t *testing.T) {
+	require := require.New(t)
 	factory := Factory{}
-	if fx, err := factory.New(nil); err != nil {
-		t.Fatal(err)
-	} else if fx == nil {
-		t.Fatalf("Factory.New returned nil")
-	}
+	require.Equal(&Fx{}, factory.New())
 }

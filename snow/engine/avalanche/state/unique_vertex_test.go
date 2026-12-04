@@ -1,142 +1,133 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package state
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/choices"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowstorm"
 	"github.com/ava-labs/avalanchego/snow/engine/avalanche/vertex"
+	"github.com/ava-labs/avalanchego/snow/engine/avalanche/vertex/vertextest"
 	"github.com/ava-labs/avalanchego/utils/hashing"
+	"github.com/ava-labs/avalanchego/utils/logging"
 )
 
-func newSerializer(t *testing.T, parse func([]byte) (snowstorm.Tx, error)) *Serializer {
-	vm := vertex.TestVM{}
+var errUnknownTx = errors.New("unknown tx")
+
+func newTestSerializer(t *testing.T, parse func(context.Context, []byte) (snowstorm.Tx, error)) *Serializer {
+	vm := vertextest.VM{}
 	vm.T = t
 	vm.Default(true)
 	vm.ParseTxF = parse
 
 	baseDB := memdb.New()
-	ctx := snow.DefaultContextTest()
-	s := &Serializer{}
-	s.Initialize(ctx, &vm, baseDB)
-	return s
+	s := NewSerializer(
+		SerializerConfig{
+			ChainID: ids.Empty,
+			VM:      &vm,
+			DB:      baseDB,
+			Log:     logging.NoLog{},
+		},
+	)
+
+	return s.(*Serializer)
 }
 
 func TestUnknownUniqueVertexErrors(t *testing.T) {
-	s := newSerializer(t, nil)
+	require := require.New(t)
+	s := newTestSerializer(t, nil)
 
 	uVtx := &uniqueVertex{
 		serializer: s,
-		vtxID:      ids.ID{},
+		id:         ids.Empty,
 	}
 
 	status := uVtx.Status()
-	if status != choices.Unknown {
-		t.Fatalf("Expected vertex to have Unknown status")
-	}
+	require.Equal(choices.Unknown, status)
 
 	_, err := uVtx.Parents()
-	if err == nil {
-		t.Fatalf("Parents should have produced error for unknown vertex")
-	}
+	require.ErrorIs(err, errGetParents)
 
 	_, err = uVtx.Height()
-	if err == nil {
-		t.Fatalf("Height should have produced error for unknown vertex")
-	}
+	require.ErrorIs(err, errGetHeight)
 
-	_, err = uVtx.Txs()
-	if err == nil {
-		t.Fatalf("Txs should have produced an error for unknown vertex")
-	}
+	_, err = uVtx.Txs(t.Context())
+	require.ErrorIs(err, errGetTxs)
 }
 
 func TestUniqueVertexCacheHit(t *testing.T) {
+	require := require.New(t)
+
 	testTx := &snowstorm.TestTx{TestDecidable: choices.TestDecidable{
 		IDV: ids.ID{1},
 	}}
 
-	s := newSerializer(t, func(b []byte) (snowstorm.Tx, error) {
-		if !bytes.Equal(b, []byte{0}) {
-			t.Fatal("unknown tx")
-		}
+	s := newTestSerializer(t, func(_ context.Context, b []byte) (snowstorm.Tx, error) {
+		require.Equal([]byte{0}, b)
 		return testTx, nil
 	})
 
-	vtxID := ids.ID{2}
+	id := ids.ID{2}
 	parentID := ids.ID{'p', 'a', 'r', 'e', 'n', 't'}
 	parentIDs := []ids.ID{parentID}
-	chainID := ids.ID{} // Same as chainID of serializer
 	height := uint64(1)
-	vtx, err := vertex.Build(
-		chainID,
+	vtx, err := vertex.Build( // regular, non-stop vertex
+		s.ChainID,
 		height,
-		0,
 		parentIDs,
 		[][]byte{{0}},
-		nil,
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
 	uVtx := &uniqueVertex{
-		vtxID:      vtxID,
+		id:         id,
 		serializer: s,
 	}
-	if err := uVtx.setVertex(vtx); err != nil {
-		t.Fatalf("Failed to set vertex due to: %s", err)
-	}
+	require.NoError(uVtx.setVertex(t.Context(), vtx))
 
 	newUVtx := &uniqueVertex{
-		vtxID:      vtxID,
+		id:         id,
 		serializer: s,
 	}
 
 	parents, err := newUVtx.Parents()
-	if err != nil {
-		t.Fatalf("Error while retrieving parents of known vertex")
-	}
-	if len(parents) != 1 {
-		t.Fatalf("Parents should have length 1")
-	}
-	if parents[0].ID() != parentID {
-		t.Fatalf("ParentID is incorrect")
-	}
+	require.NoError(err)
+	require.Len(parents, 1)
+	require.Equal(parentID, parents[0].ID())
 
 	newHeight, err := newUVtx.Height()
-	if err != nil {
-		t.Fatalf("Error while retrieving height of known vertex")
-	}
-	if height != newHeight {
-		t.Fatalf("Vertex height should have been %d, but was: %d", height, newHeight)
-	}
+	require.NoError(err)
+	require.Equal(height, newHeight)
 
-	txs, err := newUVtx.Txs()
-	if err != nil {
-		t.Fatalf("Error while retrieving txs of known vertex: %s", err)
-	}
-	if len(txs) != 1 {
-		t.Fatalf("Incorrect number of transactions")
-	}
-	if txs[0] != testTx {
-		t.Fatalf("Txs retrieved the wrong Tx")
-	}
+	txs, err := newUVtx.Txs(t.Context())
+	require.NoError(err)
+	require.Len(txs, 1)
+	require.Equal(testTx, txs[0])
 
-	if newUVtx.v != uVtx.v {
-		t.Fatalf("Unique vertex failed to get corresponding vertex state from cache")
-	}
+	require.Equal(uVtx.v, newUVtx.v)
 }
 
 func TestUniqueVertexCacheMiss(t *testing.T) {
+	require := require.New(t)
+
+	txBytesParent := []byte{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	testTxParent := &snowstorm.TestTx{
+		TestDecidable: choices.TestDecidable{
+			IDV:     ids.ID{1},
+			StatusV: choices.Accepted,
+		},
+		BytesV: txBytesParent,
+	}
+
 	txBytes := []byte{1, 2, 3, 4, 5, 6, 7, 8, 9}
 	testTx := &snowstorm.TestTx{
 		TestDecidable: choices.TestDecidable{
@@ -144,98 +135,76 @@ func TestUniqueVertexCacheMiss(t *testing.T) {
 		},
 		BytesV: txBytes,
 	}
-	parseTx := func(b []byte) (snowstorm.Tx, error) {
-		if !bytes.Equal(txBytes, b) {
-			t.Fatal("asked to parse unexpected transaction")
+	parseTx := func(_ context.Context, b []byte) (snowstorm.Tx, error) {
+		if bytes.Equal(txBytesParent, b) {
+			return testTxParent, nil
 		}
-
-		return testTx, nil
+		if bytes.Equal(txBytes, b) {
+			return testTx, nil
+		}
+		t.Fatal("asked to parse unexpected transaction")
+		return nil, nil
 	}
-	s := newSerializer(t, parseTx)
-	parentID := ids.ID{'p', 'a', 'r', 'e', 'n', 't'}
+
+	s := newTestSerializer(t, parseTx)
+
+	uvtxParent := newTestUniqueVertex(t, s, nil, [][]byte{txBytesParent}, false)
+	require.NoError(uvtxParent.Accept(t.Context()))
+
+	parentID := uvtxParent.ID()
 	parentIDs := []ids.ID{parentID}
-	chainID := ids.ID{}
 	height := uint64(1)
-	innerVertex, err := vertex.Build(
-		chainID,
+	innerVertex, err := vertex.Build( // regular, non-stop vertex
+		s.ChainID,
 		height,
-		0,
 		parentIDs,
 		[][]byte{txBytes},
-		nil,
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 
-	vtxID := innerVertex.ID()
+	id := innerVertex.ID()
 	vtxBytes := innerVertex.Bytes()
 
 	uVtx := uniqueVertex{
-		vtxID:      vtxID,
+		id:         id,
 		serializer: s,
 	}
 
 	// Register a cache miss
-	if status := uVtx.Status(); status != choices.Unknown {
-		t.Fatalf("expected status to be unknown, but found: %s", status)
-	}
+	require.Equal(choices.Unknown, uVtx.Status())
 
 	// Register cache hit
-	vtx, err := newUniqueVertex(s, vtxBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
+	vtx, err := newUniqueVertex(t.Context(), s, vtxBytes)
+	require.NoError(err)
 
-	if status := vtx.Status(); status != choices.Processing {
-		t.Fatalf("expected status to be processing, but found: %s", status)
-	}
-
-	if err := vtx.Verify(); err != nil {
-		t.Fatal(err)
-	}
+	require.Equal(choices.Processing, vtx.Status())
 
 	validateVertex := func(vtx *uniqueVertex, expectedStatus choices.Status) {
-		if status := vtx.Status(); status != expectedStatus {
-			t.Fatalf("expected status to be %s, but found: %s", expectedStatus, status)
-		}
+		require.Equal(expectedStatus, vtx.Status())
 
 		// Call bytes first to check for regression bug
 		// where it's unsafe to call Bytes or Verify directly
 		// after calling Status to refresh a vertex
-		if !bytes.Equal(vtx.Bytes(), vtxBytes) {
-			t.Fatalf("Found unexpected vertex bytes")
-		}
+		require.Equal(vtxBytes, vtx.Bytes())
 
 		vtxParents, err := vtx.Parents()
-		if err != nil {
-			t.Fatalf("Fetching vertex parents errored with: %s", err)
-		}
+		require.NoError(err)
+		require.Len(vtxParents, 1)
+		require.Equal(parentID, vtxParents[0].ID())
+
 		vtxHeight, err := vtx.Height()
-		if err != nil {
-			t.Fatalf("Fetching vertex height errored with: %s", err)
-		}
-		vtxTxs, err := vtx.Txs()
-		if err != nil {
-			t.Fatalf("Fetching vertx txs errored with: %s", err)
-		}
-		switch {
-		case vtxHeight != height:
-			t.Fatalf("Expected vertex height to be %d, but found %d", height, vtxHeight)
-		case len(vtxParents) != 1:
-			t.Fatalf("Expected vertex to have 1 parent, but found %d", len(vtxParents))
-		case vtxParents[0].ID() != parentID:
-			t.Fatalf("Found unexpected parentID: %s, expected: %s", vtxParents[0].ID(), parentID)
-		case len(vtxTxs) != 1:
-			t.Fatalf("Exepcted vertex to have 1 transaction, but found %d", len(vtxTxs))
-		case !bytes.Equal(vtxTxs[0].Bytes(), txBytes):
-			t.Fatalf("Found unexpected transaction bytes")
-		}
+		require.NoError(err)
+		require.Equal(height, vtxHeight)
+
+		vtxTxs, err := vtx.Txs(t.Context())
+		require.NoError(err)
+		require.Len(vtxTxs, 1)
+		require.Equal(txBytes, vtxTxs[0].Bytes())
 	}
 
 	// Replace the vertex, so that it loses reference to parents, etc.
 	vtx = &uniqueVertex{
-		vtxID:      vtxID,
+		id:         id,
 		serializer: s,
 	}
 
@@ -243,10 +212,8 @@ func TestUniqueVertexCacheMiss(t *testing.T) {
 	validateVertex(vtx, choices.Processing)
 
 	// Check that a newly parsed vertex refreshed from the cache is valid
-	vtx, err = newUniqueVertex(s, vtxBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
+	vtx, err = newUniqueVertex(t.Context(), s, vtxBytes)
+	require.NoError(err)
 	validateVertex(vtx, choices.Processing)
 
 	// Check that refreshing a vertex when it has been removed from
@@ -254,86 +221,120 @@ func TestUniqueVertexCacheMiss(t *testing.T) {
 
 	s.state.uniqueVtx.Flush()
 	vtx = &uniqueVertex{
-		vtxID:      vtxID,
+		id:         id,
 		serializer: s,
 	}
 	validateVertex(vtx, choices.Processing)
 
 	s.state.uniqueVtx.Flush()
-	vtx, err = newUniqueVertex(s, vtxBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
+	vtx, err = newUniqueVertex(t.Context(), s, vtxBytes)
+	require.NoError(err)
 	validateVertex(vtx, choices.Processing)
 }
 
-func TestParseVertexWithInvalidTxs(t *testing.T) {
-	ctx := snow.DefaultContextTest()
-	statelessVertex, err := vertex.Build(
-		ctx.ChainID,
-		0,
+func TestParseVertexWithIncorrectChainID(t *testing.T) {
+	require := require.New(t)
+
+	statelessVertex, err := vertex.Build( // regular, non-stop vertex
+		ids.GenerateTestID(),
 		0,
 		nil,
 		[][]byte{{1}},
-		nil,
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
 	vtxBytes := statelessVertex.Bytes()
 
-	s := newSerializer(t, func(b []byte) (snowstorm.Tx, error) {
+	s := newTestSerializer(t, func(_ context.Context, b []byte) (snowstorm.Tx, error) {
+		if bytes.Equal(b, []byte{1}) {
+			return &snowstorm.TestTx{}, nil
+		}
+		return nil, errUnknownTx
+	})
+
+	_, err = s.ParseVtx(t.Context(), vtxBytes)
+	require.ErrorIs(err, errWrongChainID)
+}
+
+func TestParseVertexWithInvalidTxs(t *testing.T) {
+	require := require.New(t)
+
+	s := newTestSerializer(t, func(_ context.Context, b []byte) (snowstorm.Tx, error) {
 		switch {
-		case bytes.Equal(b, []byte{1}):
-			return nil, errors.New("invalid tx")
 		case bytes.Equal(b, []byte{2}):
 			return &snowstorm.TestTx{}, nil
 		default:
-			return nil, errors.New("invalid tx")
+			return nil, errUnknownTx
 		}
 	})
 
-	if _, err := s.ParseVtx(vtxBytes); err == nil {
-		t.Fatal("should have failed to parse the vertex due to invalid transactions")
-	}
-
-	if _, err := s.ParseVtx(vtxBytes); err == nil {
-		t.Fatal("should have failed to parse the vertex after previously error on parsing invalid transactions")
-	}
-
-	vtxID := hashing.ComputeHash256Array(vtxBytes)
-	if _, err := s.GetVtx(vtxID); err == nil {
-		t.Fatal("should have failed to lookup invalid vertex after previously error on parsing invalid transactions")
-	}
-
-	childStatelessVertex, err := vertex.Build(
-		ctx.ChainID,
-		1,
+	statelessVertex, err := vertex.Build( // regular, non-stop vertex
+		s.ChainID,
 		0,
-		[]ids.ID{vtxID},
-		[][]byte{{2}},
 		nil,
+		[][]byte{{1}},
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(err)
+	vtxBytes := statelessVertex.Bytes()
+
+	_, err = s.ParseVtx(t.Context(), vtxBytes)
+	require.ErrorIs(err, errUnknownTx)
+
+	_, err = s.ParseVtx(t.Context(), vtxBytes)
+	require.ErrorIs(err, errUnknownTx)
+
+	id := hashing.ComputeHash256Array(vtxBytes)
+	_, err = s.GetVtx(t.Context(), id)
+	require.ErrorIs(err, errUnknownVertex)
+
+	childStatelessVertex, err := vertex.Build( // regular, non-stop vertex
+		s.ChainID,
+		1,
+		[]ids.ID{id},
+		[][]byte{{2}},
+	)
+	require.NoError(err)
 	childVtxBytes := childStatelessVertex.Bytes()
 
-	childVtx, err := s.ParseVtx(childVtxBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
+	childVtx, err := s.ParseVtx(t.Context(), childVtxBytes)
+	require.NoError(err)
 
 	parents, err := childVtx.Parents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(parents) != 1 {
-		t.Fatal("wrong number of parents")
-	}
+	require.NoError(err)
+	require.Len(parents, 1)
 	parent := parents[0]
 
-	if parent.Status().Fetched() {
-		t.Fatal("the parent is invalid, so it shouldn't be marked as fetched")
+	require.False(parent.Status().Fetched())
+}
+
+func newTestUniqueVertex(
+	t *testing.T,
+	s *Serializer,
+	parentIDs []ids.ID,
+	txs [][]byte,
+	stopVertex bool,
+) *uniqueVertex {
+	require := require.New(t)
+
+	var (
+		vtx vertex.StatelessVertex
+		err error
+	)
+	if !stopVertex {
+		vtx, err = vertex.Build(
+			s.ChainID,
+			uint64(1),
+			parentIDs,
+			txs,
+		)
+	} else {
+		vtx, err = vertex.BuildStopVertex(
+			s.ChainID,
+			uint64(1),
+			parentIDs,
+		)
 	}
+	require.NoError(err)
+	uvtx, err := newUniqueVertex(t.Context(), s, vtx.Bytes())
+	require.NoError(err)
+	return uvtx
 }

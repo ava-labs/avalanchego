@@ -1,0 +1,27 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+
+package(default_visibility = [
+    "//graft/coreth:__subpackages__",
+    "//graft/coreth:external_consumers",
+])
+
+go_library(
+    name = "contract",
+    srcs = [
+        "contract.go",
+        "interfaces.go",
+        "utils.go",
+    ],
+    importpath = "github.com/ava-labs/avalanchego/graft/coreth/precompile/contract",
+    deps = [
+        "//graft/evm/precompileconfig",
+        "//graft/evm/predicate",
+        "//snow",
+        "//utils/set",
+        "@com_github_ava_labs_libevm//accounts/abi",
+        "@com_github_ava_labs_libevm//common",
+        "@com_github_ava_labs_libevm//core/types",
+        "@com_github_ava_labs_libevm//core/vm",
+        "@com_github_holiman_uint256//:uint256",
+    ],
+)

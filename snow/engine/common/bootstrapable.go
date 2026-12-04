@@ -1,22 +1,13 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package common
 
-import (
-	"github.com/ava-labs/avalanchego/ids"
-)
+import "context"
 
-// Bootstrapable defines the functionality required to support bootstrapping
-type Bootstrapable interface {
-	// Returns the set of containerIDs that are accepted, but have no accepted
-	// children.
-	CurrentAcceptedFrontier() ([]ids.ID, error)
+type BootstrapableEngine interface {
+	Engine
 
-	// Returns the subset of containerIDs that are accepted by this chain.
-	FilterAccepted(containerIDs []ids.ID) (acceptedContainerIDs []ids.ID)
-
-	// Force the provided containers to be accepted. Only returns fatal errors
-	// if they occur.
-	ForceAccepted(acceptedContainerIDs []ids.ID) error
+	// Clear removes all containers to be processed upon bootstrapping
+	Clear(ctx context.Context) error
 }

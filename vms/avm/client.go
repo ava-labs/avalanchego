@@ -1,449 +1,183 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package avm
 
 import (
+	"context"
 	"fmt"
 	"time"
 
 	"github.com/ava-labs/avalanchego/api"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/snow/choices"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/formatting"
+	"github.com/ava-labs/avalanchego/utils/formatting/address"
+	"github.com/ava-labs/avalanchego/utils/json"
 	"github.com/ava-labs/avalanchego/utils/rpc"
-
-	cjson "github.com/ava-labs/avalanchego/utils/json"
 )
 
 type Client struct {
-	requester rpc.EndpointRequester
+	Requester rpc.EndpointRequester
 }
 
-// NewClient returns an AVM client for interacting with avm [chain]
-func NewClient(uri, chain string, requestTimeout time.Duration) *Client {
+func NewClient(uri, chain string) *Client {
+	path := fmt.Sprintf(
+		"%s/ext/%s/%s",
+		uri,
+		constants.ChainAliasPrefix,
+		chain,
+	)
 	return &Client{
-		requester: rpc.NewEndpointRequester(uri, fmt.Sprintf("/ext/%s", constants.ChainAliasPrefix+chain), "avm", requestTimeout),
+		Requester: rpc.NewEndpointRequester(path),
 	}
+}
+
+// GetBlock returns the block with the given id.
+func (c *Client) GetBlock(ctx context.Context, blkID ids.ID, options ...rpc.Option) ([]byte, error) {
+	res := &api.FormattedBlock{}
+	err := c.Requester.SendRequest(ctx, "avm.getBlock", &api.GetBlockArgs{
+		BlockID:  blkID,
+		Encoding: formatting.HexNC,
+	}, res, options...)
+	if err != nil {
+		return nil, err
+	}
+	return formatting.Decode(res.Encoding, res.Block)
+}
+
+// GetBlockByHeight returns the block at the given height.
+func (c *Client) GetBlockByHeight(ctx context.Context, height uint64, options ...rpc.Option) ([]byte, error) {
+	res := &api.FormattedBlock{}
+	err := c.Requester.SendRequest(ctx, "avm.getBlockByHeight", &api.GetBlockByHeightArgs{
+		Height:   json.Uint64(height),
+		Encoding: formatting.HexNC,
+	}, res, options...)
+	if err != nil {
+		return nil, err
+	}
+	return formatting.Decode(res.Encoding, res.Block)
+}
+
+// GetHeight returns the height of the last accepted block.
+func (c *Client) GetHeight(ctx context.Context, options ...rpc.Option) (uint64, error) {
+	res := &api.GetHeightResponse{}
+	err := c.Requester.SendRequest(ctx, "avm.getHeight", struct{}{}, res, options...)
+	return uint64(res.Height), err
 }
 
 // IssueTx issues a transaction to a node and returns the TxID
-func (c *Client) IssueTx(txBytes []byte) (ids.ID, error) {
-	txStr, err := formatting.EncodeWithChecksum(formatting.Hex, txBytes)
+func (c *Client) IssueTx(ctx context.Context, txBytes []byte, options ...rpc.Option) (ids.ID, error) {
+	txStr, err := formatting.Encode(formatting.Hex, txBytes)
 	if err != nil {
-		return ids.ID{}, err
+		return ids.Empty, err
 	}
 	res := &api.JSONTxID{}
-	err = c.requester.SendRequest("issueTx", &api.FormattedTx{
+	err = c.Requester.SendRequest(ctx, "avm.issueTx", &api.FormattedTx{
 		Tx:       txStr,
 		Encoding: formatting.Hex,
-	}, res)
+	}, res, options...)
 	return res.TxID, err
 }
 
-// GetTxStatus returns the status of [txID]
-func (c *Client) GetTxStatus(txID ids.ID) (choices.Status, error) {
-	res := &GetTxStatusReply{}
-	err := c.requester.SendRequest("getTxStatus", &api.JSONTxID{
-		TxID: txID,
-	}, res)
-	return res.Status, err
-}
-
-// ConfirmTx attempts to confirm [txID] by checking its status [attempts] times
-// with a [delay] in between each attempt. If the transaction has not been decided
-// by the final attempt, it returns the status of the last attempt.
-// Note: ConfirmTx will block until either the last attempt finishes or the client
-// returns a decided status.
-func (c *Client) ConfirmTx(txID ids.ID, attempts int, delay time.Duration) (choices.Status, error) {
-	for i := 0; i < attempts-1; i++ {
-		status, err := c.GetTxStatus(txID)
-		if err != nil {
-			return status, err
-		}
-
-		if status.Decided() {
-			return status, nil
-		}
-		time.Sleep(delay)
-	}
-
-	return c.GetTxStatus(txID)
-}
-
-// GetTx returns the byte representation of [txID]
-func (c *Client) GetTx(txID ids.ID) ([]byte, error) {
+// GetTx returns the byte representation of txID.
+func (c *Client) GetTx(ctx context.Context, txID ids.ID, options ...rpc.Option) ([]byte, error) {
 	res := &api.FormattedTx{}
-	err := c.requester.SendRequest("getTx", &api.GetTxArgs{
+	err := c.Requester.SendRequest(ctx, "avm.getTx", &api.GetTxArgs{
 		TxID:     txID,
 		Encoding: formatting.Hex,
-	}, res)
+	}, res, options...)
 	if err != nil {
 		return nil, err
 	}
-
-	txBytes, err := formatting.Decode(res.Encoding, res.Tx)
-	if err != nil {
-		return nil, err
-	}
-	return txBytes, nil
+	return formatting.Decode(res.Encoding, res.Tx)
 }
 
-// GetUTXOs returns the byte representation of the UTXOs controlled by [addrs]
-func (c *Client) GetUTXOs(addrs []string, limit uint32, startAddress, startUTXOID string) ([][]byte, api.Index, error) {
-	return c.GetAtomicUTXOs(addrs, "", limit, startAddress, startUTXOID)
+// GetUTXOs returns the byte representation of the UTXOs controlled by addrs.
+func (c *Client) GetUTXOs(
+	ctx context.Context,
+	addrs []ids.ShortID,
+	limit uint32,
+	startAddress ids.ShortID,
+	startUTXOID ids.ID,
+	options ...rpc.Option,
+) ([][]byte, ids.ShortID, ids.ID, error) {
+	return c.GetAtomicUTXOs(ctx, addrs, "", limit, startAddress, startUTXOID, options...)
 }
 
-// GetAtomicUTXOs returns the byte representation of the atomic UTXOs controlled by [addresses]
-// from [sourceChain]
-func (c *Client) GetAtomicUTXOs(addrs []string, sourceChain string, limit uint32, startAddress, startUTXOID string) ([][]byte, api.Index, error) {
+// GetAtomicUTXOs returns the byte representation of the atomic UTXOs controlled
+// by addrs from sourceChain.
+func (c *Client) GetAtomicUTXOs(
+	ctx context.Context,
+	addrs []ids.ShortID,
+	sourceChain string,
+	limit uint32,
+	startAddress ids.ShortID,
+	startUTXOID ids.ID,
+	options ...rpc.Option,
+) ([][]byte, ids.ShortID, ids.ID, error) {
 	res := &api.GetUTXOsReply{}
-	err := c.requester.SendRequest("getUTXOs", &api.GetUTXOsArgs{
-		Addresses:   addrs,
+	err := c.Requester.SendRequest(ctx, "avm.getUTXOs", &api.GetUTXOsArgs{
+		Addresses:   ids.ShortIDsToStrings(addrs),
 		SourceChain: sourceChain,
-		Limit:       cjson.Uint32(limit),
+		Limit:       json.Uint32(limit),
 		StartIndex: api.Index{
-			Address: startAddress,
-			UTXO:    startUTXOID,
+			Address: startAddress.String(),
+			UTXO:    startUTXOID.String(),
 		},
 		Encoding: formatting.Hex,
-	}, res)
+	}, res, options...)
 	if err != nil {
-		return nil, api.Index{}, err
+		return nil, ids.ShortID{}, ids.Empty, err
 	}
 
 	utxos := make([][]byte, len(res.UTXOs))
 	for i, utxo := range res.UTXOs {
 		utxoBytes, err := formatting.Decode(res.Encoding, utxo)
 		if err != nil {
-			return nil, api.Index{}, err
+			return nil, ids.ShortID{}, ids.Empty, err
 		}
 		utxos[i] = utxoBytes
 	}
-	return utxos, res.EndIndex, nil
-}
-
-// GetAssetDescription returns a description of [assetID]
-func (c *Client) GetAssetDescription(assetID string) (*GetAssetDescriptionReply, error) {
-	res := &GetAssetDescriptionReply{}
-	err := c.requester.SendRequest("getAssetDescription", &GetAssetDescriptionArgs{
-		AssetID: assetID,
-	}, res)
-	return res, err
-}
-
-// GetBalance returns the balance of [assetID] held by [addr].
-// If [includePartial], balance includes partial owned (i.e. in a multisig) funds.
-func (c *Client) GetBalance(addr string, assetID string, includePartial bool) (*GetBalanceReply, error) {
-	res := &GetBalanceReply{}
-	err := c.requester.SendRequest("getBalance", &GetBalanceArgs{
-		Address:        addr,
-		AssetID:        assetID,
-		IncludePartial: includePartial,
-	}, res)
-	return res, err
-}
-
-// GetAllBalances returns all asset balances for [addr]
-func (c *Client) GetAllBalances(addr string, includePartial bool) (*GetAllBalancesReply, error) {
-	res := &GetAllBalancesReply{}
-	err := c.requester.SendRequest("getAllBalances", &GetAllBalancesArgs{
-		JSONAddress:    api.JSONAddress{Address: addr},
-		IncludePartial: includePartial,
-	}, res)
-	return res, err
-}
-
-// CreateAsset creates a new asset and returns its assetID
-func (c *Client) CreateAsset(
-	user api.UserPass,
-	from []string,
-	changeAddr,
-	name,
-	symbol string,
-	denomination byte,
-	holders []*Holder,
-	minters []Owners,
-) (ids.ID, error) {
-	res := &FormattedAssetID{}
-	err := c.requester.SendRequest("createAsset", &CreateAssetArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass:       user,
-			JSONFromAddrs:  api.JSONFromAddrs{From: from},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddr},
-		},
-		Name:           name,
-		Symbol:         symbol,
-		Denomination:   denomination,
-		InitialHolders: holders,
-		MinterSets:     minters,
-	}, res)
-	return res.AssetID, err
-}
-
-// CreateFixedCapAsset creates a new fixed cap asset and returns its assetID
-func (c *Client) CreateFixedCapAsset(
-	user api.UserPass,
-	from []string,
-	changeAddr,
-	name,
-	symbol string,
-	denomination byte,
-	holders []*Holder,
-) (ids.ID, error) {
-	res := &FormattedAssetID{}
-	err := c.requester.SendRequest("createAsset", &CreateAssetArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass:       user,
-			JSONFromAddrs:  api.JSONFromAddrs{From: from},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddr},
-		},
-		Name:           name,
-		Symbol:         symbol,
-		Denomination:   denomination,
-		InitialHolders: holders,
-	}, res)
-	return res.AssetID, err
-}
-
-// CreateVariableCapAsset creates a new variable cap asset and returns its assetID
-func (c *Client) CreateVariableCapAsset(
-	user api.UserPass,
-	from []string,
-	changeAddr,
-	name,
-	symbol string,
-	denomination byte,
-	minters []Owners,
-) (ids.ID, error) {
-	res := &FormattedAssetID{}
-	err := c.requester.SendRequest("createAsset", &CreateAssetArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass:       user,
-			JSONFromAddrs:  api.JSONFromAddrs{From: from},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddr},
-		},
-		Name:         name,
-		Symbol:       symbol,
-		Denomination: denomination,
-		MinterSets:   minters,
-	}, res)
-	return res.AssetID, err
-}
-
-// CreateNFTAsset creates a new NFT asset and returns its assetID
-func (c *Client) CreateNFTAsset(
-	user api.UserPass,
-	from []string,
-	changeAddr,
-	name,
-	symbol string,
-	minters []Owners,
-) (ids.ID, error) {
-	res := &FormattedAssetID{}
-	err := c.requester.SendRequest("createNFTAsset", &CreateNFTAssetArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass:       user,
-			JSONFromAddrs:  api.JSONFromAddrs{From: from},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddr},
-		},
-		Name:       name,
-		Symbol:     symbol,
-		MinterSets: minters,
-	}, res)
-	return res.AssetID, err
-}
-
-// CreateAddress creates a new address controlled by [user]
-func (c *Client) CreateAddress(user api.UserPass) (string, error) {
-	res := &api.JSONAddress{}
-	err := c.requester.SendRequest("createAddress", &user, res)
-	return res.Address, err
-}
-
-// ListAddresses returns all addresses on this chain controlled by [user]
-func (c *Client) ListAddresses(user api.UserPass) ([]string, error) {
-	res := &api.JSONAddresses{}
-	err := c.requester.SendRequest("listAddresses", &user, res)
-	return res.Addresses, err
-}
-
-// ExportKey returns the private key corresponding to [addr] controlled by [user]
-func (c *Client) ExportKey(user api.UserPass, addr string) (string, error) {
-	res := &ExportKeyReply{}
-	err := c.requester.SendRequest("exportKey", &ExportKeyArgs{
-		UserPass: user,
-		Address:  addr,
-	}, res)
-	return res.PrivateKey, err
-}
-
-// ImportKey imports [privateKey] to [user]
-func (c *Client) ImportKey(user api.UserPass, privateKey string) (string, error) {
-	res := &api.JSONAddress{}
-	err := c.requester.SendRequest("importKey", &ImportKeyArgs{
-		UserPass:   user,
-		PrivateKey: privateKey,
-	}, res)
-	return res.Address, err
-}
-
-// Send [amount] of [assetID] to address [to]
-func (c *Client) Send(
-	user api.UserPass,
-	from []string,
-	changeAddr string,
-	amount uint64,
-	assetID,
-	to,
-	memo string,
-) (ids.ID, error) {
-	res := &api.JSONTxID{}
-	err := c.requester.SendRequest("send", &SendArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass:       user,
-			JSONFromAddrs:  api.JSONFromAddrs{From: from},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddr},
-		},
-		SendOutput: SendOutput{
-			Amount:  cjson.Uint64(amount),
-			AssetID: assetID,
-			To:      to,
-		},
-		Memo: memo,
-	}, res)
-	return res.TxID, err
-}
-
-// SendMultiple sends a transaction from [user] funding all [outputs]
-func (c *Client) SendMultiple(
-	user api.UserPass,
-	from []string,
-	changeAddr string,
-	outputs []SendOutput,
-	memo string,
-) (ids.ID, error) {
-	res := &api.JSONTxID{}
-	err := c.requester.SendRequest("sendMultiple", &SendMultipleArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass:       user,
-			JSONFromAddrs:  api.JSONFromAddrs{From: from},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddr},
-		},
-		Outputs: outputs,
-		Memo:    memo,
-	}, res)
-	return res.TxID, err
-}
-
-// Mint [amount] of [assetID] to be owned by [to]
-func (c *Client) Mint(
-	user api.UserPass,
-	from []string,
-	changeAddr string,
-	amount uint64,
-	assetID,
-	to string,
-) (ids.ID, error) {
-	res := &api.JSONTxID{}
-	err := c.requester.SendRequest("mint", &MintArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass:       user,
-			JSONFromAddrs:  api.JSONFromAddrs{From: from},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddr},
-		},
-		Amount:  cjson.Uint64(amount),
-		AssetID: assetID,
-		To:      to,
-	}, res)
-	return res.TxID, err
-}
-
-// SendNFT sends an NFT and returns the ID of the newly created transaction
-func (c *Client) SendNFT(
-	user api.UserPass,
-	from []string,
-	changeAddr string,
-	assetID string,
-	groupID uint32,
-	to string,
-) (ids.ID, error) {
-	res := &api.JSONTxID{}
-	err := c.requester.SendRequest("sendNFT", &SendNFTArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass:       user,
-			JSONFromAddrs:  api.JSONFromAddrs{From: from},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddr},
-		},
-		AssetID: assetID,
-		GroupID: cjson.Uint32(groupID),
-		To:      to,
-	}, res)
-	return res.TxID, err
-}
-
-// MintNFT issues a MintNFT transaction and returns the ID of the newly created transaction
-func (c *Client) MintNFT(
-	user api.UserPass,
-	from []string,
-	changeAddr string,
-	assetID string,
-	payload []byte,
-	to string,
-) (ids.ID, error) {
-	payloadStr, err := formatting.EncodeWithChecksum(formatting.Hex, payload)
+	endAddr, err := address.ParseToID(res.EndIndex.Address)
 	if err != nil {
-		return ids.ID{}, err
+		return nil, ids.ShortID{}, ids.Empty, err
 	}
-	res := &api.JSONTxID{}
-	err = c.requester.SendRequest("mintNFT", &MintNFTArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass:       user,
-			JSONFromAddrs:  api.JSONFromAddrs{From: from},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddr},
-		},
-		AssetID:  assetID,
-		Payload:  payloadStr,
-		To:       to,
-		Encoding: formatting.Hex,
-	}, res)
-	return res.TxID, err
+	endUTXOID, err := ids.FromString(res.EndIndex.UTXO)
+	return utxos, endAddr, endUTXOID, err
 }
 
-// Import sends an import transaction to import funds from [sourceChain] and
-// returns the ID of the newly created transaction
-func (c *Client) Import(user api.UserPass, to, sourceChain string) (ids.ID, error) {
-	res := &api.JSONTxID{}
-	err := c.requester.SendRequest("import", &ImportArgs{
-		UserPass:    user,
-		To:          to,
-		SourceChain: sourceChain,
-	}, res)
-	return res.TxID, err
-}
-
-// Export sends an asset from this chain to the P/C-Chain.
-// After this tx is accepted, the AVAX must be imported to the P/C-chain with an importTx.
-// Returns the ID of the newly created atomic transaction
-func (c *Client) Export(
-	user api.UserPass,
-	from []string,
-	changeAddr string,
-	amount uint64,
-	to string,
-	assetID string,
-) (ids.ID, error) {
-	res := &api.JSONTxID{}
-	err := c.requester.SendRequest("export", &ExportArgs{
-		JSONSpendHeader: api.JSONSpendHeader{
-			UserPass:       user,
-			JSONFromAddrs:  api.JSONFromAddrs{From: from},
-			JSONChangeAddr: api.JSONChangeAddr{ChangeAddr: changeAddr},
-		},
-		Amount:  cjson.Uint64(amount),
-		To:      to,
+// GetAssetDescription returns a description of assetID.
+func (c *Client) GetAssetDescription(ctx context.Context, assetID string, options ...rpc.Option) (*GetAssetDescriptionReply, error) {
+	res := &GetAssetDescriptionReply{}
+	err := c.Requester.SendRequest(ctx, "avm.getAssetDescription", &GetAssetDescriptionArgs{
 		AssetID: assetID,
-	}, res)
-	return res.TxID, err
+	}, res, options...)
+	return res, err
+}
+
+// GetTxFee returns the cost to issue certain transactions.
+func (c *Client) GetTxFee(ctx context.Context, options ...rpc.Option) (uint64, uint64, error) {
+	res := &GetTxFeeReply{}
+	err := c.Requester.SendRequest(ctx, "avm.getTxFee", struct{}{}, res, options...)
+	return uint64(res.TxFee), uint64(res.CreateAssetTxFee), err
+}
+
+// AwaitTxAccepted polls [Client.GetTx] every freq until txID is accepted or
+// ctx is cancelled.
+func (c *Client) AwaitTxAccepted(ctx context.Context, txID ids.ID, freq time.Duration, options ...rpc.Option) error {
+	ticker := time.NewTicker(freq)
+	defer ticker.Stop()
+
+	for {
+		if _, err := c.GetTx(ctx, txID, options...); err == nil {
+			return nil
+		}
+
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }

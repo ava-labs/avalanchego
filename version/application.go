@@ -1,93 +1,66 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package version
 
 import (
-	"errors"
+	"cmp"
 	"fmt"
+	"sync"
 )
 
-const (
-	defaultAppSeparator = "/"
-)
+var _ fmt.Stringer = (*Application)(nil)
 
-var (
-	errDifferentApps             = errors.New("different applications")
-	_                Application = &application{}
-)
+type Application struct {
+	Name  string `json:"name"  yaml:"name"`
+	Major int    `json:"major" yaml:"major"`
+	Minor int    `json:"minor" yaml:"minor"`
+	Patch int    `json:"patch" yaml:"patch"`
 
-// Application defines what is needed to describe a versioned
-// Application.
-type Application interface {
-	Version
-	App() string
-	Compatible(Application) error
-	Before(Application) bool
+	makeStrOnce sync.Once
+	str         string
 }
 
-type application struct {
-	Version
-	app string
-	str string
+func (a *Application) String() string {
+	a.makeStrOnce.Do(a.initString)
+	return a.str
 }
 
-// NewDefaultApplication returns a new version with default separators
-func NewDefaultApplication(
-	app string,
-	major int,
-	minor int,
-	patch int,
-) Application {
-	return NewApplication(
-		app,
-		defaultAppSeparator,
-		defaultVersionSeparator,
-		major,
-		minor,
-		patch,
+func (a *Application) initString() {
+	a.str = fmt.Sprintf(
+		"%s/%d.%d.%d",
+		a.Name,
+		a.Major,
+		a.Minor,
+		a.Patch,
 	)
 }
 
-// NewApplication returns a new version
-func NewApplication(
-	app string,
-	appSeparator string,
-	versionSeparator string,
-	major int,
-	minor int,
-	patch int,
-) Application {
-	v := NewVersion(major, minor, patch, "", versionSeparator)
-	return &application{
-		Version: v,
-		app:     app,
-		str: fmt.Sprintf("%s%s%s",
-			app,
-			appSeparator,
-			v,
-		),
-	}
+// Semantic returns the semantic version string (e.g., "v1.14.1")
+func (a *Application) Semantic() string {
+	return fmt.Sprintf("v%d.%d.%d", a.Major, a.Minor, a.Patch)
 }
 
-func (v *application) App() string    { return v.app }
-func (v *application) String() string { return v.str }
-
-func (v *application) Compatible(o Application) error {
-	switch {
-	case v.App() != o.App():
-		return errDifferentApps
-	case v.Major() > o.Major():
-		return errDifferentMajor
-	default:
-		return nil
+// SemanticWithCommit returns the semantic version string with an optional git commit suffix
+func (a *Application) SemanticWithCommit(gitCommit string) string {
+	v := a.Semantic()
+	if len(gitCommit) != 0 {
+		return fmt.Sprintf("%s@%s", v, gitCommit)
 	}
+	return v
 }
 
-func (v *application) Before(o Application) bool {
-	if v.App() != o.App() {
-		return false
+// Compare returns
+//
+//	-1 if a is less than o,
+//	 0 if a equals o,
+//	+1 if a is greater than o.
+func (a *Application) Compare(o *Application) int {
+	if c := cmp.Compare(a.Major, o.Major); c != 0 {
+		return c
 	}
-
-	return v.Compare(o) < 0
+	if c := cmp.Compare(a.Minor, o.Minor); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Patch, o.Patch)
 }

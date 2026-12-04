@@ -1,53 +1,86 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package vertex
 
 import (
+	"context"
+
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/consensus/avalanche"
-	"github.com/ava-labs/avalanchego/snow/consensus/snowstorm"
+	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/hashing"
 )
 
 // Builder builds a vertex given a set of parentIDs and transactions.
 type Builder interface {
-	// Build a new vertex from the contents of a vertex
-	BuildVtx(
-		epoch uint32,
-		parentIDs []ids.ID,
-		txs []snowstorm.Tx,
-		restrictions []ids.ID,
-	) (avalanche.Vertex, error)
+	// Build a new stop vertex from the parents
+	BuildStopVtx(ctx context.Context, parentIDs []ids.ID) (avalanche.Vertex, error)
 }
 
 // Build a new stateless vertex from the contents of a vertex
 func Build(
 	chainID ids.ID,
 	height uint64,
-	epoch uint32,
 	parentIDs []ids.ID,
 	txs [][]byte,
-	restrictions []ids.ID,
 ) (StatelessVertex, error) {
-	ids.SortIDs(parentIDs)
-	SortHashOf(txs)
-	ids.SortIDs(restrictions)
+	return buildVtx(
+		chainID,
+		height,
+		parentIDs,
+		txs,
+		func(vtx innerStatelessVertex) error {
+			return vtx.verify()
+		},
+		false,
+	)
+}
+
+// Build a new stateless vertex from the contents of a vertex
+func BuildStopVertex(chainID ids.ID, height uint64, parentIDs []ids.ID) (StatelessVertex, error) {
+	return buildVtx(
+		chainID,
+		height,
+		parentIDs,
+		nil,
+		func(vtx innerStatelessVertex) error {
+			return vtx.verifyStopVertex()
+		},
+		true,
+	)
+}
+
+func buildVtx(
+	chainID ids.ID,
+	height uint64,
+	parentIDs []ids.ID,
+	txs [][]byte,
+	verifyFunc func(innerStatelessVertex) error,
+	stopVertex bool,
+) (StatelessVertex, error) {
+	utils.Sort(parentIDs)
+	utils.SortByHash(txs)
+
+	codecVer := CodecVersion
+	if stopVertex {
+		// use new codec version for the "StopVertex"
+		codecVer = CodecVersionWithStopVtx
+	}
 
 	innerVtx := innerStatelessVertex{
-		Version:      noEpochTransitionsCodecVersion,
-		ChainID:      chainID,
-		Height:       height,
-		Epoch:        epoch,
-		ParentIDs:    parentIDs,
-		Txs:          txs,
-		Restrictions: restrictions,
+		Version:   codecVer,
+		ChainID:   chainID,
+		Height:    height,
+		Epoch:     0,
+		ParentIDs: parentIDs,
+		Txs:       txs,
 	}
-	if err := innerVtx.Verify(); err != nil {
+	if err := verifyFunc(innerVtx); err != nil {
 		return nil, err
 	}
 
-	vtxBytes, err := c.Marshal(innerVtx.Version, innerVtx)
+	vtxBytes, err := Codec.Marshal(innerVtx.Version, innerVtx)
 	vtx := statelessVertex{
 		innerStatelessVertex: innerVtx,
 		id:                   hashing.ComputeHash256Array(vtxBytes),

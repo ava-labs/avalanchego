@@ -1,12 +1,13 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package staking
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -42,46 +43,38 @@ func InitNodeStakingKeyPair(keyPath, certPath string) error {
 	}
 
 	// Write cert to disk
-	certFile, err := os.Create(certPath)
-	if err != nil {
-		return fmt.Errorf("couldn't create cert file: %w", err)
-	}
-	if _, err := certFile.Write(certBytes); err != nil {
+	if err := perms.WriteFile(certPath, certBytes, perms.ReadOnly); err != nil {
 		return fmt.Errorf("couldn't write cert file: %w", err)
-	}
-	if err := certFile.Close(); err != nil {
-		return fmt.Errorf("couldn't close cert file: %w", err)
-	}
-	if err := os.Chmod(certPath, perms.ReadOnly); err != nil { // Make cert read-only
-		return fmt.Errorf("couldn't change permissions on cert: %w", err)
 	}
 
 	// Write key to disk
-	keyOut, err := os.Create(keyPath)
-	if err != nil {
-		return fmt.Errorf("couldn't create key file: %w", err)
-	}
-	if _, err := keyOut.Write(keyBytes); err != nil {
+	if err := perms.WriteFile(keyPath, keyBytes, perms.ReadOnly); err != nil {
 		return fmt.Errorf("couldn't write private key: %w", err)
 	}
-	if err := keyOut.Close(); err != nil {
-		return fmt.Errorf("couldn't close key file: %w", err)
-	}
-	if err := os.Chmod(keyPath, perms.ReadOnly); err != nil { // Make key read-only
-		return fmt.Errorf("couldn't change permissions on key: %w", err)
-	}
-
 	return nil
 }
 
-func LoadTLSCert(keyPath, certPath string) (*tls.Certificate, error) {
+func LoadTLSCertFromBytes(keyBytes, certBytes []byte) (*tls.Certificate, error) {
+	cert, err := tls.X509KeyPair(certBytes, keyBytes)
+	if err != nil {
+		return nil, fmt.Errorf("failed creating cert: %w", err)
+	}
+
+	cert.Leaf, err = x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		return nil, fmt.Errorf("failed parsing cert: %w", err)
+	}
+	return &cert, nil
+}
+
+func LoadTLSCertFromFiles(keyPath, certPath string) (*tls.Certificate, error) {
 	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {
 		return nil, err
 	}
 	cert.Leaf, err = x509.ParseCertificate(cert.Certificate[0])
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed parsing cert: %w", err)
 	}
 	return &cert, nil
 }
@@ -96,19 +89,16 @@ func NewTLSCert() (*tls.Certificate, error) {
 		return nil, err
 	}
 	cert.Leaf, err = x509.ParseCertificate(cert.Certificate[0])
-	if err != nil {
-		return nil, err
-	}
-	return &cert, nil
+	return &cert, err
 }
 
 // Creates a new staking private key / staking certificate pair.
 // Returns the PEM byte representations of both.
 func NewCertAndKeyBytes() ([]byte, []byte, error) {
 	// Create key to sign cert with
-	key, err := rsa.GenerateKey(rand.Reader, 4096)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, nil, fmt.Errorf("couldn't generate rsa key: %w", err)
+		return nil, nil, fmt.Errorf("couldn't generate ecdsa key: %w", err)
 	}
 
 	// Create self-signed staking cert
@@ -116,10 +106,10 @@ func NewCertAndKeyBytes() ([]byte, []byte, error) {
 		SerialNumber:          big.NewInt(0),
 		NotBefore:             time.Date(2000, time.January, 0, 0, 0, 0, 0, time.UTC),
 		NotAfter:              time.Now().AddDate(100, 0, 0),
-		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature | x509.KeyUsageDataEncipherment,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
 	}
-	certBytes, err := x509.CreateCertificate(rand.Reader, certTemplate, certTemplate, &key.PublicKey, key)
+	certBytes, err := x509.CreateCertificate(rand.Reader, certTemplate, certTemplate, key.Public(), key)
 	if err != nil {
 		return nil, nil, fmt.Errorf("couldn't create certificate: %w", err)
 	}
@@ -137,6 +127,5 @@ func NewCertAndKeyBytes() ([]byte, []byte, error) {
 	if err := pem.Encode(&keyBuff, &pem.Block{Type: "PRIVATE KEY", Bytes: privBytes}); err != nil {
 		return nil, nil, fmt.Errorf("couldn't write private key: %w", err)
 	}
-
 	return certBuff.Bytes(), keyBuff.Bytes(), nil
 }

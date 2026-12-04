@@ -1,4 +1,4 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package profiler
@@ -20,9 +20,15 @@ const (
 	memProfileFile = "mem.profile"
 	// Name of file that lock profile is written to
 	lockProfileFile = "lock.profile"
+
+	// Mutex profile fraction used when none is configured: every mutex
+	// contention event is recorded
+	DefaultMutexProfileFraction = 1
 )
 
 var (
+	_ Profiler = (*profiler)(nil)
+
 	errCPUProfilerRunning    = errors.New("cpu profiler already running")
 	errCPUProfilerNotRunning = errors.New("cpu profiler doesn't exist")
 )
@@ -49,17 +55,22 @@ type profiler struct {
 	memProfileName,
 	lockProfileName string
 
+	mutexProfileFraction int
+
 	cpuProfileFile *os.File
 }
 
-func New(dir string) Profiler { return new(dir) }
+func New(dir string) Profiler {
+	return newProfiler(dir, DefaultMutexProfileFraction)
+}
 
-func new(dir string) *profiler {
+func newProfiler(dir string, mutexProfileFraction int) *profiler {
 	return &profiler{
-		dir:             dir,
-		cpuProfileName:  filepath.Join(dir, cpuProfileFile),
-		memProfileName:  filepath.Join(dir, memProfileFile),
-		lockProfileName: filepath.Join(dir, lockProfileFile),
+		dir:                  dir,
+		mutexProfileFraction: mutexProfileFraction,
+		cpuProfileName:       filepath.Join(dir, cpuProfileFile),
+		memProfileName:       filepath.Join(dir, memProfileFile),
+		lockProfileName:      filepath.Join(dir, lockProfileFile),
 	}
 }
 
@@ -79,7 +90,7 @@ func (p *profiler) StartCPUProfiler() error {
 		_ = file.Close() // Return the original error
 		return err
 	}
-	runtime.SetMutexProfileFraction(1)
+	runtime.SetMutexProfileFraction(p.mutexProfileFraction)
 
 	p.cpuProfileFile = file
 	return nil
@@ -91,6 +102,7 @@ func (p *profiler) StopCPUProfiler() error {
 	}
 
 	pprof.StopCPUProfile()
+	runtime.SetMutexProfileFraction(0)
 	err := p.cpuProfileFile.Close()
 	p.cpuProfileFile = nil
 	return err
@@ -122,7 +134,8 @@ func (p *profiler) LockProfile() error {
 	}
 
 	profile := pprof.Lookup("mutex")
-	if err := profile.WriteTo(file, 1); err != nil {
+	const debug = 0 // 0 means binary format, 1 means human-readable format
+	if err := profile.WriteTo(file, debug); err != nil {
 		_ = file.Close() // Return the original error
 		return err
 	}

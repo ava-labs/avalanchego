@@ -1,4 +1,4 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package appsender
@@ -6,16 +6,19 @@ package appsender
 import (
 	"context"
 
+	"google.golang.org/protobuf/types/known/emptypb"
+
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/engine/common/appsender/appsenderproto"
-	"google.golang.org/protobuf/types/known/emptypb"
+	"github.com/ava-labs/avalanchego/utils/set"
+
+	appsenderpb "github.com/ava-labs/avalanchego/proto/pb/appsender"
 )
 
-var _ appsenderproto.AppSenderServer = &Server{}
+var _ appsenderpb.AppSenderServer = (*Server)(nil)
 
 type Server struct {
-	appsenderproto.UnimplementedAppSenderServer
+	appsenderpb.UnsafeAppSenderServer
 	appSender common.AppSender
 }
 
@@ -24,29 +27,56 @@ func NewServer(appSender common.AppSender) *Server {
 	return &Server{appSender: appSender}
 }
 
-func (s *Server) SendAppRequest(_ context.Context, req *appsenderproto.SendAppRequestMsg) (*emptypb.Empty, error) {
-	nodeIDs := ids.NewShortSet(len(req.NodeIDs))
-	for _, nodeIDBytes := range req.NodeIDs {
-		nodeID, err := ids.ToShortID(nodeIDBytes)
+func (s *Server) SendAppRequest(ctx context.Context, req *appsenderpb.SendAppRequestMsg) (*emptypb.Empty, error) {
+	nodeIDs := set.NewSet[ids.NodeID](len(req.NodeIds))
+	for _, nodeIDBytes := range req.NodeIds {
+		nodeID, err := ids.ToNodeID(nodeIDBytes)
 		if err != nil {
 			return nil, err
 		}
 		nodeIDs.Add(nodeID)
 	}
-	err := s.appSender.SendAppRequest(nodeIDs, req.RequestID, req.Request)
+	err := s.appSender.SendAppRequest(ctx, nodeIDs, req.RequestId, req.Request)
 	return &emptypb.Empty{}, err
 }
 
-func (s *Server) SendAppResponse(_ context.Context, req *appsenderproto.SendAppResponseMsg) (*emptypb.Empty, error) {
-	nodeID, err := ids.ToShortID(req.NodeID)
+func (s *Server) SendAppResponse(ctx context.Context, req *appsenderpb.SendAppResponseMsg) (*emptypb.Empty, error) {
+	nodeID, err := ids.ToNodeID(req.NodeId)
 	if err != nil {
 		return nil, err
 	}
-	err = s.appSender.SendAppResponse(nodeID, req.RequestID, req.Response)
+	err = s.appSender.SendAppResponse(ctx, nodeID, req.RequestId, req.Response)
 	return &emptypb.Empty{}, err
 }
 
-func (s *Server) SendAppGossip(_ context.Context, req *appsenderproto.SendAppGossipMsg) (*emptypb.Empty, error) {
-	err := s.appSender.SendAppGossip(req.Msg)
+func (s *Server) SendAppError(ctx context.Context, req *appsenderpb.SendAppErrorMsg) (*emptypb.Empty, error) {
+	nodeID, err := ids.ToNodeID(req.NodeId)
+	if err != nil {
+		return nil, err
+	}
+
+	err = s.appSender.SendAppError(ctx, nodeID, req.RequestId, req.ErrorCode, req.ErrorMessage)
+	return &emptypb.Empty{}, err
+}
+
+func (s *Server) SendAppGossip(ctx context.Context, req *appsenderpb.SendAppGossipMsg) (*emptypb.Empty, error) {
+	nodeIDs := set.NewSet[ids.NodeID](len(req.NodeIds))
+	for _, nodeIDBytes := range req.NodeIds {
+		nodeID, err := ids.ToNodeID(nodeIDBytes)
+		if err != nil {
+			return nil, err
+		}
+		nodeIDs.Add(nodeID)
+	}
+	err := s.appSender.SendAppGossip(
+		ctx,
+		common.SendConfig{
+			NodeIDs:       nodeIDs,
+			Validators:    int(req.Validators),
+			NonValidators: int(req.NonValidators),
+			Peers:         int(req.Peers),
+		},
+		req.Msg,
+	)
 	return &emptypb.Empty{}, err
 }

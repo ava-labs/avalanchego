@@ -1,0 +1,9 @@
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
+// See the file LICENSE for licensing terms.
+
+package utils
+
+const (
+	Wei  = 1
+	GWei = 1_000_000_000 * Wei
+)

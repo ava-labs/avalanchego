@@ -1,11 +1,15 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package snowball
 
-import (
-	"fmt"
-)
+import "fmt"
+
+func newBinarySlush(choice int) binarySlush {
+	return binarySlush{
+		preference: choice,
+	}
+}
 
 // binarySlush is the implementation of a binary slush instance
 type binarySlush struct {
@@ -15,13 +19,14 @@ type binarySlush struct {
 	preference int
 }
 
-// Initialize implements the BinarySlush interface
-func (sl *binarySlush) Initialize(choice int) { sl.preference = choice }
+func (sl *binarySlush) Preference() int {
+	return sl.preference
+}
 
-// Preference implements the BinarySlush interface
-func (sl *binarySlush) Preference() int { return sl.preference }
+func (sl *binarySlush) RecordSuccessfulPoll(choice int) {
+	sl.preference = choice
+}
 
-// RecordSuccessfulPoll implements the BinarySlush interface
-func (sl *binarySlush) RecordSuccessfulPoll(choice int) { sl.preference = choice }
-
-func (sl *binarySlush) String() string { return fmt.Sprintf("SL(Preference = %d)", sl.preference) }
+func (sl *binarySlush) String() string {
+	return fmt.Sprintf("SL(Preference = %d)", sl.preference)
+}

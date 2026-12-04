@@ -1,19 +1,30 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package avax
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
-	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils"
+	"github.com/ava-labs/avalanchego/vms/components/verify"
 )
 
-var errNilUTXOID = errors.New("nil utxo ID is not valid")
+var (
+	errNilUTXOID                 = errors.New("nil utxo ID is not valid")
+	errMalformedUTXOIDString     = errors.New("unexpected number of tokens in string")
+	errFailedDecodingUTXOIDTxID  = errors.New("failed decoding UTXOID TxID")
+	errFailedDecodingUTXOIDIndex = errors.New("failed decoding UTXOID index")
+
+	_ verify.Verifiable       = (*UTXOID)(nil)
+	_ utils.Sortable[*UTXOID] = (*UTXOID)(nil)
+)
 
 type UTXOID struct {
 	// Serialized:
@@ -27,7 +38,9 @@ type UTXOID struct {
 }
 
 // InputSource returns the source of the UTXO that this input is spending
-func (utxo *UTXOID) InputSource() (ids.ID, uint32) { return utxo.TxID, utxo.OutputIndex }
+func (utxo *UTXOID) InputSource() (ids.ID, uint32) {
+	return utxo.TxID, utxo.OutputIndex
+}
 
 // InputID returns a unique ID of the UTXO that this input is spending
 func (utxo *UTXOID) InputID() ids.ID {
@@ -39,42 +52,50 @@ func (utxo *UTXOID) InputID() ids.ID {
 
 // Symbolic returns if this is the ID of a UTXO in the DB, or if it is a
 // symbolic input
-func (utxo *UTXOID) Symbolic() bool { return utxo.Symbol }
+func (utxo *UTXOID) Symbolic() bool {
+	return utxo.Symbol
+}
 
 func (utxo *UTXOID) String() string {
 	return fmt.Sprintf("%s:%d", utxo.TxID, utxo.OutputIndex)
 }
 
-// Verify implements the verify.Verifiable interface
+// UTXOIDFromString attempts to parse a string into a UTXOID
+func UTXOIDFromString(s string) (*UTXOID, error) {
+	ss := strings.Split(s, ":")
+	if len(ss) != 2 {
+		return nil, errMalformedUTXOIDString
+	}
+
+	txID, err := ids.FromString(ss[0])
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errFailedDecodingUTXOIDTxID, err)
+	}
+
+	idx, err := strconv.ParseUint(ss[1], 10, 32)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errFailedDecodingUTXOIDIndex, err)
+	}
+
+	return &UTXOID{
+		TxID:        txID,
+		OutputIndex: uint32(idx),
+	}, nil
+}
+
 func (utxo *UTXOID) Verify() error {
-	switch {
-	case utxo == nil:
+	if utxo == nil {
 		return errNilUTXOID
-	default:
-		return nil
 	}
+
+	return nil
 }
 
-type innerSortUTXOIDs []*UTXOID
-
-func (utxos innerSortUTXOIDs) Less(i, j int) bool {
-	iID, iIndex := utxos[i].InputSource()
-	jID, jIndex := utxos[j].InputSource()
-
-	switch bytes.Compare(iID[:], jID[:]) {
-	case -1:
-		return true
-	case 0:
-		return iIndex < jIndex
-	default:
-		return false
+func (utxo *UTXOID) Compare(other *UTXOID) int {
+	utxoID, utxoIndex := utxo.InputSource()
+	otherID, otherIndex := other.InputSource()
+	if txIDComp := bytes.Compare(utxoID[:], otherID[:]); txIDComp != 0 {
+		return txIDComp
 	}
-}
-func (utxos innerSortUTXOIDs) Len() int      { return len(utxos) }
-func (utxos innerSortUTXOIDs) Swap(i, j int) { utxos[j], utxos[i] = utxos[i], utxos[j] }
-
-func SortUTXOIDs(utxos []*UTXOID) { sort.Sort(innerSortUTXOIDs(utxos)) }
-
-func IsSortedAndUniqueUTXOIDs(utxos []*UTXOID) bool {
-	return utils.IsSortedAndUnique(innerSortUTXOIDs(utxos))
+	return cmp.Compare(utxoIndex, otherIndex)
 }

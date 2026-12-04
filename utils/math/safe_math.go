@@ -1,65 +1,54 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package math
 
 import (
 	"errors"
-	"math"
+
+	"golang.org/x/exp/constraints"
 )
 
-var errOverflow = errors.New("overflow occurred")
+var (
+	ErrOverflow  = errors.New("overflow")
+	ErrUnderflow = errors.New("underflow")
+)
 
-// Max64 returns the maximum of the values provided
-func Max64(max uint64, nums ...uint64) uint64 {
-	for _, num := range nums {
-		if num > max {
-			max = num
-		}
-	}
-	return max
+// MaxUint returns the maximum value of an unsigned integer of type T.
+func MaxUint[T constraints.Unsigned]() T {
+	return ^T(0)
 }
 
-// Min64 returns the minimum of the values provided
-func Min64(min uint64, nums ...uint64) uint64 {
-	for _, num := range nums {
-		if num < min {
-			min = num
-		}
-	}
-	return min
-}
-
-// Add64 returns:
+// Add returns:
 // 1) a + b
 // 2) If there is overflow, an error
-func Add64(a, b uint64) (uint64, error) {
-	if a > math.MaxUint64-b {
-		return 0, errOverflow
+func Add[T constraints.Unsigned](a, b T) (T, error) {
+	if a > MaxUint[T]()-b {
+		return 0, ErrOverflow
 	}
 	return a + b, nil
 }
 
-// Sub64 returns:
+// Sub returns:
 // 1) a - b
 // 2) If there is underflow, an error
-func Sub64(a, b uint64) (uint64, error) {
+func Sub[T constraints.Unsigned](a, b T) (T, error) {
 	if a < b {
-		return 0, errOverflow
+		return 0, ErrUnderflow
 	}
 	return a - b, nil
 }
 
-// Mul64 returns:
+// Mul returns:
 // 1) a * b
 // 2) If there is overflow, an error
-func Mul64(a, b uint64) (uint64, error) {
-	if b != 0 && a > math.MaxUint64/b {
-		return 0, errOverflow
+func Mul[T constraints.Unsigned](a, b T) (T, error) {
+	if b != 0 && a > MaxUint[T]()/b {
+		return 0, ErrOverflow
 	}
 	return a * b, nil
 }
 
-func Diff64(a, b uint64) uint64 {
-	return Max64(a, b) - Min64(a, b)
+func AbsDiff[T constraints.Unsigned](a, b T) T {
+	return max(a, b) - min(a, b)
 }

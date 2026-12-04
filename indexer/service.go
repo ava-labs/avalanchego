@@ -1,4 +1,4 @@
-// (c) 2019-2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package indexer
@@ -15,7 +15,7 @@ import (
 )
 
 type service struct {
-	Index
+	index *index
 }
 
 type FormattedContainer struct {
@@ -32,7 +32,7 @@ func newFormattedContainer(c Container, index uint64, enc formatting.Encoding) (
 		ID:       c.ID,
 		Index:    json.Uint64(index),
 	}
-	bytesStr, err := formatting.EncodeWithChecksum(enc, c.Bytes)
+	bytesStr, err := formatting.Encode(enc, c.Bytes)
 	if err != nil {
 		return fc, err
 	}
@@ -46,31 +46,31 @@ type GetLastAcceptedArgs struct {
 }
 
 func (s *service) GetLastAccepted(_ *http.Request, args *GetLastAcceptedArgs, reply *FormattedContainer) error {
-	container, err := s.Index.GetLastAccepted()
+	container, err := s.index.GetLastAccepted()
 	if err != nil {
 		return err
 	}
-	index, err := s.Index.GetIndex(container.ID)
+	index, err := s.index.GetIndex(container.ID)
 	if err != nil {
-		return fmt.Errorf("couldn't get index: %s", err)
+		return fmt.Errorf("couldn't get index: %w", err)
 	}
 	*reply, err = newFormattedContainer(container, index, args.Encoding)
 	return err
 }
 
-type GetContainer struct {
+type GetContainerByIndexArgs struct {
 	Index    json.Uint64         `json:"index"`
 	Encoding formatting.Encoding `json:"encoding"`
 }
 
-func (s *service) GetContainerByIndex(_ *http.Request, args *GetContainer, reply *FormattedContainer) error {
-	container, err := s.Index.GetContainerByIndex(uint64(args.Index))
+func (s *service) GetContainerByIndex(_ *http.Request, args *GetContainerByIndexArgs, reply *FormattedContainer) error {
+	container, err := s.index.GetContainerByIndex(uint64(args.Index))
 	if err != nil {
 		return err
 	}
-	index, err := s.Index.GetIndex(container.ID)
+	index, err := s.index.GetIndex(container.ID)
 	if err != nil {
-		return fmt.Errorf("couldn't get index: %s", err)
+		return fmt.Errorf("couldn't get index: %w", err)
 	}
 	*reply, err = newFormattedContainer(container, index, args.Encoding)
 	return err
@@ -91,17 +91,17 @@ type GetContainerRangeResponse struct {
 // If [startIndex] > the last accepted index, returns an error (unless the above apply.)
 // If [n] > [MaxFetchedByRange], returns an error.
 // If we run out of transactions, returns the ones fetched before running out.
-func (s *service) GetContainerRange(r *http.Request, args *GetContainerRangeArgs, reply *GetContainerRangeResponse) error {
-	containers, err := s.Index.GetContainerRange(uint64(args.StartIndex), uint64(args.NumToFetch))
+func (s *service) GetContainerRange(_ *http.Request, args *GetContainerRangeArgs, reply *GetContainerRangeResponse) error {
+	containers, err := s.index.GetContainerRange(uint64(args.StartIndex), uint64(args.NumToFetch))
 	if err != nil {
 		return err
 	}
 
 	reply.Containers = make([]FormattedContainer, len(containers))
 	for i, container := range containers {
-		index, err := s.Index.GetIndex(container.ID)
+		index, err := s.index.GetIndex(container.ID)
 		if err != nil {
-			return fmt.Errorf("couldn't get index: %s", err)
+			return fmt.Errorf("couldn't get index: %w", err)
 		}
 		reply.Containers[i], err = newFormattedContainer(container, index, args.Encoding)
 		if err != nil {
@@ -112,26 +112,29 @@ func (s *service) GetContainerRange(r *http.Request, args *GetContainerRangeArgs
 }
 
 type GetIndexArgs struct {
-	ContainerID ids.ID              `json:"containerID"`
-	Encoding    formatting.Encoding `json:"encoding"`
+	ID ids.ID `json:"id"`
 }
 
 type GetIndexResponse struct {
 	Index json.Uint64 `json:"index"`
 }
 
-func (s *service) GetIndex(r *http.Request, args *GetIndexArgs, reply *GetIndexResponse) error {
-	index, err := s.Index.GetIndex(args.ContainerID)
+func (s *service) GetIndex(_ *http.Request, args *GetIndexArgs, reply *GetIndexResponse) error {
+	index, err := s.index.GetIndex(args.ID)
 	reply.Index = json.Uint64(index)
 	return err
+}
+
+type IsAcceptedArgs struct {
+	ID ids.ID `json:"id"`
 }
 
 type IsAcceptedResponse struct {
 	IsAccepted bool `json:"isAccepted"`
 }
 
-func (s *service) IsAccepted(r *http.Request, args *GetIndexArgs, reply *IsAcceptedResponse) error {
-	_, err := s.Index.GetIndex(args.ContainerID)
+func (s *service) IsAccepted(_ *http.Request, args *IsAcceptedArgs, reply *IsAcceptedResponse) error {
+	_, err := s.index.GetIndex(args.ID)
 	if err == nil {
 		reply.IsAccepted = true
 		return nil
@@ -143,14 +146,19 @@ func (s *service) IsAccepted(r *http.Request, args *GetIndexArgs, reply *IsAccep
 	return err
 }
 
-func (s *service) GetContainerByID(r *http.Request, args *GetIndexArgs, reply *FormattedContainer) error {
-	container, err := s.Index.GetContainerByID(args.ContainerID)
+type GetContainerByIDArgs struct {
+	ID       ids.ID              `json:"id"`
+	Encoding formatting.Encoding `json:"encoding"`
+}
+
+func (s *service) GetContainerByID(_ *http.Request, args *GetContainerByIDArgs, reply *FormattedContainer) error {
+	container, err := s.index.GetContainerByID(args.ID)
 	if err != nil {
 		return err
 	}
-	index, err := s.Index.GetIndex(container.ID)
+	index, err := s.index.GetIndex(container.ID)
 	if err != nil {
-		return fmt.Errorf("couldn't get index: %s", err)
+		return fmt.Errorf("couldn't get index: %w", err)
 	}
 	*reply, err = newFormattedContainer(container, index, args.Encoding)
 	return err

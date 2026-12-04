@@ -1,4 +1,4 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package server
@@ -10,11 +10,16 @@ import (
 	"sync"
 
 	"github.com/gorilla/mux"
+
+	"github.com/ava-labs/avalanchego/utils/set"
 )
+
+const HTTPHeaderRoute = "Avalanche-Api-Route"
 
 var (
 	errUnknownBaseURL  = errors.New("unknown base url")
 	errUnknownEndpoint = errors.New("unknown endpoint")
+	errAlreadyReserved = errors.New("route is either already aliased or already maps to a handle")
 )
 
 type router struct {
@@ -22,16 +27,21 @@ type router struct {
 	router *mux.Router
 
 	routeLock      sync.Mutex
-	reservedRoutes map[string]bool                    // Reserves routes so that there can't be alias that conflict
-	aliases        map[string][]string                // Maps a route to a set of reserved routes
-	routes         map[string]map[string]http.Handler // Maps routes to a handler
+	reservedRoutes set.Set[string]     // Reserves routes so that there can't be alias that conflict
+	aliases        map[string][]string // Maps a route to a set of reserved routes
+	// headerRoutes contains routes based on http headers
+	// aliasing is not currently supported
+	headerRoutes map[string]http.Handler
+	// legacy url-based routing
+	routes map[string]map[string]http.Handler // Maps routes to a handler
 }
 
 func newRouter() *router {
 	return &router{
 		router:         mux.NewRouter(),
-		reservedRoutes: make(map[string]bool),
+		reservedRoutes: set.Set[string]{},
 		aliases:        make(map[string][]string),
+		headerRoutes:   make(map[string]http.Handler),
 		routes:         make(map[string]map[string]http.Handler),
 	}
 }
@@ -40,7 +50,28 @@ func (r *router) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	r.lock.RLock()
 	defer r.lock.RUnlock()
 
-	r.router.ServeHTTP(writer, request)
+	route, ok := request.Header[HTTPHeaderRoute]
+	if !ok {
+		// If there is no routing header, fall-back to the legacy path-based
+		// routing
+		r.router.ServeHTTP(writer, request)
+		return
+	}
+
+	// Request specified the routing header key but did not provide a
+	// corresponding value
+	if len(route) < 1 {
+		writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	handler, ok := r.headerRoutes[route[0]]
+	if !ok {
+		writer.WriteHeader(http.StatusNotFound)
+		return
+	}
+
+	handler.ServeHTTP(writer, request)
 }
 
 func (r *router) GetHandler(base, endpoint string) (http.Handler, error) {
@@ -58,6 +89,19 @@ func (r *router) GetHandler(base, endpoint string) (http.Handler, error) {
 	return handler, nil
 }
 
+func (r *router) AddHeaderRoute(route string, handler http.Handler) bool {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+
+	_, ok := r.headerRoutes[route]
+	if ok {
+		return false
+	}
+
+	r.headerRoutes[route] = handler
+	return true
+}
+
 func (r *router) AddRouter(base, endpoint string, handler http.Handler) error {
 	r.lock.Lock()
 	defer r.lock.Unlock()
@@ -68,8 +112,8 @@ func (r *router) AddRouter(base, endpoint string, handler http.Handler) error {
 }
 
 func (r *router) addRouter(base, endpoint string, handler http.Handler) error {
-	if r.reservedRoutes[base] {
-		return fmt.Errorf("couldn't route to %s as that route is either aliased or already maps to a handler", base)
+	if r.reservedRoutes.Contains(base) {
+		return fmt.Errorf("%w: %s", errAlreadyReserved, base)
 	}
 
 	return r.forceAddRouter(base, endpoint, handler)
@@ -87,12 +131,13 @@ func (r *router) forceAddRouter(base, endpoint string, handler http.Handler) err
 
 	endpoints[endpoint] = handler
 	r.routes[base] = endpoints
+
 	// Name routes based on their URL for easy retrieval in the future
-	if route := r.router.Handle(url, handler); route != nil {
-		route.Name(url)
-	} else {
+	route := r.router.Handle(url, handler)
+	if route == nil {
 		return fmt.Errorf("failed to create new route for %s", url)
 	}
+	route.Name(url)
 
 	var err error
 	if aliases, exists := r.aliases[base]; exists {
@@ -112,13 +157,13 @@ func (r *router) AddAlias(base string, aliases ...string) error {
 	defer r.routeLock.Unlock()
 
 	for _, alias := range aliases {
-		if r.reservedRoutes[alias] {
-			return fmt.Errorf("couldn't alias to %s as that route is either already aliased or already maps to a handler", alias)
+		if r.reservedRoutes.Contains(alias) {
+			return fmt.Errorf("%w: %s", errAlreadyReserved, alias)
 		}
 	}
 
 	for _, alias := range aliases {
-		r.reservedRoutes[alias] = true
+		r.reservedRoutes.Add(alias)
 	}
 
 	r.aliases[base] = append(r.aliases[base], aliases...)

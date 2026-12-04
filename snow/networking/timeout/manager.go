@@ -1,100 +1,130 @@
-// (c) 2019-2020, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package timeout
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/networking/benchlist"
-	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/timer"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Manager registers and fires timeouts for the snow API.
+func NewManager(
+	timeoutConfig *timer.AdaptiveTimeoutConfig,
+	benchlistMgr benchlist.Manager,
+	requestReg prometheus.Registerer,
+	responseReg prometheus.Registerer,
+) (*Manager, error) {
+	tm, err := timer.NewAdaptiveTimeoutManager(
+		timeoutConfig,
+		requestReg,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't create timeout manager: %w", err)
+	}
+
+	m, err := newTimeoutMetrics(responseReg)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't create timeout metrics: %w", err)
+	}
+
+	return &Manager{
+		tm:           tm,
+		benchlistMgr: benchlistMgr,
+		metrics:      m,
+	}, nil
+}
+
+// Manager manages timeouts for requests sent to peers.
 type Manager struct {
 	tm           timer.AdaptiveTimeoutManager
 	benchlistMgr benchlist.Manager
-	metrics      metrics
+	metrics      *timeoutMetrics
+	stopOnce     sync.Once
 }
 
-// Initialize this timeout manager.
-func (m *Manager) Initialize(
-	timeoutConfig *timer.AdaptiveTimeoutConfig,
-	benchlistMgr benchlist.Manager,
-	metricsNamespace string,
-	metricsRegister prometheus.Registerer,
-) error {
-	m.benchlistMgr = benchlistMgr
-	return m.tm.Initialize(timeoutConfig, metricsNamespace, metricsRegister)
-}
-
+// Dispatch starts the manager. Must be called before any other method.
+// Should be called in a goroutine.
 func (m *Manager) Dispatch() {
 	m.tm.Dispatch()
 }
 
-// TimeoutDuration returns the current network timeout duration
+// TimeoutDuration returns the current timeout duration.
 func (m *Manager) TimeoutDuration() time.Duration {
 	return m.tm.TimeoutDuration()
 }
 
-// IsBenched returns true if messages to [validatorID] regarding [chainID]
+// IsBenched returns true if messages to [nodeID] regarding [chainID]
 // should not be sent over the network and should immediately fail.
-func (m *Manager) IsBenched(validatorID ids.ShortID, chainID ids.ID) bool {
-	return m.benchlistMgr.IsBenched(validatorID, chainID)
+func (m *Manager) IsBenched(chainID ids.ID, nodeID ids.NodeID) bool {
+	return m.benchlistMgr.IsBenched(chainID, nodeID)
 }
 
-func (m *Manager) RegisterChain(ctx *snow.Context, namespace string) error {
-	if err := m.metrics.RegisterChain(ctx, namespace); err != nil {
+// RegisterChain registers the existence of the given chain.
+// Must be called before any method calls that use the
+// ID of the chain.
+func (m *Manager) RegisterChain(ctx *snow.ConsensusContext) error {
+	if err := m.metrics.RegisterChain(ctx); err != nil {
 		return fmt.Errorf("couldn't register timeout metrics for chain %s: %w", ctx.ChainID, err)
 	}
-	if err := m.benchlistMgr.RegisterChain(ctx, namespace); err != nil {
+	if err := m.benchlistMgr.RegisterChain(ctx); err != nil {
 		return fmt.Errorf("couldn't register chain %s with benchlist manager: %w", ctx.ChainID, err)
 	}
 	return nil
 }
 
-// RegisterRequest notes that we sent a request of type [msgType] to
-// [validatorID] regarding chain [chainID]. If we don't receive a response in
-// time, [timeoutHandler]  is executed.
+// RegisterRequest notes that we expect a response of type [op] from
+// [nodeID] regarding chain [chainID]. If we don't receive a response in
+// time, [timeoutHandler] is executed.
 func (m *Manager) RegisterRequest(
-	validatorID ids.ShortID,
+	nodeID ids.NodeID,
 	chainID ids.ID,
-	msgType constants.MsgType,
-	uniqueRequestID ids.ID,
+	measureLatency bool,
+	requestID ids.RequestID,
 	timeoutHandler func(),
-) (time.Time, bool) {
+) {
 	newTimeoutHandler := func() {
-		// If this request timed out, tell the benchlist manager
-		m.benchlistMgr.RegisterFailure(chainID, validatorID)
+		if requestID.Op != byte(message.AppResponseOp) {
+			// If the request timed out and wasn't an AppRequest, tell the
+			// benchlist manager.
+			m.benchlistMgr.RegisterFailure(chainID, nodeID)
+		}
 		timeoutHandler()
 	}
-	return m.tm.Put(uniqueRequestID, msgType, newTimeoutHandler), true
+	m.tm.Put(requestID, measureLatency, newTimeoutHandler)
 }
 
-// RegisterResponse registers that we received a response from [validatorID]
-// regarding the given request ID and chain.
+// RegisterResponse registers that [nodeID] sent us a response of type [op]
+// for the given chain. The response corresponds to the given
+// [requestID] we sent them. [latency] is the time between us
+// sending them the request and receiving their response.
 func (m *Manager) RegisterResponse(
-	validatorID ids.ShortID,
+	nodeID ids.NodeID,
 	chainID ids.ID,
-	uniqueRequestID ids.ID,
-	msgType constants.MsgType,
+	requestID ids.RequestID,
+	op message.Op,
 	latency time.Duration,
 ) {
-	m.metrics.Observe(chainID, msgType, latency)
-	m.benchlistMgr.RegisterResponse(chainID, validatorID)
-	m.tm.Remove(uniqueRequestID)
+	m.metrics.Observe(chainID, op, latency)
+	m.benchlistMgr.RegisterResponse(chainID, nodeID)
+	m.tm.Remove(requestID)
 }
 
-// RegisterRequestToUnreachableValidator registers that we would have sent
-// a query to a validator but they are unreachable because they are bench
-// or because of network conditions (e.g. we're not connected), so we didn't
-// send the query. For the sake// of calculating the average latency and
-// network timeout, we act as though we sent the validator a request and it timed out.
-func (m *Manager) RegisterRequestToUnreachableValidator() {
-	m.tm.ObserveLatency(m.TimeoutDuration())
+// RemoveRequest marks that we no longer expect a response to this request.
+// Does not modify the timeout.
+func (m *Manager) RemoveRequest(requestID ids.RequestID) {
+	m.tm.Remove(requestID)
+}
+
+// Stop stops the manager.
+func (m *Manager) Stop() {
+	m.stopOnce.Do(m.tm.Stop)
 }

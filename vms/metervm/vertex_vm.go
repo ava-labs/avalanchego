@@ -1,71 +1,111 @@
-// (c) 2021, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package metervm
 
 import (
-	"fmt"
+	"context"
+	"time"
 
-	"github.com/ava-labs/avalanchego/database/manager"
-	"github.com/ava-labs/avalanchego/ids"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowstorm"
 	"github.com/ava-labs/avalanchego/snow/engine/avalanche/vertex"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/utils/timer"
 )
 
-var _ vertex.DAGVM = &vertexVM{}
+var (
+	_ vertex.LinearizableVMWithEngine = (*vertexVM)(nil)
+	_ snowstorm.Tx                    = (*meterTx)(nil)
+)
 
-func NewVertexVM(vm vertex.DAGVM) vertex.DAGVM {
+func NewVertexVM(
+	vm vertex.LinearizableVMWithEngine,
+	reg prometheus.Registerer,
+) vertex.LinearizableVMWithEngine {
 	return &vertexVM{
-		DAGVM: vm,
+		LinearizableVMWithEngine: vm,
+		registry:                 reg,
 	}
 }
 
 type vertexVM struct {
-	vertex.DAGVM
+	vertex.LinearizableVMWithEngine
 	vertexMetrics
-	clock timer.Clock
+	registry prometheus.Registerer
 }
 
 func (vm *vertexVM) Initialize(
-	ctx *snow.Context,
-	db manager.Manager,
+	ctx context.Context,
+	chainCtx *snow.Context,
+	db database.Database,
 	genesisBytes,
 	upgradeBytes,
 	configBytes []byte,
-	toEngine chan<- common.Message,
 	fxs []*common.Fx,
 	appSender common.AppSender,
 ) error {
-	if err := vm.vertexMetrics.Initialize(fmt.Sprintf("metervm_%s", ctx.Namespace), ctx.Metrics); err != nil {
+	if err := vm.vertexMetrics.Initialize(vm.registry); err != nil {
 		return err
 	}
 
-	return vm.DAGVM.Initialize(ctx, db, genesisBytes, upgradeBytes, configBytes, toEngine, fxs, appSender)
+	return vm.LinearizableVMWithEngine.Initialize(
+		ctx,
+		chainCtx,
+		db,
+		genesisBytes,
+		upgradeBytes,
+		configBytes,
+		fxs,
+		appSender,
+	)
 }
 
-func (vm *vertexVM) PendingTxs() []snowstorm.Tx {
-	start := vm.clock.Time()
-	txs := vm.DAGVM.PendingTxs()
-	end := vm.clock.Time()
-	vm.vertexMetrics.pending.Observe(float64(end.Sub(start)))
-	return txs
+func (vm *vertexVM) ParseTx(ctx context.Context, b []byte) (snowstorm.Tx, error) {
+	start := time.Now()
+	tx, err := vm.LinearizableVMWithEngine.ParseTx(ctx, b)
+	duration := float64(time.Since(start))
+	if err != nil {
+		vm.vertexMetrics.parseErr.Observe(duration)
+		return nil, err
+	}
+	vm.vertexMetrics.parse.Observe(duration)
+	return &meterTx{
+		Tx: tx,
+		vm: vm,
+	}, nil
 }
 
-func (vm *vertexVM) ParseTx(b []byte) (snowstorm.Tx, error) {
-	start := vm.clock.Time()
-	tx, err := vm.DAGVM.ParseTx(b)
-	end := vm.clock.Time()
-	vm.vertexMetrics.parse.Observe(float64(end.Sub(start)))
-	return tx, err
+type meterTx struct {
+	snowstorm.Tx
+
+	vm *vertexVM
 }
 
-func (vm *vertexVM) GetTx(txID ids.ID) (snowstorm.Tx, error) {
-	start := vm.clock.Time()
-	tx, err := vm.DAGVM.GetTx(txID)
-	end := vm.clock.Time()
-	vm.vertexMetrics.get.Observe(float64(end.Sub(start)))
-	return tx, err
+func (mtx *meterTx) Verify(ctx context.Context) error {
+	start := time.Now()
+	err := mtx.Tx.Verify(ctx)
+	duration := float64(time.Since(start))
+	if err != nil {
+		mtx.vm.vertexMetrics.verifyErr.Observe(duration)
+	} else {
+		mtx.vm.vertexMetrics.verify.Observe(duration)
+	}
+	return err
+}
+
+func (mtx *meterTx) Accept(ctx context.Context) error {
+	start := time.Now()
+	err := mtx.Tx.Accept(ctx)
+	mtx.vm.vertexMetrics.accept.Observe(float64(time.Since(start)))
+	return err
+}
+
+func (mtx *meterTx) Reject(ctx context.Context) error {
+	start := time.Now()
+	err := mtx.Tx.Reject(ctx)
+	mtx.vm.vertexMetrics.reject.Observe(float64(time.Since(start)))
+	return err
 }
