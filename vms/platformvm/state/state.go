@@ -2393,6 +2393,8 @@ func (s *State) write(updateValidators bool, height uint64) error {
 
 func (s *State) resolveValidatorMetadataCodec() uint16 {
 	switch ts := s.GetTimestamp(); {
+	case s.upgrades.IsIglooActivated(ts):
+		return codecVersion3
 	case s.upgrades.IsHeliconActivated(ts):
 		return codecVersion2
 	case s.upgrades.IsDurangoActivated(ts):

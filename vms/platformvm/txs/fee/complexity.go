@@ -246,6 +246,16 @@ var (
 		gas.DBRead:  1, // read tx
 		gas.DBWrite: 1, // update staker
 	}
+	IntrinsicSetAutoRenewedValidatorOwnerTxComplexities = gas.Dimensions{
+		gas.Bandwidth: IntrinsicBaseTxComplexities[gas.Bandwidth] +
+			ids.IDLen + // txID
+			wrappers.ByteLen + // role
+			wrappers.IntLen + // auth typeID
+			wrappers.IntLen + // authCredential typeID
+			wrappers.IntLen, // owner typeID
+		gas.DBRead:  2, // read tx + read current owner
+		gas.DBWrite: 1, // update staker
+	}
 	errUnsupportedOutput = errors.New("unsupported output type")
 	errUnsupportedInput  = errors.New("unsupported input type")
 	errUnsupportedOwner  = errors.New("unsupported owner type")
@@ -892,4 +902,25 @@ func baseTxComplexity(tx *platform.BaseTx) (gas.Dimensions, error) {
 		uint64(len(tx.Memo)),
 	)
 	return complexity, err
+}
+
+func (c *complexityVisitor) SetAutoRenewedValidatorOwnerTx(tx *platform.SetAutoRenewedValidatorOwnerTx) error {
+	baseTxComplexity, err := baseTxComplexity(&tx.BaseTx)
+	if err != nil {
+		return err
+	}
+	authComplexity, err := AuthComplexity(tx.Auth)
+	if err != nil {
+		return err
+	}
+	ownerComplexity, err := OwnerComplexity(tx.Owner)
+	if err != nil {
+		return err
+	}
+	c.output, err = IntrinsicSetAutoRenewedValidatorOwnerTxComplexities.Add(
+		&baseTxComplexity,
+		&authComplexity,
+		&ownerComplexity,
+	)
+	return err
 }

@@ -357,6 +357,20 @@ type Wallet interface {
 		options ...common.Option,
 	) (*platform.Tx, error)
 
+	// IssueSetAutoRenewedValidatorOwnerTx creates, signs, and issues a
+	// transaction to replace one owner of an existing auto-renewed validator.
+	//
+	// - txID is the transaction ID of the AddAutoRenewedValidatorTx that
+	//   created the validator to modify.
+	// - role is the owner to replace. The current owner of role must sign.
+	// - owner is the new owner of role.
+	IssueSetAutoRenewedValidatorOwnerTx(
+		txID ids.ID,
+		role platform.OwnerRole,
+		owner *secp256k1fx.OutputOwners,
+		options ...common.Option,
+	) (*platform.Tx, error)
+
 	// IssueUnsignedTx signs and issues the unsigned tx.
 	IssueUnsignedTx(
 		utx platform.UnsignedTx,
@@ -694,6 +708,24 @@ func (w *wallet) IssueSetAutoRenewedValidatorConfigTx(
 		txID,
 		autoCompoundRewardShares,
 		period,
+		options...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return w.IssueUnsignedTx(utx, options...)
+}
+
+func (w *wallet) IssueSetAutoRenewedValidatorOwnerTx(
+	txID ids.ID,
+	role platform.OwnerRole,
+	owner *secp256k1fx.OutputOwners,
+	options ...common.Option,
+) (*platform.Tx, error) {
+	utx, err := w.builder.NewSetAutoRenewedValidatorOwnerTx(
+		txID,
+		role,
+		owner,
 		options...,
 	)
 	if err != nil {

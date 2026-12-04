@@ -173,10 +173,22 @@ func (b *backendVisitor) DisableL1ValidatorTx(tx *platform.DisableL1ValidatorTx)
 }
 
 func (b *backendVisitor) AddAutoRenewedValidatorTx(tx *platform.AddAutoRenewedValidatorTx) error {
-	b.b.setOwner(
-		b.txID,
-		tx.ValidatorAuthority,
-	)
+	// Track every rotatable owner so that SetAutoRenewedValidatorOwnerTx can
+	// be signed. The validator authority is tracked under the txID itself.
+	for role := platform.OwnerRole(0); role.Valid(); role++ {
+		owner, err := tx.CreationOwner(role)
+		if err != nil {
+			// The stake owner is undefined if stake outputs have different
+			// owners. Such a validator cannot rotate its stake owner.
+			continue
+		}
+		b.b.setOwner(platform.AutoRenewedOwnerID(b.txID, role), owner)
+	}
+	return b.baseTx(&tx.BaseTx)
+}
+
+func (b *backendVisitor) SetAutoRenewedValidatorOwnerTx(tx *platform.SetAutoRenewedValidatorOwnerTx) error {
+	b.b.setOwner(platform.AutoRenewedOwnerID(tx.TxID, tx.Role), tx.Owner)
 	return b.baseTx(&tx.BaseTx)
 }
 

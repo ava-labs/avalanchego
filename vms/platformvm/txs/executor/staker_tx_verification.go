@@ -997,7 +997,18 @@ func verifySetAutoRenewedValidatorConfigTx(
 		return nil, ErrStakeTooLong
 	}
 
-	baseTxCreds, err := verifyAuthorization(backend.Fx, sTx, autoRenewedStakerTx.ValidatorAuthority, tx.Auth)
+	// The validator authority may have been rotated by a
+	// SetAutoRenewedValidatorOwnerTx.
+	stakingInfo, err := chainState.GetStakingInfo(validator.SubnetID, validator.NodeID)
+	if err != nil {
+		return nil, fmt.Errorf("getting staking info: %w", err)
+	}
+	validatorAuthority, err := autoRenewedOwner(chainState, autoRenewedStakerTx, stakingInfo, platform.ValidatorAuthorityRole)
+	if err != nil {
+		return nil, err
+	}
+
+	baseTxCreds, err := verifyAuthorization(backend.Fx, sTx, validatorAuthority, tx.Auth)
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
+	"github.com/ava-labs/avalanchego/vms/platformvm/platform"
 )
 
 // preDelegateeRewardSize is the size of codec marshalling
@@ -45,6 +46,14 @@ type validatorMetadata struct {
 	NextPeriod uint64 `v2:"true"`
 	// StakerEndTime is the Unix timestamp, in seconds, when the current cycle ends.
 	StakerEndTime uint64 `v2:"true"`
+
+	// Owner rotation of auto-renewed validators. Each field is the ID of the
+	// latest SetAutoRenewedValidatorOwnerTx for that role, or empty if the
+	// owner from the creation tx is still in effect.
+	ValidationRewardsOwnerTxID ids.ID `v3:"true"`
+	DelegationRewardsOwnerTxID ids.ID `v3:"true"`
+	StakeOwnerTxID             ids.ID `v3:"true"`
+	ValidatorAuthorityTxID     ids.ID `v3:"true"`
 
 	txID        ids.ID
 	lastUpdated time.Time
@@ -102,6 +111,10 @@ type StakingInfo struct {
 	AutoCompoundRewardShares uint32
 	// NextPeriod is the next validation cycle duration, in seconds.
 	NextPeriod uint64
+	// OwnerTxIDs holds, per [platform.OwnerRole], the ID of the latest
+	// SetAutoRenewedValidatorOwnerTx for that role. An empty ID means the owner
+	// from the creation tx is in effect.
+	OwnerTxIDs [platform.NumOwnerRoles]ids.ID
 }
 
 func stakingInfoFromMetadata(vdrMetadata *validatorMetadata) StakingInfo {
@@ -111,6 +124,12 @@ func stakingInfoFromMetadata(vdrMetadata *validatorMetadata) StakingInfo {
 		AccruedDelegateeRewards:  vdrMetadata.AccruedDelegateeRewards,
 		AutoCompoundRewardShares: vdrMetadata.AutoCompoundRewardShares,
 		NextPeriod:               vdrMetadata.NextPeriod,
+		OwnerTxIDs: [platform.NumOwnerRoles]ids.ID{
+			platform.ValidationRewardsOwnerRole: vdrMetadata.ValidationRewardsOwnerTxID,
+			platform.DelegationRewardsOwnerRole: vdrMetadata.DelegationRewardsOwnerTxID,
+			platform.StakeOwnerRole:             vdrMetadata.StakeOwnerTxID,
+			platform.ValidatorAuthorityRole:     vdrMetadata.ValidatorAuthorityTxID,
+		},
 	}
 }
 
@@ -221,6 +240,10 @@ func (vs *validatorState) SetStakingInfo(
 	metadata.AccruedDelegateeRewards = stakingInfo.AccruedDelegateeRewards
 	metadata.AutoCompoundRewardShares = stakingInfo.AutoCompoundRewardShares
 	metadata.NextPeriod = stakingInfo.NextPeriod
+	metadata.ValidationRewardsOwnerTxID = stakingInfo.OwnerTxIDs[platform.ValidationRewardsOwnerRole]
+	metadata.DelegationRewardsOwnerTxID = stakingInfo.OwnerTxIDs[platform.DelegationRewardsOwnerRole]
+	metadata.StakeOwnerTxID = stakingInfo.OwnerTxIDs[platform.StakeOwnerRole]
+	metadata.ValidatorAuthorityTxID = stakingInfo.OwnerTxIDs[platform.ValidatorAuthorityRole]
 
 	vs.addUpdatedTxID(vdrID, subnetID, metadata.txID)
 	return nil
