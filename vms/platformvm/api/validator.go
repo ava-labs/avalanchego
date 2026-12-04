@@ -99,6 +99,10 @@ type PermissionlessValidator struct {
 type AutoRenewedConfig struct {
 	// The owner authorized to modify this validator's config.
 	ValidatorAuthority *Owner `json:"validatorAuthority"`
+	// The owner of the returned stake, if it was rotated by a
+	// SetAutoRenewedValidatorOwnerTx. Omitted while the stake outputs of the
+	// creation tx are in effect.
+	StakeOwner *Owner `json:"stakeOwner,omitempty"`
 	// The duration of the next validation cycle, in seconds.
 	NextPeriod json.Uint64 `json:"nextPeriod"`
 	// Percentage of rewards to auto-compound.

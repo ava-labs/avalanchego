@@ -2766,6 +2766,7 @@ func TestResolveValidatorMetadataCodec(t *testing.T) {
 	var (
 		durangoTime = time.Unix(1000, 0)
 		heliconTime = time.Unix(2000, 0)
+		iglooTime   = time.Unix(3000, 0)
 	)
 
 	tests := []struct {
@@ -2798,6 +2799,16 @@ func TestResolveValidatorMetadataCodec(t *testing.T) {
 			timestamp: heliconTime.Add(time.Second),
 			want:      codecVersion2,
 		},
+		{
+			name:      "between_Helicon_and_Igloo",
+			timestamp: iglooTime.Add(-time.Second),
+			want:      codecVersion2,
+		},
+		{
+			name:      "Igloo_activated",
+			timestamp: iglooTime,
+			want:      codecVersion3,
+		},
 	}
 
 	for _, tt := range tests {
@@ -2806,6 +2817,7 @@ func TestResolveValidatorMetadataCodec(t *testing.T) {
 			s.upgrades = upgrade.Config{
 				DurangoTime: durangoTime,
 				HeliconTime: heliconTime,
+				IglooTime:   iglooTime,
 			}
 
 			s.SetTimestamp(tt.timestamp)

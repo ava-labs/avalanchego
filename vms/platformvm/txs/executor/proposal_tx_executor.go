@@ -442,6 +442,13 @@ func (e *proposalTxExecutor) RewardAutoRenewedValidatorTx(tx *platform.RewardAut
 		return fmt.Errorf("failed to get staking info: %w", err)
 	}
 
+	// Pay out to the owners currently in effect, which may have been rotated
+	// since the validator was created.
+	owners, err := getAutoRenewedOwners(e.onCommitState, uStakerTx, stakingInfo)
+	if err != nil {
+		return fmt.Errorf("getting owners: %w", err)
+	}
+
 	// Build the abort branch (same for both configurations): remove the
 	// validator, return its principal, and undo the optimistic supply mint since
 	// the current cycle's potential reward is not granted on abort.
@@ -449,7 +456,9 @@ func (e *proposalTxExecutor) RewardAutoRenewedValidatorTx(tx *platform.RewardAut
 		return fmt.Errorf("deleting current validator from abort state: %w", err)
 	}
 
-	unstakeUTXOs(uStakerTx, staker.TxID, e.onAbortState)
+	if err := unstakeAutoRenewedUTXOs(uStakerTx, staker.TxID, owners.stake, e.onAbortState); err != nil {
+		return err
+	}
 
 	if err := e.undoSupplyMintOnAbort(staker); err != nil {
 		return err
@@ -457,7 +466,7 @@ func (e *proposalTxExecutor) RewardAutoRenewedValidatorTx(tx *platform.RewardAut
 
 	// Abort: pay accrued validation + all delegatee rewards (the current
 	// cycle's potential reward is forfeited).
-	if err = e.mintRewardOnAbort(uStakerTx, stakingInfo); err != nil {
+	if err = e.mintRewardOnAbort(owners, stakingInfo); err != nil {
 		return fmt.Errorf("minting reward on abort: %w", err)
 	}
 
@@ -467,7 +476,7 @@ func (e *proposalTxExecutor) RewardAutoRenewedValidatorTx(tx *platform.RewardAut
 		// Commit: restake rewards per AutoCompoundRewardShares and start the
 		// next cycle. The validator stays in the set, so its stake is not
 		// returned here.
-		return e.restakeAutoRenewedValidatorOnCommit(uStakerTx, staker, stakingInfo)
+		return e.restakeAutoRenewedValidatorOnCommit(owners, staker, stakingInfo)
 	}
 
 	// Graceful exit (NextPeriod == 0): the validator stops after this cycle and
@@ -477,7 +486,9 @@ func (e *proposalTxExecutor) RewardAutoRenewedValidatorTx(tx *platform.RewardAut
 	}
 
 	// Commit: return the principal. (The abort branch already returned it above.)
-	unstakeUTXOs(uStakerTx, staker.TxID, e.onCommitState)
+	if err := unstakeAutoRenewedUTXOs(uStakerTx, staker.TxID, owners.stake, e.onCommitState); err != nil {
+		return err
+	}
 
 	// Commit: pay all rewards for the cycle — the current potential reward plus
 	// any accrued validation rewards.
@@ -495,7 +506,7 @@ func (e *proposalTxExecutor) RewardAutoRenewedValidatorTx(tx *platform.RewardAut
 	}
 
 	return e.mintRewards(
-		uStakerTx,
+		owners,
 		totalValidationRewards,
 		totalDelegateeRewards,
 		e.onCommitState,
@@ -713,7 +724,7 @@ func (e *proposalTxExecutor) rewardDelegatorTx(uDelegatorTx platform.DelegatorTx
 // auto-renewed validator. This includes accrued validation rewards and
 // all delegatee rewards (accrued + pending).
 func (e *proposalTxExecutor) mintRewardOnAbort(
-	addAutoRenewedValidatorTx *platform.AddAutoRenewedValidatorTx,
+	owners autoRenewedOwners,
 	stakingInfo state.StakingInfo,
 ) error {
 	// DelegateeReward tracks pending commission from completed delegator periods.
@@ -725,7 +736,7 @@ func (e *proposalTxExecutor) mintRewardOnAbort(
 	}
 
 	return e.mintRewards(
-		addAutoRenewedValidatorTx,
+		owners,
 		stakingInfo.AccruedValidationRewards,
 		totalDelegateeRewards,
 		e.onAbortState,
@@ -740,7 +751,7 @@ func (e *proposalTxExecutor) mintRewardOnAbort(
 // UTXOs a prior call already added to the same diff, so a second call would
 // reuse the same (txID, outputIndex) pairs and collide on UTXO IDs.
 func (e *proposalTxExecutor) mintRewards(
-	addAutoRenewedValidatorTx *platform.AddAutoRenewedValidatorTx,
+	owners autoRenewedOwners,
 	validationRewards uint64,
 	delegateeRewards uint64,
 	chainState *state.Diff,
@@ -751,7 +762,7 @@ func (e *proposalTxExecutor) mintRewards(
 
 	// Create UTXOs for validation rewards.
 	if validationRewards > 0 {
-		utxo, err := e.newUTXO(validationRewards, addAutoRenewedValidatorTx.ValidationRewardsOwner(), txID, outputIndexOffset, avaxAsset)
+		utxo, err := e.newUTXO(validationRewards, owners.validationRewards, txID, outputIndexOffset, avaxAsset)
 		if err != nil {
 			return err
 		}
@@ -762,7 +773,7 @@ func (e *proposalTxExecutor) mintRewards(
 
 	// Create UTXOs for delegatee rewards.
 	if delegateeRewards > 0 {
-		utxo, err := e.newUTXO(delegateeRewards, addAutoRenewedValidatorTx.DelegationRewardsOwner(), txID, outputIndexOffset, avaxAsset)
+		utxo, err := e.newUTXO(delegateeRewards, owners.delegationRewards, txID, outputIndexOffset, avaxAsset)
 		if err != nil {
 			return err
 		}
@@ -784,7 +795,7 @@ func (e *proposalTxExecutor) mintRewards(
 //  4. Increases validator weight and accrued rewards by the restaking portion
 //  5. Updates the validator state
 func (e *proposalTxExecutor) restakeAutoRenewedValidatorOnCommit(
-	addAutoRenewedValidatorTx *platform.AddAutoRenewedValidatorTx,
+	owners autoRenewedOwners,
 	validator *state.Staker,
 	stakingInfo state.StakingInfo,
 ) error {
@@ -857,7 +868,7 @@ func (e *proposalTxExecutor) restakeAutoRenewedValidatorOnCommit(
 	}
 
 	if err := e.mintRewards(
-		addAutoRenewedValidatorTx,
+		owners,
 		withdrawingRewards,
 		withdrawingDelegateeRewards,
 		e.onCommitState,
@@ -1036,4 +1047,8 @@ func getNextStakerToReward(chainState state.Chain, tx platform.RewardTx) (*platf
 	}
 
 	return stakerTx, stakerToReward, nil
+}
+
+func (*proposalTxExecutor) SetAutoRenewedValidatorOwnerTx(*platform.SetAutoRenewedValidatorOwnerTx) error {
+	return ErrWrongTxType
 }

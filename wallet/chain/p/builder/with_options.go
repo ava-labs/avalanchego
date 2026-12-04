@@ -350,3 +350,17 @@ func (w *withOptions) NewSetAutoRenewedValidatorConfigTx(
 		common.UnionOptions(w.options, options)...,
 	)
 }
+
+func (w *withOptions) NewSetAutoRenewedValidatorOwnerTx(
+	txID ids.ID,
+	role platform.OwnerRole,
+	owner *secp256k1fx.OutputOwners,
+	options ...common.Option,
+) (*platform.SetAutoRenewedValidatorOwnerTx, error) {
+	return w.builder.NewSetAutoRenewedValidatorOwnerTx(
+		txID,
+		role,
+		owner,
+		common.UnionOptions(w.options, options)...,
+	)
+}

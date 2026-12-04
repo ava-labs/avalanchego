@@ -366,6 +366,19 @@ type Builder interface {
 		period time.Duration,
 		options ...common.Option,
 	) (*platform.SetAutoRenewedValidatorConfigTx, error)
+
+	// NewSetAutoRenewedValidatorOwnerTx creates a transaction to replace one
+	// owner of an existing auto-renewed validator.
+	//
+	// - txID is the transaction ID of the auto-renewed validator to modify.
+	// - role is the owner to replace. The current owner of role must sign.
+	// - owner is the new owner of role.
+	NewSetAutoRenewedValidatorOwnerTx(
+		txID ids.ID,
+		role platform.OwnerRole,
+		owner *secp256k1fx.OutputOwners,
+		options ...common.Option,
+	) (*platform.SetAutoRenewedValidatorOwnerTx, error)
 }
 
 type Backend interface {
@@ -1688,6 +1701,76 @@ func (b *builder) NewSetAutoRenewedValidatorConfigTx(
 		Auth:                     auth,
 		AutoCompoundRewardShares: autoCompoundRewardShares,
 		Period:                   uint64(period / time.Second),
+	}
+	return tx, b.initCtx(tx)
+}
+
+func (b *builder) NewSetAutoRenewedValidatorOwnerTx(
+	txID ids.ID,
+	role platform.OwnerRole,
+	owner *secp256k1fx.OutputOwners,
+	options ...common.Option,
+) (*platform.SetAutoRenewedValidatorOwnerTx, error) {
+	toBurn := map[ids.ID]uint64{}
+	toStake := map[ids.ID]uint64{}
+	ops := common.NewOptions(options)
+
+	auth, err := b.authorize(platform.AutoRenewedOwnerID(txID, role), ops)
+	if err != nil {
+		return nil, fmt.Errorf("authorizing SetAutoRenewedValidatorOwnerTx: %w", err)
+	}
+
+	authComplexity, err := fee.AuthComplexity(auth)
+	if err != nil {
+		return nil, fmt.Errorf("computing auth complexity: %w", err)
+	}
+
+	ownerComplexity, err := fee.OwnerComplexity(owner)
+	if err != nil {
+		return nil, fmt.Errorf("computing owner complexity: %w", err)
+	}
+
+	memo := ops.Memo()
+	memoComplexity := gas.Dimensions{
+		gas.Bandwidth: uint64(len(memo)),
+	}
+
+	complexity, err := fee.IntrinsicSetAutoRenewedValidatorOwnerTxComplexities.Add(
+		&memoComplexity,
+		&authComplexity,
+		&ownerComplexity,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("computing SetAutoRenewedValidatorOwnerTx complexity: %w", err)
+	}
+
+	inputs, outputs, _, err := b.spend(
+		toBurn,
+		toStake,
+		0,
+		complexity,
+		nil,
+		ops,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("spending for SetAutoRenewedValidatorOwnerTx: %w", err)
+	}
+
+	utils.Sort(owner.Addrs)
+	tx := &platform.SetAutoRenewedValidatorOwnerTx{
+		BaseTx: platform.BaseTx{
+			BaseTx: avax.BaseTx{
+				NetworkID:    b.context.NetworkID,
+				BlockchainID: constants.PlatformChainID,
+				Ins:          inputs,
+				Outs:         outputs,
+				Memo:         memo,
+			},
+		},
+		TxID:  txID,
+		Role:  role,
+		Auth:  auth,
+		Owner: owner,
 	}
 	return tx, b.initCtx(tx)
 }
