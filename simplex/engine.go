@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ava-labs/simplex/simplex"
 	"go.uber.org/zap"
 
+	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
@@ -20,8 +20,8 @@ import (
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/utils/logging"
 
+	simplexcommon "github.com/ava-labs/avalanchego/graft/simplex/common"
 	simplexparams "github.com/ava-labs/avalanchego/snow/consensus/simplex"
-	simplexcommon "github.com/ava-labs/simplex/common"
 )
 
 var _ common.Engine = (*Engine)(nil)
@@ -127,7 +127,7 @@ func newEngineWithSignerVerifier(ctx context.Context, config *Config, signer BLS
 		MaxRebroadcastWait: config.Params.MaxRebroadcastWait,
 		QCDeserializer:     qcDeserializer,
 		Logger:             config.Log,
-		ID:                 config.Ctx.NodeID[:],
+		ID:                 simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID),
 		Signer:             &signer,
 		Verifier:           &verifier,
 		BlockDeserializer:  blockDeserializer,
@@ -214,7 +214,7 @@ func (e *Engine) Simplex(ctx context.Context, nodeID ids.NodeID, msg *p2p.Simple
 		return nil
 	}
 
-	return e.epoch.HandleMessage(simplexMsg, nodeID[:])
+	return e.epoch.HandleMessage(simplexMsg, simplexcommon.NodeIDFromAvalancheID(nodeID))
 }
 
 func (e *Engine) p2pToSimplexMessage(ctx context.Context, msg *p2p.Simplex) (*simplexcommon.Message, error) {
@@ -241,6 +241,12 @@ func (e *Engine) p2pToSimplexMessage(ctx context.Context, msg *p2p.Simplex) (*si
 		return replicationRequestFromP2P(msg.GetReplicationRequest()), nil
 	case msg.GetReplicationResponse() != nil:
 		return replicationResponseFromP2P(ctx, msg.GetReplicationResponse(), e.blockDeserializer, e.quorumDeserializer)
+	case msg.GetBlockDigestRequest() != nil:
+		return blockDigestRequestFromP2P(msg.GetBlockDigestRequest())
+	case msg.GetAuxiliaryInfo() != nil:
+		return auxiliaryInfoFromP2P(msg.GetAuxiliaryInfo()), nil
+	case msg.GetEpochTransitionApproval() != nil:
+		return epochTransitionApprovalFromP2P(msg.GetEpochTransitionApproval())
 	default:
 		return nil, errUnknownMessageType
 	}
