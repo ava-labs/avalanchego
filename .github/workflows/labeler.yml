@@ -1,6 +1,6 @@
 name: Label PRs by changed paths
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 jobs:
