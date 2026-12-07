@@ -41,10 +41,10 @@ import (
 	"github.com/ava-labs/avalanchego/utils/logging/loggingtest"
 	"github.com/ava-labs/avalanchego/vms/evm/saetest"
 	"github.com/ava-labs/avalanchego/vms/evm/statesync/statesynctest"
-	evmtypes "github.com/ava-labs/avalanchego/vms/evm/types"
 
 	handlerstats "github.com/ava-labs/avalanchego/graft/evm/sync/handlers/stats"
 	leafproto "github.com/ava-labs/avalanchego/vms/evm/statesync/hashdb"
+	evmtypes "github.com/ava-labs/avalanchego/vms/evm/types"
 )
 
 const testRequestSize = 1024
