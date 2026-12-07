@@ -73,8 +73,8 @@ var (
 	deprecatedKeys = map[string]string{
 		SystemTrackerRequiredAvailableDiskSpaceKey:         fmt.Sprintf("Use %s instead", SystemTrackerRequiredAvailableDiskSpacePercentageKey),
 		SystemTrackerWarningThresholdAvailableDiskSpaceKey: fmt.Sprintf("Use %s instead", SystemTrackerWarningAvailableDiskSpacePercentageKey),
-		DBPathKey:       fmt.Sprintf("Use %s instead to set all paths, and place database in {dataDir}/db", DataDirKey),
-		ChainDataDirKey: fmt.Sprintf("Use %s instead to set all paths, and place chain data in {dataDir}/chainDataDir", DataDirKey),
+		DBPathKey:       fmt.Sprintf("This will be removed in v1.15.0. Use %s instead to set all paths, and place database in {dataDir}/db", DataDirKey),
+		ChainDataDirKey: fmt.Sprintf("This will be removed in v1.15.0. Use %s instead to set all paths, and place chain data in {dataDir}/chainDataDir", DataDirKey),
 	}
 
 	errConflictingACPOpinion                  = errors.New("supporting and objecting to the same ACP")
