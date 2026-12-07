@@ -4,8 +4,12 @@
 package staking
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
 	"math/big"
 	"testing"
 
@@ -20,6 +24,45 @@ var largeRSAKeyCert []byte
 func TestParseCheckLargeCert(t *testing.T) {
 	_, err := ParseCertificate(largeRSAKeyCert)
 	require.ErrorIs(t, err, ErrCertificateTooLarge)
+}
+
+func TestParseTLSCertificate(t *testing.T) {
+	require := require.New(t)
+
+	caKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(err)
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(err)
+	// A leaf signed by a post-quantum CA.
+	template := &x509.Certificate{SerialNumber: big.NewInt(1)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, leafKey.Public(), caKey)
+	require.NoError(err)
+
+	_, err = ParseCertificate(der)
+	require.ErrorIs(err, ErrCertificateTooLarge)
+	cert, err := ParseTLSCertificate(der)
+	require.NoError(err)
+	require.Equal(leafKey.Public(), cert.PublicKey)
+}
+
+func TestParseTLSCertificateMLDSAKey(t *testing.T) {
+	require := require.New(t)
+
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(err)
+	leafKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(err)
+	template := &x509.Certificate{SerialNumber: big.NewInt(1)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, leafKey.Public(), caKey)
+	require.NoError(err)
+	// Small enough for a block, so only its key's type keeps it out of one.
+	require.LessOrEqual(len(der), MaxCertificateLen)
+
+	_, err = ParseCertificate(der)
+	require.ErrorIs(err, ErrUnknownPublicKeyAlgorithm)
+	cert, err := ParseTLSCertificate(der)
+	require.NoError(err)
+	require.True(leafKey.PublicKey().Equal(cert.PublicKey))
 }
 
 func BenchmarkParse(b *testing.B) {

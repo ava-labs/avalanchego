@@ -343,7 +343,7 @@ func (n *Node) EnsureNodeID() error {
 	if err != nil {
 		return stacktrace.Errorf("failed to ensure node ID: failed to load tls cert: %w", err)
 	}
-	stakingCert, err := staking.ParseCertificate(tlsCert.Leaf.Raw)
+	stakingCert, err := staking.ParseTLSCertificate(tlsCert.Leaf.Raw)
 	if err != nil {
 		return stacktrace.Errorf("failed to ensure node ID: failed to parse staking cert: %w", err)
 	}

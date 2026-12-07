@@ -6,6 +6,7 @@ package staking
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"errors"
 )
@@ -36,7 +37,19 @@ func CheckSignature(cert *Certificate, msg []byte, signature []byte) error {
 			return ErrECDSAVerificationFailure
 		}
 		return nil
+	case *mldsa.PublicKey:
+		return mldsa.Verify(pub, hashed, signature, nil)
 	default:
 		return ErrUnsupportedAlgorithm
 	}
+}
+
+// SignerOpts returns the options [signer] signs a SHA-256 digest with, for
+// [CheckSignature] to verify. ML-DSA signs messages, not digests, so it signs
+// the digest as its message.
+func SignerOpts(signer crypto.Signer) crypto.SignerOpts {
+	if _, ok := signer.Public().(*mldsa.PublicKey); ok {
+		return &mldsa.Options{}
+	}
+	return crypto.SHA256
 }

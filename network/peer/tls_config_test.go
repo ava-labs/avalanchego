@@ -6,6 +6,7 @@ package peer_test
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
@@ -107,6 +108,15 @@ func TestValidateCertificate(t *testing.T) {
 				ecCert := makeCert(t, ecKey, &ecKey.PublicKey)
 
 				return tls.ConnectionState{PeerCertificates: []*x509.Certificate{ecCert}}
+			},
+		},
+		{
+			description: "ML-DSA cert",
+			input: func(t *testing.T) tls.ConnectionState {
+				key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+				require.NoError(t, err)
+
+				return tls.ConnectionState{PeerCertificates: []*x509.Certificate{makeCert(t, key, key.Public())}}
 			},
 		},
 		{

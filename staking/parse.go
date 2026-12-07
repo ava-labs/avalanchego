@@ -7,6 +7,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"encoding/asn1"
 	"errors"
@@ -21,7 +22,13 @@ import (
 )
 
 const (
+	// MaxCertificateLen bounds the certificate in a proposervm block, so
+	// raising it changes which blocks are valid.
 	MaxCertificateLen = 2 * units.KiB
+	// MaxTLSCertificateLen bounds the staking certificate a node presents in
+	// the TLS handshake. It leaves room for a leaf signed by a post-quantum CA:
+	// an ML-DSA-87 signature alone is 4,627 bytes.
+	MaxTLSCertificateLen = 8 * units.KiB
 
 	allowedRSASmallModulusLen     = 2048
 	allowedRSALargeModulusLen     = 4096
@@ -29,7 +36,7 @@ const (
 )
 
 var (
-	ErrCertificateTooLarge                   = fmt.Errorf("staking: certificate length is greater than %d", MaxCertificateLen)
+	ErrCertificateTooLarge                   = errors.New("staking: certificate is too large")
 	ErrMalformedCertificate                  = errors.New("staking: malformed certificate")
 	ErrMalformedTBSCertificate               = errors.New("staking: malformed tbs certificate")
 	ErrMalformedVersion                      = errors.New("staking: malformed version")
@@ -50,6 +57,7 @@ var (
 	ErrUnsupportedRSAPublicExponent          = errors.New("staking: unsupported RSA public exponent")
 	ErrFailedUnmarshallingEllipticCurvePoint = errors.New("staking: failed to unmarshal elliptic curve point")
 	ErrUnknownPublicKeyAlgorithm             = errors.New("staking: unknown public key algorithm")
+	ErrInvalidMLDSAPublicKey                 = errors.New("staking: invalid ML-DSA public key")
 )
 
 // ParseCertificate parses a single certificate from the given ASN.1.
@@ -59,8 +67,31 @@ var (
 //
 // Ref: https://github.com/golang/go/blob/go1.19.12/src/crypto/x509/parser.go#L789-L968
 func ParseCertificate(bytes []byte) (*Certificate, error) {
-	if len(bytes) > MaxCertificateLen {
-		return nil, ErrCertificateTooLarge
+	return parseCertificate(bytes, blockCertificate)
+}
+
+// ParseTLSCertificate is [ParseCertificate] for a certificate a node presents
+// in the TLS handshake: of up to [MaxTLSCertificateLen], and holding an RSA,
+// ECDSA or ML-DSA key.
+func ParseTLSCertificate(bytes []byte) (*Certificate, error) {
+	return parseCertificate(bytes, tlsCertificate)
+}
+
+// certificateRules is what a certificate may be. A proposervm block keeps the
+// original rules, since loosening them changes which blocks are valid.
+type certificateRules struct {
+	maxLen     int
+	allowMLDSA bool
+}
+
+var (
+	blockCertificate = certificateRules{maxLen: MaxCertificateLen}
+	tlsCertificate   = certificateRules{maxLen: MaxTLSCertificateLen, allowMLDSA: true}
+)
+
+func parseCertificate(bytes []byte, rules certificateRules) (*Certificate, error) {
+	if len(bytes) > rules.maxLen {
+		return nil, fmt.Errorf("%w: %d bytes, more than %d", ErrCertificateTooLarge, len(bytes), rules.maxLen)
 	}
 
 	input := cryptobyte.String(bytes)
@@ -113,7 +144,7 @@ func ParseCertificate(bytes []byte) (*Certificate, error) {
 	if !input.ReadASN1BitString(&spk) {
 		return nil, ErrMalformedSubjectPublicKey
 	}
-	publicKey, err := parsePublicKey(pkAI, spk)
+	publicKey, err := parsePublicKey(pkAI, spk, rules.allowMLDSA)
 	return &Certificate{
 		Raw:       bytes,
 		PublicKey: publicKey,
@@ -121,7 +152,7 @@ func ParseCertificate(bytes []byte) (*Certificate, error) {
 }
 
 // Ref: https://github.com/golang/go/blob/go1.19.12/src/crypto/x509/parser.go#L215-L306
-func parsePublicKey(oid asn1.ObjectIdentifier, publicKey asn1.BitString) (crypto.PublicKey, error) {
+func parsePublicKey(oid asn1.ObjectIdentifier, publicKey asn1.BitString, allowMLDSA bool) (crypto.PublicKey, error) {
 	der := cryptobyte.String(publicKey.RightAlign())
 	switch {
 	case oid.Equal(oidPublicKeyRSA):
@@ -151,8 +182,29 @@ func parsePublicKey(oid asn1.ObjectIdentifier, publicKey asn1.BitString) (crypto
 			X:     x,
 			Y:     y,
 		}, nil
-	default:
+	}
+
+	params, ok := mldsaParameters(oid)
+	if !ok || !allowMLDSA {
 		return nil, ErrUnknownPublicKeyAlgorithm
+	}
+	pub, err := mldsa.NewPublicKey(params, publicKey.RightAlign())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidMLDSAPublicKey, err)
+	}
+	return pub, nil
+}
+
+func mldsaParameters(oid asn1.ObjectIdentifier) (mldsa.Parameters, bool) {
+	switch {
+	case oid.Equal(oidPublicKeyMLDSA44):
+		return mldsa.MLDSA44(), true
+	case oid.Equal(oidPublicKeyMLDSA65):
+		return mldsa.MLDSA65(), true
+	case oid.Equal(oidPublicKeyMLDSA87):
+		return mldsa.MLDSA87(), true
+	default:
+		return mldsa.Parameters{}, false
 	}
 }
 

@@ -5,6 +5,7 @@ package peer
 
 import (
 	"crypto"
+	"crypto/mldsa"
 	"net/netip"
 	"testing"
 	"time"
@@ -24,6 +25,10 @@ func TestSignedIpVerify(t *testing.T) {
 	tlsKey1 := tlsCert1.PrivateKey.(crypto.Signer)
 	blsKey1, err := localsigner.New()
 	require.NoError(t, err)
+
+	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(t, err)
+	mldsaCert := &staking.Certificate{PublicKey: mldsaKey.Public()}
 
 	tlsCert2, err := staking.NewTLSCert()
 	require.NoError(t, err)
@@ -64,6 +69,18 @@ func TestSignedIpVerify(t *testing.T) {
 			tlsSigner:    tlsKey1,
 			blsSigner:    blsKey1,
 			expectedCert: cert1,
+			ip: UnsignedIP{
+				AddrPort:  addrPort,
+				Timestamp: uint64(now.Unix()),
+			},
+			maxTimestamp: now,
+			expectedErr:  nil,
+		},
+		{
+			name:         "valid ML-DSA",
+			tlsSigner:    mldsaKey,
+			blsSigner:    blsKey1,
+			expectedCert: mldsaCert,
 			ip: UnsignedIP{
 				AddrPort:  addrPort,
 				Timestamp: uint64(now.Unix()),

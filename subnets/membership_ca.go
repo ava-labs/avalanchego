@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
@@ -267,13 +268,16 @@ func (c *MembershipCA) intermediates(certs []*x509.Certificate) *x509.CertPool {
 }
 
 // isAllowedCAKey bounds the cost of checking signatures with a peer-sent
-// CA key. In addition to the staking keys, allow P-384, common among CAs.
+// CA key. In addition to the staking keys, allow P-384, common among CAs. An
+// ML-DSA check costs the same for every key of a parameter set.
 func isAllowedCAKey(cert *x509.Certificate) bool {
 	switch key := cert.PublicKey.(type) {
 	case *ecdsa.PublicKey:
 		return key.Curve == elliptic.P256() || key.Curve == elliptic.P384()
 	case *rsa.PublicKey:
 		return staking.ValidateRSAPublicKeyIsWellFormed(key) == nil
+	case *mldsa.PublicKey:
+		return true
 	default:
 		return false
 	}
