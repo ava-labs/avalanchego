@@ -52,6 +52,7 @@ graft_go_test(
         "firewood_syncer_test.go",
         "sync_test.go",
         "trie_sync_stats_test.go",
+        "trie_sync_tasks_test.go",
     ],
     embed = [":evmstate"],
     deps = [

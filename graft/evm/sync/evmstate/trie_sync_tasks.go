@@ -6,6 +6,7 @@ package evmstate
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core/rawdb"
@@ -32,7 +33,7 @@ type syncTask interface {
 
 	// callbacks used to form a LeafSyncTask
 	OnStart() (bool, error)
-	OnLeafs(ctx context.Context, db ethdb.KeyValueWriter, keys, vals [][]byte) error
+	OnLeafs(ctx context.Context, db ethdb.Batch, keys, vals [][]byte) error
 	OnFinish() error
 }
 
@@ -60,7 +61,7 @@ func (m *mainTrieTask) OnFinish() error {
 	return m.sync.onMainTrieFinished()
 }
 
-func (m *mainTrieTask) OnLeafs(ctx context.Context, db ethdb.KeyValueWriter, keys, vals [][]byte) error {
+func (m *mainTrieTask) OnLeafs(ctx context.Context, batch ethdb.Batch, keys, vals [][]byte) error {
 	codeHashes := make([]common.Hash, 0)
 	// loop over the keys, decode them as accounts, then check for any
 	// storage or code we need to sync as well.
@@ -72,7 +73,7 @@ func (m *mainTrieTask) OnLeafs(ctx context.Context, db ethdb.KeyValueWriter, key
 		}
 
 		// persist the account data
-		writeAccountSnapshot(db, accountHash, acc)
+		writeAccountSnapshot(batch, accountHash, acc)
 
 		// check if this account has storage root that we need to fetch
 		if acc.Root != (common.Hash{}) && acc.Root != types.EmptyRootHash {
@@ -147,15 +148,23 @@ func (s *storageTrieTask) OnFinish() error {
 	return s.sync.onStorageTrieFinished(s.root)
 }
 
-func (s *storageTrieTask) OnLeafs(ctx context.Context, db ethdb.KeyValueWriter, keys, vals [][]byte) error {
-	// persists the trie leafs to the snapshot for all accounts associated with this root
-	for _, account := range s.accounts {
-		// Check context cancellation before processing each account to allow early exit during shutdown.
+func (s *storageTrieTask) OnLeafs(ctx context.Context, batch ethdb.Batch, keys, vals [][]byte) error {
+	// accounts MUST be written backwards, since any resume only looks at the first account's snapshot.
+	// Writes MUST be batched because batch grows proportional to `len(accounts) * len(keys)`
+	for _, account := range slices.Backward(s.accounts) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+
 		for i, key := range keys {
-			rawdb.WriteStorageSnapshot(db, account, common.BytesToHash(key), vals[i])
+			rawdb.WriteStorageSnapshot(batch, account, common.BytesToHash(key), vals[i])
+		}
+
+		if batch.ValueSize() > int(s.sync.batchSize) {
+			if err := batch.Write(); err != nil {
+				return err
+			}
+			batch.Reset()
 		}
 	}
 	return nil

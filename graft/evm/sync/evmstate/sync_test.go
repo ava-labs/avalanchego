@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"math/rand"
 	"sync/atomic"
 	"testing"
@@ -23,6 +25,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/ava-labs/avalanchego/codec"
+	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/graft/evm/core/state/snapshot"
 	"github.com/ava-labs/avalanchego/graft/evm/customrawdb"
 	"github.com/ava-labs/avalanchego/graft/evm/message"
@@ -36,7 +39,9 @@ import (
 	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/logging/loggingtest"
+	"github.com/ava-labs/avalanchego/vms/evm/saetest"
 	"github.com/ava-labs/avalanchego/vms/evm/statesync/statesynctest"
+	evmtypes "github.com/ava-labs/avalanchego/vms/evm/types"
 
 	handlerstats "github.com/ava-labs/avalanchego/graft/evm/sync/handlers/stats"
 	leafproto "github.com/ava-labs/avalanchego/vms/evm/statesync/hashdb"
@@ -49,6 +54,7 @@ var errInterrupted = errors.New("interrupted sync")
 type syncTest struct {
 	ctx               context.Context
 	prepareForTest    func(t *testing.T, r *rand.Rand) (clientDB state.Database, serverDB state.Database, syncRoot common.Hash)
+	afterSetup        func()
 	expectedError     error
 	GetLeafsIntercept func(message.LeafsRequest, message.LeafsResponse) (message.LeafsResponse, error)
 	GetCodeIntercept  func([]common.Hash, [][]byte) ([][]byte, error)
@@ -92,6 +98,10 @@ func testSync(t *testing.T, test syncTest, c codec.Manager, leafReqType message.
 	)
 	require.NoError(t, err, "failed to create state syncer")
 
+	if test.afterSetup != nil {
+		test.afterSetup()
+	}
+
 	// Run both syncers concurrently and wait for the first error.
 	eg, egCtx := errgroup.WithContext(ctx)
 	eg.Go(func() error { return codeSyncer.Sync(egCtx) })
@@ -100,7 +110,6 @@ func testSync(t *testing.T, test syncTest, c codec.Manager, leafReqType message.
 	err = eg.Wait()
 	require.ErrorIs(t, err, test.expectedError, "unexpected error during sync")
 
-	// Only assert database consistency if the sync was expected to succeed.
 	if test.expectedError != nil {
 		return
 	}
@@ -649,4 +658,55 @@ func TestSyncOverProtoLeafProtocol(t *testing.T) {
 	require.NoError(t, stateSyncer.Sync(ctx))
 
 	assertDBConsistency(t, root, clientDB, serverDB)
+}
+
+func TestResumeSyncSharedStorageTrie(t *testing.T) {
+	t.Parallel()
+	messagetest.ForEachCodec(t, func(c codec.Manager, leafReqType message.LeafsRequestType) {
+		r := rand.New(rand.NewSource(1))
+		serverDB := state.NewDatabase(rawdb.NewMemoryDatabase())
+
+		sharedRoot, _, _ := synctest.GenerateIndependentTrie(t, r, serverDB.TrieDB(), 500, common.HashLength)
+		root, _ := synctest.FillAccounts(t, r, serverDB, common.Hash{}, 20, func(_ *testing.T, index int, _ common.Address, account types.StateAccount, _ state.Trie) types.StateAccount {
+			if index >= 5 && index < 10 {
+				account.Root = sharedRoot
+			}
+			return account
+		})
+		prepare := func(clientDB state.Database) func(*testing.T, *rand.Rand) (state.Database, state.Database, common.Hash) {
+			return func(*testing.T, *rand.Rand) (state.Database, state.Database, common.Hash) {
+				return clientDB, serverDB, root
+			}
+		}
+
+		// The number of database writes made by a full sync, excluding those
+		// made while constructing the syncers.
+		numWrites := func() int {
+			t.Helper()
+			fdb := saetest.NewFlakyDB(memdb.New(), math.MaxInt)
+			testSync(t, syncTest{
+				prepareForTest: prepare(state.NewDatabase(evmtypes.NewEthDB(fdb))),
+				afterSetup:     func() { fdb.SetFailAfter(math.MaxInt) }, // Resets the call count.
+			}, c, leafReqType)
+			return fdb.Calls()
+		}()
+
+		// The exact db write where some values for a storage root are written is unknown.
+		for failAfter := range numWrites {
+			t.Run(fmt.Sprintf("failAfter=%d", failAfter), func(t *testing.T) {
+				t.Parallel()
+
+				fdb := saetest.NewFlakyDB(memdb.New(), math.MaxInt)
+				clientDB := state.NewDatabase(evmtypes.NewEthDB(fdb))
+				testSync(t, syncTest{
+					prepareForTest: prepare(clientDB),
+					afterSetup:     func() { fdb.SetFailAfter(failAfter) }, // Setup writes are exempt.
+					expectedError:  saetest.ErrInjected,
+				}, c, leafReqType)
+
+				fdb.SetFailAfter(math.MaxInt) // "Restart": same persisted data, no fault.
+				testSync(t, syncTest{prepareForTest: prepare(clientDB)}, c, leafReqType)
+			})
+		}
+	})
 }
