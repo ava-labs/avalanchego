@@ -293,9 +293,11 @@ func withGasTarget(g gas.Gas) sutOption {
 	})
 }
 
-func withMinDelayTarget(ms uint64) sutOption {
+// withMinDelayTarget sets the ACP-226 minimum block delay (ms) the VM votes
+// for; nil is no vote.
+func withMinDelayTarget(ms *uint64) sutOption {
 	return options.Func[sutConfig](func(c *sutConfig) {
-		c.vmConfig.MinDelayTarget = &ms
+		c.vmConfig.MinDelayTarget = ms
 	})
 }
 
@@ -1610,7 +1612,8 @@ func TestDynamicTargetExponent(t *testing.T) {
 }
 
 // TestDynamicMinDelayExcess asserts that a built block's MinDelayExcess moves
-// toward the node's ACP-226 vote, and holds at the initial value with no vote.
+// toward the builder's ACP-226 vote, and that a node that doesn't vote accepts
+// the block.
 func TestDynamicMinDelayExcess(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1618,35 +1621,37 @@ func TestDynamicMinDelayExcess(t *testing.T) {
 		want    dynamic.DelayExponent
 	}{
 		{
-			name: "unset",
+			name: "no_vote",
 			want: dynamic.InitialDelayExponent,
 		},
 		{
-			name:    "votes_up",
-			desired: new(uint64(4000)), // above the ~2000ms initial
+			name:    "vote_up",
+			desired: new(uint64(4000)), // above the 2000ms initial delay
 			want:    dynamic.InitialDelayExponent.Toward(new(dynamic.DesiredDelayExponent(4000))),
 		},
 		{
-			name:    "votes_down",
-			desired: new(uint64(1000)), // below the ~2000ms initial
+			name:    "vote_down",
+			desired: new(uint64(1000)), // below the 2000ms initial delay
 			want:    dynamic.InitialDelayExponent.Toward(new(dynamic.DesiredDelayExponent(1000))),
 		},
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			key := txtest.NewKey(t)
 			timeOpt, _ := withVMTime(testStartTime)
 			opts := []sutOption{withMaxAllocFor(key.EthAddress()), timeOpt}
-			if test.desired != nil {
-				opts = append(opts, withMinDelayTarget(*test.desired))
-			}
-			ctx, sut := newSUT(t, opts...)
-			w := newWallet(key, sut.ctx, sut.Client)
+			var (
+				ctx, builder = newSUT(t, append(opts, withMinDelayTarget(tt.desired))...)
+				_, verifier  = newSUT(t, opts...)
+			)
+			w := newWallet(key, builder.ctx, builder.Client)
 
-			blk := sut.issueAndExecute(ctx, t, w.newMinimalTx(t))
+			blk := builder.issueAndExecute(ctx, t, w.newMinimalTx(t))
+			verifier.ParseVerifyAccept(ctx, t, blk)
+
 			he := customtypes.GetHeaderExtra(blk.Header())
 			require.NotNilf(t, he.MinDelayExcess, "%T.MinDelayExcess", he)
-			assert.Equalf(t, test.want, dynamic.DelayExponent(*he.MinDelayExcess), "%T.MinDelayExcess", he)
+			assert.Equalf(t, tt.want, dynamic.DelayExponent(*he.MinDelayExcess), "%T.MinDelayExcess", he)
 		})
 	}
 }
