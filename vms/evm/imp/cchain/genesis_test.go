@@ -302,6 +302,12 @@ func TestParseGenesis(t *testing.T) {
 			genesis: `{"config":{"chainId":43112},"gasLimit":"0x0","difficulty":"0x0","alloc":{},"blobGasUsed":"0x0"}`,
 			wantErr: testerr.Is(errNonNilGenesisBlobGasUsed),
 		},
+		{
+			name:    "predates_initially_active_helicon",
+			ctx:     localCtx,
+			genesis: `{"config":{"chainId":43112},"gasLimit":"0x0","difficulty":"0x0","alloc":{},"timestamp":"0x0"}`,
+			wantErr: testerr.Is(errGenesisPredatesHelicon),
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -435,6 +441,7 @@ func TestWriteGenesis(t *testing.T) {
 		"config":{
 			"chainId":2
 		},
+		"timestamp":"0x5FCB13D0",
 		"gasLimit":"0x0",
 		"difficulty":"0x0",
 		"alloc":{}
@@ -442,7 +449,6 @@ func TestWriteGenesis(t *testing.T) {
 	var (
 		latest       = upgradetest.GetConfig(upgrade.Latest)
 		localGenesis = avalanchegenesis.LocalConfig.CChainGenesis
-		fujiGenesis  = avalanchegenesis.FujiConfig.CChainGenesis
 	)
 	type spec struct {
 		upgrades upgrade.Config
@@ -484,7 +490,7 @@ func TestWriteGenesis(t *testing.T) {
 			},
 			restart: spec{
 				upgrades: latest,
-				genesis:  fujiGenesis,
+				genesis:  emptyGenesis,
 			},
 			wantErr: errIsType[*core.GenesisMismatchError](),
 		},
