@@ -4,7 +4,6 @@
 package simplex_test
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
+	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zapcore"
 
@@ -23,13 +23,13 @@ import (
 // TestReplication tests the replication process of a node that
 // is behind the rest of the network by less than maxRoundWindow.
 func TestBasicReplication(t *testing.T) {
-	nodes := []common.NodeID{{1}, {2}, {3}, []byte("lagging")}
+	nodes := ShortIDs(4)
 
 	for i := range 3 * simplex.DefaultMaxRoundWindow {
 		testName := fmt.Sprintf("Basic replication_of_%d_blocks", i)
 
 		// lagging node cannot be the leader after node disconnects
-		isLaggingNodeLeader := bytes.Equal(simplex.LeaderForRound(nodes, uint64(i)), nodes[3])
+		isLaggingNodeLeader := simplex.LeaderForRound(nodes, uint64(i)) == nodes[3]
 		if isLaggingNodeLeader {
 			continue
 		}
@@ -78,7 +78,7 @@ func testReplication(t *testing.T, startSeq uint64, nodes []common.NodeID) {
 // has been sent a different block by one node, however the rest of the network
 // notarizes a different block for the same round
 func TestReplicationAdversarialNode(t *testing.T) {
-	nodes := []common.NodeID{{1}, {2}, {3}, []byte("lagging")}
+	nodes := ShortIDs(4)
 	quorum := common.Quorum(len(nodes))
 	net := testutil.NewControlledNetwork(t, nodes)
 
@@ -148,7 +148,7 @@ func TestReplicationAdversarialNode(t *testing.T) {
 // a lagging node and the rest of the network correctly propagate missing
 // finalizations and index all blocks.
 func TestRebroadcastingWithReplication(t *testing.T) {
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	net := testutil.NewControlledNetwork(t, nodes)
 
 	newNodeConfig := func(from common.NodeID) *testutil.TestNodeConfig {
@@ -189,7 +189,7 @@ func TestRebroadcastingWithReplication(t *testing.T) {
 
 	// normal nodes continue to make progress
 	for i := uint64(1); i < numNotarizations; i++ {
-		emptyRound := bytes.Equal(simplex.LeaderForRound(nodes, i), laggingNode.E.ID)
+		emptyRound := simplex.LeaderForRound(nodes, i) == laggingNode.E.ID
 		if emptyRound {
 			net.AdvanceWithoutLeader(i, laggingNode.E.ID)
 			missedSeqs++
@@ -256,10 +256,10 @@ func TestRebroadcastingWithReplication(t *testing.T) {
 // many empty notarizations in a row.
 // This test sometimes takes > 30 sec
 func TestReplicationEmptyNotarizations(t *testing.T) {
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}, {5}, {6}}
+	nodes := ShortIDs(6)
 
 	for endRound := uint64(2); endRound <= 2*simplex.DefaultMaxRoundWindow; endRound++ {
-		isLaggingNodeLeader := bytes.Equal(simplex.LeaderForRound(nodes, endRound), nodes[5])
+		isLaggingNodeLeader := simplex.LeaderForRound(nodes, endRound) == nodes[5]
 		if isLaggingNodeLeader {
 			continue
 		}
@@ -350,7 +350,7 @@ func testReplicationEmptyNotarizations(t *testing.T, nodes []common.NodeID, endR
 // TestReplicationStartsBeforeCurrentRound tests the replication process of a node that
 // starts replicating in the middle of the current round.
 func TestReplicationStartsBeforeCurrentRound(t *testing.T) {
-	nodes := []common.NodeID{{1}, {2}, {3}, []byte("lagging")}
+	nodes := ShortIDs(4)
 	quorum := common.Quorum(len(nodes))
 	net := testutil.NewControlledNetwork(t, nodes)
 	startSeq := uint64(simplex.DefaultMaxRoundWindow + 3)
@@ -413,7 +413,7 @@ func TestReplicationStartsBeforeCurrentRound(t *testing.T) {
 func TestReplicationFutureFinalization(t *testing.T) {
 	// send a block, then simultaneously send a finalization for the block
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	quorum := common.Quorum(len(nodes))
 
 	conf, _, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[1], testutil.NewNoopComm(nodes), bb)
@@ -465,12 +465,12 @@ func TestReplicationFutureFinalization(t *testing.T) {
 // and the rest of the nodes continue to make progress for another `endDisconnect - startDisconnect` blocks.
 // The lagging node reconnects and the after the next `finalization` is sent, the lagging node catches up to the latest height.
 func TestReplicationAfterNodeDisconnects(t *testing.T) {
-	nodes := []common.NodeID{{1}, {2}, {3}, []byte("lagging")}
+	nodes := ShortIDs(4)
 
 	for startDisconnect := uint64(0); startDisconnect <= 5; startDisconnect++ {
 		for endDisconnect := uint64(10); endDisconnect <= 20; endDisconnect++ {
 			// lagging node cannot be the leader after node disconnects
-			isLaggingNodeLeader := bytes.Equal(simplex.LeaderForRound(nodes, endDisconnect), nodes[3])
+			isLaggingNodeLeader := simplex.LeaderForRound(nodes, endDisconnect) == nodes[3]
 			if isLaggingNodeLeader {
 				continue
 			}
@@ -517,7 +517,7 @@ func testReplicationAfterNodeDisconnects(t *testing.T, nodes []common.NodeID, st
 
 	// lagging node disconnects
 	net.Disconnect(laggingNode.E.ID)
-	isLaggingNodeLeader := bytes.Equal(simplex.LeaderForRound(nodes, startDisconnect), laggingNode.E.ID)
+	isLaggingNodeLeader := simplex.LeaderForRound(nodes, startDisconnect) == laggingNode.E.ID
 	if isLaggingNodeLeader {
 		net.TriggerLeaderBlockBuilder(startDisconnect)
 	}
@@ -525,7 +525,7 @@ func testReplicationAfterNodeDisconnects(t *testing.T, nodes []common.NodeID, st
 	missedSeqs := uint64(0)
 	// normal nodes continue to make progress
 	for i := startDisconnect; i < endDisconnect; i++ {
-		emptyRound := bytes.Equal(simplex.LeaderForRound(nodes, i), nodes[3])
+		emptyRound := simplex.LeaderForRound(nodes, i) == nodes[3]
 		if emptyRound {
 			net.AdvanceWithoutLeader(i, laggingNode.E.ID)
 			missedSeqs++
@@ -595,8 +595,8 @@ func TestReplicationStuckInProposingBlock(t *testing.T) {
 
 	tbb := testutil.NewTestBlockBuilder()
 	bb := testutil.NewTestControlledBlockBuilder(t)
-	bb.TestBlockBuilder = *tbb
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	bb.TestBlockBuilder = tbb
+	nodes := ShortIDs(4)
 	blocks := createBlocks(t, nodes, 5)
 
 	quorum := common.Quorum(len(nodes))
@@ -623,7 +623,7 @@ func TestReplicationStuckInProposingBlock(t *testing.T) {
 	require.NoError(t, e.Start())
 
 	bb.TriggerNewBlock()
-	notarizeAndFinalizeRoundWithMetadata(t, e, &bb.TestBlockBuilder, &blocks[0].Finalization.Finalization.ProtocolMetadata)
+	notarizeAndFinalizeRoundWithMetadata(t, e, bb.TestBlockBuilder, &blocks[0].Finalization.Finalization.ProtocolMetadata)
 
 	gb := storage.WaitForBlockCommit(0)
 	require.Equal(t, gb, blocks[0].VerifiedBlock.(*testutil.TestBlock))
@@ -643,14 +643,6 @@ func TestReplicationStuckInProposingBlock(t *testing.T) {
 		msg := <-sentMessages
 		if msg.ReplicationRequest != nil {
 			break
-		}
-	}
-
-	// Drain the block builder channels
-	for len(bb.BlockShouldBeBuilt) > 0 {
-		select {
-		case <-bb.BlockShouldBeBuilt:
-		default:
 		}
 	}
 
@@ -707,7 +699,8 @@ func TestReplicationStuckInProposingBlock(t *testing.T) {
 // have a stale notarization for a round(i.e. a node notarized a block but the rest of the network
 // propagated an empty notarization).
 func TestReplicationNodeDiverges(t *testing.T) {
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}, {5}, {6}}
+
+	nodes := ShortIDs(6)
 	numBlocks := uint64(5)
 
 	net := testutil.NewControlledNetwork(t, nodes)
@@ -769,7 +762,7 @@ func TestReplicationNodeDiverges(t *testing.T) {
 	// advance [numBlocks] while the lagging node is disconnected
 	missedSeqs := uint64(1) // missed the first seq
 	for i := uint64(1); i < 1+numBlocks; i++ {
-		emptyRound := bytes.Equal(simplex.LeaderForRound(nodes, i), laggingNode.E.ID)
+		emptyRound := simplex.LeaderForRound(nodes, i) == laggingNode.E.ID
 		if emptyRound {
 			net.AdvanceWithoutLeader(i, laggingNode.E.ID)
 			missedSeqs++
@@ -828,11 +821,11 @@ func assertEqualLedgers(t *testing.T, net *testutil.ControlledInMemoryNetwork) {
 }
 
 func TestReplicationNotarizationWithoutFinalizations(t *testing.T) {
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	for numBlocks := uint64(1); numBlocks <= 3*simplex.DefaultMaxRoundWindow; numBlocks++ {
 		// lagging node cannot be the leader after node disconnects
-		isLaggingNodeLeader := bytes.Equal(simplex.LeaderForRound(nodes, numBlocks), nodes[3])
+		isLaggingNodeLeader := simplex.LeaderForRound(nodes, numBlocks) == nodes[3]
 		if isLaggingNodeLeader {
 			continue
 		}
@@ -925,7 +918,7 @@ func createBlocks(t *testing.T, nodes []common.NodeID, seqCount uint64) []common
 
 func TestReplicationVerifyNotarization(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	// This function takes a QC and makes it that it is signed by only 2 out of 4 nodes,
 	// while still having a quorum of signatures.
@@ -1014,7 +1007,7 @@ func TestReplicationVerifyNotarization(t *testing.T) {
 func TestReplicationVerifyEmptyNotarization(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
 
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	// This function takes a QC and makes it that it is signed by only 2 out of 4 nodes,
 	// while still having a quorum of signatures.
@@ -1101,7 +1094,7 @@ func TestReplicationVerifyEmptyNotarization(t *testing.T) {
 // finalizations and notarizations. It ensures the node sends finalized votes for rounds
 // without finalizations.
 func TestReplicationVotesForNotarizations(t *testing.T) {
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	numFinalizedBlocks := uint64(5)
 	// number of notarized blocks after the finalized blocks
@@ -1116,7 +1109,7 @@ func TestReplicationVotesForNotarizations(t *testing.T) {
 	almostFinalizeBlocks := func(msg *common.Message, from, _ common.NodeID) bool {
 		// block finalized votes and finalizations
 		if msg.Finalization != nil || msg.FinalizeVote != nil {
-			return from.Equals(common.NodeID{1})
+			return from.Equals(ShortID(1))
 		}
 		return true
 	}
@@ -1154,7 +1147,7 @@ func TestReplicationVotesForNotarizations(t *testing.T) {
 	missedSeqs := uint64(0)
 	// normal nodes continue to make progress
 	for round := numFinalizedBlocks; round < numFinalizedBlocks+numNotarizedBlocks; round++ {
-		emptyRound := bytes.Equal(simplex.LeaderForRound(nodes, round), laggingNode.E.ID)
+		emptyRound := simplex.LeaderForRound(nodes, round) == laggingNode.E.ID
 		if emptyRound {
 			missedSeqs++
 			net.AdvanceWithoutLeader(round, laggingNode.E.ID)
@@ -1188,11 +1181,11 @@ func TestReplicationVotesForNotarizations(t *testing.T) {
 	net.SetAllNodesMessageFilter(testutil.AllowAllMessages)
 
 	// the adversary should not be the leader(to simplify test)
-	isAdversaryLeader := bytes.Equal(simplex.LeaderForRound(nodes, numFinalizedBlocks+numNotarizedBlocks), adversary.E.ID)
+	isAdversaryLeader := simplex.LeaderForRound(nodes, numFinalizedBlocks+numNotarizedBlocks) == adversary.E.ID
 	require.False(t, isAdversaryLeader)
 
 	// lagging node should not be leader
-	isLaggingNodeLeader := bytes.Equal(simplex.LeaderForRound(nodes, numFinalizedBlocks+numNotarizedBlocks), laggingNode.E.ID)
+	isLaggingNodeLeader := simplex.LeaderForRound(nodes, numFinalizedBlocks+numNotarizedBlocks) == laggingNode.E.ID
 	require.False(t, isLaggingNodeLeader)
 
 	// trigger block building, but we only have 2 connected nodes so the nodes will time out
@@ -1237,10 +1230,10 @@ func TestReplicationVotesForNotarizations(t *testing.T) {
 // TestReplicationEmptyNotarizations ensures a lagging node will properly replicate
 // a tail of empty notarizations.
 func TestReplicationEmptyNotarizationsTail(t *testing.T) {
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}, {5}, {6}}
+	nodes := ShortIDs(6)
 
 	for endRound := uint64(2); endRound <= 2*simplex.DefaultMaxRoundWindow; endRound++ {
-		isLaggingNodeLeader := bytes.Equal(simplex.LeaderForRound(nodes, endRound), nodes[5])
+		isLaggingNodeLeader := simplex.LeaderForRound(nodes, endRound) == nodes[5]
 		if isLaggingNodeLeader {
 			continue
 		}
@@ -1333,7 +1326,7 @@ func sendEmptyNotarizationQuorumRounds(emptyNotarizations map[uint64]*common.Emp
 
 func allowFinalizeVotes(msg *common.Message, from, to common.NodeID) bool {
 	if msg.Finalization != nil || msg.FinalizeVote != nil {
-		if to.Equals(common.NodeID{3}) || from.Equals(common.NodeID{3}) {
+		if to.Equals(ShortID(3)) || from.Equals(ShortID(3)) {
 			return false
 		}
 	}
@@ -1344,7 +1337,7 @@ func allowFinalizeVotes(msg *common.Message, from, to common.NodeID) bool {
 // map when processing.
 func TestReplicationStoresFinalization(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	sentMessages := make(chan *common.Message, 100)
 
 	conf, _, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[3], &recordingComm{
@@ -1416,7 +1409,7 @@ func TestReplicationStoresFinalization(t *testing.T) {
 // TestReplicationChain tests that a node can both empty notarizations and notarizations for the same round.
 func TestReplicationChain(t *testing.T) {
 	// Digest message requests are needed for this test
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	net := testutil.NewControlledNetwork(t, nodes)
 
 	newNodeConfig := func(from common.NodeID) *testutil.TestNodeConfig {
@@ -1428,13 +1421,10 @@ func TestReplicationChain(t *testing.T) {
 	}
 
 	// full nodes operate normally
-	fullNode1 := testutil.NewControlledSimplexNode(t, nodes[0], net, newNodeConfig(nodes[0]))
-	fullNode2 := testutil.NewControlledSimplexNode(t, nodes[1], net, newNodeConfig(nodes[1]))
-	fullNode1.Silence()
-	fullNode2.Silence()
+	testutil.NewControlledSimplexNode(t, nodes[0], net, newNodeConfig(nodes[0]))
+	testutil.NewControlledSimplexNode(t, nodes[1], net, newNodeConfig(nodes[1]))
 	// node 3 will not receive finalize votes & finalizations
 	blockFinalize3 := testutil.NewControlledSimplexNode(t, nodes[2], net, newNodeConfig(nodes[2]))
-	blockFinalize3.Silence()
 	// lagging node is disconnected initially. It initially receives only empty notarizations
 	// but then later receives notarizations and must send finalize votes for them
 	laggingNode := testutil.NewControlledSimplexNode(t, nodes[3], net, newNodeConfig(nodes[3]))
@@ -1478,6 +1468,7 @@ func TestReplicationChain(t *testing.T) {
 	leader := simplex.LeaderForRound(nodes, numNotarizations)
 	require.NotEqual(t, laggingNode.E.ID, leader)
 
+	// Keep only empty notarizations for the lagging node, so it can catch up on them first.
 	net.SetAllNodesMessageFilter(sendEmptyNotarizationQuorumRounds(emptyNotarizations))
 	net.Connect(laggingNode.E.ID)
 	net.TriggerLeaderBlockBuilder(numNotarizations)
@@ -1490,8 +1481,15 @@ func TestReplicationChain(t *testing.T) {
 	require.Equal(t, numNotarizations, laggingNode.E.Metadata().Round)
 	require.Equal(t, uint64(0), laggingNode.E.Metadata().Seq)
 
-	// nodes send a block but can't notarize so they time out
+	// Stop filtering in only empty notarizations, so the lagging node can catch up on notarizations too.
+	// but node 3 will still not receive finalize votes & finalizations.
 	net.SetAllNodesMessageFilter(allowFinalizeVotes)
+
+	// The other nodes notarize the leader's block, but the lagging node can't vote for it,
+	// as it is missing the block's ancestors.
+	// Make it time out on this round, so its empty vote prompts the other nodes to send it what it needs to replicate them.
+	// The round is given explicitly, as a replication response may have already advanced the lagging node past it.
+	laggingNode.BlockShouldBeBuiltInRound(numNotarizations)
 
 	for _, n := range net.Instances {
 		// the message filter blocks finalizations for blockFinalize3
@@ -1513,14 +1511,14 @@ func TestReplicationChain(t *testing.T) {
 
 	// Sanity check that blockFinalize3 can also catch up once the filter is removed
 	net.SetAllNodesMessageFilter(testutil.AllowAllMessages)
-	for {
-		numBlocks := blockFinalize3.Storage.NumBlocks()
 
-		if numBlocks >= numNotarizations-missedNotarizations+1 {
-			break
-		}
-		net.AdvanceTime(simplex.DefaultReplicationRequestTimeout)
+	// Build a new block, so that its finalization reaches blockFinalize3 and makes it replicate the blocks it has not finalized.
+	// We let whichever node leads it build the block.
+	for _, n := range net.Instances {
+		n.TriggerNewBlock()
 	}
+
+	blockFinalize3.Storage.WaitForBlockCommit(numNotarizations - missedNotarizations)
 }
 
 // TestReplicationStartsRoundFromFinalization tests that a replicating node will start monitoring a round after it
@@ -1528,7 +1526,7 @@ func TestReplicationChain(t *testing.T) {
 // empty notarization after replicating.
 func TestReplicationStartsRoundFromFinalization(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	sentMessages := make(chan *common.Message, 100)
 	broadcastMessages := make(chan *common.Message, 100)
@@ -1538,8 +1536,7 @@ func TestReplicationStartsRoundFromFinalization(t *testing.T) {
 		BroadcastMessages: broadcastMessages,
 	}, bb)
 	conf.ReplicationEnabled = true
-	e, err := simplex.NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 	require.NoError(t, e.Start())
 
@@ -1622,9 +1619,7 @@ messages:
 				time.Duration(iteration) * simplex.DefaultEmptyVoteRebroadcastTimeout,
 			)
 			iteration++
-			if len(bb.BlockShouldBeBuilt) == 0 {
-				bb.BlockShouldBeBuilt <- struct{}{}
-			}
+			bb.TriggerBlockShouldBeBuilt()
 			e.AdvanceTime(newTime)
 		}
 	}
@@ -1638,7 +1633,7 @@ messages:
 // except it checks the replication path when a block already exists in our rounds map for the finalized block.
 func TestReplicationStartsRoundFromFinalizationWithBlock(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	sentMessages := make(chan *common.Message, 100)
 	broadcastMessages := make(chan *common.Message, 100)
@@ -1648,8 +1643,7 @@ func TestReplicationStartsRoundFromFinalizationWithBlock(t *testing.T) {
 		BroadcastMessages: broadcastMessages,
 	}, bb)
 	conf.ReplicationEnabled = true
-	e, err := simplex.NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 	require.NoError(t, e.Start())
 
@@ -1744,9 +1738,7 @@ messages:
 				time.Duration(iteration) * simplex.DefaultEmptyVoteRebroadcastTimeout,
 			)
 			iteration++
-			if len(bb.BlockShouldBeBuilt) == 0 {
-				bb.BlockShouldBeBuilt <- struct{}{}
-			}
+			bb.TriggerBlockShouldBeBuilt()
 			e.AdvanceTime(newTime)
 		}
 	}
@@ -1760,7 +1752,7 @@ messages:
 // sequences ahead of its next sequence to commit only requests sequences up to MaxRoundWindow-1 ahead of it
 func TestReplicationRequestsWithinMaxRoundWindow(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	sentMessages := make(chan *common.Message, 100)
 	conf, _, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[1], &recordingComm{
 		Communication: testutil.NewNoopComm(nodes),
@@ -1808,7 +1800,7 @@ func TestLeaderStartsRoundAfterReplicatedQuorumRound(t *testing.T) {
 	// The node receives a notarization/finalization for round 0, which it does not have the block for.
 	// It will request the block and the notarization/finalization again, which should make it advance to round 1.
 	// Since node is the leader of round 1, it should propose a block.
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	for _, testCase := range []struct {
 		name string
@@ -1937,7 +1929,7 @@ func TestLeaderStartsRoundAfterReplicatedQuorumRound(t *testing.T) {
 // TestLeaderDoesNotRestartRoundAfterReplicatingOlderNotarization makes sure that replicating a
 // notarized block for an older round does not restart the current round.
 func TestLeaderDoesNotRestartRoundAfterReplicatingOlderNotarization(t *testing.T) {
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	quorum := common.Quorum(len(nodes))
 
 	conf, wal, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[1], testutil.NewNoopComm(nodes), testutil.NewTestBlockBuilder())
@@ -1995,7 +1987,7 @@ func replicateSeq(block common.VerifiedFinalizedBlock) *common.Message {
 // recovered from the WAL or previously received in a finalization message.
 func TestReplicationRedeliversRestoredFinalization(t *testing.T) {
 	ctx := context.Background()
-	nodes := []common.NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	blocks := createBlocks(t, nodes, 2)
 
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[3], testutil.NewNoopComm(nodes), testutil.NewTestBlockBuilder())
@@ -2017,4 +2009,47 @@ func TestReplicationRedeliversRestoredFinalization(t *testing.T) {
 
 	require.NoError(t, e.HandleMessage(replicateSeq(blocks[1]), nodes[1]))
 	storage.WaitForBlockCommit(1)
+}
+
+// TestReplicationContinuesPastAlreadyNotarizedRound tests that a replicated round we have already notarized
+// does not prevent the node from processing the replicated rounds that follow it.
+func TestReplicationContinuesPastAlreadyNotarizedRound(t *testing.T) {
+	nodes := ShortIDs(4)
+	blocks := createBlocks(t, nodes, 2)
+	quorum := common.Quorum(len(nodes))
+
+	bb := testutil.NewTestBlockBuilder()
+	conf, _, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[3], testutil.NewNoopComm(nodes), bb)
+	conf.ReplicationEnabled = true
+
+	e, err := simplex.NewEpoch(conf)
+	require.NoError(t, err)
+	t.Cleanup(e.Stop)
+	require.NoError(t, e.Start())
+
+	// Notarize round 0, which moves the node to round 1.
+	block0, notarization0 := advanceRound(t, e, bb, true, false, &blocks[0].Finalization.Finalization.ProtocolMetadata)
+	require.Equal(t, blocks[0].VerifiedBlock.BlockHeader().Digest, block0.BlockHeader().Digest)
+	require.Equal(t, uint64(1), e.Metadata().Round)
+
+	notarization1, err := testutil.NewNotarization(e.Logger, &testutil.TestSignatureAggregator{N: len(nodes)}, blocks[1].VerifiedBlock, nodes[:quorum])
+	require.NoError(t, err)
+	round1 := common.QuorumRound{
+		Block:        blocks[1].VerifiedBlock.(*testutil.TestBlock),
+		Notarization: &notarization1,
+	}
+
+	// Replicate round 0, which we have already notarized, together with round 1.
+	// Round 0 is processed first, and must not stop round 1 from being processed.
+	require.NoError(t, e.HandleMessage(&common.Message{
+		ReplicationResponse: &common.ReplicationResponse{
+			LatestRound: &round1,
+			Data: []common.QuorumRound{
+				{Block: block0.(*testutil.TestBlock), Notarization: notarization0},
+				round1,
+			},
+		},
+	}, nodes[1]))
+
+	testutil.WaitToEnterRoundWithTimeout(t, e, 2, testutil.DefaultTimeout)
 }
