@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/x509"
 	"errors"
@@ -21,7 +22,7 @@ import (
 const (
 	// maxMembershipChainLen bounds the certificates a peer can make path
 	// building consider. Even a chain of five can reach crypto/x509's 100
-	// signature checks, which [isStakingKey] keeps cheap. Real chains are two or
+	// signature checks, which [isChainKey] keeps cheap. Real chains are two or
 	// three; the headroom is for a cross-signed root staged during a rotation.
 	maxMembershipChainLen = 8
 )
@@ -119,7 +120,7 @@ func (c *MembershipCA) verifiedChains(chain []*x509.Certificate) [][]*x509.Certi
 		return nil
 	}
 	for _, cert := range chain {
-		if !isStakingKey(cert) {
+		if !isChainKey(cert) {
 			return nil
 		}
 	}
@@ -143,15 +144,19 @@ func (c *MembershipCA) verifiedChains(chain []*x509.Certificate) [][]*x509.Certi
 	return verifiedChains
 }
 
-// isStakingKey accepts the keys a staking certificate may hold: ECDSA P-256 or
-// well-formed RSA-2048/4096. The peer picks the keys path building checks
-// signatures against, so a costlier key would multiply the cost of every check.
-func isStakingKey(cert *x509.Certificate) bool {
+// isChainKey accepts the keys a certificate the peer sends may hold: a staking
+// key (ECDSA P-256 or well-formed RSA-2048/4096) or ML-DSA, whose verification
+// costs the same for every key of a parameter set. The peer picks the keys path
+// building checks signatures against, so a costlier key would multiply the cost
+// of every check.
+func isChainKey(cert *x509.Certificate) bool {
 	switch key := cert.PublicKey.(type) {
 	case *ecdsa.PublicKey:
 		return key.Curve == elliptic.P256()
 	case *rsa.PublicKey:
 		return staking.ValidateRSAPublicKeyIsWellFormed(key) == nil
+	case *mldsa.PublicKey:
+		return true
 	default:
 		return false
 	}

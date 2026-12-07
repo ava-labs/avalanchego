@@ -6,6 +6,7 @@ package subnets
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -79,6 +80,30 @@ func TestMembershipCACertify(t *testing.T) {
 	expiredIntermediate := root.NewIntermediateCA(t, "Expired Nodes CA", -time.Minute)
 	require.False(verifies(ca, stakingtest.NodeChain(t, expiredIntermediate, "rpc-04", testLeafValidity)))
 	require.False(verifies(ca, nil))
+}
+
+// TestMembershipCAMLDSA checks a post-quantum membership CA: an ML-DSA root and
+// issuing CA that sign a node's classical leaf.
+func TestMembershipCAMLDSA(t *testing.T) {
+	require := require.New(t)
+
+	root := stakingtest.NewRootCAWithKey(t, "Test ML-DSA Root CA", stakingtest.DefaultValidity, newMLDSAKey(t))
+	issuing := root.NewIntermediateCAWithKey(t, "Test ML-DSA Nodes CA", stakingtest.DefaultValidity, newMLDSAKey(t))
+	ca, err := ParseMembershipCA(root.CertPEM())
+	require.NoError(err)
+
+	chain := stakingtest.NodeChain(t, issuing, "rpc-01", testLeafValidity)
+	expiresAt, ok := ca.Certify(chain)
+	require.True(ok)
+	require.Equal(chain[0].NotAfter, expiresAt)
+}
+
+func newMLDSAKey(t *testing.T) *mldsa.PrivateKey {
+	t.Helper()
+
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(t, err)
+	return key
 }
 
 // TestMembershipCACertifyAlternativeChains checks the expiry when a leaf

@@ -131,7 +131,7 @@ func New(
 	logger logging.Logger,
 ) (*Node, error) {
 	tlsCert := config.StakingTLSCert.Leaf
-	stakingCert, err := staking.ParseCertificate(tlsCert.Raw)
+	stakingCert, err := staking.ParseTLSCertificate(tlsCert.Raw)
 	if err != nil {
 		return nil, fmt.Errorf("invalid staking certificate: %w", err)
 	}

@@ -37,7 +37,7 @@ func (ip *UnsignedIP) Sign(tlsSigner crypto.Signer, blsSigner bls.Signer) (*Sign
 	tlsSignature, err := tlsSigner.Sign(
 		rand.Reader,
 		hashing.ComputeHash256(ipBytes),
-		crypto.SHA256,
+		staking.SignerOpts(tlsSigner),
 	)
 	if err != nil {
 		return nil, err

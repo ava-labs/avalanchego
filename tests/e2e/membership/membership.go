@@ -89,27 +89,7 @@ var _ = ginkgo.Describe("[Membership]", ginkgo.Label("membership"), ginkgo.Seria
 		// The subnet trusts only the root, as a deployment does.
 		issuingCA := membershipCA.NewIntermediateCA(tc, issuingCACommonName, certValidity)
 
-		tc.By(fmt.Sprintf("starting %d validators of a private subnet that trusts the CA", validatorCount))
-		network := tmpnet.NewDefaultNetwork("avalanchego-e2e-membership")
-		network.Nodes = tmpnet.NewNodesOrPanic(validatorCount)
-		// The suite's defaults carry settings like the upgrade config.
-		network.DefaultFlags = tmpnet.FlagsMap{}
-		network.DefaultFlags.SetDefaults(sharedNetwork.DefaultFlags)
-
-		chainKey, err := secp256k1.NewPrivateKey()
-		require.NoError(err)
-		privateSubnet := subnet.NewXSVMOrPanic(subnetName, chainKey, network.Nodes...)
-		// validatorOnly closes the subnet; the membership CA says who may be let
-		// back in without validating it.
-		privateSubnet.Config = tmpnet.ConfigMap{
-			"validatorOnly":       true,
-			"membershipCAContent": []string{string(membershipCA.CertPEM())},
-		}
-		network.Subnets = []*tmpnet.Subnet{privateSubnet}
-
-		env.StartPrivateNetwork(network)
-		// The shared network's metrics link would point at the wrong network.
-		e2e.EmitMetricsLink = false
+		network, privateSubnet := startPrivateSubnet(tc, "avalanchego-e2e-membership", membershipCA)
 
 		var (
 			validators = network.Nodes
@@ -129,7 +109,7 @@ var _ = ginkgo.Describe("[Membership]", ginkgo.Label("membership"), ginkgo.Seria
 		awaitSubnetChain(tc, firstMember, chainID)
 
 		tc.By("reading private subnet state from the certificate holder")
-		_, _, err = xsvmapi.NewClient(firstMember.GetAccessibleURI(), chainID.String()).
+		_, _, err := xsvmapi.NewClient(firstMember.GetAccessibleURI(), chainID.String()).
 			LastAccepted(tc.ContextWithTimeout(tests.DefaultTimeout))
 		require.NoError(err)
 
@@ -200,6 +180,35 @@ var _ = ginkgo.Describe("[Membership]", ginkgo.Label("membership"), ginkgo.Seria
 	})
 })
 
+// startPrivateSubnet starts [validatorCount] validators of a private subnet
+// that trusts [root] as its membership CA, on a network of their own named for
+// [owner].
+func startPrivateSubnet(tc tests.TestContext, owner string, root *stakingtest.CA) (*tmpnet.Network, *tmpnet.Subnet) {
+	tc.By(fmt.Sprintf("starting %d validators of a private subnet that trusts the CA", validatorCount))
+	env := e2e.GetEnv(tc)
+	network := tmpnet.NewDefaultNetwork(owner)
+	network.Nodes = tmpnet.NewNodesOrPanic(validatorCount)
+	// The suite's defaults carry settings like the upgrade config.
+	network.DefaultFlags = tmpnet.FlagsMap{}
+	network.DefaultFlags.SetDefaults(env.GetNetwork().DefaultFlags)
+
+	chainKey, err := secp256k1.NewPrivateKey()
+	require.NoError(tc, err)
+	privateSubnet := subnet.NewXSVMOrPanic(subnetName, chainKey, network.Nodes...)
+	// validatorOnly closes the subnet; the membership CA says who may be let
+	// back in without validating it.
+	privateSubnet.Config = tmpnet.ConfigMap{
+		"validatorOnly":       true,
+		"membershipCAContent": []string{string(root.CertPEM())},
+	}
+	network.Subnets = []*tmpnet.Subnet{privateSubnet}
+
+	env.StartPrivateNetwork(network)
+	// The shared network's metrics link would point at the wrong network.
+	e2e.EmitMetricsLink = false
+	return network, privateSubnet
+}
+
 // restartNodes restarts [nodes] one at a time, so the subnet keeps a quorum,
 // and waits for all of them to report healthy.
 func restartNodes(tc tests.TestContext, nodes ...*tmpnet.Node) {
@@ -212,9 +221,6 @@ func restartNodes(tc tests.TestContext, nodes ...*tmpnet.Node) {
 
 // newMemberNode issues a staking certificate from [ca] and returns a node that
 // presents it and tracks [subnetID], and the leaf a revocation would name.
-//
-// The leaf and its issuer travel with the node as its staking certificate, so
-// the chain a validator verifies is the one the TLS handshake already carries.
 func newMemberNode(
 	tc tests.TestContext,
 	ca *stakingtest.CA,
@@ -222,6 +228,20 @@ func newMemberNode(
 	subnetID ids.ID,
 ) (*tmpnet.Node, *x509.Certificate) {
 	certPEM, keyPEM := ca.IssueNodeCert(tc, commonName, certValidity)
+	return memberNode(tc, certPEM, keyPEM, commonName, subnetID)
+}
+
+// memberNode returns a node that presents the staking certificate [certPEM],
+// for [keyPEM], and tracks [subnetID], and the leaf a revocation would name.
+//
+// The leaf and its issuer travel with the node as its staking certificate, so
+// the chain a validator verifies is the one the TLS handshake already carries.
+func memberNode(
+	tc tests.TestContext,
+	certPEM, keyPEM []byte,
+	commonName string,
+	subnetID ids.ID,
+) (*tmpnet.Node, *x509.Certificate) {
 	block, _ := pem.Decode(certPEM)
 	leaf, err := x509.ParseCertificate(block.Bytes)
 	require.NoError(tc, err)

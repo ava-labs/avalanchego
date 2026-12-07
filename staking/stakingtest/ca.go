@@ -32,7 +32,13 @@ type CA struct {
 
 // NewRootCA returns a self-signed root valid for [validity].
 func NewRootCA(t require.TestingT, commonName string, validity time.Duration) *CA {
-	return newCA(t, nil, caTemplate(commonName, 1, validity), newKey(t))
+	return NewRootCAWithKey(t, commonName, validity, newKey(t))
+}
+
+// NewRootCAWithKey is [NewRootCA] with a key the caller picks, for the cases
+// that turn on the key's type.
+func NewRootCAWithKey(t require.TestingT, commonName string, validity time.Duration, key crypto.Signer) *CA {
+	return newCA(t, nil, caTemplate(commonName, 1, validity), key)
 }
 
 // NewIntermediateCA returns an issuing intermediate signed by this CA. It may
@@ -67,25 +73,29 @@ func (c *CA) CertPEM() []byte {
 // the hash of the leaf, so reissuing a certificate gives the node a new
 // identity.
 func (c *CA) IssueNodeCert(t require.TestingT, commonName string, validity time.Duration) (certPEM, keyPEM []byte) {
-	leaf, key := c.issueNode(t, commonName, validity)
+	return c.IssueNodeCertWithKey(t, commonName, validity, newKey(t))
+}
+
+// IssueNodeCertWithKey is [CA.IssueNodeCert] with a staking key the caller
+// picks, such as an ML-DSA one.
+func (c *CA) IssueNodeCertWithKey(t require.TestingT, commonName string, validity time.Duration, key crypto.Signer) (certPEM, keyPEM []byte) {
+	leaf := c.issueNode(t, commonName, validity, key.Public())
 	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	require.NoError(t, err)
 	certPEM = append(pemEncode(leaf.Raw), c.CertPEM()...)
 	return certPEM, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 }
 
-// issueNode returns a node's leaf certificate, signed by this CA, and its key.
-func (c *CA) issueNode(t require.TestingT, commonName string, validity time.Duration) (*x509.Certificate, *ecdsa.PrivateKey) {
-	key := newKey(t)
-	leaf := c.sign(t, &x509.Certificate{
+// issueNode returns a leaf certificate for [pub], signed by this CA.
+func (c *CA) issueNode(t require.TestingT, commonName string, validity time.Duration, pub crypto.PublicKey) *x509.Certificate {
+	return c.sign(t, &x509.Certificate{
 		Subject:               pkix.Name{CommonName: commonName},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(validity),
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
-	}, key.Public())
-	return leaf, key
+	}, pub)
 }
 
 // CRLPEM returns revocation list [number], signed by this CA, that revokes
