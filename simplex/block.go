@@ -33,6 +33,9 @@ var (
 type Block struct {
 	digest common.Digest
 
+	// size is used to cache the length of the block bytes
+	size int
+
 	// metadata contains protocol metadata for the block
 	metadata common.ProtocolMetadata
 
@@ -53,6 +56,7 @@ func newBlock(metadata common.ProtocolMetadata, blacklist common.Blacklist, vmBl
 	}
 	bytes := block.Bytes()
 	block.digest = computeDigest(bytes)
+	block.size = len(bytes)
 	return block
 }
 
@@ -89,9 +93,8 @@ func (b *Block) Blacklist() common.Blacklist {
 }
 
 // Size returns the number of bytes in the encoding of the block.
-func (*Block) Size() int {
-	// TODO: implement
-	return 0
+func (b *Block) Size() int {
+	return b.size
 }
 
 // SealingBlockInfo returns the sealing block info of the block.
