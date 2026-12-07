@@ -29,6 +29,15 @@ var (
 	//	id-ecPublicKey OBJECT IDENTIFIER ::= {
 	//		iso(1) member-body(2) us(840) ansi-X9-62(10045) keyType(2) 1 }
 	oidPublicKeyECDSA = asn1.ObjectIdentifier{1, 2, 840, 10045, 2, 1}
+	// RFC 9881, 2 Identifiers
+	//
+	//	sigAlgs OBJECT IDENTIFIER ::= { joint-iso-itu-t(2) country(16) us(840)
+	//		organization(1) gov(101) csor(3) nistAlgorithm(4) 3 }
+	//
+	// id-ml-dsa-44, -65 and -87 are sigAlgs 17, 18 and 19.
+	oidPublicKeyMLDSA44 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 17}
+	oidPublicKeyMLDSA65 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 18}
+	oidPublicKeyMLDSA87 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 19}
 )
 
 func init() {

@@ -1141,7 +1141,7 @@ func (p *Peer) handlePeerList(msg *p2p.PeerList) {
 
 	discoveredIPs := make([]*ips.ClaimedIPPort, len(msg.ClaimedIpPorts)) // the peers this peer told us about
 	for i, claimedIPPort := range msg.ClaimedIpPorts {
-		tlsCert, err := staking.ParseCertificate(claimedIPPort.X509Certificate)
+		tlsCert, err := staking.ParseTLSCertificate(claimedIPPort.X509Certificate)
 		if err != nil {
 			p.Log.Debug(malformedMessageLog,
 				zap.Stringer("nodeID", p.id),

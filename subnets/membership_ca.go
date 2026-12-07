@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
@@ -241,8 +242,9 @@ func (c *MembershipCA) verifiedChains(chain []*x509.Certificate) ([][]*x509.Cert
 	return chain[0].Verify(opts)
 }
 
-// isStakingKey accepts the keys a staking certificate may hold: ECDSA P-256 or
-// well-formed RSA-2048/4096. The peer picks the keys path building checks
+// isStakingKey accepts the keys a staking certificate may hold: ECDSA P-256,
+// well-formed RSA-2048/4096, or ML-DSA, whose verification costs the same for
+// every key of a parameter set. The peer picks the keys path building checks
 // signatures against, so a costlier key would multiply the cost of every check.
 func isStakingKey(cert *x509.Certificate) bool {
 	switch key := cert.PublicKey.(type) {
@@ -250,6 +252,8 @@ func isStakingKey(cert *x509.Certificate) bool {
 		return key.Curve == elliptic.P256()
 	case *rsa.PublicKey:
 		return staking.ValidateRSAPublicKeyIsWellFormed(key) == nil
+	case *mldsa.PublicKey:
+		return true
 	default:
 		return false
 	}
