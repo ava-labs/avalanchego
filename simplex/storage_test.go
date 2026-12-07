@@ -121,6 +121,7 @@ func TestStorageRetrieve(t *testing.T) {
 				bytes := block.Bytes()
 
 				require.Equal(t, tt.expectedBytes, bytes)
+				require.Len(t, bytes, block.Size())
 			}
 
 			require.Equal(t, tt.expectedFinalization, finalization)
