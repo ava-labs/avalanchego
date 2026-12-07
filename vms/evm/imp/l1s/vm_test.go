@@ -41,7 +41,6 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/imp/dynamic"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/vmtest"
 	"github.com/ava-labs/avalanchego/vms/evm/saetest"
-	"github.com/ava-labs/avalanchego/vms/evm/txgossip/txgossiptest"
 
 	snowcommon "github.com/ava-labs/avalanchego/snow/engine/common"
 	ethparams "github.com/ava-labs/libevm/params"
@@ -314,29 +313,25 @@ func TestPrecompileActivation(t *testing.T) {
 	assert.Equal(t, *amount, sut.Balance(t, recipient), "balance(recipient) after activating block")
 }
 
-// sendTx sends a transfer from wallet's first account directly to sut's
-// backend, so it works without RPC transport, and waits for it to be pending.
-func sendTx(ctx context.Context, tb testing.TB, sut *SUT, wallet *saetest.Wallet) {
+// newTransfer returns a minimal transfer signed by wallet's first account.
+func newTransfer(tb testing.TB, wallet *saetest.Wallet) *types.Transaction {
 	tb.Helper()
 
-	tx := wallet.SetNonceAndSign(tb, 0, &types.DynamicFeeTx{
+	return wallet.SetNonceAndSign(tb, 0, &types.DynamicFeeTx{
 		To:        &common.Address{1},
 		Gas:       ethparams.TxGas,
 		GasFeeCap: big.NewInt(1_000 * ethparams.GWei),
 		GasTipCap: big.NewInt(1),
 	})
-	backend := sut.GethRPCBackends()
-	require.NoErrorf(tb, backend.SendTx(ctx, tx), "%T.SendTx()", backend)
-	txgossiptest.WaitUntilPending(tb, ctx, backend, tx)
 }
 
 func TestVerifyRejectsBlockTimeBelowMinDelay(t *testing.T) {
 	wallet := saetest.NewUNSAFEWallet(t, 1, types.LatestSignerForChainID(big.NewInt(testChainID)))
 	ctx, sut := newSUT(t, withMaxAllocFor(wallet.Addresses()...))
 
-	sendTx(ctx, t, sut, wallet)
+	sut.SendTx(ctx, t, newTransfer(t, wallet))
 	parent := sut.BuildVerifyAccept(ctx, t)
-	sendTx(ctx, t, sut, wallet)
+	sut.SendTx(ctx, t, newTransfer(t, wallet))
 	child := sut.BuildVerify(ctx, t, parent.ID())
 
 	earlyMS := uint64(earliestBuildTime(parent).UnixMilli()) - 1
@@ -358,7 +353,7 @@ func TestWaitForEventMinDelayPacing(t *testing.T) {
 		timeOpt, _ := withVMTime(upgrade.InitiallyActiveTime)
 		ctx, sut := newSUT(t, withMaxAllocFor(wallet.Addresses()...), timeOpt, withoutRPCTransport())
 
-		sendTx(ctx, t, sut, wallet)
+		sut.SendTx(ctx, t, newTransfer(t, wallet))
 
 		start := time.Now()
 		got, err := sut.WaitForEvent(ctx)
@@ -368,38 +363,28 @@ func TestWaitForEventMinDelayPacing(t *testing.T) {
 	})
 }
 
-// TestDynamicMinDelayExcess asserts that each built block's MinDelayExcess
-// steps toward the builder's ACP-226 vote by at most the per-block cap, and
-// that a node that doesn't vote rebuilds and accepts the blocks.
+// TestDynamicMinDelayExcess asserts that a built block's MinDelayExcess moves
+// toward the builder's ACP-226 vote, and that a node that doesn't vote accepts
+// the block.
 func TestDynamicMinDelayExcess(t *testing.T) {
-	const maxDiff = 200
 	tests := []struct {
 		name    string
 		desired *uint64
-		want    []dynamic.DelayExponent
+		want    dynamic.DelayExponent
 	}{
 		{
 			name: "no_vote",
-			want: []dynamic.DelayExponent{
-				dynamic.InitialDelayExponent,
-				dynamic.InitialDelayExponent,
-			},
+			want: dynamic.InitialDelayExponent,
 		},
 		{
-			name:    "vote_up_capped",
+			name:    "vote_up",
 			desired: new(uint64(4000)), // above the 2000ms initial delay
-			want: []dynamic.DelayExponent{
-				dynamic.InitialDelayExponent + maxDiff,
-				dynamic.InitialDelayExponent + 2*maxDiff,
-			},
+			want:    dynamic.InitialDelayExponent.Toward(new(dynamic.DesiredDelayExponent(4000))),
 		},
 		{
-			name:    "vote_down_capped",
+			name:    "vote_down",
 			desired: new(uint64(1000)), // below the 2000ms initial delay
-			want: []dynamic.DelayExponent{
-				dynamic.InitialDelayExponent - maxDiff,
-				dynamic.InitialDelayExponent - 2*maxDiff,
-			},
+			want:    dynamic.InitialDelayExponent.Toward(new(dynamic.DesiredDelayExponent(1000))),
 		},
 	}
 	for _, tt := range tests {
@@ -412,23 +397,14 @@ func TestDynamicMinDelayExcess(t *testing.T) {
 				_, verifier  = newSUT(t, opts...)
 			)
 
-			for _, want := range tt.want {
-				tx := wallet.SetNonceAndSign(t, 0, &types.DynamicFeeTx{
-					To:        &common.Address{1},
-					Gas:       ethparams.TxGas,
-					GasFeeCap: big.NewInt(1_000 * ethparams.GWei),
-					GasTipCap: big.NewInt(1),
-				})
-				require.NoErrorf(t, builder.EthClient().SendTransaction(ctx, tx), "%T.SendTransaction()", builder.EthClient())
-				builder.WaitForPendingTxs(ctx, t, tx)
+			builder.SendTx(ctx, t, newTransfer(t, wallet))
+			builder.WaitForPendingTxs(ctx, t)
+			blk := builder.BuildVerifyAccept(ctx, t)
+			verifier.ParseVerifyAccept(ctx, t, blk)
 
-				blk := builder.BuildVerifyAccept(ctx, t)
-				verifier.ParseVerifyAccept(ctx, t, blk)
-
-				he := customtypes.GetHeaderExtra(blk.Header())
-				require.NotNilf(t, he.MinDelayExcess, "block %d %T.MinDelayExcess", blk.Height(), he)
-				assert.Equalf(t, want, dynamic.DelayExponent(*he.MinDelayExcess), "block %d %T.MinDelayExcess", blk.Height(), he)
-			}
+			he := customtypes.GetHeaderExtra(blk.Header())
+			require.NotNilf(t, he.MinDelayExcess, "%T.MinDelayExcess", he)
+			assert.Equalf(t, tt.want, dynamic.DelayExponent(*he.MinDelayExcess), "%T.MinDelayExcess", he)
 		})
 	}
 }

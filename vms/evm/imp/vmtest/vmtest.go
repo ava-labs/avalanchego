@@ -265,6 +265,18 @@ func (s *SUT) Balance(tb testing.TB, addr common.Address) uint256.Int {
 	return *state.GetBalance(addr)
 }
 
+// SendTx sends txs directly to the VM's backend, so it works without RPC
+// transport, and waits for them to be in the tx pool.
+func (s *SUT) SendTx(ctx context.Context, tb testing.TB, txs ...*types.Transaction) {
+	tb.Helper()
+
+	backend := s.vm.GethRPCBackends()
+	for _, tx := range txs {
+		require.NoErrorf(tb, backend.SendTx(ctx, tx), "%T.SendTx()", backend)
+	}
+	txgossiptest.WaitUntilPending(tb, ctx, backend, txs...)
+}
+
 // WaitForPendingTxs waits for [VM.WaitForEvent] to report pending txs. Any txs
 // provided are first waited on to be in the tx pool, so that the next built
 // block includes all of them rather than racing promotion.

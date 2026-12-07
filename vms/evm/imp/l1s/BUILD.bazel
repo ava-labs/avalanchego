@@ -106,7 +106,6 @@ go_test(
         "//vms/evm/imp/vmtest",
         "//vms/evm/sae/rpc",
         "//vms/evm/saetest",
-        "//vms/evm/txgossip/txgossiptest",
         "@com_github_arr4n_shed//testerr",
         "@com_github_ava_labs_libevm//common",
         "@com_github_ava_labs_libevm//common/math",

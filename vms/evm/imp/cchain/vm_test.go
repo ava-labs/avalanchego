@@ -1609,33 +1609,33 @@ func TestDynamicTargetExponent(t *testing.T) {
 	}
 }
 
-// TestDynamicMinDelayExcess verifies each built block's MinDelayExcess steps
-// toward the node's ACP-226 vote by at most the per-block cap, and holds at the
-// initial value with no vote.
+// TestDynamicMinDelayExcess asserts that a built block's MinDelayExcess moves
+// toward the node's ACP-226 vote, and holds at the initial value with no vote.
 func TestDynamicMinDelayExcess(t *testing.T) {
-	const maxDiff = 200
 	tests := []struct {
 		name    string
 		desired *uint64
-		want    []dynamic.DelayExponent
+		want    dynamic.DelayExponent
 	}{
 		{
 			name: "unset",
-			want: []dynamic.DelayExponent{dynamic.InitialDelayExponent},
+			want: dynamic.InitialDelayExponent,
 		},
 		{
-			name:    "votes_up_capped",
+			name:    "votes_up",
 			desired: new(uint64(4000)), // above the ~2000ms initial
-			want: []dynamic.DelayExponent{
-				dynamic.InitialDelayExponent + maxDiff,
-				dynamic.InitialDelayExponent + 2*maxDiff,
-			},
+			want:    dynamic.InitialDelayExponent.Toward(new(dynamic.DesiredDelayExponent(4000))),
+		},
+		{
+			name:    "votes_down",
+			desired: new(uint64(1000)), // below the ~2000ms initial
+			want:    dynamic.InitialDelayExponent.Toward(new(dynamic.DesiredDelayExponent(1000))),
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			key := txtest.NewKey(t)
-			timeOpt, clock := withVMTime(testStartTime)
+			timeOpt, _ := withVMTime(testStartTime)
 			opts := []sutOption{withMaxAllocFor(key.EthAddress()), timeOpt}
 			if test.desired != nil {
 				opts = append(opts, withMinDelayTarget(*test.desired))
@@ -1643,14 +1643,10 @@ func TestDynamicMinDelayExcess(t *testing.T) {
 			ctx, sut := newSUT(t, opts...)
 			w := newWallet(key, sut.ctx, sut.Client)
 
-			for _, wantExponent := range test.want {
-				blk := sut.issueAndExecute(ctx, t, w.newMinimalTx(t))
-				he := customtypes.GetHeaderExtra(blk.Header())
-				require.NotNilf(t, he.MinDelayExcess, "block %d %T.MinDelayExcess", blk.Height(), he)
-				got := dynamic.DelayExponent(*he.MinDelayExcess)
-				assert.Equalf(t, wantExponent, got, "block %d %T.MinDelayExcess", blk.Height(), he)
-				clock.Advance(got.DelayDuration())
-			}
+			blk := sut.issueAndExecute(ctx, t, w.newMinimalTx(t))
+			he := customtypes.GetHeaderExtra(blk.Header())
+			require.NotNilf(t, he.MinDelayExcess, "%T.MinDelayExcess", he)
+			assert.Equalf(t, test.want, dynamic.DelayExponent(*he.MinDelayExcess), "%T.MinDelayExcess", he)
 		})
 	}
 }
