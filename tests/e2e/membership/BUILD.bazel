@@ -2,7 +2,10 @@ load("@io_bazel_rules_go//go:def.bzl", "go_library")
 
 go_library(
     name = "membership",
-    srcs = ["membership.go"],
+    srcs = [
+        "membership.go",
+        "membership_mldsa.go",
+    ],
     importpath = "github.com/ava-labs/avalanchego/tests/e2e/membership",
     visibility = ["//visibility:public"],
     deps = [
@@ -10,6 +13,7 @@ go_library(
         "//api/metrics",
         "//config",
         "//ids",
+        "//staking",
         "//staking/stakingtest",
         "//tests",
         "//tests/fixture/e2e",
