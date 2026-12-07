@@ -112,7 +112,7 @@ func Build(
 	}
 
 	headerHash := hashing.ComputeHash256(header.Bytes())
-	*signature, err = key.Sign(rand.Reader, headerHash, crypto.SHA256)
+	*signature, err = key.Sign(rand.Reader, headerHash, staking.SignerOpts(key))
 	if err != nil {
 		return nil, err
 	}

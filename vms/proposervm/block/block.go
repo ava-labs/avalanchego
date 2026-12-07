@@ -92,7 +92,10 @@ func (m *statelessBlockMetadata) initialize(
 	}
 
 	var err error
-	m.cert, err = staking.ParseCertificate(b.Certificate)
+	// Prototype, not gated: accepting the certificates a node may present in
+	// the handshake makes blocks valid that earlier versions reject, so it
+	// needs a network upgrade.
+	m.cert, err = staking.ParseTLSCertificate(b.Certificate)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errInvalidCertificate, err)
 	}

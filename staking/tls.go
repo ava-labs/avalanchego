@@ -5,6 +5,7 @@ package staking
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -95,12 +96,16 @@ func NewTLSCert() (*tls.Certificate, error) {
 // Creates a new staking private key / staking certificate pair.
 // Returns the PEM byte representations of both.
 func NewCertAndKeyBytes() ([]byte, []byte, error) {
-	// Create key to sign cert with
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, nil, fmt.Errorf("couldn't generate ecdsa key: %w", err)
 	}
+	return NewCertAndKeyBytesWithKey(key)
+}
 
+// NewCertAndKeyBytesWithKey is [NewCertAndKeyBytes] for a staking key the
+// caller generated, such as an ML-DSA key.
+func NewCertAndKeyBytesWithKey(key crypto.Signer) ([]byte, []byte, error) {
 	// Create self-signed staking cert
 	certTemplate := &x509.Certificate{
 		SerialNumber:          big.NewInt(0),
