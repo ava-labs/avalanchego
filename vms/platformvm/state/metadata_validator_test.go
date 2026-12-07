@@ -15,7 +15,6 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
-	"github.com/ava-labs/avalanchego/vms/platformvm/platform"
 )
 
 func TestValidatorUptimes(t *testing.T) {
@@ -482,7 +481,7 @@ func TestParseValidatorMetadata(t *testing.T) {
 			name: "invalid codec version",
 			bytes: []byte{
 				// codec version
-				0x00, 0x04,
+				0x00, 0x03,
 			},
 			expected:    nil,
 			expectedErr: codec.ErrUnknownVersion,
@@ -517,40 +516,4 @@ func TestParseValidatorMetadata(t *testing.T) {
 			require.Equal(tt.expected, &metadata)
 		})
 	}
-}
-
-// Owner rotation tx IDs survive a write and read of validator metadata with
-// codec version 3, and are dropped by version 2.
-func TestValidatorMetadataOwnerTxIDsRoundTrip(t *testing.T) {
-	require := require.New(t)
-
-	ownerTxIDs := [platform.NumOwnerRoles]ids.ID{
-		ids.GenerateTestID(),
-		ids.GenerateTestID(),
-		ids.GenerateTestID(),
-		ids.GenerateTestID(),
-	}
-	metadata := &validatorMetadata{
-		PotentialReward:            1,
-		AutoCompoundRewardShares:   2,
-		NextPeriod:                 3,
-		ValidationRewardsOwnerTxID: ownerTxIDs[0],
-		DelegationRewardsOwnerTxID: ownerTxIDs[1],
-		StakeOwnerTxID:             ownerTxIDs[2],
-		ValidatorAuthorityTxID:     ownerTxIDs[3],
-	}
-
-	v3Bytes, err := MetadataCodec.Marshal(codecVersion3, metadata)
-	require.NoError(err)
-	var gotV3 validatorMetadata
-	require.NoError(parseValidatorMetadata(v3Bytes, &gotV3))
-	require.Equal(ownerTxIDs, stakingInfoFromMetadata(&gotV3).OwnerTxIDs)
-	require.Equal(uint64(3), gotV3.NextPeriod)
-
-	v2Bytes, err := MetadataCodec.Marshal(codecVersion2, metadata)
-	require.NoError(err)
-	var gotV2 validatorMetadata
-	require.NoError(parseValidatorMetadata(v2Bytes, &gotV2))
-	require.Equal([platform.NumOwnerRoles]ids.ID{}, stakingInfoFromMetadata(&gotV2).OwnerTxIDs)
-	require.Equal(uint64(3), gotV2.NextPeriod)
 }

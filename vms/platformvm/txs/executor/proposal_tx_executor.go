@@ -444,7 +444,7 @@ func (e *proposalTxExecutor) RewardAutoRenewedValidatorTx(tx *platform.RewardAut
 
 	// Pay out to the owners currently in effect, which may have been rotated
 	// since the validator was created.
-	owners, err := getAutoRenewedOwners(e.onCommitState, uStakerTx, stakingInfo)
+	owners, err := getAutoRenewedOwners(e.onCommitState, uStakerTx, staker.TxID)
 	if err != nil {
 		return fmt.Errorf("getting owners: %w", err)
 	}
@@ -459,6 +459,8 @@ func (e *proposalTxExecutor) RewardAutoRenewedValidatorTx(tx *platform.RewardAut
 	if err := unstakeAutoRenewedUTXOs(uStakerTx, staker.TxID, owners.stake, e.onAbortState); err != nil {
 		return err
 	}
+	// The validator is gone, so its rotated owners are no longer needed.
+	e.onAbortState.DeleteAutoRenewedValidatorOwners(staker.TxID)
 
 	if err := e.undoSupplyMintOnAbort(staker); err != nil {
 		return err
@@ -489,6 +491,7 @@ func (e *proposalTxExecutor) RewardAutoRenewedValidatorTx(tx *platform.RewardAut
 	if err := unstakeAutoRenewedUTXOs(uStakerTx, staker.TxID, owners.stake, e.onCommitState); err != nil {
 		return err
 	}
+	e.onCommitState.DeleteAutoRenewedValidatorOwners(staker.TxID)
 
 	// Commit: pay all rewards for the cycle — the current potential reward plus
 	// any accrued validation rewards.

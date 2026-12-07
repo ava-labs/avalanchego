@@ -254,7 +254,7 @@ var (
 			wrappers.IntLen + // authCredential typeID
 			wrappers.IntLen, // owner typeID
 		gas.DBRead:  2, // read tx + read current owner
-		gas.DBWrite: 1, // update staker
+		gas.DBWrite: 1, // write owner
 	}
 	errUnsupportedOutput = errors.New("unsupported output type")
 	errUnsupportedInput  = errors.New("unsupported input type")

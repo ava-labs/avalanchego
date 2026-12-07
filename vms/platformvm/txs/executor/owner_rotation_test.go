@@ -240,6 +240,21 @@ func TestOwnerRotationRewardsGoToNewOwner(t *testing.T) {
 	}).InputID())
 	require.NoError(err)
 	requireOwnedBy(t, stakeUTXO.Out, ownerOf(rotStakeKey))
+
+	// The validator leaves the set on abort, so its rotated owners are
+	// removed there. On commit it renews and keeps them.
+	_, err = onAbort.GetAutoRenewedValidatorOwner(f.stakerTx.ID(), platform.ValidationRewardsOwnerRole)
+	require.ErrorIs(err, database.ErrNotFound)
+	owner, err := f.env.state.GetAutoRenewedValidatorOwner(f.stakerTx.ID(), platform.ValidationRewardsOwnerRole)
+	require.NoError(err)
+	require.Equal(newOwner, owner)
+
+	// Third cycle: the rotation survives the renewal.
+	rewardTx, _, _ = f.endCycle(t, true)
+	utxos, err = f.env.state.GetRewardUTXOs(rewardTx.ID())
+	require.NoError(err)
+	require.NotEmpty(utxos)
+	requireOwnedBy(t, utxos[0].Out, newOwner)
 }
 
 // An owner can be rotated many times. Each rotation must be signed by the
@@ -348,6 +363,13 @@ func TestOwnerRotationStakeReturnedToNewOwner(t *testing.T) {
 
 	_, err = onCommit.GetCurrentValidator(constants.PrimaryNetworkID, f.uStaker.NodeID())
 	require.ErrorIs(err, database.ErrNotFound)
+
+	// The validator has exited on both branches, so its rotated owners are
+	// removed.
+	for name, diff := range map[string]*state.Diff{"commit": onCommit, "abort": onAbort} {
+		_, err := diff.GetAutoRenewedValidatorOwner(f.stakerTx.ID(), platform.StakeOwnerRole)
+		require.ErrorIs(err, database.ErrNotFound, name)
+	}
 }
 
 // Stakeable lock times are kept when the stake owner is rotated.

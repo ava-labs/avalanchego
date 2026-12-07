@@ -4,6 +4,7 @@ load("//.bazel:defs.bzl", "go_test")
 go_library(
     name = "state",
     srcs = [
+        "auto_renewed_validator_owner.go",
         "chain_time_helpers.go",
         "diff.go",
         "disk_staker_diff_iterator.go",
@@ -71,6 +72,7 @@ go_library(
 go_test(
     name = "state_test",
     srcs = [
+        "auto_renewed_validator_owner_test.go",
         "chain_time_helpers_test.go",
         "diff_test.go",
         "disk_staker_diff_iterator_test.go",
@@ -113,6 +115,7 @@ go_test(
         "//vms/components/avax",
         "//vms/components/gas",
         "//vms/platformvm/config",
+        "//vms/platformvm/fx",
         "//vms/platformvm/fx/fxmock",
         "//vms/platformvm/genesis/genesistest",
         "//vms/platformvm/metrics",

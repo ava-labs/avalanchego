@@ -82,6 +82,7 @@ var (
 	UTXOPrefix                              = []byte("utxo")
 	SubnetPrefix                            = []byte("subnet")
 	SubnetOwnerPrefix                       = []byte("subnetOwner")
+	AutoRenewedValidatorOwnerPrefix         = []byte("autoRenewedValidatorOwner")
 	SubnetToL1ConversionPrefix              = []byte("subnetToL1Conversion")
 	TransformedSubnetPrefix                 = []byte("transformedSubnet")
 	SupplyPrefix                            = []byte("supply")
@@ -138,6 +139,16 @@ type Chain interface {
 
 	GetSubnetOwner(subnetID ids.ID) (fx.Owner, error)
 	SetSubnetOwner(subnetID ids.ID, owner fx.Owner)
+
+	// GetAutoRenewedValidatorOwner returns the owner of [role] set by a
+	// SetAutoRenewedValidatorOwnerTx for the auto-renewed validator created by
+	// [txID]. It returns [database.ErrNotFound] if the owner was never
+	// rotated, in which case the owner from the creation tx is in effect.
+	GetAutoRenewedValidatorOwner(txID ids.ID, role platform.OwnerRole) (fx.Owner, error)
+	SetAutoRenewedValidatorOwner(txID ids.ID, role platform.OwnerRole, owner fx.Owner)
+	// DeleteAutoRenewedValidatorOwners removes every rotated owner of the
+	// auto-renewed validator created by [txID].
+	DeleteAutoRenewedValidatorOwners(txID ids.ID)
 
 	GetSubnetToL1Conversion(subnetID ids.ID) (SubnetToL1Conversion, error)
 	SetSubnetToL1Conversion(subnetID ids.ID, c SubnetToL1Conversion)
@@ -332,6 +343,10 @@ type State struct {
 	subnetOwners     map[ids.ID]fx.Owner                  // map of subnetID -> owner
 	subnetOwnerCache cache.Cacher[ids.ID, fxOwnerAndSize] // cache of subnetID -> owner; if the entry is nil, it is not in the database
 	subnetOwnerDB    database.Database
+
+	autoRenewedOwners     map[autoRenewedOwnerKey]fx.Owner                  // map of (staker txID, role) -> owner; if the owner is nil, it has been removed
+	autoRenewedOwnerCache cache.Cacher[autoRenewedOwnerKey, fxOwnerAndSize] // cache of (staker txID, role) -> owner; if the entry is nil, it is not in the database
+	autoRenewedOwnerDB    database.Database
 
 	subnetToL1Conversions     map[ids.ID]SubnetToL1Conversion            // map of subnetID -> conversion of the subnet
 	subnetToL1ConversionCache cache.Cacher[ids.ID, SubnetToL1Conversion] // cache of subnetID -> conversion
@@ -587,6 +602,18 @@ func New(
 		return nil, err
 	}
 
+	autoRenewedOwnerDB := prefixdb.New(AutoRenewedValidatorOwnerPrefix, baseDB)
+	autoRenewedOwnerCache, err := metercacher.New[autoRenewedOwnerKey, fxOwnerAndSize](
+		"auto_renewed_validator_owner_cache",
+		metricsReg,
+		lru.NewSizedCache(execCfg.FxOwnerCacheSize, func(_ autoRenewedOwnerKey, f fxOwnerAndSize) int {
+			return autoRenewedOwnerKeyLen + f.size
+		}),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	subnetToL1ConversionDB := prefixdb.New(SubnetToL1ConversionPrefix, baseDB)
 	subnetToL1ConversionCache, err := metercacher.New[ids.ID, SubnetToL1Conversion](
 		"subnet_conversion_cache",
@@ -714,6 +741,10 @@ func New(
 		subnetOwners:     make(map[ids.ID]fx.Owner),
 		subnetOwnerDB:    subnetOwnerDB,
 		subnetOwnerCache: subnetOwnerCache,
+
+		autoRenewedOwners:     make(map[autoRenewedOwnerKey]fx.Owner),
+		autoRenewedOwnerDB:    autoRenewedOwnerDB,
+		autoRenewedOwnerCache: autoRenewedOwnerCache,
 
 		subnetToL1Conversions:     make(map[ids.ID]SubnetToL1Conversion),
 		subnetToL1ConversionDB:    subnetToL1ConversionDB,
@@ -2383,6 +2414,7 @@ func (s *State) write(updateValidators bool, height uint64) error {
 		s.writeUTXOs(),
 		s.writeSubnets(),
 		s.writeSubnetOwners(),
+		s.writeAutoRenewedValidatorOwners(),
 		s.writeSubnetToL1Conversions(),
 		s.writeTransformedSubnets(),
 		s.writeSubnetSupplies(),
@@ -2393,8 +2425,6 @@ func (s *State) write(updateValidators bool, height uint64) error {
 
 func (s *State) resolveValidatorMetadataCodec() uint16 {
 	switch ts := s.GetTimestamp(); {
-	case s.upgrades.IsIglooActivated(ts):
-		return codecVersion3
 	case s.upgrades.IsHeliconActivated(ts):
 		return codecVersion2
 	case s.upgrades.IsDurangoActivated(ts):
@@ -2428,6 +2458,7 @@ func (s *State) Close() error {
 		s.utxoDB.Close(),
 		s.subnetBaseDB.Close(),
 		s.subnetToL1ConversionDB.Close(),
+		s.autoRenewedOwnerDB.Close(),
 		s.transformedSubnetDB.Close(),
 		s.supplyDB.Close(),
 		s.chainDB.Close(),

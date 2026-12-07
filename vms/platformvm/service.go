@@ -713,7 +713,7 @@ func (s *Service) getPrimaryOrSubnetValidators(subnetID ids.ID, nodeIDs set.Set[
 			// Report the owners currently in effect, which may have been
 			// rotated since the staker tx. The cached attributes are not
 			// modified.
-			attr, stakeOwner, err := s.applyOwnerRotations(cachedAttr, stakingInfo)
+			attr, stakeOwner, err := s.applyOwnerRotations(cachedAttr, currentStaker.TxID)
 			if err != nil {
 				return nil, err
 			}
@@ -1892,42 +1892,41 @@ func toPlatformStaker(staker *state.Staker) platformapi.Staker {
 }
 
 // applyOwnerRotations returns a copy of [attr] with the owners replaced by any
-// SetAutoRenewedValidatorOwnerTx recorded in [stakingInfo], and the rotated
-// stake owner, if any.
+// owners rotated by a SetAutoRenewedValidatorOwnerTx for the auto-renewed
+// validator created by [txID], and the rotated stake owner, if any.
 func (s *Service) applyOwnerRotations(
 	attr *stakerAttributes,
-	stakingInfo state.StakingInfo,
+	txID ids.ID,
 ) (*stakerAttributes, *secp256k1fx.OutputOwners, error) {
-	if stakingInfo.OwnerTxIDs == ([platform.NumOwnerRoles]ids.ID{}) {
+	// Only auto-renewed validators have a validator authority, and only they
+	// can rotate owners.
+	if attr.autoRenewedValidatorAuthority == nil {
 		return attr, nil, nil
 	}
 
 	rotated := *attr
 	var stakeOwner *secp256k1fx.OutputOwners
-	for role, txID := range stakingInfo.OwnerTxIDs {
-		if txID == ids.Empty {
+	for role := range platform.NumOwnerRoles {
+		owner, err := s.vm.state.GetAutoRenewedValidatorOwner(txID, role)
+		if errors.Is(err, database.ErrNotFound) {
 			continue
 		}
-		tx, _, err := s.vm.state.GetTx(txID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("getting owner rotation tx %s: %w", txID, err)
+			return nil, nil, fmt.Errorf("getting %s owner: %w", role, err)
 		}
-		rotationTx, ok := tx.Unsigned.(*platform.SetAutoRenewedValidatorOwnerTx)
-		if !ok {
-			return nil, nil, fmt.Errorf("expected *platform.SetAutoRenewedValidatorOwnerTx but got %T", tx.Unsigned)
-		}
-		switch platform.OwnerRole(role) {
+		switch role {
 		case platform.ValidationRewardsOwnerRole:
-			rotated.validationRewardsOwner = rotationTx.Owner
+			rotated.validationRewardsOwner = owner
 		case platform.DelegationRewardsOwnerRole:
-			rotated.delegationRewardsOwner = rotationTx.Owner
+			rotated.delegationRewardsOwner = owner
 		case platform.StakeOwnerRole:
-			stakeOwner, ok = rotationTx.Owner.(*secp256k1fx.OutputOwners)
+			var ok bool
+			stakeOwner, ok = owner.(*secp256k1fx.OutputOwners)
 			if !ok {
-				return nil, nil, fmt.Errorf("expected *secp256k1fx.OutputOwners but got %T", rotationTx.Owner)
+				return nil, nil, fmt.Errorf("expected *secp256k1fx.OutputOwners but got %T", owner)
 			}
 		case platform.ValidatorAuthorityRole:
-			rotated.autoRenewedValidatorAuthority = rotationTx.Owner
+			rotated.autoRenewedValidatorAuthority = owner
 		}
 	}
 	return &rotated, stakeOwner, nil

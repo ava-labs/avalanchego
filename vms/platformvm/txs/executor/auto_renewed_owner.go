@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
@@ -17,35 +18,30 @@ import (
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 )
 
-var (
-	errIglooUpgradeNotActive = errors.New("attempting to use an Igloo-upgrade feature prior to activation")
-	errInvalidOwnerRotation  = errors.New("invalid owner rotation tx")
-)
+var errIglooUpgradeNotActive = errors.New("attempting to use an Igloo-upgrade feature prior to activation")
 
 // autoRenewedOwner returns the owner of [role] currently in effect for the
-// auto-renewed validator created by [stakerTx].
+// auto-renewed validator created by [stakerTx] with ID [txID]: the owner set by
+// the latest SetAutoRenewedValidatorOwnerTx, or the owner from [stakerTx] if
+// the role was never rotated.
 func autoRenewedOwner(
 	chainState state.Chain,
 	stakerTx *platform.AddAutoRenewedValidatorTx,
-	stakingInfo state.StakingInfo,
+	txID ids.ID,
 	role platform.OwnerRole,
 ) (fx.Owner, error) {
 	if !role.Valid() {
 		return nil, platform.ErrInvalidOwnerRole
 	}
-	rotationTxID := stakingInfo.OwnerTxIDs[role]
-	if rotationTxID == ids.Empty {
+	owner, err := chainState.GetAutoRenewedValidatorOwner(txID, role)
+	switch {
+	case err == nil:
+		return owner, nil
+	case errors.Is(err, database.ErrNotFound):
 		return stakerTx.CreationOwner(role)
+	default:
+		return nil, fmt.Errorf("getting %s owner: %w", role, err)
 	}
-	rotationTx, _, err := chainState.GetTx(rotationTxID)
-	if err != nil {
-		return nil, fmt.Errorf("getting owner rotation tx %s: %w", rotationTxID, err)
-	}
-	uRotationTx, ok := rotationTx.Unsigned.(*platform.SetAutoRenewedValidatorOwnerTx)
-	if !ok {
-		return nil, fmt.Errorf("%w: %T", errInvalidOwnerRotation, rotationTx.Unsigned)
-	}
-	return uRotationTx.Owner, nil
 }
 
 // autoRenewedOwners holds the owners that receive funds from an auto-renewed
@@ -61,13 +57,13 @@ type autoRenewedOwners struct {
 func getAutoRenewedOwners(
 	chainState state.Chain,
 	stakerTx *platform.AddAutoRenewedValidatorTx,
-	stakingInfo state.StakingInfo,
+	txID ids.ID,
 ) (autoRenewedOwners, error) {
-	validationRewards, err := autoRenewedOwner(chainState, stakerTx, stakingInfo, platform.ValidationRewardsOwnerRole)
+	validationRewards, err := autoRenewedOwner(chainState, stakerTx, txID, platform.ValidationRewardsOwnerRole)
 	if err != nil {
 		return autoRenewedOwners{}, err
 	}
-	delegationRewards, err := autoRenewedOwner(chainState, stakerTx, stakingInfo, platform.DelegationRewardsOwnerRole)
+	delegationRewards, err := autoRenewedOwner(chainState, stakerTx, txID, platform.DelegationRewardsOwnerRole)
 	if err != nil {
 		return autoRenewedOwners{}, err
 	}
@@ -75,12 +71,13 @@ func getAutoRenewedOwners(
 		validationRewards: validationRewards,
 		delegationRewards: delegationRewards,
 	}
-	if stakingInfo.OwnerTxIDs[platform.StakeOwnerRole] == ids.Empty {
+
+	stakeOwnerIntf, err := chainState.GetAutoRenewedValidatorOwner(txID, platform.StakeOwnerRole)
+	switch {
+	case errors.Is(err, database.ErrNotFound):
 		return owners, nil
-	}
-	stakeOwnerIntf, err := autoRenewedOwner(chainState, stakerTx, stakingInfo, platform.StakeOwnerRole)
-	if err != nil {
-		return autoRenewedOwners{}, err
+	case err != nil:
+		return autoRenewedOwners{}, fmt.Errorf("getting %s owner: %w", platform.StakeOwnerRole, err)
 	}
 	stakeOwner, ok := stakeOwnerIntf.(*secp256k1fx.OutputOwners)
 	if !ok {
@@ -123,73 +120,68 @@ func unstakeAutoRenewedUTXOs(
 }
 
 // verifySetAutoRenewedValidatorOwnerTx verifies that [tx] can be executed on
-// [chainState]. It returns the validator and its staking info.
+// [chainState].
 func verifySetAutoRenewedValidatorOwnerTx(
 	backend *Backend,
 	feeCalculator fee.Calculator,
 	chainState state.Chain,
 	sTx *platform.Tx,
 	tx *platform.SetAutoRenewedValidatorOwnerTx,
-) (*state.Staker, state.StakingInfo, error) {
+) error {
 	if !backend.Config.UpgradeConfig.IsIglooActivated(chainState.GetTimestamp()) {
-		return nil, state.StakingInfo{}, errIglooUpgradeNotActive
+		return errIglooUpgradeNotActive
 	}
 
 	if err := sTx.SyntacticVerify(backend.Ctx); err != nil {
-		return nil, state.StakingInfo{}, err
+		return err
 	}
 
 	if err := avax.VerifyMemoFieldLength(tx.Memo, true /*=isDurangoActive*/); err != nil {
-		return nil, state.StakingInfo{}, err
+		return err
 	}
 
 	stakerTx, _, err := chainState.GetTx(tx.TxID)
 	if err != nil {
-		return nil, state.StakingInfo{}, fmt.Errorf("getting staker tx: %w", err)
+		return fmt.Errorf("getting staker tx: %w", err)
 	}
 
 	autoRenewedStakerTx, ok := stakerTx.Unsigned.(*platform.AddAutoRenewedValidatorTx)
 	if !ok {
-		return nil, state.StakingInfo{}, fmt.Errorf("%w: %T", errInvalidStakerTxType, stakerTx.Unsigned)
+		return fmt.Errorf("%w: %T", errInvalidStakerTxType, stakerTx.Unsigned)
 	}
 
 	validator, err := chainState.GetCurrentValidator(constants.PrimaryNetworkID, autoRenewedStakerTx.NodeID())
 	if err != nil {
-		return nil, state.StakingInfo{}, fmt.Errorf("getting validator %s from state: %w", autoRenewedStakerTx.NodeID(), err)
+		return fmt.Errorf("getting validator %s from state: %w", autoRenewedStakerTx.NodeID(), err)
 	}
 
 	if tx.TxID != validator.TxID {
-		return nil, state.StakingInfo{}, fmt.Errorf("%w: wrong tx id", errInvalidStakerTx)
-	}
-
-	stakingInfo, err := chainState.GetStakingInfo(validator.SubnetID, validator.NodeID)
-	if err != nil {
-		return nil, state.StakingInfo{}, fmt.Errorf("getting staking info: %w", err)
+		return fmt.Errorf("%w: wrong tx id", errInvalidStakerTx)
 	}
 
 	if !backend.Bootstrapped.Get() {
 		// Not bootstrapped yet -- don't need to do full verification.
-		return validator, stakingInfo, nil
+		return nil
 	}
 
 	if tx.Role == platform.StakeOwnerRole {
 		// The principal is returned as secp256k1fx outputs, so the new stake
 		// owner must be a secp256k1fx owner.
 		if _, ok := tx.Owner.(*secp256k1fx.OutputOwners); !ok {
-			return nil, state.StakingInfo{}, fmt.Errorf("%w: %T", platform.ErrUnsupportedStakeOwner, tx.Owner)
+			return fmt.Errorf("%w: %T", platform.ErrUnsupportedStakeOwner, tx.Owner)
 		}
 	}
 
 	// The current owner of the role must authorize the change. This keeps the
 	// property that the validator authority cannot redirect funds.
-	currentOwner, err := autoRenewedOwner(chainState, autoRenewedStakerTx, stakingInfo, tx.Role)
+	currentOwner, err := autoRenewedOwner(chainState, autoRenewedStakerTx, tx.TxID, tx.Role)
 	if err != nil {
-		return nil, state.StakingInfo{}, err
+		return err
 	}
 
 	baseTxCreds, err := verifyAuthorization(backend.Fx, sTx, currentOwner, tx.Auth)
 	if err != nil {
-		return nil, state.StakingInfo{}, err
+		return err
 	}
 
 	if err := verifySpend(
@@ -199,24 +191,20 @@ func verifySetAutoRenewedValidatorOwnerTx(
 		tx,
 		baseTxCreds,
 	); err != nil {
-		return nil, state.StakingInfo{}, err
+		return err
 	}
 
-	return validator, stakingInfo, nil
+	return nil
 }
 
 // SetAutoRenewedValidatorOwnerTx replaces one owner of an auto-renewed
 // validator. The change takes effect immediately.
 func (e *standardTxExecutor) SetAutoRenewedValidatorOwnerTx(tx *platform.SetAutoRenewedValidatorOwnerTx) error {
-	validator, stakingInfo, err := verifySetAutoRenewedValidatorOwnerTx(e.backend, e.feeCalculator, e.state, e.tx, tx)
-	if err != nil {
+	if err := verifySetAutoRenewedValidatorOwnerTx(e.backend, e.feeCalculator, e.state, e.tx, tx); err != nil {
 		return err
 	}
 
-	stakingInfo.OwnerTxIDs[tx.Role] = e.tx.ID()
-	if err := e.state.SetStakingInfo(validator.SubnetID, validator.NodeID, stakingInfo); err != nil {
-		return fmt.Errorf("setting staking info: %w", err)
-	}
+	e.state.SetAutoRenewedValidatorOwner(tx.TxID, tx.Role, tx.Owner)
 
 	avax.Consume(e.state, tx.Ins)
 	avax.Produce(e.state, e.tx.ID(), tx.Outs)

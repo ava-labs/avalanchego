@@ -1643,22 +1643,12 @@ func TestGetCurrentValidatorsReportsRotatedOwners(t *testing.T) {
 		platform.StakeOwnerRole:             newOwner(),
 		platform.ValidatorAuthorityRole:     newOwner(),
 	}
-	stakingInfo := state.StakingInfo{NextPeriod: addTx.Period}
 	service.vm.ctx.Lock.Lock()
 	diff, err = state.NewDiffOn(service.vm.state)
 	require.NoError(err)
 	for role, owner := range rotated {
-		rotationTx := &platform.Tx{Unsigned: &platform.SetAutoRenewedValidatorOwnerTx{
-			TxID:  tx.ID(),
-			Role:  role,
-			Auth:  &secp256k1fx.Input{},
-			Owner: owner,
-		}}
-		require.NoError(rotationTx.Initialize(platform.Codec))
-		diff.AddTx(rotationTx, status.Committed)
-		stakingInfo.OwnerTxIDs[role] = rotationTx.ID()
+		diff.SetAutoRenewedValidatorOwner(tx.ID(), role, owner)
 	}
-	require.NoError(diff.SetStakingInfo(constants.PrimaryNetworkID, nodeID, stakingInfo))
 	require.NoError(diff.Apply(service.vm.state))
 	require.NoError(service.vm.state.Commit())
 	service.vm.ctx.Lock.Unlock()
