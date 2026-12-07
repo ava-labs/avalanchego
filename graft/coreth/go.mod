@@ -5,7 +5,7 @@ module github.com/ava-labs/avalanchego/graft/coreth
 // CONTRIBUTING.md for more details.
 
 // See ../../go.mod for guidelines on updating the Go version.
-go 1.26.10
+go 1.27.4
 
 require (
 	github.com/ava-labs/avalanchego v1.15.5

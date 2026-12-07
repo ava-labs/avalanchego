@@ -4,6 +4,8 @@
 
 ### Features
 
+- Updated the minimum Go version from `1.26.10` to `1.27.4`.
+
 ### APIs
 
 ### Configs
