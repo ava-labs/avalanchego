@@ -50,13 +50,13 @@ How a member such as rpc-01 gets its certificate and node ID:
 
 The roots and the Issuing CA can sign with ML-DSA (FIPS 204), with no other
 setting. An ML-DSA-65 signature takes the leaf to about 3.6 KiB. A node accepts
-a staking certificate of up to 8 KiB in the TLS handshake, while a proposervm
-block still carries one of at most 2 KiB, so validators keep self-signed
-certificates. Earlier versions refuse a leaf over 2 KiB, so such a member
-connects only to upgraded nodes. This protects membership against a
-forged CA signature. A member's own staking key can be ML-DSA too, and it then
-signs the TLS handshake and its IP with ML-DSA; a validator's cannot, since a
-proposervm block carries its certificate.
+a staking certificate of up to 8 KiB, in the TLS handshake and in a proposervm
+block. Earlier versions refuse a leaf over 2 KiB, so such a member connects
+only to upgraded nodes. This protects membership against a forged CA
+signature. Any node's own staking key can be ML-DSA too, and it then signs the
+TLS handshake, its IP and the proposervm blocks it builds with ML-DSA. Earlier
+versions reject such a block, so validators need a network upgrade before they
+switch to ML-DSA keys.
 
 Validators keep their own self-signed certificates, since a validator's node ID is its
 P-Chain identity. If the intermediate leaks, the root revokes it and the
