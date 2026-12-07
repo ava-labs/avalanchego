@@ -40,7 +40,7 @@ var (
 	errNonZeroGenesisParentHash   = errors.New("non-zero genesis parentHash")
 	errNonNilGenesisExcessBlobGas = errors.New("non-nil genesis excessBlobGas")
 	errNonNilGenesisBlobGasUsed   = errors.New("non-nil genesis blobGasUsed")
-	errGenesisPredatesHelicon     = errors.New("genesis timestamp predates initially active Helicon")
+	errZeroGenesisTimestamp       = errors.New("zero genesis timestamp with initially active Helicon")
 )
 
 // genesis is defined as a new type to prevent similar looking, but incorrect,
@@ -80,9 +80,10 @@ func parseGenesis(ctx *snow.Context, b []byte) (*genesis, error) {
 	chainID := g.Config.ChainID
 	u := ctx.NetworkUpgrades
 
-	// SAE can't build on a genesis that predates an initially active Helicon.
-	if !u.HeliconTime.After(upgrade.InitiallyActiveTime) && g.Timestamp < uint64(u.HeliconTime.Unix()) {
-		return nil, fmt.Errorf("%w: timestamp %d < Helicon time %d", errGenesisPredatesHelicon, g.Timestamp, u.HeliconTime.Unix())
+	// With Helicon initially active, block 1 settles the genesis, and a zero
+	// genesis timestamp makes that settlement marker all zero.
+	if !u.HeliconTime.After(upgrade.InitiallyActiveTime) && g.Timestamp == 0 {
+		return nil, errZeroGenesisTimestamp
 	}
 
 	extraCfg := cparams.FromUpgrades(u)
