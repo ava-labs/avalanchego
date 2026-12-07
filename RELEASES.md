@@ -4,6 +4,8 @@
 
 ### Features
 
+- Updated the minimum Go version from `1.26.10` to `1.27.4`.
+
 ### APIs
 
 - Added an `Rpc-Error-Codes` header to C-Chain `/rpc` responses with the count of each JSON-RPC error code in the response, e.g. `-32601;count=1, 3;count=2`.
