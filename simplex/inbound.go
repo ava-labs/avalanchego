@@ -53,7 +53,7 @@ func finalizationMessageFromP2P(finalization *p2p.QuorumCertificate, qcDeseriali
 	}, nil
 }
 
-func blockProposalFromP2P(ctx context.Context, blockProposal *p2p.BlockProposal, deserializer *blockDeserializer) (*common.Message, error) {
+func blockProposalFromP2P(ctx context.Context, blockProposal *p2p.BlockProposal, deserializer *vmBlockDeserializer) (*common.Message, error) {
 	if len(blockProposal.Block) == 0 {
 		return nil, errNilField
 	}
@@ -139,7 +139,7 @@ func replicationRequestFromP2P(replicationRequest *p2p.ReplicationRequest) *comm
 	}
 }
 
-func replicationResponseFromP2P(ctx context.Context, replicationResponse *p2p.ReplicationResponse, blockDeserializer *blockDeserializer, qcDeserializer *QCDeserializer) (*common.Message, error) {
+func replicationResponseFromP2P(ctx context.Context, replicationResponse *p2p.ReplicationResponse, blockDeserializer *vmBlockDeserializer, qcDeserializer *QCDeserializer) (*common.Message, error) {
 	latestRound, err := maybeQuorumRoundFromP2P(ctx, replicationResponse.LatestRound, blockDeserializer, qcDeserializer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert latest round: %w", err)
@@ -395,14 +395,14 @@ func finalizationFromP2P(finalization *p2p.QuorumCertificate, qcDeserializer *QC
 
 // maybeQuorumRoundFromP2P is equivalent to quorumRoundFromP2P, but does not
 // error when [qr] is nil.
-func maybeQuorumRoundFromP2P(ctx context.Context, qr *p2p.QuorumRound, blockDeserializer *blockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
+func maybeQuorumRoundFromP2P(ctx context.Context, qr *p2p.QuorumRound, blockDeserializer *vmBlockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
 	if qr == nil {
 		return nil, nil
 	}
 	return quorumRoundFromP2P(ctx, qr, blockDeserializer, qcDeserializer)
 }
 
-func quorumRoundFromP2P(ctx context.Context, qr *p2p.QuorumRound, blockDeserializer *blockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
+func quorumRoundFromP2P(ctx context.Context, qr *p2p.QuorumRound, blockDeserializer *vmBlockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
 	if qr == nil {
 		return nil, errNilField
 	}

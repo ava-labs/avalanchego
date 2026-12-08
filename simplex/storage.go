@@ -16,7 +16,6 @@ import (
 
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -47,7 +46,7 @@ type Storage struct {
 	db database.KeyValueReaderWriter
 
 	// genesisBlock is the genesis block data. It is stored as the first block in the storage.
-	genesisBlock *Block
+	genesisBlock common.VerifiedBlock
 
 	// lastIndexed is the last indexed block digest.
 	lastIndexedDigest common.Digest
@@ -211,16 +210,9 @@ func getGenesisBlock(ctx context.Context, config *Config, blockTracker *blockTra
 	}
 
 	genesis := &Block{
-		metadata:     genesisMetadata,
+		Block:        snowmanGenesis,
 		blockTracker: blockTracker,
-		vmBlock:      snowmanGenesis,
-		// TODO: Set maxBlacklistRounds in config
-		blacklist: common.NewBlacklist(simplex.DefaultMaxBlacklistedRounds),
 	}
-
-	// set the digest
-	bytes := genesis.Bytes()
-	genesis.digest = computeDigest(bytes)
 
 	return genesis, nil
 }

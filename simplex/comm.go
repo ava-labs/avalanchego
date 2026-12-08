@@ -17,12 +17,14 @@ import (
 	"github.com/ava-labs/avalanchego/subnets"
 	"github.com/ava-labs/avalanchego/utils/set"
 
+	"github.com/ava-labs/avalanchego/graft/simplex"
 	simplexcommon "github.com/ava-labs/avalanchego/graft/simplex/common"
 )
 
 var (
-	_               simplexcommon.Communication = (*Comm)(nil)
-	errNodeNotFound                             = errors.New("node not found in the validator list")
+	_               simplex.Broadcaster = (*Comm)(nil)
+	_               simplex.Sender      = (*Comm)(nil)
+	errNodeNotFound                     = errors.New("node not found in the validator list")
 )
 
 type Comm struct {
@@ -31,8 +33,6 @@ type Comm struct {
 	chainID  ids.ID
 	// broadcastNodes are the nodes that should receive broadcast messages
 	broadcastNodes set.Set[ids.NodeID]
-	// allNodes are the IDs of all the nodes in the subnet
-	allNodes simplexcommon.Nodes
 
 	// sender is used to send messages to other nodes
 	sender     sender.ExternalSender
@@ -41,18 +41,10 @@ type Comm struct {
 
 func NewComm(config *Config) (*Comm, error) {
 	broadcastNodes := set.NewSet[ids.NodeID](len(config.Params.InitialValidators) - 1)
-	allNodes := make([]simplexcommon.Node, 0, len(config.Params.InitialValidators))
 
 	includesOurNodeID := false
 	// grab all the nodes that are validators for the subnet
 	for _, vd := range config.Params.InitialValidators {
-		node := simplexcommon.Node{
-			Id:     simplexcommon.NodeIDFromAvalancheID(vd.NodeID),
-			PK:     vd.PublicKey,
-			Weight: uint64(1), // TODO: set equal weights for now
-		}
-
-		allNodes = append(allNodes, node)
 		if vd.NodeID == config.Ctx.NodeID {
 			includesOurNodeID = true
 			continue // skip our own node ID
@@ -73,16 +65,11 @@ func NewComm(config *Config) (*Comm, error) {
 	return &Comm{
 		subnetID:       config.Ctx.SubnetID,
 		broadcastNodes: broadcastNodes,
-		allNodes:       allNodes,
 		logger:         config.Log,
 		sender:         config.Sender,
 		msgBuilder:     config.OutboundMsgBuilder,
 		chainID:        config.Ctx.ChainID,
 	}, nil
-}
-
-func (c *Comm) Validators() simplexcommon.Nodes {
-	return c.allNodes
 }
 
 func (c *Comm) Send(msg *simplexcommon.Message, destination simplexcommon.NodeID) {

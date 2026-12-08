@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/utils/hashing"
@@ -19,115 +20,54 @@ import (
 )
 
 var (
-	_ common.BlockDeserializer = (*blockDeserializer)(nil)
-	_ common.Block             = (*Block)(nil)
-	_ common.VerifiedBlock     = (*Block)(nil)
-
-	errDigestNotFound         = errors.New("digest not found in block tracker")
-	errMismatchedPrevDigest   = errors.New("prev digest does not match block parent")
-	errGenesisVerification    = errors.New("genesis block should not be verified")
-	errFailedToParseMetadata  = errors.New("failed to parse protocol metadata")
-	errFailedToParseBlacklist = errors.New("failed to parse blacklist")
+	_                         common.VMBlock = (*Block)(nil)
+	errDigestNotFound                        = errors.New("digest not found in block tracker")
+	errMismatchedPrevDigest                  = errors.New("prev digest does not match block parent")
+	errGenesisVerification                   = errors.New("genesis block should not be verified")
+	errFailedToParseMetadata                 = errors.New("failed to parse protocol metadata")
+	errFailedToParseBlacklist                = errors.New("failed to parse blacklist")
 )
 
 type Block struct {
-	digest common.Digest
-
-	// metadata contains protocol metadata for the block
-	metadata common.ProtocolMetadata
-
-	// the parsed block
-	vmBlock snowman.Block
+	snowman.Block
 
 	blockTracker *blockTracker
-
-	blacklist common.Blacklist
 }
 
-func newBlock(metadata common.ProtocolMetadata, blacklist common.Blacklist, vmBlock snowman.Block, blockTracker *blockTracker) *Block {
-	block := &Block{
-		metadata:     metadata,
-		vmBlock:      vmBlock,
+func newBlock(vmBlock snowman.Block, blockTracker *blockTracker) *Block {
+	return &Block{
+		Block:        vmBlock,
 		blockTracker: blockTracker,
-		blacklist:    blacklist,
-	}
-	bytes := block.Bytes()
-	block.digest = computeDigest(bytes)
-	return block
-}
-
-// CanotoSimplexBlock is the Canoto representation of a block
-type canotoSimplexBlock struct {
-	Metadata   []byte `canoto:"bytes,1"`
-	InnerBlock []byte `canoto:"bytes,2"`
-	Blacklist  []byte `canoto:"bytes,3"`
-
-	canotoData canotoData_canotoSimplexBlock
-}
-
-// BlockHeader returns the block header for the block.
-func (b *Block) BlockHeader() common.BlockHeader {
-	return common.BlockHeader{
-		ProtocolMetadata: b.metadata,
-		Digest:           b.digest,
 	}
 }
 
-// Bytes returns the serialized bytes of the block.
-func (b *Block) Bytes() []byte {
-	cBlock := &canotoSimplexBlock{
-		Metadata:   b.metadata.Bytes(),
-		InnerBlock: b.vmBlock.Bytes(),
-		Blacklist:  b.blacklist.Bytes(),
-	}
-
-	return cBlock.MarshalCanoto()
-}
-
-func (b *Block) Blacklist() common.Blacklist {
-	return b.blacklist
-}
-
-// Size returns the number of bytes in the encoding of the block.
-func (*Block) Size() int {
-	// TODO: implement
-	return 0
-}
-
-// SealingBlockInfo returns the sealing block info of the block.
-func (*Block) SealingBlockInfo() *common.SealingBlockInfo {
-	// TODO: implement
-	return nil
+func (b *Block) Digest() [32]byte {
+	return b.ID()
 }
 
 // Verify verifies the block.
-func (b *Block) Verify(ctx context.Context, _ ...common.VerifyOptions) (common.VerifiedBlock, error) {
-	// we should not verify the genesis block
-	if b.metadata.Seq == 0 {
-		return nil, errGenesisVerification
-	}
-
+func (b *Block) Verify(ctx context.Context, _pChainHeight uint64) error {
 	if err := b.verifyParentMatchesPrevBlock(); err != nil {
-		return nil, err
+		return err
 	}
 
 	if err := b.blockTracker.verifyAndTrackBlock(ctx, b); err != nil {
-		return nil, fmt.Errorf("failed to verify block: %w", err)
+		return fmt.Errorf("failed to verify block: %w", err)
 	}
 
-	return b, nil
+	return nil
 }
 
 // verifyParentMatchesPrevBlock verifies that the previous block referenced in the current block's metadata
 // matches the parent of the current block's vmBlock.
 func (b *Block) verifyParentMatchesPrevBlock() error {
-	prevBlock, ok := b.blockTracker.getBlockByDigest(b.metadata.Prev)
+	prevBlock, ok := b.blockTracker.getBlockByDigest(b.Parent())
 	if !ok {
-		return fmt.Errorf("%w: %s", errDigestNotFound, b.metadata.Prev)
+		return fmt.Errorf("%w: %s", errDigestNotFound, b.Parent())
 	}
 
-	if b.vmBlock.Parent() != prevBlock.vmBlock.ID() {
-		return fmt.Errorf("%w: parentID %s, prevID %s", errMismatchedPrevDigest, b.vmBlock.Parent(), prevBlock.vmBlock.ID())
+	if b.Parent() != prevBlock.ID() {
+		return fmt.Errorf("%w: parentID %s, prevID %s", errMismatchedPrevDigest, b.Parent(), prevBlock.ID())
 	}
 
 	return nil
@@ -137,43 +77,12 @@ func computeDigest(bytes []byte) common.Digest {
 	return hashing.ComputeHash256Array(bytes)
 }
 
-type blockDeserializer struct {
-	parser       block.Parser
-	blockTracker *blockTracker
-}
-
-func (d *blockDeserializer) DeserializeBlock(ctx context.Context, bytes []byte) (common.Block, error) {
-	var canotoBlock canotoSimplexBlock
-
-	if err := canotoBlock.UnmarshalCanoto(bytes); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal block: %w", err)
-	}
-
-	md, err := common.ProtocolMetadataFromBytes(canotoBlock.Metadata)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errFailedToParseMetadata, err)
-	}
-
-	vmblock, err := d.parser.ParseBlock(ctx, canotoBlock.InnerBlock)
-	if err != nil {
-		return nil, err
-	}
-
-	var blacklist common.Blacklist
-	err = blacklist.FromBytes(canotoBlock.Blacklist)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errFailedToParseBlacklist, err)
-	}
-
-	return newBlock(*md, blacklist, vmblock, d.blockTracker), nil
-}
-
 // blockTracker is used to ensure that blocks are properly rejected, if competing blocks are accepted.
 type blockTracker struct {
 	lock sync.Mutex
 
 	// tracks the simplex digests to the blocks that have been verified
-	simplexDigestsToBlock map[common.Digest]*Block
+	simplexDigestsToBlock map[ids.ID]*Block
 
 	// handles block acceptance and rejection of inner blocks
 	tree tree.Tree
@@ -184,7 +93,7 @@ type blockTracker struct {
 func newBlockTracker(vm block.ChainVM) *blockTracker {
 	return &blockTracker{
 		tree:                  tree.New(),
-		simplexDigestsToBlock: make(map[common.Digest]*Block),
+		simplexDigestsToBlock: make(map[ids.ID]*Block),
 		vm:                    vm,
 	}
 }
@@ -192,14 +101,14 @@ func newBlockTracker(vm block.ChainVM) *blockTracker {
 // init sets the latest block in the tracker.
 // This should only be called once, with the genesis or latest block.
 func (bt *blockTracker) init(latestBlock *Block) {
-	bt.simplexDigestsToBlock[latestBlock.digest] = latestBlock
+	bt.simplexDigestsToBlock[latestBlock.ID()] = latestBlock
 }
 
-func (bt *blockTracker) getBlockByDigest(digest common.Digest) (*Block, bool) {
+func (bt *blockTracker) getBlockByDigest(id ids.ID) (*Block, bool) {
 	bt.lock.Lock()
 	defer bt.lock.Unlock()
 
-	block, exists := bt.simplexDigestsToBlock[digest]
+	block, exists := bt.simplexDigestsToBlock[id]
 	return block, exists
 }
 
@@ -210,42 +119,42 @@ func (bt *blockTracker) verifyAndTrackBlock(ctx context.Context, block *Block) e
 	defer bt.lock.Unlock()
 
 	// check if the block is already verified
-	if _, exists := bt.tree.Get(block.vmBlock); exists {
-		bt.simplexDigestsToBlock[block.digest] = block
+	if _, exists := bt.tree.Get(block.Block); exists {
+		bt.simplexDigestsToBlock[block.ID()] = block
 		return nil
 	}
 
-	if err := block.vmBlock.Verify(ctx); err != nil {
+	if err := block.Block.Verify(ctx); err != nil {
 		return fmt.Errorf("failed to verify block: %w", err)
 	}
 
-	if err := bt.vm.SetPreference(ctx, block.vmBlock.ID()); err != nil {
+	if err := bt.vm.SetPreference(ctx, block.ID()); err != nil {
 		return fmt.Errorf("failed to set preference: %w", err)
 	}
 
 	// track the block
-	bt.simplexDigestsToBlock[block.digest] = block
-	bt.tree.Add(block.vmBlock)
+	bt.simplexDigestsToBlock[block.ID()] = block
+	bt.tree.Add(block.Block)
 	return nil
 }
 
 // indexBlock calls accept on the block with the given digest, and reject on competing blocks.
-func (bt *blockTracker) indexBlock(ctx context.Context, digest common.Digest) error {
+func (bt *blockTracker) indexBlock(ctx context.Context, id ids.ID) error {
 	bt.lock.Lock()
 	defer bt.lock.Unlock()
 
-	bd, exists := bt.simplexDigestsToBlock[digest]
+	bd, exists := bt.simplexDigestsToBlock[id]
 	if !exists {
-		return fmt.Errorf("%w: %s", errDigestNotFound, digest)
+		return fmt.Errorf("%w: %s", errDigestNotFound, id)
 	}
 
 	// removes all digests with a lower seq
 	for d, block := range bt.simplexDigestsToBlock {
-		if block.metadata.Seq < bd.metadata.Seq {
+		if block.Height() < bd.Height() {
 			delete(bt.simplexDigestsToBlock, d)
 		}
 	}
 
 	// notify the VM that we are accepting this block, and reject all competing blocks
-	return bt.tree.Accept(ctx, bd.vmBlock)
+	return bt.tree.Accept(ctx, bd.Block)
 }

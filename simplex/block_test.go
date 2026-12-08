@@ -101,7 +101,7 @@ func TestBlockSerialization(t *testing.T) {
 			}
 
 			testVM.ParseBlockF = tt.parseFunc
-			deserializer := &blockDeserializer{
+			deserializer := &vmBlockDeserializer{
 				parser:       testVM,
 				blockTracker: func() *blockTracker { bt := newBlockTracker(testVM); bt.init(genesisBlock); return bt }(),
 			}

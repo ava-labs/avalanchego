@@ -7,18 +7,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"go.uber.org/zap"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
+	"github.com/ava-labs/avalanchego/graft/simplex"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/version"
 
 	simplexcommon "github.com/ava-labs/avalanchego/graft/simplex/common"
 	simplexparams "github.com/ava-labs/avalanchego/snow/consensus/simplex"
@@ -46,16 +45,15 @@ type Engine struct {
 	// Handler that passes application messages to the VM
 	common.AppHandler
 	validators.Connector
-	vm block.ChainVM
+	vm *vm
 
-	epoch              *simplex.Epoch
-	blockDeserializer  *blockDeserializer
+	instance           *simplex.Instance
 	quorumDeserializer *QCDeserializer
 	logger             logging.Logger
 
-	tickInterval time.Duration
-	shutdown     chan struct{}
-	shutdownOnce sync.Once
+	// tickInterval time.Duration
+	// shutdown     chan struct{}
+	// shutdownOnce sync.Once
 }
 
 // NewEngine creates a new simplex engine. The VM must be initialized before
@@ -78,73 +76,34 @@ func newEngineWithSignerVerifier(ctx context.Context, config *Config, signer BLS
 		return nil, errNilSimplexParameters
 	}
 
-	qcDeserializer := &QCDeserializer{
-		verifier: &verifier,
-	}
-
 	comm, err := NewComm(config)
 	if err != nil {
 		return nil, err
 	}
 
-	bt := newBlockTracker(config.VM)
+	vm := newVM(config.Log, config.VM)
 
-	storage, err := newStorage(ctx, config, qcDeserializer, bt)
-	if err != nil {
-		return nil, err
+	qcDeserializer := &QCDeserializer{
+		verifier: &verifier,
 	}
 
-	if storage.NumBlocks() == 0 {
-		return nil, errors.New("storage has no blocks")
-	}
+	genesisBlock, err := getGenesisBlock(ctx, config, vm.blockTracker)
 
-	lastBlock, _, err := storage.Retrieve(storage.NumBlocks() - 1)
-	if err != nil {
-		return nil, fmt.Errorf("couldn't find last block at height %d: %w", storage.NumBlocks()-1, err)
-	}
+	instanceConfig := simplex.Config{
+		Broadcaster: comm,
+		Sender:      comm,
 
-	simplexBlock, ok := lastBlock.(*Block)
-	if !ok {
-		return nil, fmt.Errorf("expected last block to be of type *Block but got %T", lastBlock)
-	}
-
-	// Initialize the blockTracker with the last block fetched from Storage.
-	bt.init(simplexBlock)
-
-	blockBuilder := &BlockBuilder{
-		vm:           config.VM,
-		blockTracker: bt,
-		log:          config.Log,
-	}
-
-	blockDeserializer := &blockDeserializer{
-		parser:       config.VM,
-		blockTracker: bt,
-	}
-
-	epochConfig := simplex.EpochConfig{
-		MaxProposalWait:    config.Params.MaxNetworkDelay,
-		MaxRebroadcastWait: config.Params.MaxRebroadcastWait,
-		QCDeserializer:     qcDeserializer,
-		Logger:             config.Log,
-		ID:                 simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID),
-		Signer:             &signer,
-		Verifier:           &verifier,
-		BlockDeserializer:  blockDeserializer,
-		SignatureAggregatorCreator: func([]simplexcommon.Node) simplexcommon.SignatureAggregator {
-			return &SignatureAggregator{verifier: &verifier}
-		},
-		Comm:               comm,
-		Storage:            storage,
-		WAL:                config.WAL,
-		BlockBuilder:       blockBuilder,
-		StartTime:          time.Now(),
-		ReplicationEnabled: true,
-	}
-
-	epoch, err := simplex.NewEpoch(epochConfig)
-	if err != nil {
-		return nil, err
+		LastNonSimplexInnerBlock: genesisBlock,                                                        // TODO
+		ParameterConfig:          simplex.ParameterConfig{},                                           // TODO:
+		PlatformChain:            newPlatformChain(config.Ctx.SubnetID, state, genesis, pchainWaiter), // TODO
+		CryptoOps:                nil,
+		WalCreator:               nil,
+		Storage:                  nil,
+		Logger:                   config.Log,
+		WALs:                     nil,
+		VM:                       vm,
+		ICMETransition:           nil,
+		ID:                       simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID),
 	}
 
 	return &Engine{
@@ -159,17 +118,80 @@ func newEngineWithSignerVerifier(ctx context.Context, config *Config, signer BLS
 		ChitsHandler:                common.NewNoOpChitsHandler(config.Log),
 		AppHandler:                  config.VM,
 		Connector:                   config.VM,
-		vm:                          config.VM,
+		vm:                          vm,
 
-		epoch:              epoch,
-		blockDeserializer:  blockDeserializer,
+		instance:           simplex.NewInstance(instanceConfig),
 		quorumDeserializer: qcDeserializer,
 		logger:             config.Log,
 
-		tickInterval: getTickInterval(config.Params),
-		shutdown:     make(chan struct{}, 1),
+		// tickInterval: getTickInterval(config.Params),
+		// shutdown:     make(chan struct{}, 1),
 	}, nil
 }
+
+// qcDeserializer := &QCDeserializer{
+// 	verifier: &verifier,
+// }
+
+// comm, err := NewComm(config)
+// if err != nil {
+// 	return nil, err
+// }
+
+// bt := newBlockTracker(config.VM)
+
+// storage, err := newStorage(ctx, config, qcDeserializer, bt)
+// if err != nil {
+// 	return nil, err
+// }
+
+// if storage.NumBlocks() == 0 {
+// 	return nil, errors.New("storage has no blocks")
+// }
+
+// lastBlock, _, err := storage.Retrieve(storage.NumBlocks() - 1)
+// if err != nil {
+// 	return nil, fmt.Errorf("couldn't find last block at height %d: %w", storage.NumBlocks()-1, err)
+// }
+
+// simplexBlock, ok := lastBlock.(*Block)
+// if !ok {
+// 	return nil, fmt.Errorf("expected last block to be of type *Block but got %T", lastBlock)
+// }
+
+// // Initialize the blockTracker with the last block fetched from Storage.
+// bt.init(simplexBlock)
+
+// blockBuilder := &BlockBuilder{
+// 	vm:           config.VM,
+// 	blockTracker: bt,
+// 	log:          config.Log,
+// }
+
+// blockDeserializer := &blockDeserializer{
+// 	parser:       config.VM,
+// 	blockTracker: bt,
+// }
+
+// epochConfig := simplex.EpochConfig{
+// 	MaxProposalWait:    config.Params.MaxNetworkDelay,
+// 	MaxRebroadcastWait: config.Params.MaxRebroadcastWait,
+// 	QCDeserializer:     qcDeserializer,
+// 	Logger:             config.Log,
+// 	ID:                 simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID),
+// 	Signer:             &signer,
+// 	Verifier:           &verifier,
+// 	BlockDeserializer:  blockDeserializer,
+// 	SignatureAggregatorCreator: func([]simplexcommon.Node) simplexcommon.SignatureAggregator {
+// 		return &SignatureAggregator{verifier: &verifier}
+// 	},
+// 	Comm:               comm,
+// 	Storage:            storage,
+// 	WAL:                config.WAL,
+// 	BlockBuilder:       blockBuilder,
+// 	StartTime:          time.Now(),
+// 	ReplicationEnabled: true,
+// }
 
 func (e *Engine) Start(_ context.Context, _ uint32) error {
 	e.logger.Info(
@@ -282,4 +304,14 @@ func (e *Engine) Shutdown(_ context.Context) error {
 		close(e.shutdown)
 	})
 	return nil
+}
+
+func (e *Engine) Connected(ctx context.Context, nodeID ids.NodeID, v *version.Application) error {
+	e.comm.Connected(nodeID)
+	return e.vm.Connected(ctx, nodeID, v)
+}
+
+func (e *Engine) Disconnected(ctx context.Context, nodeID ids.NodeID) error {
+	e.comm.Disconnected(nodeID)
+	return e.vm.Disconnected(ctx, nodeID)
 }

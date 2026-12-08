@@ -225,14 +225,12 @@ type blockBuilderWaiter struct {
 	msm    *metadata.StateMachine
 	cs     *CachedStorage
 	e      *simplex.Epoch
-	vm     VM
 }
 
 func newBlockBuilderWaiter(msm *metadata.StateMachine, cs *CachedStorage, vm VM) *blockBuilderWaiter {
 	return &blockBuilderWaiter{
 		msm: msm,
 		cs:  cs,
-		vm:  vm,
 	}
 }
 

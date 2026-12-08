@@ -10,6 +10,7 @@ import (
 	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/snow/networking/sender"
+	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/utils/logging"
 
 	simplexparams "github.com/ava-labs/avalanchego/snow/consensus/simplex"
@@ -23,7 +24,8 @@ type Config struct {
 	Sender             sender.ExternalSender
 	OutboundMsgBuilder message.OutboundMsgBuilder
 
-	VM block.ChainVM
+	VM    block.ChainVM
+	State validators.State
 
 	DB database.KeyValueReaderWriter
 
