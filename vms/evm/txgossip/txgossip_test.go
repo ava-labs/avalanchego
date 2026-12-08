@@ -148,6 +148,7 @@ func newTxPool(t *testing.T, bc BlockChain) *txpool.TxPool {
 
 	p, err := txpool.New(1, bc, subs)
 	require.NoError(t, err, "txpool.New()")
+	require.NoErrorf(t, p.Sync(), "%T.Sync()", p)
 	return p
 }
 
