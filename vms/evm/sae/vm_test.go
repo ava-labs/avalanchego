@@ -968,6 +968,7 @@ func TestEmptyChainConfig(t *testing.T) {
 		c.genesis.Config = &params.ChainConfig{
 			ChainID: big.NewInt(42),
 		}
+		c.genesis.Timestamp = 0
 	}))
 	for range 5 {
 		sut.runConsensusLoop(t)

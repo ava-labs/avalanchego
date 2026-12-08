@@ -302,12 +302,6 @@ func TestParseGenesis(t *testing.T) {
 			genesis: `{"config":{"chainId":43112},"gasLimit":"0x0","difficulty":"0x0","alloc":{},"blobGasUsed":"0x0"}`,
 			wantErr: testerr.Is(errNonNilGenesisBlobGasUsed),
 		},
-		{
-			name:    "zero_timestamp",
-			ctx:     localCtx,
-			genesis: `{"config":{"chainId":43112},"gasLimit":"0x0","difficulty":"0x0","alloc":{}}`,
-			wantErr: testerr.Is(errZeroGenesisTimestamp),
-		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -441,7 +435,6 @@ func TestWriteGenesis(t *testing.T) {
 		"config":{
 			"chainId":2
 		},
-		"timestamp":"0x1",
 		"gasLimit":"0x0",
 		"difficulty":"0x0",
 		"alloc":{}
@@ -490,7 +483,7 @@ func TestWriteGenesis(t *testing.T) {
 				genesis:  localGenesis,
 			},
 			restart: spec{
-				upgrades: upgrade.Fuji,
+				upgrades: latest,
 				genesis:  fujiGenesis,
 			},
 			wantErr: errIsType[*core.GenesisMismatchError](),
