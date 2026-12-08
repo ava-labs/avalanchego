@@ -195,7 +195,7 @@ func (c *customSubscriptionAPI) NewAcceptedTransactions(ctx context.Context, ful
 						return
 					}
 				}
-			case <-sub.Err(): //nolint:errcheck // any error ends the subscription
+			case <-sub.Err():
 				return
 			case <-notifier.Closed():
 				return

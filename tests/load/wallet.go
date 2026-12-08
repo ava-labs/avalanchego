@@ -59,7 +59,7 @@ func (w *Wallet) SendTx(
 		sub.Unsubscribe()
 
 		// wait for err chan to close before safely closing headers
-		<-sub.Err() //nolint:errcheck // only waiting for the channel to close
+		<-sub.Err()
 		close(headers)
 	}()
 
