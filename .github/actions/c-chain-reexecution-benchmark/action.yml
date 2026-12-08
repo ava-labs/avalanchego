@@ -56,6 +56,9 @@ inputs:
   firewood-ref:
     description: 'Firewood revision to use for the benchmark.'
     default: ''
+  use-bazel:
+    description: 'Run the benchmark with the Bazel-built C-Chain reexecution binary.'
+    default: 'false'
   libevm-ref:
     description: 'Libevm revision to use for the benchmark.'
     default: ''
@@ -99,6 +102,8 @@ runs:
         github_token: ${{ inputs.github-token }}
         # Custom refs can require modules that are not in the repository cache.
         disable_go_proxy: ${{ steps.dependency-config.outputs.use-custom-refs != 'true' }}
+        # Bazel restores its own Gazelle module-input cache in setup-bazel.
+        setup_go_module_cache: ${{ inputs.use-bazel != 'true' }}
     - name: Configure dependency versions
       if: ${{ steps.dependency-config.outputs.use-custom-refs == 'true' }}
       shell: nix develop --command bash -x {0}
@@ -109,6 +114,9 @@ runs:
         # Required for Nix builds on ARC runners
         TMPDIR: /tmp
         NIX_BUILD_TOP: /tmp
+    - name: Set up Bazel
+      if: inputs.use-bazel == 'true'
+      uses: ./.github/actions/setup-bazel
     # Custom refs require GOPROXY during setup. Disable it before benchmarking.
     - name: Disable the Go module proxy
       if: ${{ steps.dependency-config.outputs.use-custom-refs == 'true' }}
@@ -139,7 +147,7 @@ runs:
       run: echo "BENCHMARK_OUTPUT_FILE=${GITHUB_WORKSPACE}/benchmark-output.json" >> "$GITHUB_ENV"
     - name: Run C-Chain Re-execution Benchmark
       shell: nix develop --impure --command bash -x {0}
-      run: ./scripts/run_task.sh test-cchain-reexecution -- "${{ inputs.test || '' }}"
+      run: ./scripts/run_task.sh ${{ inputs.use-bazel == 'true' && 'bazel-test-cchain-reexecution' || 'test-cchain-reexecution' }} -- "${{ inputs.test || '' }}"
       env:
         # Test configuration overrides
         BLOCK_DIR_SRC: ${{ inputs.block-dir-src }}
