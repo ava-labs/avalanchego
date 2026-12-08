@@ -14,7 +14,7 @@ module github.com/ava-labs/avalanchego
 //   - nix/go/default.nix (update version and sha256 for supported arches)
 //
 // - If updating between minor versions (e.g. 1.25.x -> 1.26.x):
-//   - Consider updating the version of golangci-lint (see tools/external/go.mod)
+//   - Consider updating the version of golangci-lint (see tools/external/golangci-lint/go.mod)
 go 1.27.4
 
 require (
