@@ -5,6 +5,7 @@ package block
 
 import (
 	"crypto"
+	"crypto/mldsa"
 	"encoding/hex"
 	"testing"
 	"time"
@@ -133,6 +134,27 @@ func TestParse(t *testing.T) {
 	require.NoError(t, err)
 	require.IsType(t, &statelessGraniteBlock{}, signedBlock)
 
+	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(t, err)
+	mldsaCertPEM, mldsaKeyPEM, err := staking.NewCertAndKeyBytesWithKey(mldsaKey)
+	require.NoError(t, err)
+	mldsaTLSCert, err := staking.LoadTLSCertFromBytes(mldsaKeyPEM, mldsaCertPEM)
+	require.NoError(t, err)
+	mldsaCert, err := staking.ParseTLSCertificate(mldsaTLSCert.Leaf.Raw)
+	require.NoError(t, err)
+
+	mldsaSignedBlock, err := Build(
+		parentID,
+		timestamp,
+		pChainHeight,
+		pChainEpoch,
+		mldsaCert,
+		innerBlockBytes,
+		chainID,
+		mldsaTLSCert.PrivateKey.(crypto.Signer),
+	)
+	require.NoError(t, err)
+
 	signedZeroEpochBlock, err := Build(
 		parentID,
 		timestamp,
@@ -176,6 +198,12 @@ func TestParse(t *testing.T) {
 		{
 			name:        "correct chainID",
 			block:       signedBlock,
+			chainID:     chainID,
+			expectedErr: nil,
+		},
+		{
+			name:        "ML-DSA signed block",
+			block:       mldsaSignedBlock,
 			chainID:     chainID,
 			expectedErr: nil,
 		},

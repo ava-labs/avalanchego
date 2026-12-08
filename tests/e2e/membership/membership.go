@@ -89,7 +89,7 @@ var _ = ginkgo.Describe("[Membership]", ginkgo.Label("membership"), ginkgo.Seria
 		// The subnet trusts only the root, as a deployment does.
 		issuingCA := membershipCA.NewIntermediateCA(tc, issuingCACommonName, certValidity)
 
-		network, privateSubnet := startPrivateSubnet(tc, "avalanchego-e2e-membership", membershipCA)
+		network, privateSubnet := startPrivateSubnet(tc, "avalanchego-e2e-membership", membershipCA, tmpnet.NewNodesOrPanic(validatorCount))
 
 		var (
 			validators = network.Nodes
@@ -180,14 +180,19 @@ var _ = ginkgo.Describe("[Membership]", ginkgo.Label("membership"), ginkgo.Seria
 	})
 })
 
-// startPrivateSubnet starts [validatorCount] validators of a private subnet
+// startPrivateSubnet starts [validators] as the validators of a private subnet
 // that trusts [root] as its membership CA, on a network of their own named for
 // [owner].
-func startPrivateSubnet(tc tests.TestContext, owner string, root *stakingtest.CA) (*tmpnet.Network, *tmpnet.Subnet) {
-	tc.By(fmt.Sprintf("starting %d validators of a private subnet that trusts the CA", validatorCount))
+func startPrivateSubnet(
+	tc tests.TestContext,
+	owner string,
+	root *stakingtest.CA,
+	validators []*tmpnet.Node,
+) (*tmpnet.Network, *tmpnet.Subnet) {
+	tc.By(fmt.Sprintf("starting %d validators of a private subnet that trusts the CA", len(validators)))
 	env := e2e.GetEnv(tc)
 	network := tmpnet.NewDefaultNetwork(owner)
-	network.Nodes = tmpnet.NewNodesOrPanic(validatorCount)
+	network.Nodes = validators
 	// The suite's defaults carry settings like the upgrade config.
 	network.DefaultFlags = tmpnet.FlagsMap{}
 	network.DefaultFlags.SetDefaults(env.GetNetwork().DefaultFlags)

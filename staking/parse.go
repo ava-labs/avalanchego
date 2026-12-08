@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	// MaxCertificateLen bounds the certificate in a proposervm block, so
-	// raising it changes which blocks are valid.
+	// MaxCertificateLen bounds the certificate [ParseCertificate] accepts,
+	// which is what proposervm blocks carried before they took ML-DSA.
 	MaxCertificateLen = 2 * units.KiB
 	// MaxTLSCertificateLen bounds the staking certificate a node presents in
 	// the TLS handshake. It leaves room for a leaf signed by a post-quantum CA:
@@ -77,8 +77,7 @@ func ParseTLSCertificate(bytes []byte) (*Certificate, error) {
 	return parseCertificate(bytes, tlsCertificate)
 }
 
-// certificateRules is what a certificate may be. A proposervm block keeps the
-// original rules, since loosening them changes which blocks are valid.
+// certificateRules is what a certificate may be.
 type certificateRules struct {
 	maxLen     int
 	allowMLDSA bool
