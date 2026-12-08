@@ -128,7 +128,9 @@ The `require` directives at this commit reference `$VERSION`, which is not tagge
 
 ### 4. Test the Release Candidate
 
-Deploy `$VERSION_RC` to test nodes on Fuji and Mainnet. Monitor the nodes' logs and metrics. Look for crashes, stalled block production, and new errors or warnings compared to the previous version.
+Deploy `$VERSION_RC` to canary nodes on Fuji and Mainnet, then to all nodes on both networks. Monitor the nodes' logs and metrics. Look for crashes, stalled block production, and new errors or warnings compared to the previous version.
+
+The final release tags the same commit, so nodes on `$VERSION_RC` do not need to be redeployed after the release is published.
 
 #### Fixing Issues Found in the Release Candidate
 
