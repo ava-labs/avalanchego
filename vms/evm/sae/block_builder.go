@@ -354,17 +354,17 @@ func (b *blockBuilderG[T]) buildWithTxs(
 		GasNumerator: settledGasTime.Fraction().Numerator,
 		Excess:       settledGasTime.Excess(),
 	}
-	if settled == (hook.Settled{}) && lastSettled.Synchronous() {
-		// A zero-time synchronous genesis would produce an all-zero marker,
-		// which reads as synchronous. Only the height of a marker that settles
-		// a synchronous block is read, so set a gas field to disambiguate.
-		settled.GasUnix = 1
-	}
 	if settled == (hook.Settled{}) {
-		// An all-zero marker implies pre-SAE (see [hook.Synchronous]),
-		// executing the block with the worst-case fee in its header.
-		log.Error("Settlement marker would indicate synchronous execution")
-		return nil, errZeroSettledMarker
+		if !lastSettled.Synchronous() {
+			// An all-zero marker implies pre-SAE (see [hook.Synchronous]),
+			// executing the block with the worst-case fee in its header.
+			log.Error("Settlement marker would indicate synchronous execution")
+			return nil, errZeroSettledMarker
+		}
+		// A zero-time synchronous genesis would produce an all-zero marker.
+		// Only the height of a marker that settles a synchronous block is
+		// read, so set a gas field to disambiguate.
+		settled.GasUnix = 1
 	}
 
 	ethB, err := builder.BuildBlock(hdr, bCtx, included, receipts, includedOps, settled)
