@@ -68,6 +68,64 @@ func testHeaderEncodeDecode(
 	return encoded
 }
 
+// TestHeaderRLPHistoricalShapes pins the hashes of headers that end at the
+// fields older upgrades introduced. WARNING: these MUST NOT change.
+func TestHeaderRLPHistoricalShapes(t *testing.T) {
+	t.Parallel()
+
+	legacy := func() (*types.Header, *HeaderExtra) {
+		return &types.Header{
+			ParentHash: common.Hash{1},
+			Difficulty: big.NewInt(2),
+			Number:     big.NewInt(3),
+			GasLimit:   4,
+			Extra:      []byte{5},
+		}, &HeaderExtra{ExtDataHash: common.Hash{6}}
+	}
+	tests := []struct {
+		name     string
+		set      func(*types.Header, *HeaderExtra)
+		wantHash string
+	}{
+		{
+			name:     "legacy",
+			set:      func(*types.Header, *HeaderExtra) {},
+			wantHash: "0xe272980c8ef59ba764abb94b9acfaa81c66f6d21f7e409c94717f42acd7a26c6",
+		},
+		{
+			name:     "ap3_base_fee",
+			set:      func(h *types.Header, _ *HeaderExtra) { h.BaseFee = big.NewInt(7) },
+			wantHash: "0xed36ac91e314208bc39a5f5881d9be35400d33e79705e638e98e28d4e8ffe71d",
+		},
+		{
+			name: "ap4_block_gas_cost",
+			set: func(h *types.Header, e *HeaderExtra) {
+				h.BaseFee = big.NewInt(7)
+				e.ExtDataGasUsed = big.NewInt(8)
+				e.BlockGasCost = big.NewInt(9)
+			},
+			wantHash: "0x938ef82156f5fede5c1e0065a5ccc4723802c3c0f609ff0836be51eda26db217",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			want, wantExtra := legacy()
+			tt.set(want, wantExtra)
+			header := WithHeaderExtra(want, wantExtra)
+			require.Equal(t, common.HexToHash(tt.wantHash), header.Hash(), "Header.Hash()")
+
+			encoded, err := rlp.EncodeToBytes(header)
+			require.NoError(t, err, "rlp.EncodeToBytes(header)")
+			decoded := new(types.Header)
+			require.NoError(t, rlp.DecodeBytes(encoded, decoded), "rlp.DecodeBytes(header RLP)")
+			require.Equal(t, want, decoded, "decoded header")
+			require.Equal(t, wantExtra, GetHeaderExtra(decoded), "decoded HeaderExtra")
+		})
+	}
+}
+
 func TestHeaderTimeMilliseconds(t *testing.T) {
 	t.Parallel()
 
