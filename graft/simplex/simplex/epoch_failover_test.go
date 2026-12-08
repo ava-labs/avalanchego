@@ -16,6 +16,7 @@ import (
 	. "github.com/ava-labs/avalanchego/graft/simplex/common"
 	. "github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
+	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zapcore"
 )
@@ -29,7 +30,7 @@ import (
 // notarize and finalize block for round 1
 // we expect the future empty notarization for round 2 to increment the round
 func TestEpochLeaderFailoverWithEmptyNotarization(t *testing.T) {
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	bb := testutil.NewTestBlockBuilder().WithBuiltBuffer(2)
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 
@@ -84,13 +85,12 @@ func TestEpochLeaderFailoverWithEmptyNotarization(t *testing.T) {
 
 func TestEpochRebroadcastsEmptyVoteAfterBlockProposalReceived(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := NodeIDs{{1}, {2}, {3}, {4}}
+	nodes := NodeIDs(ShortIDs(4))
 
 	comm := newRebroadcastComm(nodes.EqualWeightedNodes())
 	conf, wal, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[3], comm, bb)
 	epochTime := conf.StartTime
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	require.NoError(t, e.Start())
@@ -98,7 +98,7 @@ func TestEpochRebroadcastsEmptyVoteAfterBlockProposalReceived(t *testing.T) {
 	require.Equal(t, uint64(0), e.Metadata().Round)
 	require.False(t, wal.ContainsEmptyVote(0))
 
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 
 	// receive the block proposal for round 0
 	md := e.Metadata()
@@ -128,13 +128,12 @@ func TestEpochRebroadcastsEmptyVoteAfterBlockProposalReceived(t *testing.T) {
 
 func TestEpochLeaderFailoverReceivesEmptyVotesEarly(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	quorum := Quorum(len(nodes))
 
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	require.NoError(t, e.Start())
@@ -163,7 +162,7 @@ func TestEpochLeaderFailoverReceivesEmptyVotesEarly(t *testing.T) {
 		EmptyVoteMessage: emptyVoteFrom2,
 	}, nodes[2]))
 
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 
 	testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, e.Metadata().Round)
 
@@ -209,7 +208,7 @@ func TestEpochLeaderFailoverReceivesEmptyVotesEarly(t *testing.T) {
 }
 
 func TestReceiveEmptyNotarizationWithNoQC(t *testing.T) {
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	bb := testutil.NewTestBlockBuilder()
 
 	conf, _, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[1], testutil.NewNoopComm(nodes), bb)
@@ -227,12 +226,11 @@ func TestReceiveEmptyNotarizationWithNoQC(t *testing.T) {
 }
 
 func TestEpochLeaderFailover(t *testing.T) {
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	bb := testutil.NewTestBlockBuilder()
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	require.NoError(t, e.Start())
@@ -247,7 +245,7 @@ func TestEpochLeaderFailover(t *testing.T) {
 		notarizeAndFinalizeRound(t, e, bb)
 	}
 
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 
 	testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, e.Metadata().Round)
 
@@ -308,12 +306,11 @@ func TestEpochLeaderFailover(t *testing.T) {
 }
 
 func TestEpochLeaderFailoverDoNotPersistEmptyRoundTwice(t *testing.T) {
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	bb := testutil.NewTestBlockBuilder()
 	conf, wal, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 	numRounds := uint64(2)
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	require.NoError(t, e.Start())
@@ -322,7 +319,7 @@ func TestEpochLeaderFailoverDoNotPersistEmptyRoundTwice(t *testing.T) {
 		notarizeAndFinalizeRound(t, e, bb)
 	}
 
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 
 	testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, e.Metadata().Round)
 
@@ -333,7 +330,7 @@ func TestEpochLeaderFailoverDoNotPersistEmptyRoundTwice(t *testing.T) {
 	emptyVoteFrom1 := createEmptyVote(emptyBlockMd, nodes[1])
 	emptyVoteFrom2 := createEmptyVote(emptyBlockMd, nodes[2])
 
-	err = e.HandleMessage(&Message{
+	err := e.HandleMessage(&Message{
 		EmptyVoteMessage: emptyVoteFrom1,
 	}, nodes[1])
 	require.NoError(t, err)
@@ -366,7 +363,7 @@ func TestEpochLeaderFailoverDoNotPersistEmptyRoundTwice(t *testing.T) {
 }
 
 func TestEpochLeaderRecursivelyFetchNotarizedBlocks(t *testing.T) {
-	nodes := NodeIDs{{1}, {2}, {3}, {4}}
+	nodes := NodeIDs(ShortIDs(4))
 	bb := testutil.NewTestBlockBuilder()
 
 	recordedMessages := make(chan *Message, 100)
@@ -374,8 +371,7 @@ func TestEpochLeaderRecursivelyFetchNotarizedBlocks(t *testing.T) {
 	comm := &recordingComm{Communication: testutil.NoopComm(nodes.EqualWeightedNodes()), SentMessages: recordedMessages}
 	conf, wal, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[0], comm, bb)
 
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	nodeID := nodes[0]
@@ -393,10 +389,10 @@ func TestEpochLeaderRecursivelyFetchNotarizedBlocks(t *testing.T) {
 		if LeaderForRound(nodes, round).Equals(nodeID) {
 			testutil.WaitToEnterRound(t, e, round)
 			t.Log("Triggering block to be built for round", round)
-			bb.BlockShouldBeBuilt <- struct{}{}
+			bb.TriggerBlockShouldBeBuilt()
 			testutil.WaitForBlockProposerTimeout(t, e, &startTime, round)
 
-			err = e.HandleMessage(&Message{
+			err := e.HandleMessage(&Message{
 				EmptyNotarization: emptyNotarization,
 			}, nodes[2])
 			require.NoError(t, err)
@@ -407,7 +403,7 @@ func TestEpochLeaderRecursivelyFetchNotarizedBlocks(t *testing.T) {
 
 		// Otherwise, just receive the empty notarization
 		// and advance to the next round
-		err = e.HandleMessage(&Message{
+		err := e.HandleMessage(&Message{
 			EmptyNotarization: emptyNotarization,
 		}, nodes[2])
 		require.NoError(t, err)
@@ -417,15 +413,14 @@ func TestEpochLeaderRecursivelyFetchNotarizedBlocks(t *testing.T) {
 }
 
 func TestEpochLeaderFailoverInLeaderRound(t *testing.T) {
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	bb := testutil.NewTestBlockBuilder()
 	recordedMessages := make(chan *Message, 100)
 	comm := &recordingComm{Communication: testutil.NewNoopComm(nodes), BroadcastMessages: recordedMessages}
 	conf, _, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[3], comm, bb)
 
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	require.NoError(t, e.Start())
@@ -439,7 +434,7 @@ func TestEpochLeaderFailoverInLeaderRound(t *testing.T) {
 
 	// In the third round, we wait for our epoch to propose a block.
 
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 
 	var sentBlockMessage bool
 	for !sentBlockMessage {
@@ -475,15 +470,14 @@ func TestEpochLeaderFailoverInLeaderRound(t *testing.T) {
 
 func TestEpochNoFinalizationAfterEmptyVote(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	quorum := Quorum(len(nodes))
 
 	recordedMessages := make(chan *Message, 7)
 	comm := &recordingComm{Communication: testutil.NewNoopComm(nodes), BroadcastMessages: recordedMessages}
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], comm, bb)
 
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	require.NoError(t, e.Start())
@@ -495,7 +489,7 @@ func TestEpochNoFinalizationAfterEmptyVote(t *testing.T) {
 		<-recordedMessages
 	}
 
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 	testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, e.Metadata().Round)
 	b, _, err := storage.Retrieve(0)
 	require.NoError(t, err)
@@ -553,12 +547,11 @@ func TestEpochNoFinalizationAfterEmptyVote(t *testing.T) {
 
 func TestEpochLeaderFailoverAfterProposal(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	require.NoError(t, e.Start())
@@ -596,7 +589,7 @@ func TestEpochLeaderFailoverAfterProposal(t *testing.T) {
 	wal.AssertWALSize(7)
 
 	// Send a timeout from the application
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 	testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, e.Metadata().Round)
 
 	runCrashAndRestartExecution(t, e, bb, wal, storage, func(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, storage *testutil.InMemStorage, wal *testutil.TestWAL) {
@@ -643,12 +636,11 @@ func TestEpochLeaderFailoverAfterProposal(t *testing.T) {
 
 func TestEpochLeaderFailoverTwice(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	require.NoError(t, e.Start())
@@ -659,7 +651,7 @@ func TestEpochLeaderFailoverTwice(t *testing.T) {
 
 	t.Log("Node 2 crashes, leader failover to node 3")
 
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 
 	testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, e.Metadata().Round)
 
@@ -682,7 +674,7 @@ func TestEpochLeaderFailoverTwice(t *testing.T) {
 
 		t.Log("Node 3 crashes and node 2 comes back up (just in time)")
 
-		bb.BlockShouldBeBuilt <- struct{}{}
+		bb.TriggerBlockShouldBeBuilt()
 
 		testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, e.Metadata().Round)
 
@@ -732,15 +724,14 @@ func TestEpochLeaderFailoverTwice(t *testing.T) {
 
 func TestEpochLeaderFailoverGarbageCollectedEmptyVotes(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	conf, _, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 
 	var waitForTimeout sync.WaitGroup
 	waitForTimeout.Add(1)
 	var waitForTimeoutOnce sync.Once
 
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	l := conf.Logger.(*testutil.TestLogger)
@@ -769,7 +760,7 @@ func TestEpochLeaderFailoverGarbageCollectedEmptyVotes(t *testing.T) {
 		notarizeAndFinalizeRound(t, e, bb)
 	}
 
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 
 	// Wait until we detect it is time to build a block, and we also advance to the next round because of it.
 	waitForTimeout.Wait()
@@ -782,7 +773,7 @@ func TestEpochLeaderFailoverGarbageCollectedEmptyVotes(t *testing.T) {
 	// timeout for round 3 was also in flight.
 	// Verify that the node didn't error because it tried to process the timeout for round 3
 	// after it had already advanced to round 4.
-	err = e.HandleMessage(&Message{}, nodes[1])
+	err := e.HandleMessage(&Message{}, nodes[1])
 	require.NoError(t, err)
 }
 
@@ -791,7 +782,7 @@ func TestEpochLeaderFailoverBecauseOfBadBlock(t *testing.T) {
 	// the node will immediately proceed to notarize the empty block.
 
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	recordedMessages := make(chan *Message, 100)
 	comm := &recordingComm{Communication: testutil.NewNoopComm(nodes), BroadcastMessages: recordedMessages}
@@ -870,12 +861,11 @@ func TestEpochLeaderFailoverNotNeeded(t *testing.T) {
 	})
 
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 	quorum := Quorum(len(nodes))
 
 	conf, wal, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	require.NoError(t, e.Start())
@@ -888,7 +878,7 @@ func TestEpochLeaderFailoverNotNeeded(t *testing.T) {
 	for round := uint64(0); round < rounds; round++ {
 		notarizeAndFinalizeRound(t, e, bb)
 	}
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 	e.AdvanceTime(e.StartTime.Add(conf.MaxProposalWait / 2))
 
 	md := e.Metadata()
@@ -922,9 +912,9 @@ func TestEpochLeaderFailoverNotNeeded(t *testing.T) {
 
 func TestEpochBlacklist(t *testing.T) {
 	blacklistedLeaderInLogs := make(chan struct{})
-	bb := testutil.NewTestBlockBuilder().WithBlockShouldBeBuiltBuffer(3)
+	bb := testutil.NewTestBlockBuilder()
 
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	conf, wal, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 	l := conf.Logger.(*testutil.TestLogger)
@@ -939,8 +929,7 @@ func TestEpochBlacklist(t *testing.T) {
 		return nil
 	})
 
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	require.NoError(t, e.Start())
@@ -958,7 +947,7 @@ func TestEpochBlacklist(t *testing.T) {
 	timedOutRound := e.Metadata().Round
 
 	// Forcefully time out the last node.
-	err = e.HandleMessage(&Message{
+	err := e.HandleMessage(&Message{
 		EmptyNotarization: testutil.NewEmptyNotarization(nodes, timedOutRound),
 	}, nodes[1])
 	require.NoError(t, err)
@@ -1037,7 +1026,7 @@ func TestEpochBlacklist(t *testing.T) {
 	wal.AssertNotarization(7)
 
 	// Now it's our turn to propose a new block.
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 
 	block = bb.GetBuiltBlock()
 
@@ -1077,7 +1066,7 @@ func TestEpochBlacklist(t *testing.T) {
 
 	// Now it's our turn to propose a new block.
 	// We make sure it is built how we expect it to be built below.
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 
 	block = bb.GetBuiltBlock()
 
@@ -1135,13 +1124,12 @@ func (r *rebroadcastComm) Broadcast(msg *Message) {
 
 func TestEpochRebroadcastsEmptyVote(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := NodeIDs{{1}, {2}, {3}, {4}}
+	nodes := NodeIDs(ShortIDs(4))
 
 	comm := newRebroadcastComm(nodes.EqualWeightedNodes())
 	conf, wal, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[3], comm, bb)
 	epochTime := conf.StartTime
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	require.NoError(t, e.Start())
@@ -1149,7 +1137,7 @@ func TestEpochRebroadcastsEmptyVote(t *testing.T) {
 	require.Equal(t, uint64(0), e.Metadata().Round)
 	require.False(t, wal.ContainsEmptyVote(0))
 
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 
 	// wait for the initial empty vote broadcast
 	// Wait for the initial empty vote broadcast for round 0
@@ -1174,7 +1162,7 @@ func TestEpochRebroadcastsEmptyVote(t *testing.T) {
 	require.Len(t, comm.emptyVotes, 0)
 
 	// Wait for empty vote broadcast for the next round (1)
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 	waitForEmptyVote(t, comm, e, 1, epochTime)
 	wal.AssertWALSize(3)
 
@@ -1210,7 +1198,7 @@ func runCrashAndRestartExecution(t *testing.T, e *Epoch, bb *testutil.TestBlockB
 	nodes := e.Comm.Validators()
 
 	// Clone the block builder
-	bbAfterCrash := testutil.NewTestBlockBuilder().WithBlockShouldBeBuiltBuffer(uint64(cap(bb.BlockShouldBeBuilt)))
+	bbAfterCrash := testutil.NewTestBlockBuilder()
 
 	// Case 1:
 	t.Run(fmt.Sprintf("%s-no-crash", t.Name()), func(t *testing.T) {
@@ -1223,8 +1211,7 @@ func runCrashAndRestartExecution(t *testing.T, e *Epoch, bb *testutil.TestBlockB
 		conf.Storage = cloneStorage
 		conf.WAL = cloneWAL
 
-		e, err := NewEpoch(conf)
-		require.NoError(t, err)
+		e := testutil.NewEpoch(t, conf, bbAfterCrash)
 		t.Cleanup(e.Stop)
 
 		require.NoError(t, e.Start())
@@ -1259,7 +1246,7 @@ type epochExecution func(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, 
 // redemption evidence with a plain assignment, so delivering the older notarization last
 // overwrites the fresher evidence and revives the accusation.
 func TestNodeIsNotSuspectedAfterSigningALaterNotarization(t *testing.T) {
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	// We lead rounds 0 and 4. suspect leads round 1, times out there, and signs afterwards.
 	// Quorum(4) is 3, so the notarizations below are signed by nodes[0], nodes[1] and nodes[2].
@@ -1366,13 +1353,12 @@ func TestNodeIsNotSuspectedAfterSigningALaterNotarization(t *testing.T) {
 // second record for that round.
 func TestEmptyVoteNotDuplicatedAfterFailedVerification(t *testing.T) {
 	bb := testutil.NewTestBlockBuilder()
-	nodes := []NodeID{{1}, {2}, {3}, {4}}
+	nodes := ShortIDs(4)
 
 	// nodes[0] leads round 0, so as nodes[1] we wait for a proposal.
 	conf, wal, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[1], testutil.NewNoopComm(nodes), bb)
 
-	e, err := NewEpoch(conf)
-	require.NoError(t, err)
+	e := testutil.NewEpoch(t, conf, bb)
 	t.Cleanup(e.Stop)
 
 	require.NoError(t, e.Start())
@@ -1386,7 +1372,7 @@ func TestEmptyVoteNotDuplicatedAfterFailedVerification(t *testing.T) {
 	block.VerificationError = fmt.Errorf("invalid block")
 
 	// The proposal never showed up in time, so we time out on round 0.
-	bb.BlockShouldBeBuilt <- struct{}{}
+	bb.TriggerBlockShouldBeBuilt()
 	testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, 0)
 
 	wal.AssertEmptyVote(0)
