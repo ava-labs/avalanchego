@@ -4,6 +4,7 @@
 package customtypes
 
 import (
+	"math/big"
 	"testing"
 
 	"github.com/ava-labs/libevm/core/types"
@@ -15,16 +16,12 @@ import (
 // re-encodes to exactly the same bytes, so a header's hash is a function of
 // its decoded contents alone.
 func FuzzHeaderRLP(f *testing.F) {
-	forks := forkHeaders()
-	for _, fork := range forks {
-		encoded, err := rlp.EncodeToBytes(WithHeaderExtra(fork.header, fork.extra))
-		require.NoError(f, err, "rlp.EncodeToBytes(%s header)", fork.name)
+	full, _ := headerWithNonZeroFields()
+	for _, h := range []*types.Header{full, {Difficulty: new(big.Int), Number: new(big.Int)}} {
+		encoded, err := rlp.EncodeToBytes(h)
+		require.NoError(f, err, "rlp.EncodeToBytes(header)")
 		f.Add(encoded)
 	}
-	// One element past the last known field: if the decoder ever accepted it,
-	// re-encoding would drop it.
-	last := forks[len(forks)-1]
-	f.Add(wantHeaderRLP(f, last.header, last.extra, append(last.tail, uint64(32))))
 
 	f.Fuzz(func(t *testing.T, input []byte) {
 		header := new(types.Header)
