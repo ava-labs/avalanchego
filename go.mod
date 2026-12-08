@@ -28,7 +28,7 @@ require (
 	github.com/ava-labs/avalanchego/graft/simplex v1.15.4
 	github.com/ava-labs/avalanchego/graft/subnet-evm v1.15.4
 	github.com/ava-labs/firewood-go/ffi v0.9.1
-	github.com/ava-labs/libevm v1.13.15-0.20261111112450-a335c2ecf4df
+	github.com/ava-labs/libevm v1.13.15-0.20261127175750-728bc61b2cf4
 	github.com/btcsuite/btcd/btcutil v1.1.3
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/cockroachdb/pebble v0.0.0-20230928194634-aa077af62593
