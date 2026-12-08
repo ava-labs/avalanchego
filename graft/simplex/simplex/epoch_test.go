@@ -1016,26 +1016,10 @@ func TestEpochFinalizeThenNotarize(t *testing.T) {
 	})
 
 	t.Run("notarization after commit without notarizations", func(t *testing.T) {
-		// leader is the proposer of the new block for the given round
-		leader := LeaderForRound(nodes, uint64(100))
-		// only create blocks if we are not the node running the epoch
-		if !leader.Equals(e.ID) {
-			md := e.Metadata()
-			_, ok := bb.BuildBlock(context.Background(), md, emptyBlacklist)
-			require.True(t, ok)
-		}
+		require.True(t, LeaderForRound(nodes, 100).Equals(e.ID))
+		wal.AssertBlockProposal(100)
 
 		block := bb.GetBuiltBlock()
-
-		vote, err := testutil.NewTestVote(block, nodes[0])
-		require.NoError(t, err)
-		err = e.HandleMessage(&Message{
-			BlockMessage: &BlockMessage{
-				Vote:  *vote,
-				Block: block,
-			},
-		}, nodes[1])
-		require.NoError(t, err)
 
 		for i := 1; i < quorum; i++ {
 			testutil.InjectTestVote(t, e, block, nodes[i])
