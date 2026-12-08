@@ -105,14 +105,14 @@ func TestSimplexEpochInfoEqual(t *testing.T) {
 			a: &SimplexEpochInfo{
 				BlockValidationDescriptor: &BlockValidationDescriptor{
 					AggregatedMembership: AggregatedMembership{
-						Members: []NodeBLSMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+						Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
 					},
 				},
 			},
 			b: &SimplexEpochInfo{
 				BlockValidationDescriptor: &BlockValidationDescriptor{
 					AggregatedMembership: AggregatedMembership{
-						Members: []NodeBLSMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+						Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
 					},
 				},
 			},
@@ -123,14 +123,14 @@ func TestSimplexEpochInfoEqual(t *testing.T) {
 			a: &SimplexEpochInfo{
 				BlockValidationDescriptor: &BlockValidationDescriptor{
 					AggregatedMembership: AggregatedMembership{
-						Members: []NodeBLSMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+						Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
 					},
 				},
 			},
 			b: &SimplexEpochInfo{
 				BlockValidationDescriptor: &BlockValidationDescriptor{
 					AggregatedMembership: AggregatedMembership{
-						Members: []NodeBLSMapping{{NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
+						Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
 					},
 				},
 			},
@@ -165,11 +165,11 @@ func TestSimplexEpochInfoEqual(t *testing.T) {
 	}
 }
 
-func TestNodeBLSMappingEquals(t *testing.T) {
+func TestNodePKMappingEquals(t *testing.T) {
 	tests := []struct {
 		name     string
-		a        NodeBLSMapping
-		b        NodeBLSMapping
+		a        NodePKMapping
+		b        NodePKMapping
 		expected bool
 	}{
 		{
@@ -178,26 +178,26 @@ func TestNodeBLSMappingEquals(t *testing.T) {
 		},
 		{
 			name:     "equal with values",
-			a:        NodeBLSMapping{NodeID: NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{1, 2, 3}}), BLSKey: []byte{4, 5}, Weight: 100},
-			b:        NodeBLSMapping{NodeID: NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{1, 2, 3}}), BLSKey: []byte{4, 5}, Weight: 100},
+			a:        NodePKMapping{NodeID: NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{1, 2, 3}}), PubKey: []byte{4, 5}, Weight: 100},
+			b:        NodePKMapping{NodeID: NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{1, 2, 3}}), PubKey: []byte{4, 5}, Weight: 100},
 			expected: true,
 		},
 		{
 			name:     "different NodeID",
-			a:        NodeBLSMapping{NodeID: NewEncodedNodeID(ShortID(1))},
-			b:        NodeBLSMapping{NodeID: NewEncodedNodeID(ShortID(2))},
+			a:        NodePKMapping{NodeID: NewEncodedNodeID(ShortID(1))},
+			b:        NodePKMapping{NodeID: NewEncodedNodeID(ShortID(2))},
 			expected: false,
 		},
 		{
-			name:     "different BLSKey",
-			a:        NodeBLSMapping{BLSKey: []byte{1}},
-			b:        NodeBLSMapping{BLSKey: []byte{2}},
+			name:     "different PubKey",
+			a:        NodePKMapping{PubKey: []byte{1}},
+			b:        NodePKMapping{PubKey: []byte{2}},
 			expected: false,
 		},
 		{
 			name:     "different Weight",
-			a:        NodeBLSMapping{Weight: 1},
-			b:        NodeBLSMapping{Weight: 2},
+			a:        NodePKMapping{Weight: 1},
+			b:        NodePKMapping{Weight: 2},
 			expected: false,
 		},
 	}
@@ -234,12 +234,12 @@ func TestBlockValidationDescriptorEquals(t *testing.T) {
 			name: "equal members",
 			a: &BlockValidationDescriptor{
 				AggregatedMembership: AggregatedMembership{
-					Members: []NodeBLSMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+					Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
 				},
 			},
 			b: &BlockValidationDescriptor{
 				AggregatedMembership: AggregatedMembership{
-					Members: []NodeBLSMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+					Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
 				},
 			},
 			expected: true,
@@ -248,12 +248,12 @@ func TestBlockValidationDescriptorEquals(t *testing.T) {
 			name: "different members",
 			a: &BlockValidationDescriptor{
 				AggregatedMembership: AggregatedMembership{
-					Members: []NodeBLSMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+					Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
 				},
 			},
 			b: &BlockValidationDescriptor{
 				AggregatedMembership: AggregatedMembership{
-					Members: []NodeBLSMapping{{NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
+					Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
 				},
 			},
 			expected: false,
@@ -270,8 +270,8 @@ func TestBlockValidationDescriptorEquals(t *testing.T) {
 func TestAggregatedMembershipEquals(t *testing.T) {
 	tests := []struct {
 		name     string
-		members  []NodeBLSMapping
-		other    []NodeBLSMapping
+		members  []NodePKMapping
+		other    []NodePKMapping
 		expected bool
 	}{
 		{
@@ -280,19 +280,19 @@ func TestAggregatedMembershipEquals(t *testing.T) {
 		},
 		{
 			name:     "different lengths",
-			members:  []NodeBLSMapping{{Weight: 1}},
+			members:  []NodePKMapping{{Weight: 1}},
 			expected: false,
 		},
 		{
 			name:     "equal",
-			members:  []NodeBLSMapping{{NodeID: NewEncodedNodeID(ShortID(1)), BLSKey: []byte{2}, Weight: 3}},
-			other:    []NodeBLSMapping{{NodeID: NewEncodedNodeID(ShortID(1)), BLSKey: []byte{2}, Weight: 3}},
+			members:  []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), PubKey: []byte{2}, Weight: 3}},
+			other:    []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), PubKey: []byte{2}, Weight: 3}},
 			expected: true,
 		},
 		{
 			name:     "different",
-			members:  []NodeBLSMapping{{NodeID: NewEncodedNodeID(ShortID(1))}},
-			other:    []NodeBLSMapping{{NodeID: NewEncodedNodeID(ShortID(2))}},
+			members:  []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1))}},
+			other:    []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(2))}},
 			expected: false,
 		},
 	}
@@ -353,11 +353,11 @@ func TestNextEpochApprovalsEquals(t *testing.T) {
 	}
 }
 
-func TestNodeBLSMappingsCompare(t *testing.T) {
+func TestNodePKMappingsCompare(t *testing.T) {
 	tests := []struct {
 		name     string
-		a        NodeBLSMappings
-		b        NodeBLSMappings
+		a        NodePKMappings
+		b        NodePKMappings
 		expected bool
 	}{
 		{
@@ -366,25 +366,25 @@ func TestNodeBLSMappingsCompare(t *testing.T) {
 		},
 		{
 			name:     "different lengths",
-			a:        NodeBLSMappings{{Weight: 1}},
+			a:        NodePKMappings{{Weight: 1}},
 			expected: false,
 		},
 		{
 			name:     "equal same order",
-			a:        NodeBLSMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}, {NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
-			b:        NodeBLSMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}, {NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
+			a:        NodePKMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}, {NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
+			b:        NodePKMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}, {NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
 			expected: true,
 		},
 		{
 			name:     "equal different order",
-			a:        NodeBLSMappings{{NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}, {NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
-			b:        NodeBLSMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}, {NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
+			a:        NodePKMappings{{NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}, {NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+			b:        NodePKMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}, {NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
 			expected: true,
 		},
 		{
 			name:     "different values",
-			a:        NodeBLSMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
-			b:        NodeBLSMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 99}},
+			a:        NodePKMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+			b:        NodePKMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 99}},
 			expected: false,
 		},
 	}

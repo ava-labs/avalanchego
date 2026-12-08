@@ -19,7 +19,7 @@ import (
 func TestValidatorIndexes(t *testing.T) {
 	validator := newNodeMapping(1)
 
-	genesisSet := []metadata.NodeBLSMapping{validator}
+	genesisSet := []metadata.NodePKMapping{validator}
 
 	pChain := newTestPChain(genesisSet)
 	network := newNetwork(t, pChain)
@@ -54,7 +54,7 @@ func TestEpochInvokesMSMWaitForPendingBlock(t *testing.T) {
 	// validator is the round leader but is never created, so no block is ever proposed.
 	ourValidator := newNodeMapping(1)
 	leader := newNodeMapping(2)
-	genesisSet := []metadata.NodeBLSMapping{ourValidator, leader}
+	genesisSet := []metadata.NodePKMapping{ourValidator, leader}
 
 	pChain := newTestPChain(genesisSet)
 	nodes := pChain.GenesisValidatorSet().Nodes()
@@ -96,7 +96,7 @@ func TestEpochInvokesMSMWaitForPendingBlock(t *testing.T) {
 // to the network, and stays a non-validator once it has epochsReplicated.
 func TestNonValidatorSyncs(t *testing.T) {
 	validator := newNodeMapping(1)
-	genesisSet := []metadata.NodeBLSMapping{validator}
+	genesisSet := []metadata.NodePKMapping{validator}
 
 	pChain := newTestPChain(genesisSet)
 	network := newNetwork(t, pChain)
@@ -121,7 +121,7 @@ func TestNonValidatorSyncs(t *testing.T) {
 func TestNonValidatorBecomesValidator(t *testing.T) {
 	validator := newNodeMapping(1)
 
-	genesisSet := []metadata.NodeBLSMapping{validator}
+	genesisSet := []metadata.NodePKMapping{validator}
 
 	pChain := newTestPChain(genesisSet)
 	network := newNetwork(t, pChain)
@@ -134,7 +134,7 @@ func TestNonValidatorBecomesValidator(t *testing.T) {
 	network.addNode(upcomingValidator.NodeID.ToNodeID()).sync()
 
 	// initiate an epoch change
-	newValidatorSet := metadata.NodeBLSMappings{validator, upcomingValidator}
+	newValidatorSet := metadata.NodePKMappings{validator, upcomingValidator}
 	pChain.setValidatorSetAt(10, newValidatorSet)
 	pChain.advanceHeight(10)
 
@@ -150,7 +150,7 @@ func TestNonValidatorBecomesValidator(t *testing.T) {
 // indexing the block, so a node created on that commit can receive it before starting.
 func TestInstanceDropsMessagesBeforeStart(t *testing.T) {
 	validator := newNodeMapping(1)
-	pChain := newTestPChain([]metadata.NodeBLSMapping{validator})
+	pChain := newTestPChain([]metadata.NodePKMapping{validator})
 	instance := NewInstance(Config{
 		LastNonSimplexInnerBlock: genesisBlock,
 		PlatformChain:            pChain,
@@ -172,19 +172,19 @@ func TestNonValidatorThresholdFollowsPChainTip(t *testing.T) {
 	v3 := newNodeMapping(3)
 	targetNode := newNodeMapping(42)
 
-	pChain := newTestPChain(metadata.NodeBLSMappings{v1})
+	pChain := newTestPChain(metadata.NodePKMappings{v1})
 	network := newNetwork(t, pChain)
 	network.addNode(v1.NodeID.ToNodeID())
 	network.addNode(v2.NodeID.ToNodeID()).sync()
 	network.addNode(v3.NodeID.ToNodeID()).sync()
 
 	// produce a few sealing blocks
-	twoValidators := metadata.NodeBLSMappings{v1, v2}
+	twoValidators := metadata.NodePKMappings{v1, v2}
 	pChain.setValidatorSetAt(10, twoValidators)
 	pChain.advanceHeight(10)
 	network.waitUntilSealingBlock(twoValidators.Nodes())
 
-	threeValidators := metadata.NodeBLSMappings{v1, v2, v3}
+	threeValidators := metadata.NodePKMappings{v1, v2, v3}
 	pChain.setValidatorSetAt(20, threeValidators)
 	pChain.advanceHeight(20)
 	network.waitUntilSealingBlock(threeValidators.Nodes())
@@ -198,7 +198,7 @@ func TestNonValidatorThresholdFollowsPChainTip(t *testing.T) {
 	nonValidator := network.addNode(targetNode.NodeID.ToNodeID())
 
 	// Now the threshold of votes for tip is F(5)+1 = 2.
-	fiveValidators := metadata.NodeBLSMappings{v1, v2, v3, newNodeMapping(4), newNodeMapping(5)}
+	fiveValidators := metadata.NodePKMappings{v1, v2, v3, newNodeMapping(4), newNodeMapping(5)}
 	pChain.setValidatorSetAt(30, fiveValidators)
 	pChain.advanceHeight(30)
 	network.setOnline(targetNode.NodeID.ToNodeID())
@@ -220,9 +220,9 @@ func TestNonValidatorThresholdFollowsPChainTip(t *testing.T) {
 func TestHonestLeaderBuildsOnFutureDatedParent(t *testing.T) {
 	// Four validators, of which the Byzantine one is never instantiated: the honest three are a
 	// quorum on their own. It has the largest ID, so it sorts last.
-	honest := []metadata.NodeBLSMapping{newNodeMapping(1), newNodeMapping(2), newNodeMapping(3)}
+	honest := []metadata.NodePKMapping{newNodeMapping(1), newNodeMapping(2), newNodeMapping(3)}
 	byzantine := newNodeMapping(4)
-	validators := append(metadata.NodeBLSMappings{byzantine}, honest...)
+	validators := append(metadata.NodePKMappings{byzantine}, honest...)
 
 	pChain := newTestPChain(validators)
 	network := newNetwork(t, pChain)
@@ -317,7 +317,7 @@ func TestHonestLeaderBuildsOnFutureDatedParent(t *testing.T) {
 func TestValidator_ValidatorSetNotChanged(t *testing.T) {
 	validator := newNodeMapping(1)
 
-	genesisSet := []metadata.NodeBLSMapping{validator}
+	genesisSet := []metadata.NodePKMapping{validator}
 
 	pChain := newTestPChain(genesisSet)
 	network := newNetwork(t, pChain)
@@ -326,7 +326,7 @@ func TestValidator_ValidatorSetNotChanged(t *testing.T) {
 	firstBlock, _ := network.acceptNewBlock()
 
 	// initiate an epoch change
-	pChain.setValidatorSetAt(10, []metadata.NodeBLSMapping{validator})
+	pChain.setValidatorSetAt(10, []metadata.NodePKMapping{validator})
 	pChain.advanceHeight(10)
 
 	blockCount := node.storage.NumBlocks()
@@ -346,7 +346,7 @@ func TestValidatorValidatorSetDecreased(t *testing.T) {
 	validatorMapping := newNodeMapping(1)
 	leavingValidatorMapping := newNodeMapping(2)
 
-	genesisSet := []metadata.NodeBLSMapping{validatorMapping, leavingValidatorMapping}
+	genesisSet := []metadata.NodePKMapping{validatorMapping, leavingValidatorMapping}
 
 	pChain := newTestPChain(genesisSet)
 	network := newNetwork(t, pChain)
@@ -360,7 +360,7 @@ func TestValidatorValidatorSetDecreased(t *testing.T) {
 	require.Equal(t, uint64(2), block.BlockHeader().Seq)
 
 	// initiate an epoch change
-	newValidatorSet := metadata.NodeBLSMappings{validatorMapping}
+	newValidatorSet := metadata.NodePKMappings{validatorMapping}
 	pChain.setValidatorSetAt(10, newValidatorSet)
 	pChain.advanceHeight(10)
 
@@ -379,8 +379,8 @@ func TestInstanceOfflineDuringTransition(t *testing.T) {
 	v3 := newNodeMapping(3)
 	offline := newNodeMapping(4)
 
-	genesisSet := []metadata.NodeBLSMapping{v1, v2, v3, offline}
-	nodeIDs := metadata.NodeBLSMappings(genesisSet).NodeIDs()
+	genesisSet := []metadata.NodePKMapping{v1, v2, v3, offline}
+	nodeIDs := metadata.NodePKMappings(genesisSet).NodeIDs()
 	pChain := newTestPChain(genesisSet)
 	network := newNetwork(t, pChain)
 
@@ -397,11 +397,11 @@ func TestInstanceOfflineDuringTransition(t *testing.T) {
 	}
 
 	// initiate an epoch change when the offline node is the leader
-	newValidatorSet := []metadata.NodeBLSMapping{v1, v2, v3}
+	newValidatorSet := []metadata.NodePKMapping{v1, v2, v3}
 	pChain.setValidatorSetAt(10, newValidatorSet)
 	pChain.advanceHeight(10)
 
-	network.waitUntilSealingBlock(metadata.NodeBLSMappings(newValidatorSet).Nodes())
+	network.waitUntilSealingBlock(metadata.NodePKMappings(newValidatorSet).Nodes())
 }
 
 // TestNonValidatorStaysNonValidator ensures that a non-validator advances through different epoch changes.
@@ -414,7 +414,7 @@ func TestNonValidatorStaysNonValidator(t *testing.T) {
 	// case 4: epoch change is highest, and we are NOT in the validator1 set
 	validator1 := newNodeMapping(1)
 
-	genesisSet := []metadata.NodeBLSMapping{validator1}
+	genesisSet := []metadata.NodePKMapping{validator1}
 	pChain := newTestPChain(genesisSet)
 	network := newNetwork(t, pChain)
 	network.addNode(validator1.NodeID.ToNodeID())
@@ -427,9 +427,9 @@ func TestNonValidatorStaysNonValidator(t *testing.T) {
 	network.addNode(validator4.NodeID.ToNodeID()).sync()
 
 	// we should have a quorum without the target node to create this epoch change
-	targetNodeNotInMiddleEpoch := metadata.NodeBLSMappings{validator1, validator2, validator3}
-	targetNodeInMiddleEpoch := metadata.NodeBLSMappings{validator1, validator2, validator3, targetNode}
-	targetNodeInHighestEpoch := metadata.NodeBLSMappings{validator1, validator2, validator3, validator4, targetNode}
+	targetNodeNotInMiddleEpoch := metadata.NodePKMappings{validator1, validator2, validator3}
+	targetNodeInMiddleEpoch := metadata.NodePKMappings{validator1, validator2, validator3, targetNode}
+	targetNodeInHighestEpoch := metadata.NodePKMappings{validator1, validator2, validator3, validator4, targetNode}
 
 	// set the pchain heights
 	pChain.setValidatorSetAt(10, targetNodeNotInMiddleEpoch)
@@ -468,7 +468,7 @@ func TestNonValidatorStaysNonValidator(t *testing.T) {
 func TestInstanceValidatorSkipsAnEpoch(t *testing.T) {
 	validator := newNodeMapping(1)
 
-	genesisSet := []metadata.NodeBLSMapping{validator}
+	genesisSet := []metadata.NodePKMapping{validator}
 
 	pChain := newTestPChain(genesisSet)
 	network := newNetwork(t, pChain)
@@ -479,13 +479,13 @@ func TestInstanceValidatorSkipsAnEpoch(t *testing.T) {
 	network.addNode(onOffValidator.NodeID.ToNodeID()).sync()
 
 	// initiate an epoch change
-	newValidatorSet := metadata.NodeBLSMappings{validator, onOffValidator}
+	newValidatorSet := metadata.NodePKMappings{validator, onOffValidator}
 	pChain.setValidatorSetAt(10, newValidatorSet)
 	pChain.advanceHeight(10)
 
 	network.waitUntilSealingBlock(newValidatorSet.Nodes())
 
-	newValidatorSet = metadata.NodeBLSMappings{validator}
+	newValidatorSet = metadata.NodePKMappings{validator}
 	pChain.setValidatorSetAt(20, newValidatorSet)
 	pChain.advanceHeight(20)
 	network.waitUntilSealingBlock(newValidatorSet.Nodes())
@@ -494,7 +494,7 @@ func TestInstanceValidatorSkipsAnEpoch(t *testing.T) {
 	network.acceptNewBlock()
 
 	// initiate the final epoch change
-	newValidatorSet = metadata.NodeBLSMappings{validator, onOffValidator}
+	newValidatorSet = metadata.NodePKMappings{validator, onOffValidator}
 	pChain.setValidatorSetAt(30, newValidatorSet)
 	pChain.advanceHeight(30)
 
@@ -503,7 +503,7 @@ func TestInstanceValidatorSkipsAnEpoch(t *testing.T) {
 
 func TestInstanceRestartsAfterZeroBlock(t *testing.T) {
 	validator := newNodeMapping(1)
-	pChain := newTestPChain([]metadata.NodeBLSMapping{validator})
+	pChain := newTestPChain([]metadata.NodePKMapping{validator})
 	network := newNetwork(t, pChain)
 
 	// The lone validator builds and commits the zero block on its own.
@@ -524,7 +524,7 @@ func TestInstanceRestartsAfterZeroBlock(t *testing.T) {
 // walGCInterval blocks, so the WAL never holds more than about walGCInterval rounds of records.
 func TestInstanceGarbageCollectsWAL(t *testing.T) {
 	validator := newNodeMapping(1)
-	pChain := newTestPChain([]metadata.NodeBLSMapping{validator})
+	pChain := newTestPChain([]metadata.NodePKMapping{validator})
 	network := newNetwork(t, pChain)
 
 	// We make the WAL size tiny, so we make more WAL files
@@ -549,7 +549,7 @@ func TestInstanceClearsWALAfterSealingBlock(t *testing.T) {
 	validatorMapping := newNodeMapping(1)
 	leavingValidatorMapping := newNodeMapping(2)
 
-	pChain := newTestPChain([]metadata.NodeBLSMapping{validatorMapping, leavingValidatorMapping})
+	pChain := newTestPChain([]metadata.NodePKMapping{validatorMapping, leavingValidatorMapping})
 	network := newNetwork(t, pChain)
 
 	node := network.addNode(validatorMapping.NodeID.ToNodeID())
@@ -558,7 +558,7 @@ func TestInstanceClearsWALAfterSealingBlock(t *testing.T) {
 	network.acceptNewBlock()
 	require.NotEmpty(t, node.walRecords())
 
-	newValidatorSet := metadata.NodeBLSMappings{validatorMapping}
+	newValidatorSet := metadata.NodePKMappings{validatorMapping}
 	pChain.setValidatorSetAt(10, newValidatorSet)
 	pChain.advanceHeight(10)
 
@@ -580,7 +580,7 @@ func TestInstanceEmptiesWALOfLeavingValidator(t *testing.T) {
 	validatorMapping := newNodeMapping(1)
 	leavingValidatorMapping := newNodeMapping(2)
 
-	pChain := newTestPChain([]metadata.NodeBLSMapping{validatorMapping, leavingValidatorMapping})
+	pChain := newTestPChain([]metadata.NodePKMapping{validatorMapping, leavingValidatorMapping})
 	network := newNetwork(t, pChain)
 
 	network.addNode(validatorMapping.NodeID.ToNodeID())
@@ -589,7 +589,7 @@ func TestInstanceEmptiesWALOfLeavingValidator(t *testing.T) {
 	network.acceptNewBlock()
 	require.NotEmpty(t, leavingNode.walRecords())
 
-	newValidatorSet := metadata.NodeBLSMappings{validatorMapping}
+	newValidatorSet := metadata.NodePKMappings{validatorMapping}
 	pChain.setValidatorSetAt(10, newValidatorSet)
 	pChain.advanceHeight(10)
 
@@ -606,7 +606,7 @@ func TestInstanceEmptiesWALOfLeavingValidator(t *testing.T) {
 
 func TestInstanceDoubleStartFails(t *testing.T) {
 	validator := newNodeMapping(1)
-	genesisSet := []metadata.NodeBLSMapping{validator}
+	genesisSet := []metadata.NodePKMapping{validator}
 
 	pChain := newTestPChain(genesisSet)
 	network := newNetwork(t, pChain)
@@ -618,7 +618,7 @@ func TestInstanceDoubleStartFails(t *testing.T) {
 // verify blocks: it commits a finalized block whose state machine transition is invalid.
 func TestNonValidatorSkipsMSMVerification(t *testing.T) {
 	validator := newNodeMapping(1)
-	genesisValidatorSet := []metadata.NodeBLSMapping{validator}
+	genesisValidatorSet := []metadata.NodePKMapping{validator}
 	pChain := newTestPChain(genesisValidatorSet)
 
 	nonValidator := newNodeMapping(2)
@@ -717,7 +717,7 @@ func TestValidatorSkipsMSMVerificationWhenReplicating(t *testing.T) {
 			// validator can neither build a block nor empty notarize a round on its own.
 			lagging := newNodeMapping(1)
 			peer := newNodeMapping(2)
-			validators := metadata.NodeBLSMappings{lagging, peer}
+			validators := metadata.NodePKMappings{lagging, peer}
 			pChain := newTestPChain(validators)
 
 			// The lagging validator holds genesis plus epoch 1's defining block, and lives on
@@ -760,7 +760,7 @@ func TestValidatorRequestsGenesis(t *testing.T) {
 	validatorID := newNodeMapping(1)
 	nonValidatorID := newNodeMapping(2)
 
-	genesisSet := []metadata.NodeBLSMapping{validatorID}
+	genesisSet := []metadata.NodePKMapping{validatorID}
 
 	pChain := newTestPChain(genesisSet)
 	network := newNetwork(t, pChain)
@@ -779,7 +779,7 @@ func TestValidatorRequestsGenesis(t *testing.T) {
 func TestValidatorSetsMetadataFromSnowman(t *testing.T) {
 	validatorID := newNodeMapping(1)
 	numNonSimplexBlocks := uint64(10)
-	genesisSet := []metadata.NodeBLSMapping{validatorID}
+	genesisSet := []metadata.NodePKMapping{validatorID}
 
 	pChain := newTestPChain(genesisSet)
 	network := newNetwork(t, pChain)
@@ -836,7 +836,7 @@ func TestInstanceZeroBlockAfterPreSimplexBlocks(t *testing.T) {
 	// committed once the other node has verified it against its own copy of the pre-Simplex chain.
 	nodeA := newNodeMapping(1)
 	nodeB := newNodeMapping(2)
-	pChain := newTestPChain(metadata.NodeBLSMappings{nodeA, nodeB})
+	pChain := newTestPChain(metadata.NodePKMappings{nodeA, nodeB})
 
 	network := newNetwork(t, pChain)
 	// The zero block is built automatically at zeroBlockSeq; the first block the network asks for follows it.
@@ -876,8 +876,8 @@ func TestValidatorReplicatesEpochsDuringTransition(t *testing.T) {
 	v3 := newNodeMapping(3)
 	v4 := newNodeMapping(4)
 	futureValidator := newNodeMapping(5)
-	genesisValidatorSet := metadata.NodeBLSMappings{ourNodeMapping, v2, v3, v4}
-	futureValidatorSet := metadata.NodeBLSMappings{ourNodeMapping, v2, v3, v4, futureValidator}
+	genesisValidatorSet := metadata.NodePKMappings{ourNodeMapping, v2, v3, v4}
+	futureValidatorSet := metadata.NodePKMappings{ourNodeMapping, v2, v3, v4, futureValidator}
 
 	// The P-chain moved on to a set that contains ourNode, but no sealing block for it has
 	// been indexed, so our indexed set and the latest set disagree.
@@ -946,7 +946,7 @@ func TestValidatorCatchesUpToNextEpoch(t *testing.T) {
 	v4 := newNodeMapping(4)
 	offline := newNodeMapping(5)
 
-	pChain := newTestPChain(metadata.NodeBLSMappings{v1, v2, v3, v4, offline})
+	pChain := newTestPChain(metadata.NodePKMappings{v1, v2, v3, v4, offline})
 	network := newNetwork(t, pChain)
 	network.addNode(v1.NodeID.ToNodeID())
 	network.addNode(v2.NodeID.ToNodeID())
@@ -958,7 +958,7 @@ func TestValidatorCatchesUpToNextEpoch(t *testing.T) {
 	network.setOffline(offline.NodeID.ToNodeID())
 
 	// advance the p-chain to create a new epoch
-	newValidatorSet := metadata.NodeBLSMappings{v1, v2, v3, offline}
+	newValidatorSet := metadata.NodePKMappings{v1, v2, v3, offline}
 	pChain.setValidatorSetAt(10, newValidatorSet)
 	pChain.advanceHeight(10)
 	sealing := network.waitUntilSealingBlock(newValidatorSet.Nodes())
@@ -980,7 +980,7 @@ func TestValidatorCatchesUpFromSealingBlock(t *testing.T) {
 	v4 := newNodeMapping(4)
 	offline := newNodeMapping(5)
 
-	pChain := newTestPChain(metadata.NodeBLSMappings{v1, v2, v3, v4, offline})
+	pChain := newTestPChain(metadata.NodePKMappings{v1, v2, v3, v4, offline})
 	network := newNetwork(t, pChain)
 	network.addNode(v1.NodeID.ToNodeID())
 	network.addNode(v2.NodeID.ToNodeID())
@@ -989,7 +989,7 @@ func TestValidatorCatchesUpFromSealingBlock(t *testing.T) {
 	node := network.addNode(offline.NodeID.ToNodeID())
 	network.sync()
 
-	firstSet := metadata.NodeBLSMappings{v1, v2, v3, offline}
+	firstSet := metadata.NodePKMappings{v1, v2, v3, offline}
 	pChain.setValidatorSetAt(10, firstSet)
 	pChain.advanceHeight(10)
 	firstSealing := network.waitUntilSealingBlock(firstSet.Nodes())
@@ -999,7 +999,7 @@ func TestValidatorCatchesUpFromSealingBlock(t *testing.T) {
 	network.setOffline(offline.NodeID.ToNodeID())
 	require.Equal(t, firstSealing.BlockHeader().Seq, node.storage.NumBlocks()-1)
 
-	secondSet := metadata.NodeBLSMappings{v1, v2, v3, v4, offline}
+	secondSet := metadata.NodePKMappings{v1, v2, v3, v4, offline}
 	pChain.setValidatorSetAt(20, secondSet)
 	pChain.advanceHeight(20)
 	secondSealing := network.waitUntilSealingBlock(secondSet.Nodes())
@@ -1018,7 +1018,7 @@ func TestValidatorCatchesUpFromIntermediateEpoch(t *testing.T) {
 	v4 := newNodeMapping(4)
 	offline := newNodeMapping(5)
 
-	pChain := newTestPChain(metadata.NodeBLSMappings{v1, v2, v3, v4, offline})
+	pChain := newTestPChain(metadata.NodePKMappings{v1, v2, v3, v4, offline})
 	network := newNetwork(t, pChain)
 	node1 := network.addNode(v1.NodeID.ToNodeID())
 	network.addNode(v2.NodeID.ToNodeID())
@@ -1032,7 +1032,7 @@ func TestValidatorCatchesUpFromIntermediateEpoch(t *testing.T) {
 	// add some intermediate blocks in the epoch
 	network.acceptNewBlock()
 
-	firstSet := metadata.NodeBLSMappings{v1, v2, v3, offline}
+	firstSet := metadata.NodePKMappings{v1, v2, v3, offline}
 	pChain.setValidatorSetAt(10, firstSet)
 	pChain.advanceHeight(10)
 	firstSealing := network.waitUntilSealingBlock(firstSet.Nodes())
@@ -1040,7 +1040,7 @@ func TestValidatorCatchesUpFromIntermediateEpoch(t *testing.T) {
 	// add some intermediate blocks in the epoch
 	network.acceptNewBlock()
 
-	secondSet := metadata.NodeBLSMappings{v1, v2, v3, v4, offline}
+	secondSet := metadata.NodePKMappings{v1, v2, v3, v4, offline}
 	pChain.setValidatorSetAt(20, secondSet)
 	pChain.advanceHeight(20)
 	secondSealing := network.waitUntilSealingBlock(secondSet.Nodes())
@@ -1074,7 +1074,7 @@ func TestValidatorRemovedWhileOffline(t *testing.T) {
 	v4 := newNodeMapping(4)
 	offline := newNodeMapping(5)
 
-	pChain := newTestPChain(metadata.NodeBLSMappings{v1, v2, v3, v4, offline})
+	pChain := newTestPChain(metadata.NodePKMappings{v1, v2, v3, v4, offline})
 	network := newNetwork(t, pChain)
 	network.addNode(v1.NodeID.ToNodeID())
 	network.addNode(v2.NodeID.ToNodeID())
@@ -1085,7 +1085,7 @@ func TestValidatorRemovedWhileOffline(t *testing.T) {
 
 	network.setOffline(offline.NodeID.ToNodeID())
 
-	newValidatorSet := metadata.NodeBLSMappings{v1, v2, v3, v4}
+	newValidatorSet := metadata.NodePKMappings{v1, v2, v3, v4}
 	pChain.setValidatorSetAt(10, newValidatorSet)
 	pChain.advanceHeight(10)
 	network.waitUntilSealingBlock(newValidatorSet.Nodes())
@@ -1114,12 +1114,12 @@ func TestInstanceBlacklistConfigurationRollsOverAcrossEpochs(t *testing.T) {
 		v2.NodeID.ToNodeID(): common.GenesisMaxBlacklistedRounds - 8,
 		v3.NodeID.ToNodeID(): common.GenesisMaxBlacklistedRounds + 60,
 	}
-	twoValidators := metadata.NodeBLSMappings{v1, v2}
-	threeValidators := metadata.NodeBLSMappings{v1, v2, v3}
+	twoValidators := metadata.NodePKMappings{v1, v2}
+	threeValidators := metadata.NodePKMappings{v1, v2, v3}
 
 	pChain := newTestPChain(twoValidators)
 	network := newNetwork(t, pChain)
-	addNode := func(vdr metadata.NodeBLSMapping) *node {
+	addNode := func(vdr metadata.NodePKMapping) *node {
 		return network.addNodeWithConfig(vdr.NodeID.ToNodeID(), nodeConfig{params: paramsWithMaxBlacklistedRounds(maxBlacklistedRoundsByNode[vdr.NodeID.ToNodeID()])})
 	}
 
@@ -1153,7 +1153,7 @@ func TestInstanceBlacklistConfigurationRollsOverAcrossEpochs(t *testing.T) {
 	// unless it is already within a single orbit of it, in which case it adopts that configuration.
 	// The first ever blacklist starts from GenesisMaxBlacklistedRounds.
 	// The epoch number is the sequence of the sealing block that started it.
-	validatorsOfEpoch := func(epoch uint64) metadata.NodeBLSMappings {
+	validatorsOfEpoch := func(epoch uint64) metadata.NodePKMappings {
 		if epoch == secondEpoch {
 			return threeValidators
 		}
@@ -1192,7 +1192,7 @@ func TestInstanceMaxBlacklistedRoundsRollingRestart(t *testing.T) {
 		decreasedRounds = common.GenesisMaxBlacklistedRounds - 8  // 2 orbits of 4 validators below the initial rounds
 	)
 
-	genesisSet := metadata.NodeBLSMappings{newNodeMapping(1), newNodeMapping(2), newNodeMapping(3), newNodeMapping(4)}
+	genesisSet := metadata.NodePKMappings{newNodeMapping(1), newNodeMapping(2), newNodeMapping(3), newNodeMapping(4)}
 	pChain := newTestPChain(genesisSet)
 	network := newNetwork(t, pChain)
 
@@ -1262,7 +1262,7 @@ func TestInstanceMaxBlacklistedRoundsDifferAtGenesis(t *testing.T) {
 		highRounds = common.GenesisMaxBlacklistedRounds + 8 // 1157 orbits of 4 validators
 	)
 
-	genesisSet := metadata.NodeBLSMappings{newNodeMapping(1), newNodeMapping(2), newNodeMapping(3), newNodeMapping(4)}
+	genesisSet := metadata.NodePKMappings{newNodeMapping(1), newNodeMapping(2), newNodeMapping(3), newNodeMapping(4)}
 	configured := map[common.NodeID]uint16{
 		genesisSet[0].NodeID.ToNodeID(): lowRounds,
 		genesisSet[1].NodeID.ToNodeID(): lowRounds,
@@ -1298,13 +1298,13 @@ func TestNonValidatorSurvivesStaleTelockQuorumRound(t *testing.T) {
 	target := newNodeMapping(42)
 	attacker := newNodeMapping(66)
 
-	pChain := newTestPChain(metadata.NodeBLSMappings{v1})
+	pChain := newTestPChain(metadata.NodePKMappings{v1})
 	network := newNetwork(t, pChain)
 	validator := network.addNode(v1.NodeID.ToNodeID()).sync()
 	network.addNode(v2.NodeID.ToNodeID()).sync()
 	nonValidator := network.addNode(target.NodeID.ToNodeID()).sync()
 
-	newValidatorSet := metadata.NodeBLSMappings{v1, v2}
+	newValidatorSet := metadata.NodePKMappings{v1, v2}
 	pChain.setValidatorSetAt(10, newValidatorSet)
 	pChain.advanceHeight(10)
 	sealing := network.waitUntilSealingBlock(newValidatorSet.Nodes())
@@ -1373,7 +1373,7 @@ func TestNonValidatorStallsOnStaleTelockDependency(t *testing.T) {
 	v4 := newNodeMapping(4)
 	nonValidatorMapping := newNodeMapping(42)
 
-	oldValidatorSet := metadata.NodeBLSMappings{v1, v2, v3, v4}
+	oldValidatorSet := metadata.NodePKMappings{v1, v2, v3, v4}
 	pChain := newTestPChain(oldValidatorSet)
 	network := newNetwork(t, pChain)
 	node1 := network.addNode(v1.NodeID.ToNodeID())
@@ -1385,7 +1385,7 @@ func TestNonValidatorStallsOnStaleTelockDependency(t *testing.T) {
 	nonValidator := network.addNode(nonValidatorMapping.NodeID.ToNodeID()).sync()
 
 	// The non-validator is not part of the new epoch either, so it keeps running as a non-validator.
-	newValidatorSet := metadata.NodeBLSMappings{v1, v2, v3}
+	newValidatorSet := metadata.NodePKMappings{v1, v2, v3}
 	pChain.setValidatorSetAt(10, newValidatorSet)
 	pChain.advanceHeight(10)
 	sealing := network.waitUntilSealingBlock(newValidatorSet.Nodes())
