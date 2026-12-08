@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/common/math"
 	"github.com/ava-labs/libevm/core"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/libevm/options"
@@ -25,6 +26,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/evm/acp226"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/params/extras"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/plugin/evm"
+	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/nativeminter"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/snowtest"
@@ -58,6 +60,7 @@ type (
 	sutConfig struct {
 		genesis  core.Genesis
 		upgrades extras.UpgradeConfig
+		vmConfig config
 		clock    *saetest.Clock
 	}
 	sutOption = options.Option[sutConfig]
@@ -66,6 +69,15 @@ type (
 func withMaxAllocFor(addrs ...common.Address) sutOption {
 	return options.Func[sutConfig](func(c *sutConfig) {
 		maps.Copy(c.genesis.Alloc, saetest.MaxAllocFor(addrs...))
+	})
+}
+
+func withAccount(addr common.Address, acc types.Account) sutOption {
+	if acc.Balance == nil {
+		acc.Balance = big.NewInt(0)
+	}
+	return options.Func[sutConfig](func(c *sutConfig) {
+		c.genesis.Alloc[addr] = acc
 	})
 }
 
@@ -88,8 +100,9 @@ func newSUT(tb testing.TB, opts ...sutOption) (context.Context, *SUT) {
 	tb.Helper()
 
 	cfg := options.ApplyTo(&sutConfig{
-		genesis: *testGenesis(),
-		clock:   saetest.NewClock(testStartTime, time.Millisecond),
+		genesis:  *testGenesis(),
+		vmConfig: defaultConfig(),
+		clock:    saetest.NewClock(testStartTime, time.Millisecond),
 	}, opts...)
 	vm := &VM{
 		now: cfg.clock.Now,
@@ -97,7 +110,7 @@ func newSUT(tb testing.TB, opts ...sutOption) (context.Context, *SUT) {
 
 	snowCtx := snowtest.Context(tb, ids.GenerateTestID())
 	snowCtx.ChainDataDir = tb.TempDir()
-	snowCtx.NetworkUpgrades = upgradetest.GetConfig(upgradetest.Latest)
+	snowCtx.NetworkUpgrades = upgradetest.GetConfig(upgrade.Latest)
 	log := loggingtest.New(tb, logging.Debug)
 	snowCtx.Log = log
 
@@ -105,6 +118,8 @@ func newSUT(tb testing.TB, opts ...sutOption) (context.Context, *SUT) {
 	require.NoErrorf(tb, err, "json.Marshal(%T)", cfg.genesis)
 	upgradeBytes, err := json.Marshal(cfg.upgrades)
 	require.NoErrorf(tb, err, "json.Marshal(%T)", cfg.upgrades)
+	configBytes, err := json.Marshal(cfg.vmConfig)
+	require.NoErrorf(tb, err, "json.Marshal(%T)", cfg.vmConfig)
 
 	appSender := saetest.NewSender(tb, set.Of(snowCtx.NodeID))
 
@@ -113,6 +128,7 @@ func newSUT(tb testing.TB, opts ...sutOption) (context.Context, *SUT) {
 		DB:       memdb.New(),
 		Genesis:  genesisBytes,
 		Upgrades: upgradeBytes,
+		Config:   configBytes,
 		Sender:   appSender,
 		State:    snow.NormalOp,
 	})
@@ -228,4 +244,46 @@ func TestMinGasConsumptionFloor(t *testing.T) {
 			assert.Equal(t, tt.wantGasUsed, receipts[i].GasUsed, "receipt GasUsed")
 		})
 	}
+}
+
+// TestPrecompileActivation asserts that a precompile upgrade activates at the
+// time configured in the upgrade config.
+func TestPrecompileActivation(t *testing.T) {
+	const upgradeOffset = 10
+	upgradeTime := time.Unix(int64(testGenesisTime)+upgradeOffset, 0) //#nosec G115 -- Won't overflow
+	upgradeUnix := testGenesisTime + upgradeOffset
+
+	var (
+		recipient = common.Address{'r', 'e', 'c', 'i', 'p', 'i', 'e', 'n', 't'}
+		amount    = uint256.NewInt(42)
+	)
+	wallet := saetest.NewUNSAFEWallet(t, 1, types.LatestSignerForChainID(big.NewInt(testChainID)))
+	timeOpt, _ := withVMTime(upgradeTime)
+	ctx, sut := newSUT(t,
+		withMaxAllocFor(wallet.Addresses()...),
+		timeOpt,
+		withUpgrades(extras.UpgradeConfig{
+			PrecompileUpgrades: []extras.PrecompileUpgrade{{
+				Config: nativeminter.NewConfig(&upgradeUnix, nil, nil, nil, map[common.Address]*math.HexOrDecimal256{
+					recipient: (*math.HexOrDecimal256)(amount.ToBig()),
+				}),
+			}},
+		}),
+	)
+
+	// tx is unrelated, but block can't be empty.
+	tx := wallet.SetNonceAndSign(t, 0, &types.DynamicFeeTx{
+		To:        &common.Address{1},
+		Gas:       ethparams.TxGas,
+		GasTipCap: big.NewInt(1),
+		GasFeeCap: big.NewInt(1_000 * ethparams.GWei),
+	})
+	require.NoErrorf(t, sut.EthClient().SendTransaction(ctx, tx), "%T.SendTransaction()", sut.EthClient())
+	sut.WaitForPendingTxs(ctx, t, tx)
+
+	activating := sut.BuildVerifyAccept(ctx, t)
+	require.NoErrorf(t, activating.WaitUntilExecuted(ctx), "%T.WaitUntilExecuted()", activating)
+
+	require.Equal(t, upgradeUnix, activating.Header().Time, "block time MUST activate the precompile")
+	assert.Equal(t, *amount, sut.Balance(t, recipient), "balance(recipient) after activating block")
 }
