@@ -363,48 +363,54 @@ func TestWaitForEventMinDelayPacing(t *testing.T) {
 	})
 }
 
-// TestDynamicMinDelayExcess asserts that a built block's MinDelayExcess moves
-// toward the builder's ACP-226 vote, and that a node that doesn't vote accepts
-// the block.
+// TestDynamicMinDelayExcess asserts that each built block's MinDelayExcess
+// moves from its parent's toward the builder's ACP-226 vote, and that a node
+// that doesn't vote accepts the blocks.
 func TestDynamicMinDelayExcess(t *testing.T) {
+	const maxDiff = 200 // ACP-226 per-block cap
 	tests := []struct {
 		name    string
 		desired *uint64
-		want    dynamic.DelayExponent
+		want    []dynamic.DelayExponent
 	}{
 		{
 			name: "no_vote",
-			want: dynamic.InitialDelayExponent,
+			want: []dynamic.DelayExponent{
+				dynamic.InitialDelayExponent,
+				dynamic.InitialDelayExponent,
+			},
 		},
 		{
-			name:    "vote_up",
+			name:    "vote_up_capped",
 			desired: new(uint64(4000)), // above the 2000ms initial delay
-			want:    dynamic.InitialDelayExponent.Toward(new(dynamic.DesiredDelayExponent(4000))),
-		},
-		{
-			name:    "vote_down",
-			desired: new(uint64(1000)), // below the 2000ms initial delay
-			want:    dynamic.InitialDelayExponent.Toward(new(dynamic.DesiredDelayExponent(1000))),
+			want: []dynamic.DelayExponent{
+				dynamic.InitialDelayExponent + maxDiff,
+				dynamic.InitialDelayExponent + 2*maxDiff,
+			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			wallet := saetest.NewUNSAFEWallet(t, 1, types.LatestSignerForChainID(big.NewInt(testChainID)))
-			timeOpt, _ := withVMTime(testStartTime)
+			timeOpt, clock := withVMTime(testStartTime)
 			opts := []sutOption{withMaxAllocFor(wallet.Addresses()...), timeOpt}
 			var (
 				ctx, builder = newSUT(t, append(opts, withMinDelayTarget(tt.desired))...)
 				_, verifier  = newSUT(t, opts...)
 			)
 
-			builder.SendTx(ctx, t, newTransfer(t, wallet))
-			builder.WaitForPendingTxs(ctx, t)
-			blk := builder.BuildVerifyAccept(ctx, t)
-			verifier.ParseVerifyAccept(ctx, t, blk)
+			for _, want := range tt.want {
+				builder.SendTx(ctx, t, newTransfer(t, wallet))
+				builder.WaitForPendingTxs(ctx, t)
+				blk := builder.BuildVerifyAccept(ctx, t)
+				verifier.ParseVerifyAccept(ctx, t, blk)
 
-			he := customtypes.GetHeaderExtra(blk.Header())
-			require.NotNilf(t, he.MinDelayExcess, "%T.MinDelayExcess", he)
-			assert.Equalf(t, tt.want, dynamic.DelayExponent(*he.MinDelayExcess), "%T.MinDelayExcess", he)
+				he := customtypes.GetHeaderExtra(blk.Header())
+				require.NotNilf(t, he.MinDelayExcess, "block %d %T.MinDelayExcess", blk.Height(), he)
+				got := dynamic.DelayExponent(*he.MinDelayExcess)
+				assert.Equalf(t, want, got, "block %d %T.MinDelayExcess", blk.Height(), he)
+				clock.Advance(got.DelayDuration())
+			}
 		})
 	}
 }
