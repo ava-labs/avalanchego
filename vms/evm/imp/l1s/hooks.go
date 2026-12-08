@@ -7,7 +7,9 @@ package l1s
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/ava-labs/libevm/common"
@@ -16,6 +18,7 @@ import (
 	"github.com/ava-labs/libevm/libevm"
 	"github.com/ava-labs/libevm/params"
 	"github.com/ava-labs/libevm/trie"
+	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/graft/evm/acp226"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/commontype"
@@ -141,6 +144,11 @@ func (h *hooks) StartExecutingBlock(_ params.Rules, sdb *state.StateDB, parent *
 
 	configExtra := l1params.GetExtra(h.chainConfig)
 	for _, upgrade := range configExtra.GetActivatingStateUpgrades(parentTime, currentTime) {
+		h.ctx.Log.Info("Applying state upgrade",
+			zap.Stringers("accounts", slices.Collect(maps.Keys(upgrade.Accounts))),
+			zap.Uint64("block_time", currentTime),
+			zap.Uint64("block_height", number.Uint64()),
+		)
 		upgrade.Apply(h.chainConfig, sdb, number)
 	}
 
