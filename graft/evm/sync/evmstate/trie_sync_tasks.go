@@ -160,11 +160,8 @@ func (s *storageTrieTask) OnLeafs(ctx context.Context, batch ethdb.Batch, keys, 
 			rawdb.WriteStorageSnapshot(batch, account, common.BytesToHash(key), vals[i])
 		}
 
-		if batch.ValueSize() > int(s.sync.batchSize) {
-			if err := batch.Write(); err != nil {
-				return err
-			}
-			batch.Reset()
+		if err := writeBatchIfFull(batch, s.sync.batchSize); err != nil {
+			return err
 		}
 	}
 	return nil

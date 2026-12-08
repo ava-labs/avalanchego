@@ -28,15 +28,22 @@ func writeAccountStorageSnapshotFromTrie(batch ethdb.Batch, batchSize uint, acco
 	it := trie.NewIterator(nodeIt)
 	for it.Next() {
 		rawdb.WriteStorageSnapshot(batch, accountHash, common.BytesToHash(it.Key), it.Value)
-		if batch.ValueSize() > int(batchSize) {
-			if err := batch.Write(); err != nil {
-				return err
-			}
-			batch.Reset()
+		if err := writeBatchIfFull(batch, batchSize); err != nil {
+			return err
 		}
 	}
 	if it.Err != nil {
 		return it.Err
 	}
 	return batch.Write()
+}
+
+func writeBatchIfFull(batch ethdb.Batch, batchSize uint) error {
+	if batch.ValueSize() > int(batchSize) {
+		if err := batch.Write(); err != nil {
+			return err
+		}
+		batch.Reset()
+	}
+	return nil
 }

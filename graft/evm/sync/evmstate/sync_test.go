@@ -679,17 +679,13 @@ func TestResumeSyncSharedStorageTrie(t *testing.T) {
 			}
 		}
 
-		// The number of database writes made by a full sync, excluding those
-		// made while constructing the syncers.
-		numWrites := func() int {
-			t.Helper()
-			fdb := saetest.NewFlakyDB(memdb.New(), math.MaxInt)
-			testSync(t, syncTest{
-				prepareForTest: prepare(state.NewDatabase(evmtypes.NewEthDB(fdb))),
-				afterSetup:     func() { fdb.SetFailAfter(math.MaxInt) }, // Resets the call count.
-			}, c, leafReqType)
-			return fdb.Calls()
-		}()
+		// The required number of writes for success is deterministic.
+		fdb := saetest.NewFlakyDB(memdb.New(), math.MaxInt)
+		testSync(t, syncTest{
+			prepareForTest: prepare(state.NewDatabase(evmtypes.NewEthDB(fdb))),
+			afterSetup:     func() { fdb.SetFailAfter(math.MaxInt) }, // Resets the call count.
+		}, c, leafReqType)
+		numWrites := fdb.Calls()
 
 		// The exact db write where some values for a storage root are written is unknown.
 		for failAfter := range numWrites {
@@ -704,7 +700,7 @@ func TestResumeSyncSharedStorageTrie(t *testing.T) {
 					expectedError:  saetest.ErrInjected,
 				}, c, leafReqType)
 
-				fdb.SetFailAfter(math.MaxInt) // "Restart": same persisted data, no fault.
+				fdb.SetFailAfter(math.MaxInt)
 				testSync(t, syncTest{prepareForTest: prepare(clientDB)}, c, leafReqType)
 			})
 		}
