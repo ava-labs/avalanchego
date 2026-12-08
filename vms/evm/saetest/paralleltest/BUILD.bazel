@@ -33,7 +33,10 @@ go_library(
 
 go_test(
     name = "paralleltest_test",
-    srcs = ["paralleltest_test.go"],
+    srcs = [
+        "paralleltest_test.go", 
+        "evmcall_test.go",
+    ],
     embed = [":paralleltest"],
     deps = [
         "//utils/logging",
@@ -55,5 +58,9 @@ go_test(
         "@com_github_google_go_cmp//cmp/cmpopts",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_goleak//:goleak",
+        "@com_github_ava_labs_libevm//accounts/abi",
+        "@com_github_ava_labs_libevm//consensus",
+        "@com_github_ava_labs_libevm//libevm/precompiles/parallel/evmcall",
+        "@com_github_holiman_uint256//:uint256",
     ],
 )
