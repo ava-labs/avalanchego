@@ -51,7 +51,7 @@ func simplexBlock(epoch, seq uint64) metadata.StateMachineBlock {
 
 // sealingBlock returns a sealing block at the given epoch and seq whose
 // descriptor holds the given validator set.
-func sealingBlock(epoch, seq uint64, members []metadata.NodeBLSMapping) metadata.StateMachineBlock {
+func sealingBlock(epoch, seq uint64, members []metadata.NodePKMapping) metadata.StateMachineBlock {
 	block := simplexBlock(epoch, seq)
 	block.Metadata.SimplexEpochInfo.BlockValidationDescriptor = &metadata.BlockValidationDescriptor{
 		AggregatedMembership: metadata.AggregatedMembership{Members: members},
@@ -59,16 +59,16 @@ func sealingBlock(epoch, seq uint64, members []metadata.NodeBLSMapping) metadata
 	return block
 }
 
-func testValidatorSet() metadata.NodeBLSMappings {
-	return metadata.NodeBLSMappings{
-		{NodeID: metadata.NewEncodedNodeID(ShortID(1)), BLSKey: []byte{1, 2}, Weight: 1},
-		{NodeID: metadata.NewEncodedNodeID(ShortID(2)), BLSKey: []byte{3, 4}, Weight: 2},
+func testValidatorSet() metadata.NodePKMappings {
+	return metadata.NodePKMappings{
+		{NodeID: metadata.NewEncodedNodeID(ShortID(1)), PubKey: []byte{1, 2}, Weight: 1},
+		{NodeID: metadata.NewEncodedNodeID(ShortID(2)), PubKey: []byte{3, 4}, Weight: 2},
 	}
 }
 
 // epochTestConfig derives the last non-Simplex height from the leading
 // blocks in storage that carry no Simplex metadata.
-func epochTestConfig(t *testing.T, storage *stubStorage, genesisSet metadata.NodeBLSMappings) *Config {
+func epochTestConfig(t *testing.T, storage *stubStorage, genesisSet metadata.NodePKMappings) *Config {
 	var lastNonSimplexHeight uint64
 	for seq, block := range storage.blocks {
 		if block.Metadata.SimplexProtocolMetadata.Epoch != 0 {
