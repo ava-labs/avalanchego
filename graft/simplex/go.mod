@@ -1,6 +1,6 @@
 module github.com/ava-labs/avalanchego/graft/simplex
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/StephenButtolph/canoto v0.20.0
