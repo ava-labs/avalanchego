@@ -28,12 +28,12 @@ import (
 	. "github.com/ava-labs/avalanchego/graft/coreth/precompile/contracts/warp"
 )
 
-var forks = []upgradetest.Fork{
-	upgradetest.Fortuna,
-	upgradetest.Granite,
+var forks = []upgrade.Upgrade{
+	upgrade.Fortuna,
+	upgrade.Granite,
 }
 
-func forkToAvalancheRules(fork upgradetest.Fork) cparams.Rules {
+func forkToAvalancheRules(fork upgrade.Upgrade) cparams.Rules {
 	u := upgradetest.GetConfig(fork)
 	networkUpgrades := cparams.FromUpgrades(u)
 	return networkUpgrades.Rules(uint64(upgrade.InitiallyActiveTime.Unix()))
@@ -47,7 +47,7 @@ func runTests(
 		t.Run(fork.String(), func(t *testing.T) {
 			rules := forkToAvalancheRules(fork)
 			tests := makeTests(t, rules)
-			precompiletest.RunPrecompileTests(t, ContractAddress, WarpPrecompile, tests)
+			precompiletest.RunPrecompileTests(t, WarpPrecompile, tests)
 		})
 	}
 }
@@ -60,7 +60,7 @@ func runBenchmarks(
 		b.Run(fork.String(), func(b *testing.B) {
 			rules := forkToAvalancheRules(fork)
 			tests := makeTests(b, rules)
-			precompiletest.RunPrecompileBenchmarks(b, ContractAddress, WarpPrecompile, tests)
+			precompiletest.RunPrecompileBenchmarks(b, WarpPrecompile, tests)
 		})
 	}
 }

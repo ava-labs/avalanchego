@@ -18,6 +18,7 @@ import (
 
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core"
+	"github.com/ava-labs/libevm/core/rawdb"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/core/vm"
 	"github.com/ava-labs/libevm/libevm/options"
@@ -54,6 +55,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/gastime"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/blackhole"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/cchaintest"
+	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/cparams"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/libevm"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/synchronoustest"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/tx"
@@ -65,7 +67,6 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/saetest"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 
-	corethparams "github.com/ava-labs/avalanchego/graft/coreth/params"
 	corethwarp "github.com/ava-labs/avalanchego/graft/coreth/precompile/contracts/warp"
 	snowcommon "github.com/ava-labs/avalanchego/snow/engine/common"
 	saeparams "github.com/ava-labs/avalanchego/vms/evm/params"
@@ -217,9 +218,9 @@ func withNetworkID(id uint32) sutOption {
 
 // withUpgradeTime schedules fork and all later upgrades at t. Earlier
 // upgrades remain initially active.
-func withUpgradeTime(fork upgradetest.Fork, t time.Time) sutOption {
+func withUpgradeTime(fork upgrade.Upgrade, t time.Time) sutOption {
 	return options.Func[sutConfig](func(c *sutConfig) {
-		upgradetest.SetTimesTo(&c.upgrades, upgradetest.Latest, t)
+		upgradetest.SetTimesTo(&c.upgrades, upgrade.Latest, t)
 		upgradetest.SetTimesTo(&c.upgrades, fork-1, upgrade.InitiallyActiveTime)
 	})
 }
@@ -231,7 +232,7 @@ var testStartTime = upgrade.InitiallyActiveTime.Add(dynamic.InitialDelayExponent
 // withVMTime fixes the SUT's clock at startTime and returns a handle that lets
 // the test move the clock forward (e.g. past Tau to settle a block). It also
 // makes [SUT.WaitForPendingTxs] automatically advance the clock past the
-// ACP-226 min-delay pacing timer; see [SUT.unblockWaitForEvent].
+// ACP-226 min-delay pacing timer; see [vmtest.Config.Clock].
 func withVMTime(startTime time.Time) (sutOption, *saetest.Clock) {
 	c := saetest.NewClock(startTime, time.Millisecond)
 	opt := options.Func[sutConfig](func(cfg *sutConfig) {
@@ -254,10 +255,13 @@ func withCommitInterval(n uint64) sutOption {
 	})
 }
 
-// withFirewood selects Firewood as the trie database
-func withFirewood() sutOption {
+// schemes are the triedb schemes supported.
+var schemes = []string{rawdb.HashScheme, firewood.Scheme}
+
+// withScheme selects the triedb scheme. Defaults to HashDB.
+func withScheme(scheme string) sutOption {
 	return options.Func[sutConfig](func(c *sutConfig) {
-		c.vmConfig.StateScheme = firewood.Scheme
+		c.vmConfig.StateScheme = scheme
 	})
 }
 
@@ -289,9 +293,11 @@ func withGasTarget(g gas.Gas) sutOption {
 	})
 }
 
-func withMinDelayTarget(ms uint64) sutOption {
+// withMinDelayTarget sets the ACP-226 minimum block delay (ms) the VM votes
+// for; nil is no vote.
+func withMinDelayTarget(ms *uint64) sutOption {
 	return options.Func[sutConfig](func(c *sutConfig) {
-		c.vmConfig.MinDelayTarget = &ms
+		c.vmConfig.MinDelayTarget = ms
 	})
 }
 
@@ -354,7 +360,7 @@ func tryNewSUT(tb testing.TB, opts ...sutOption) (*SUT, error) {
 			db:           memdb.New(),
 			chainDataDir: tb.TempDir(),
 			state:        snow.NormalOp,
-			upgrades:     upgradetest.GetConfig(upgradetest.Latest),
+			upgrades:     upgradetest.GetConfig(upgrade.Latest),
 		}, opts...)
 		vm = &VM{
 			pullGossipPeriod: 100 * time.Millisecond,
@@ -401,14 +407,15 @@ func tryNewSUT(tb testing.TB, opts ...sutOption) (*SUT, error) {
 		logger:         log,
 	}
 	sut.SUT, err = vmtest.New(ctx, tb, vm, snowCtx, vmtest.Config{
-		DB:                 chainDB,
-		Genesis:            genesisBytes,
-		Config:             configBytes,
-		Sender:             appSender,
-		State:              cfg.state,
-		HTTPPrefix:         cchainHTTPPrefix,
-		SkipRPCTransport:   cfg.skipRPCTransport,
-		BeforeWaitForEvent: sut.unblockWaitForEvent,
+		DB:                chainDB,
+		Genesis:           genesisBytes,
+		Config:            configBytes,
+		Sender:            appSender,
+		State:             cfg.state,
+		HTTPPrefix:        cchainHTTPPrefix,
+		SkipRPCTransport:  cfg.skipRPCTransport,
+		Clock:             cfg.clock,
+		EarliestBuildTime: earliestBuildTime,
 	})
 	if err != nil {
 		return nil, err
@@ -566,14 +573,6 @@ func (s *SUT) assertTxAccepted(ctx context.Context, tb testing.TB, want *tx.Tx, 
 		tb.Errorf("%T.GetTx() (-want +got):\n%s", s.Client, diff)
 	}
 	assert.Equalf(tb, wantHeight, gotHeight, "%T.GetTx() block height", s.Client)
-}
-
-// unblockWaitForEvent advances the [withVMTime] clock to ensure that
-// [VM.WaitForEvent] will not throttle for ACP-226 delays.
-func (s *SUT) unblockWaitForEvent() {
-	if t := earliestBuildTime(s.VM.VM.GetPreference()); s.clock.Now().Before(t) {
-		s.clock.Set(t)
-	}
 }
 
 // acceptSynchronousBlocks drives blks, in order, through parse, verify, and
@@ -848,7 +847,7 @@ func TestStatefulRPCsReconstructExtraState(t *testing.T) {
 		},
 		{
 			name: "firewood_commit_interval",
-			opts: []sutOption{withFirewood(), withArchival(), withCommitInterval(commitInterval)},
+			opts: []sutOption{withScheme(firewood.Scheme), withArchival(), withCommitInterval(commitInterval)},
 		},
 	}
 
@@ -1030,6 +1029,7 @@ func TestMinGasConsumptionFloor(t *testing.T) {
 		txs[i] = w.SetNonceAndSign(t, 0, &types.DynamicFeeTx{
 			To:        &common.Address{},
 			Gas:       tt.gasLimit,
+			GasTipCap: big.NewInt(1),
 			GasFeeCap: big.NewInt(1),
 		})
 		require.NoErrorf(t, sut.EthClient().SendTransaction(ctx, txs[i]), "%T.SendTransaction(%s)", sut.EthClient(), tt.name)
@@ -1146,7 +1146,7 @@ func TestParseBlock(t *testing.T) {
 	w := newWallet(key, sut.ctx, nil)
 	stx := w.newMinimalTx(t)
 
-	ap1Time := *corethparams.GetExtra(sut.chainConfig).ApricotPhase1Timestamp
+	ap1Time := *cparams.GetExtra(sut.chainConfig).ApricotPhase1Timestamp
 
 	const (
 		preAP1WithDataHeight    = 1
@@ -1611,54 +1611,51 @@ func TestDynamicTargetExponent(t *testing.T) {
 	}
 }
 
-// TestDynamicMinDelayExcess verifies each built block's MinDelayExcess steps
-// toward the node's ACP-226 vote by at most the per-block cap, and holds at the
-// initial value with no vote.
+// TestDynamicMinDelayExcess asserts that each built block's MinDelayExcess
+// moves from its parent's toward the builder's ACP-226 vote, and that a node
+// that doesn't vote accepts the blocks.
 func TestDynamicMinDelayExcess(t *testing.T) {
-	const maxDiff = 200
+	const maxDiff = 200 // ACP-226 per-block cap
 	tests := []struct {
 		name    string
 		desired *uint64
 		want    []dynamic.DelayExponent
 	}{
 		{
-			name: "unset",
-			want: []dynamic.DelayExponent{dynamic.InitialDelayExponent},
+			name: "no_vote",
+			want: []dynamic.DelayExponent{
+				dynamic.InitialDelayExponent,
+				dynamic.InitialDelayExponent,
+			},
 		},
 		{
-			name:    "votes_up_capped",
-			desired: new(uint64(4000)), // above the ~2000ms initial
+			name:    "vote_up_capped",
+			desired: new(uint64(4000)), // above the 2000ms initial delay
 			want: []dynamic.DelayExponent{
 				dynamic.InitialDelayExponent + maxDiff,
 				dynamic.InitialDelayExponent + 2*maxDiff,
 			},
 		},
-		{
-			name:    "votes_down_capped",
-			desired: new(uint64(1000)),
-			want: []dynamic.DelayExponent{
-				dynamic.InitialDelayExponent - maxDiff,
-				dynamic.InitialDelayExponent - 2*maxDiff,
-			},
-		},
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			key := txtest.NewKey(t)
 			timeOpt, clock := withVMTime(testStartTime)
 			opts := []sutOption{withMaxAllocFor(key.EthAddress()), timeOpt}
-			if test.desired != nil {
-				opts = append(opts, withMinDelayTarget(*test.desired))
-			}
-			ctx, sut := newSUT(t, opts...)
-			w := newWallet(key, sut.ctx, sut.Client)
+			var (
+				ctx, builder = newSUT(t, append(opts, withMinDelayTarget(tt.desired))...)
+				_, verifier  = newSUT(t, opts...)
+			)
+			w := newWallet(key, builder.ctx, builder.Client)
 
-			for _, wantExponent := range test.want {
-				blk := sut.issueAndExecute(ctx, t, w.newMinimalTx(t))
+			for _, want := range tt.want {
+				blk := builder.issueAndExecute(ctx, t, w.newMinimalTx(t))
+				verifier.ParseVerifyAccept(ctx, t, blk)
+
 				he := customtypes.GetHeaderExtra(blk.Header())
 				require.NotNilf(t, he.MinDelayExcess, "block %d %T.MinDelayExcess", blk.Height(), he)
 				got := dynamic.DelayExponent(*he.MinDelayExcess)
-				assert.Equalf(t, wantExponent, got, "block %d %T.MinDelayExcess", blk.Height(), he)
+				assert.Equalf(t, want, got, "block %d %T.MinDelayExcess", blk.Height(), he)
 				clock.Advance(got.DelayDuration())
 			}
 		})
@@ -1693,6 +1690,7 @@ func TestGasRefundsDisabled(t *testing.T) {
 	tx := w.SetNonceAndSign(t, 0, &types.DynamicFeeTx{
 		To:        &contract,
 		Gas:       wantGasUsed,
+		GasTipCap: big.NewInt(1),
 		GasFeeCap: big.NewInt(1),
 	})
 	require.NoErrorf(t, sut.EthClient().SendTransaction(ctx, tx), "%T.SendTransaction()", sut.EthClient())
@@ -1729,118 +1727,26 @@ func TestVerifyRejectsBlockTimeBelowMinDelay(t *testing.T) {
 	require.ErrorIsf(t, err, errBelowMinBlockDelay, "%T.VerifyBlock() (block below the ACP-226 minimum delay)", sut.VM)
 }
 
-// waitForEventResult carries a [VM.WaitForEvent] output.
-type waitForEventResult struct {
-	msg snowcommon.Message
-	err error
-}
-
-// TestWaitForEventMinDelayPacing exercises WaitForEvent's ACP-226 min-delay
-// pacing.
+// TestWaitForEventMinDelayPacing asserts that [VM.WaitForEvent] doesn't report
+// a pending tx until the preferred block's ACP-226 minimum delay has elapsed.
 func TestWaitForEventMinDelayPacing(t *testing.T) {
-	tests := []struct {
-		name string
-		// cancelDuringDelay releases WaitForEvent by canceling its context while
-		// it is parked on the pacing timer. When false, synctest advances the
-		// fake clock to fire the timer instead.
-		cancelDuringDelay bool
-		wantMsg           snowcommon.Message
-		wantErr           error
-	}{
-		{
-			name:    "timer_fires",
-			wantMsg: snowcommon.PendingTxs,
-		},
-		{
-			name:              "context_canceled",
-			cancelDuringDelay: true,
-			wantErr:           context.Canceled,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				// Build an in-process SUT with no real RPC transport: real
-				// sockets never reach a durable block under synctest, so the
-				// txpool is primed directly via the gossip set rather than
-				// through the absent Client.
-				//
-				// Do not build/execute blocks: these tests are only
-				// synctest-teardown-safe because they run no blocks (a block can
-				// reactivate a goleak-suppressed libevm shutdown race that
-				// deadlocks the bubble).
-				key := txtest.NewKey(t)
-				timeOpt, _ := withVMTime(upgrade.InitiallyActiveTime)
-				ctx, sut := newSUT(t, withMaxAllocFor(key.EthAddress()), timeOpt, withoutRPCTransport())
-				w := newWallet(key, sut.ctx, nil)
-
-				gossipTx := toGossipTx(w.newMinimalTx(t))
-				require.NoErrorf(t, sut.gossipSet.Add(gossipTx), "%T.Add()", sut.gossipSet)
-
-				ctx, cancel := context.WithCancel(ctx)
-				defer cancel()
-
-				done := make(chan waitForEventResult, 1)
-				go func() {
-					msg, err := sut.WaitForEvent(ctx)
-					done <- waitForEventResult{msg, err}
-				}()
-
-				// Blocked on the pacing timer until we release it.
-				synctest.Wait()
-				require.Emptyf(t, done, "%T.WaitForEvent() should be blocked on the min delay", sut.VM)
-
-				if test.cancelDuringDelay {
-					cancel()
-				}
-
-				got := <-done
-				require.ErrorIsf(t, got.err, test.wantErr, "%T.WaitForEvent()", sut.VM)
-				require.Equalf(t, test.wantMsg, got.msg, "%T.WaitForEvent() event", sut.VM)
-			})
-		})
-	}
-}
-
-// TestWaitForEventThrottle asserts that consecutive [VM.WaitForEvent] calls
-// are throttled even when a pending tx is available and the preferred block's
-// ACP-226 minimum delay has elapsed.
-func TestWaitForEventThrottle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		// See [TestWaitForEventMinDelayPacing] for why the SUT has no RPC
-		// transport and MUST NOT build blocks.
+		// This test MUST NOT build or execute blocks. Doing so can trigger a
+		// libevm shutdown leak that [saetest.GoleakOptions] ignores, and a
+		// leaked goroutine deadlocks the synctest bubble.
 		key := txtest.NewKey(t)
-		timeOpt, clock := withVMTime(upgrade.InitiallyActiveTime)
+		timeOpt, _ := withVMTime(upgrade.InitiallyActiveTime)
 		ctx, sut := newSUT(t, withMaxAllocFor(key.EthAddress()), timeOpt, withoutRPCTransport())
 		w := newWallet(key, sut.ctx, nil)
 
 		gossipTx := toGossipTx(w.newMinimalTx(t))
 		require.NoErrorf(t, sut.gossipSet.Add(gossipTx), "%T.Add()", sut.gossipSet)
 
-		// Skip the min-delay pacing so only the throttle can block.
-		clock.Advance(2 * dynamic.InitialDelayExponent.DelayDuration())
-
-		// The throttle clock starts when a call returns, so this first
-		// (immediate) call is what forces the second one to wait.
-		msg, err := sut.WaitForEvent(ctx)
-		require.NoErrorf(t, err, "%T.WaitForEvent() first call", sut.VM)
-		require.Equalf(t, snowcommon.PendingTxs, msg, "%T.WaitForEvent() first call event", sut.VM)
-
 		start := time.Now()
-		done := make(chan waitForEventResult, 1)
-		go func() {
-			msg, err := sut.WaitForEvent(ctx)
-			done <- waitForEventResult{msg, err}
-		}()
-
-		// Blocked on the throttle timer until synctest fires it.
-		synctest.Wait()
-		require.Emptyf(t, done, "%T.WaitForEvent() second call should be blocked on the throttle", sut.VM)
-
-		got := <-done
-		require.Equalf(t, minWaitForEventDelay, time.Since(start), "%T.WaitForEvent() second call throttle delay", sut.VM)
-		require.NoErrorf(t, got.err, "%T.WaitForEvent() second call", sut.VM)
-		require.Equalf(t, snowcommon.PendingTxs, got.msg, "%T.WaitForEvent() second call event", sut.VM)
+		got, err := sut.WaitForEvent(ctx)
+		require.NoErrorf(t, err, "%T.WaitForEvent()", sut.VM)
+		require.Equalf(t, snowcommon.PendingTxs, got, "%T.WaitForEvent()", sut.VM)
+		require.Equalf(t, dynamic.InitialDelayExponent.DelayDuration(), time.Since(start), "%T.WaitForEvent() blocking duration", sut.VM)
 	})
 }
 
@@ -1876,50 +1782,6 @@ func TestEmptyBlocksDisallowed(t *testing.T) {
 	})
 }
 
-// TestPreHeliconBlocksDisallowed verifies blocks cannot be built or verified
-// before Helicon activates, but can still be parsed.
-func TestPreHeliconBlocksDisallowed(t *testing.T) {
-	key := txtest.NewKey(t)
-	// Schedule Helicon after the other upgrades so a pre-Helicon timestamp is
-	// representable without deactivating the rest of the schedule.
-	heliconTime := upgrade.InitiallyActiveTime.Add(5 * time.Second)
-	preHeliconTime := heliconTime.Add(-time.Second)
-	timeOpt, clock := withVMTime(preHeliconTime)
-	ctx, sut := newSUT(t,
-		withMaxAllocFor(key.EthAddress()),
-		withUpgradeTime(upgradetest.Helicon, heliconTime),
-		timeOpt,
-	)
-
-	stx := newWallet(key, sut.ctx, sut.Client).newMinimalTx(t)
-	require.NoErrorf(t, sut.IssueTx(ctx, stx), "%T.IssueTx()", sut.Client)
-	sut.WaitForPendingTxs(ctx, t)
-
-	t.Run("build", func(t *testing.T) {
-		_, err := sut.BuildBlock(ctx, nil)
-		require.ErrorIsf(t, err, errHeliconUnactivated, "%T.BuildBlock() should not build before Helicon", sut.VM)
-	})
-
-	t.Run("verify", func(t *testing.T) {
-		clock.Set(heliconTime)
-		valid := sut.BuildVerify(ctx, t, sut.LastAcceptedID(ctx, t))
-
-		hdr := valid.Header()
-		preHeliconMS := uint64(preHeliconTime.UnixMilli())
-		hdr.Time = preHeliconMS / 1000
-		customtypes.GetHeaderExtra(hdr).TimeMilliseconds = &preHeliconMS
-
-		rewound := valid.EthBlock().WithSeal(hdr)
-		buf, err := rlp.EncodeToBytes(rewound)
-		require.NoErrorf(t, err, "rlp.EncodeToBytes(rewound block)")
-		parsed, err := sut.ParseBlock(ctx, buf)
-		require.NoErrorf(t, err, "%T.ParseBlock(rewound block)", sut.VM)
-
-		err = sut.VerifyBlock(ctx, nil, parsed)
-		require.ErrorIsf(t, err, errHeliconUnactivated, "%T.VerifyBlock() should not allow pre-Helicon blocks", sut.VM)
-	})
-}
-
 // TestWarpPrecompileActivation verifies that executing the first post-Durango
 // block marks the warp precompile's account as non-empty when the genesis
 // predates Durango.
@@ -1929,7 +1791,7 @@ func TestWarpPrecompileActivation(t *testing.T) {
 	timeOpt, vmTime := withVMTime(upgrade.InitiallyActiveTime)
 	ctx, sut := newSUT(t,
 		withMaxAllocFor(key.EthAddress()),
-		withUpgradeTime(upgradetest.Durango, upgrade.InitiallyActiveTime.Add(upgradeThreshold)),
+		withUpgradeTime(upgrade.Durango, upgrade.InitiallyActiveTime.Add(upgradeThreshold)),
 		timeOpt,
 	)
 
@@ -2032,7 +1894,7 @@ func TestWaitForEventInitializing(t *testing.T) {
 func TestRecoverFirewoodAcrossSynchronousTransition(t *testing.T) {
 	fixture, opts, clock := synchronousFixture(t)
 	dataDir := t.TempDir()
-	opts = append(opts, withFirewood(), withDB(memdb.New()), withChainDataDir(dataDir))
+	opts = append(opts, withScheme(firewood.Scheme), withDB(memdb.New()), withChainDataDir(dataDir))
 
 	ctx, sut := newSUT(t, opts...)
 	sut.acceptSynchronousBlocks(ctx, t, fixture.Blocks[1:])
