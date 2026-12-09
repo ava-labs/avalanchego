@@ -170,7 +170,7 @@ type hookStub struct {
 }
 
 func (hookStub) SettledBy(hdr *types.Header) *hook.Settled {
-	if hdr.Number.Sign() == 0 {
+	if hook.IsGenesis(hdr) {
 		return nil
 	}
 	return &hook.Settled{Height: settledHeightFor(hdr.Number.Uint64(), settleLag)}

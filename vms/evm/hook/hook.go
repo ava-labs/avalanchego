@@ -248,6 +248,11 @@ type Settled struct {
 	Excess       gas.Gas
 }
 
+// IsGenesis reports whether the header is that of the genesis block.
+func IsGenesis(hdr *types.Header) bool {
+	return hdr.Number.Sign() == 0
+}
+
 // Synchronous reports whether the header is that of a synchronously executed
 // (pre-SAE) block.
 func Synchronous(h Points, hdr *types.Header) bool {

@@ -382,14 +382,15 @@ func (a *tracerAPI) TraceBlock(ctx context.Context, blob hexutil.Bytes, config *
 	if err := rlp.DecodeBytes(blob, block); err != nil {
 		return nil, fmt.Errorf("decoding block: %v", err)
 	}
-	if block.NumberU64() == 0 {
+	hdr := block.Header()
+	if hook.IsGenesis(hdr) {
 		return nil, errors.New("genesis is not traceable") // Copied from [tracers.TraceBlock]
 	}
 
 	// A synchronous (pre-SAE) block carries the base fee its transactions
 	// actually paid, so it is traced as supplied.
 	resealed := block
-	if hdr := block.Header(); !hook.Synchronous(a.tracerBackend.Hooks(), hdr) {
+	if !hook.Synchronous(a.tracerBackend.Hooks(), hdr) {
 		parent, err := a.tracerBackend.restoreExecutedParent(ctx, block)
 		if err != nil {
 			return nil, fmt.Errorf("restoring parent block: %w", err)
