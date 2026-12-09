@@ -130,10 +130,12 @@ func (s *state) GetStartTime(nodeID ids.NodeID) (time.Time, error) {
 }
 
 // updateSet updates the [state]'s validator set with the provided current set
-// of validators at time unix.
+// of validators at time unix. tracking reports whether the validator set has
+// been tracked continuously since it was last updated.
 func (s *state) updateSet(
 	currentSet map[ids.ID]*validators.GetCurrentValidatorOutput,
 	unix uint64,
+	tracking bool,
 ) {
 	for valID := range s.validators {
 		if _, ok := currentSet[valID]; !ok {
@@ -143,7 +145,12 @@ func (s *state) updateSet(
 
 	for valID, vdr := range currentSet {
 		if s.hasValidationID(valID) {
-			s.updateValidator(valID, vdr.IsActive)
+			activated := s.updateValidator(valID, vdr.IsActive)
+			// The validator was observed as inactive until now, so it could
+			// not have earned uptime before now.
+			if activated && tracking {
+				s.validators[valID].LastUpdated = unix
+			}
 			continue
 		}
 
@@ -175,16 +182,18 @@ func (s *state) addNewValidator(vdr *validator) {
 }
 
 // updateValidator sets the isActive state of the validator with the given
-// validationID -- this function assumes that a validator with the given
+// validationID and returns whether the validator went from inactive to
+// active -- this function assumes that a validator with the given
 // validationID exists.
-func (s *state) updateValidator(validationID ids.ID, isActive bool) {
+func (s *state) updateValidator(validationID ids.ID, isActive bool) bool {
 	v := s.validators[validationID]
 	if v.IsActive == isActive {
-		return
+		return false
 	}
 
 	v.IsActive = isActive
 	s.dirtyValidationIDs.Add(validationID)
+	return isActive
 }
 
 // deleteValidator deletes the validator with the given validationID -- this

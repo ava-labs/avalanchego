@@ -126,7 +126,7 @@ func (u *UptimeTracker) Sync(ctx context.Context) error {
 
 	// Update validator set if we're behind
 	if !u.synced || u.height < height {
-		u.state.updateSet(currentValidatorSet, u.clock.Unix())
+		u.state.updateSet(currentValidatorSet, u.clock.Unix(), u.synced)
 		u.height = height
 	}
 
