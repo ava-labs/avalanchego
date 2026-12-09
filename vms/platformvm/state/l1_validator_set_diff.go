@@ -6,6 +6,7 @@ package state
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 
 	"github.com/ava-labs/avalanchego/database"
@@ -21,10 +22,17 @@ import (
 // a height. It holds the validator's state at the previous height:
 //
 //	key   = subnetID + inverseHeight + validationID
-//	value = empty                          if it did not exist
-//	        nodeID + weight + publicKey    otherwise
+//	value = empty                if it did not exist
+//	        version + payload    otherwise
 //
-// The public key is the uncompressed BLS key stored in [L1Validator].
+// The version is one byte and fixes the layout of the payload. Only
+// unmarshalL1ValidatorSetDiffValue and marshalL1ValidatorSetDiffValue know
+// about versions; each layout is encoded and decoded by its own functions. To
+// change the layout, such as for another kind of public key, add a version with
+// its own functions, decode it in unmarshalL1ValidatorSetDiffValue and write
+// new rows with it. Rows already written keep decoding with the layout they
+// were written with, and a value with an unknown version is rejected rather
+// than misread.
 //
 // The NodeID and public key of an L1 validator never change, and changes to its
 // balance or active status do not produce a row.
@@ -37,16 +45,20 @@ const (
 	l1ValidatorSetDiffKeyValidationIDOffset = l1ValidatorSetDiffStartKeyLength
 	l1ValidatorSetDiffKeyLength             = l1ValidatorSetDiffKeyValidationIDOffset + ids.IDLen
 
-	// l1ValidatorSetDiffValue = nodeID + weight + publicKey
-	l1ValidatorSetDiffWeightOffset    = ids.NodeIDLen
-	l1ValidatorSetDiffPublicKeyOffset = l1ValidatorSetDiffWeightOffset + database.Uint64Size
+	l1ValidatorSetDiffVersion0 byte = 0
+
+	// l1ValidatorSetDiffV0 = nodeID + weight + publicKey, where publicKey is
+	// the uncompressed BLS key stored in [L1Validator].
+	l1ValidatorSetDiffV0WeightOffset    = ids.NodeIDLen
+	l1ValidatorSetDiffV0PublicKeyOffset = l1ValidatorSetDiffV0WeightOffset + database.Uint64Size
 	// The uncompressed public key is twice the size of the compressed one.
-	l1ValidatorSetDiffValueLength = l1ValidatorSetDiffPublicKeyOffset + 2*bls.PublicKeyLen
+	l1ValidatorSetDiffV0Length = l1ValidatorSetDiffV0PublicKeyOffset + 2*bls.PublicKeyLen
 )
 
 var (
-	errUnexpectedL1ValidatorSetDiffKeyLength   = fmt.Errorf("expected L1 validator set diff key length %d", l1ValidatorSetDiffKeyLength)
-	errUnexpectedL1ValidatorSetDiffValueLength = fmt.Errorf("expected L1 validator set diff value length 0 or %d", l1ValidatorSetDiffValueLength)
+	errUnexpectedL1ValidatorSetDiffKeyLength = fmt.Errorf("expected L1 validator set diff key length %d", l1ValidatorSetDiffKeyLength)
+	errUnknownL1ValidatorSetDiffVersion      = errors.New("unknown L1 validator set diff version")
+	errUnexpectedL1ValidatorSetDiffV0Length  = fmt.Errorf("expected L1 validator set diff v0 length %d", l1ValidatorSetDiffV0Length)
 )
 
 // l1ValidatorSetEntry is the state of an L1 validator that matters for set
@@ -93,22 +105,16 @@ func unmarshalL1ValidatorSetDiffKey(key []byte) (uint64, ids.ID, error) {
 }
 
 // marshalL1ValidatorSetDiffValue returns the empty value if entry is nil, which
-// marks a validator that did not exist.
-//
-// Invariant: entry.PublicKey is an uncompressed BLS public key, as stored in
-// [L1Validator]. The length isn't checked here, so a key of any other length
-// would be written as is and then rejected by unmarshalL1ValidatorSetDiffValue
-// on every query that reads the row.
+// marks a validator that did not exist. Otherwise it encodes entry with the
+// latest version.
 func marshalL1ValidatorSetDiffValue(entry *l1ValidatorSetEntry) []byte {
 	if entry == nil {
 		return []byte{}
 	}
 
-	value := make([]byte, l1ValidatorSetDiffPublicKeyOffset+len(entry.PublicKey))
-	copy(value, entry.NodeID[:])
-	binary.BigEndian.PutUint64(value[l1ValidatorSetDiffWeightOffset:], entry.Weight)
-	copy(value[l1ValidatorSetDiffPublicKeyOffset:], entry.PublicKey)
-	return value
+	value := make([]byte, 1, 1+l1ValidatorSetDiffV0Length)
+	value[0] = l1ValidatorSetDiffVersion0
+	return appendL1ValidatorSetDiffV0(value, entry)
 }
 
 // unmarshalL1ValidatorSetDiffValue returns nil if the value marks a validator
@@ -117,14 +123,35 @@ func unmarshalL1ValidatorSetDiffValue(value []byte) (*l1ValidatorSetEntry, error
 	if len(value) == 0 {
 		return nil, nil
 	}
-	if len(value) != l1ValidatorSetDiffValueLength {
-		return nil, fmt.Errorf("%w, got %d", errUnexpectedL1ValidatorSetDiffValueLength, len(value))
+
+	version, payload := value[0], value[1:]
+	if version != l1ValidatorSetDiffVersion0 {
+		return nil, fmt.Errorf("%w: %d", errUnknownL1ValidatorSetDiffVersion, version)
+	}
+	return unmarshalL1ValidatorSetDiffV0(payload)
+}
+
+// appendL1ValidatorSetDiffV0 appends the version 0 payload of entry to b.
+//
+// Invariant: entry.PublicKey is an uncompressed BLS public key, as stored in
+// [L1Validator]. The length isn't checked here, so a key of any other length
+// would be written as is and then rejected by unmarshalL1ValidatorSetDiffV0 on
+// every query that reads the row.
+func appendL1ValidatorSetDiffV0(b []byte, entry *l1ValidatorSetEntry) []byte {
+	b = append(b, entry.NodeID[:]...)
+	b = binary.BigEndian.AppendUint64(b, entry.Weight)
+	return append(b, entry.PublicKey...)
+}
+
+func unmarshalL1ValidatorSetDiffV0(payload []byte) (*l1ValidatorSetEntry, error) {
+	if len(payload) != l1ValidatorSetDiffV0Length {
+		return nil, fmt.Errorf("%w, got %d", errUnexpectedL1ValidatorSetDiffV0Length, len(payload))
 	}
 
 	entry := &l1ValidatorSetEntry{
-		Weight:    binary.BigEndian.Uint64(value[l1ValidatorSetDiffWeightOffset:]),
-		PublicKey: bytes.Clone(value[l1ValidatorSetDiffPublicKeyOffset:]),
+		Weight:    binary.BigEndian.Uint64(payload[l1ValidatorSetDiffV0WeightOffset:]),
+		PublicKey: bytes.Clone(payload[l1ValidatorSetDiffV0PublicKeyOffset:]),
 	}
-	copy(entry.NodeID[:], value)
+	copy(entry.NodeID[:], payload)
 	return entry, nil
 }

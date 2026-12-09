@@ -46,31 +46,50 @@ func TestL1ValidatorSetDiffValue(t *testing.T) {
 		})
 	}
 
-	invalidLengths := []struct {
-		name   string
-		length int
+	// Each invalid value is version followed by a zeroed payload of
+	// payloadLength bytes.
+	invalidValues := []struct {
+		name          string
+		version       byte
+		payloadLength int
+		wantErr       error
 	}{
 		{
-			name:   "missing_weight",
-			length: l1ValidatorSetDiffPublicKeyOffset - 1,
+			name:          "unknown_version",
+			version:       l1ValidatorSetDiffVersion0 + 1,
+			payloadLength: l1ValidatorSetDiffV0Length,
+			wantErr:       errUnknownL1ValidatorSetDiffVersion,
 		},
 		{
-			name:   "missing_public_key",
-			length: l1ValidatorSetDiffPublicKeyOffset,
+			name:          "v0_missing_weight",
+			version:       l1ValidatorSetDiffVersion0,
+			payloadLength: l1ValidatorSetDiffV0PublicKeyOffset - 1,
+			wantErr:       errUnexpectedL1ValidatorSetDiffV0Length,
 		},
 		{
-			name:   "public_key_too_short",
-			length: l1ValidatorSetDiffValueLength - 1,
+			name:          "v0_missing_public_key",
+			version:       l1ValidatorSetDiffVersion0,
+			payloadLength: l1ValidatorSetDiffV0PublicKeyOffset,
+			wantErr:       errUnexpectedL1ValidatorSetDiffV0Length,
 		},
 		{
-			name:   "public_key_too_long",
-			length: l1ValidatorSetDiffValueLength + 1,
+			name:          "v0_public_key_too_short",
+			version:       l1ValidatorSetDiffVersion0,
+			payloadLength: l1ValidatorSetDiffV0Length - 1,
+			wantErr:       errUnexpectedL1ValidatorSetDiffV0Length,
+		},
+		{
+			name:          "v0_public_key_too_long",
+			version:       l1ValidatorSetDiffVersion0,
+			payloadLength: l1ValidatorSetDiffV0Length + 1,
+			wantErr:       errUnexpectedL1ValidatorSetDiffV0Length,
 		},
 	}
-	for _, test := range invalidLengths {
+	for _, test := range invalidValues {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := unmarshalL1ValidatorSetDiffValue(make([]byte, test.length))
-			require.ErrorIs(t, err, errUnexpectedL1ValidatorSetDiffValueLength)
+			value := append([]byte{test.version}, make([]byte, test.payloadLength)...)
+			_, err := unmarshalL1ValidatorSetDiffValue(value)
+			require.ErrorIs(t, err, test.wantErr)
 		})
 	}
 }
@@ -346,16 +365,25 @@ func FuzzL1ValidatorSetDiffKey(f *testing.F) {
 
 func FuzzL1ValidatorSetDiffValue(f *testing.F) {
 	f.Add([]byte{})
-	f.Add(make([]byte, l1ValidatorSetDiffPublicKeyOffset-1))
-	f.Add(make([]byte, l1ValidatorSetDiffPublicKeyOffset))
-	f.Add(make([]byte, l1ValidatorSetDiffValueLength))
-	f.Add(make([]byte, l1ValidatorSetDiffValueLength+1))
+	for _, payloadLength := range []int{
+		l1ValidatorSetDiffV0PublicKeyOffset - 1,
+		l1ValidatorSetDiffV0PublicKeyOffset,
+		l1ValidatorSetDiffV0Length,
+		l1ValidatorSetDiffV0Length + 1,
+	} {
+		f.Add(append([]byte{l1ValidatorSetDiffVersion0}, make([]byte, payloadLength)...))
+	}
+	f.Add(append([]byte{l1ValidatorSetDiffVersion0 + 1}, make([]byte, l1ValidatorSetDiffV0Length)...))
 	f.Fuzz(func(t *testing.T, value []byte) {
 		require := require.New(t)
 
 		entry, err := unmarshalL1ValidatorSetDiffValue(value)
-		if len(value) != 0 && len(value) != l1ValidatorSetDiffValueLength {
-			require.ErrorIs(err, errUnexpectedL1ValidatorSetDiffValueLength)
+		if len(value) != 0 && value[0] != l1ValidatorSetDiffVersion0 {
+			require.ErrorIs(err, errUnknownL1ValidatorSetDiffVersion)
+			return
+		}
+		if len(value) != 0 && len(value)-1 != l1ValidatorSetDiffV0Length {
+			require.ErrorIs(err, errUnexpectedL1ValidatorSetDiffV0Length)
 			return
 		}
 		require.NoError(err)
@@ -625,14 +653,20 @@ func TestGetL1ValidatorSetCorruptedDiffs(t *testing.T) {
 		{
 			name:    "value_too_short",
 			key:     marshalL1ValidatorSetDiffKey(subnetID, 2, ids.GenerateTestID()),
-			value:   make([]byte, l1ValidatorSetDiffPublicKeyOffset-1),
-			wantErr: errUnexpectedL1ValidatorSetDiffValueLength,
+			value:   append([]byte{l1ValidatorSetDiffVersion0}, make([]byte, l1ValidatorSetDiffV0PublicKeyOffset-1)...),
+			wantErr: errUnexpectedL1ValidatorSetDiffV0Length,
 		},
 		{
 			name:    "public_key_too_short",
 			key:     marshalL1ValidatorSetDiffKey(subnetID, 2, ids.GenerateTestID()),
-			value:   make([]byte, l1ValidatorSetDiffValueLength-1),
-			wantErr: errUnexpectedL1ValidatorSetDiffValueLength,
+			value:   append([]byte{l1ValidatorSetDiffVersion0}, make([]byte, l1ValidatorSetDiffV0Length-1)...),
+			wantErr: errUnexpectedL1ValidatorSetDiffV0Length,
+		},
+		{
+			name:    "unknown_version",
+			key:     marshalL1ValidatorSetDiffKey(subnetID, 2, ids.GenerateTestID()),
+			value:   append([]byte{l1ValidatorSetDiffVersion0 + 1}, make([]byte, l1ValidatorSetDiffV0Length)...),
+			wantErr: errUnknownL1ValidatorSetDiffVersion,
 		},
 		{
 			name: "invalid_public_key",
