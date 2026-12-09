@@ -33,6 +33,8 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/snowtest"
+	"github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/snow/validators/validatorstest"
 	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/upgrade/upgradetest"
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -63,11 +65,12 @@ type SUT struct {
 
 type (
 	sutConfig struct {
-		genesis          core.Genesis
-		upgrades         extras.UpgradeConfig
-		vmConfig         config
-		clock            *saetest.Clock
-		skipRPCTransport bool
+		genesis           core.Genesis
+		upgrades          extras.UpgradeConfig
+		vmConfig          config
+		clock             *saetest.Clock
+		skipRPCTransport  bool
+		currentValidators map[ids.ID]*validators.GetCurrentValidatorOutput
 	}
 	sutOption = options.Option[sutConfig]
 )
@@ -136,6 +139,9 @@ func newSUT(tb testing.TB, opts ...sutOption) (context.Context, *SUT) {
 	snowCtx.NetworkUpgrades = upgradetest.GetConfig(upgrade.Latest)
 	log := loggingtest.New(tb, logging.Debug)
 	snowCtx.Log = log
+	snowCtx.ValidatorState.(*validatorstest.State).GetCurrentValidatorSetF = func(context.Context, ids.ID) (map[ids.ID]*validators.GetCurrentValidatorOutput, uint64, error) {
+		return cfg.currentValidators, 0, nil
+	}
 
 	genesisBytes, err := json.Marshal(cfg.genesis)
 	require.NoErrorf(tb, err, "json.Marshal(%T)", cfg.genesis)
