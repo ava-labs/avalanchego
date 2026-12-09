@@ -5,7 +5,9 @@ package uptimetracker
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -14,6 +16,8 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/snow/validators/validatorstest"
+	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/utils/logging/loggingtest"
 	"github.com/ava-labs/avalanchego/utils/timer/mockable"
 )
 
@@ -786,5 +790,87 @@ func TestUptimeTracker_RemoveDisconnectedValidator(t *testing.T) {
 		require.NoErrorf(t, err, "%T.GetUptime() of remaining validator", uptimeTracker)
 		require.Equalf(t, 20*time.Second, uptime, "%T.GetUptime() uptime of remaining validator", uptimeTracker)
 		require.Equalf(t, start.Add(20*time.Second), lastUpdated, "%T.GetUptime() lastUpdated of remaining validator", uptimeTracker)
+	})
+}
+
+func TestUptimeTracker_Start(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var (
+			first  = ids.GenerateTestID()
+			second = ids.GenerateTestID()
+
+			current atomic.Pointer[map[ids.ID]*validators.GetCurrentValidatorOutput]
+			height  atomic.Uint64 // bumped with every change to current
+			fetches atomic.Uint64
+		)
+		setValidators := func(validationIDs ...ids.ID) {
+			vdrs := make(map[ids.ID]*validators.GetCurrentValidatorOutput)
+			for _, id := range validationIDs {
+				vdrs[id] = &validators.GetCurrentValidatorOutput{
+					ValidationID: id,
+					NodeID:       ids.GenerateTestNodeID(),
+					IsActive:     true,
+				}
+			}
+			current.Store(&vdrs)
+			height.Add(1)
+		}
+		setValidators(first)
+
+		validatorState := &validatorstest.State{
+			GetCurrentValidatorSetF: func(context.Context, ids.ID) (map[ids.ID]*validators.GetCurrentValidatorOutput, uint64, error) {
+				fetches.Add(1)
+				return *current.Load(), height.Load(), nil
+			},
+		}
+		tracker, err := New(validatorState, ids.GenerateTestID(), memdb.New(), &mockable.Clock{})
+		require.NoError(t, err, "New()")
+
+		const period = time.Minute
+		for range 2 {
+			require.NoErrorf(t, tracker.Start(t.Context(), period, logging.NoLog{}), "%T.Start()", tracker)
+		}
+		require.Equalf(t, uint64(1), fetches.Load(), "validator set fetches after calling %T.Start() twice", tracker)
+		_, _, err = tracker.GetUptime(first)
+		require.NoErrorf(t, err, "%T.GetUptime(%s) after Start()", tracker, first)
+
+		setValidators(first, second)
+		_, _, err = tracker.GetUptime(second)
+		require.ErrorIsf(t, err, ErrValidationIDNotFound, "%T.GetUptime(%s) before the next period", tracker, second)
+
+		time.Sleep(period)
+		synctest.Wait()
+		_, _, err = tracker.GetUptime(second)
+		require.NoErrorf(t, err, "%T.GetUptime(%s) after a period", tracker, second)
+
+		// [synctest.Test] fails if the sync loop outlives Shutdown.
+		require.NoErrorf(t, tracker.Shutdown(), "%T.Shutdown()", tracker)
+	})
+}
+
+func TestUptimeTracker_ShutdownDuringSync(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var started atomic.Bool
+		validatorState := &validatorstest.State{
+			GetCurrentValidatorSetF: func(ctx context.Context, _ ids.ID) (map[ids.ID]*validators.GetCurrentValidatorOutput, uint64, error) {
+				if started.Load() {
+					<-ctx.Done() // block until Shutdown cancels the background sync
+					return nil, 0, ctx.Err()
+				}
+				return nil, 0, nil
+			},
+		}
+		tracker, err := New(validatorState, ids.GenerateTestID(), memdb.New(), &mockable.Clock{})
+		require.NoError(t, err, "New()")
+
+		const period = time.Minute
+		log := loggingtest.NewRecorder(logging.Error)
+		require.NoErrorf(t, tracker.Start(t.Context(), period, log), "%T.Start()", tracker)
+		started.Store(true)
+
+		time.Sleep(period)
+		synctest.Wait()
+		require.NoErrorf(t, tracker.Shutdown(), "%T.Shutdown()", tracker)
+		require.Emptyf(t, log.Records, "errors logged by %T.Start() loop", tracker)
 	})
 }

@@ -10,12 +10,14 @@ import (
 	"sync"
 	"time"
 
+	"go.uber.org/zap"
+
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/uptime"
 	"github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/set"
-	"github.com/ava-labs/avalanchego/utils/timer/mockable"
 )
 
 var ErrValidationIDNotFound = errors.New("validationID not found")
@@ -25,7 +27,7 @@ type UptimeTracker struct {
 	validatorState validators.State
 	subnetID       ids.ID
 	manager        uptime.Manager
-	clock          *mockable.Clock
+	clock          uptime.Clock
 
 	lock   sync.Mutex
 	height uint64
@@ -36,6 +38,11 @@ type UptimeTracker struct {
 	// online is the set of nodes reported as connected to the uptime manager.
 	// This includes all connected peers that are not inactive validators.
 	online set.Set[ids.NodeID]
+
+	// stopSyncing and syncing control the loop started by
+	// [UptimeTracker.Start]. stopSyncing is nil until then.
+	stopSyncing context.CancelFunc
+	syncing     sync.WaitGroup
 }
 
 // New returns a new instance of UptimeTracker
@@ -43,7 +50,7 @@ func New(
 	validatorState validators.State,
 	subnetID ids.ID,
 	db database.Database,
-	clock *mockable.Clock,
+	clock uptime.Clock,
 ) (*UptimeTracker, error) {
 	s, err := newState(db)
 	if err != nil {
@@ -126,7 +133,7 @@ func (u *UptimeTracker) Sync(ctx context.Context) error {
 
 	// Update validator set if we're behind
 	if !u.synced || u.height < height {
-		u.state.updateSet(currentValidatorSet, u.clock.Unix())
+		u.state.updateSet(currentValidatorSet, uint64(u.clock.UnixTime().Unix())) // #nosec G115 -- the clock is after the Unix epoch
 		u.height = height
 	}
 
@@ -149,6 +156,37 @@ func (u *UptimeTracker) Sync(ctx context.Context) error {
 	}
 
 	return u.state.writeModifications()
+}
+
+// Start calls [UptimeTracker.Sync], then repeats it every period until
+// [UptimeTracker.Shutdown], logging errors. Later calls are no-ops. Start MUST
+// NOT be called concurrently with Shutdown or after it.
+func (u *UptimeTracker) Start(ctx context.Context, period time.Duration, log logging.Logger) error {
+	if u.stopSyncing != nil {
+		return nil
+	}
+	if err := u.Sync(ctx); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	u.stopSyncing = cancel
+	u.syncing.Go(func() {
+		ticker := time.NewTicker(period)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				// An error after Shutdown cancels ctx is expected.
+				if err := u.Sync(ctx); err != nil && ctx.Err() == nil {
+					log.Error("syncing uptime tracker", zap.Error(err))
+				}
+			}
+		}
+	})
+	return nil
 }
 
 // shouldBeOnline returns whether nodeID should be earning uptime
@@ -178,8 +216,14 @@ func (u *UptimeTracker) reconcile(nodeID ids.NodeID) error {
 	return nil
 }
 
-// Shutdown stops tracking uptimes and writes our state.
+// Shutdown stops the loop started by [UptimeTracker.Start], if any, then stops
+// tracking uptimes and writes our state.
 func (u *UptimeTracker) Shutdown() error {
+	if u.stopSyncing != nil {
+		u.stopSyncing()
+	}
+	u.syncing.Wait()
+
 	u.lock.Lock()
 	defer u.lock.Unlock()
 

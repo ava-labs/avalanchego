@@ -37,12 +37,19 @@ L1s also accept the options shared with the C-Chain, described in the [shared co
 - [State Sync](../vmconfig/config.md#state-sync)
 - [Warp](../vmconfig/config.md#warp)
 
-### Deprecated: `eth-apis`
+## APIs
 
-`eth-apis`, Subnet-EVM's API allowlist, is deprecated and **WILL BE REMOVED in
-v1.16.2**; migrate to `apis`. Until then, the node maps each
-`eth-apis` name onto the `apis` values that serve the same methods and logs the
-resulting `apis` value to copy into the config. Names whose methods no longer
-exist (e.g. `admin`, `internal-personal`) are ignored with a warning, and an
-unrecognised name remains a fatal configuration error. If a config sets both
-options, `apis` wins and `eth-apis` is ignored.
+In addition to the [shared APIs](../vmconfig/config.md#available-apis), `apis` accepts:
+
+| Name | Default | Methods |
+|------|---------|---------|
+| `validator` | enabled | `validator_uptime`, a validation's uptime as observed by this node |
+
+## Deprecated Options
+
+These Subnet-EVM options **WILL BE REMOVED in v1.16.2**; migrate to `apis`. If a config also sets `apis`, the node ignores them.
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `eth-apis` | array of strings | Subnet-EVM's API allowlist. The node maps each name onto the `apis` values that serve the same methods and logs the resulting `apis` value to copy into the config. Names whose methods no longer exist (e.g. `admin`, `internal-personal`) are ignored with a warning, and an unrecognised name is a fatal configuration error. `validator` keeps its setting. |
+| `validators-api-enabled` | bool | Adds (`true`) or removes (`false`) `validator` from `apis`. |
