@@ -33,6 +33,7 @@ graft_go_test(
         "//snow/validators",
         "//snow/validators/validatorstest",
         "//utils/logging",
+        "//utils/logging/loggingtest",
         "//utils/timer/mockable",
         "@com_github_stretchr_testify//require",
     ],
