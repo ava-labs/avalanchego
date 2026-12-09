@@ -202,23 +202,23 @@ type NodePKMapping struct {
 	canotoData canotoData_NodePKMapping
 }
 
-func (nbm *NodePKMapping) Clone() NodePKMapping {
+func (nm *NodePKMapping) Clone() NodePKMapping {
 	var cloned NodePKMapping
-	cloned.NodeID = nbm.NodeID.Clone()
-	cloned.PubKey = make([]byte, len(nbm.PubKey))
-	copy(cloned.PubKey, nbm.PubKey)
-	cloned.Weight = nbm.Weight
+	cloned.NodeID = nm.NodeID.Clone()
+	cloned.PubKey = make([]byte, len(nm.PubKey))
+	copy(cloned.PubKey, nm.PubKey)
+	cloned.Weight = nm.Weight
 	return cloned
 }
 
-func (nbm *NodePKMapping) Equals(other *NodePKMapping) bool {
-	if !nbm.NodeID.Equals(other.NodeID) {
+func (nm *NodePKMapping) Equals(other *NodePKMapping) bool {
+	if !nm.NodeID.Equals(other.NodeID) {
 		return false
 	}
-	if !slices.Equal(nbm.PubKey, other.PubKey) {
+	if !slices.Equal(nm.PubKey, other.PubKey) {
 		return false
 	}
-	if nbm.Weight != other.Weight {
+	if nm.Weight != other.Weight {
 		return false
 	}
 	return true
