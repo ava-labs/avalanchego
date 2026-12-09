@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"go.uber.org/zap"
-	"golang.org/x/exp/constraints"
 )
 
 type Logger interface {
@@ -254,14 +253,6 @@ func SortNodes(nodes Nodes) {
 	slices.SortFunc(nodes, func(a, b Node) int {
 		return a.Id.Compare(b.Id)
 	})
-}
-
-func Quorum[N constraints.Integer](n N) N {
-	// TODO: This implementation currently can overflow, the overflow is fixed in https://github.com/ava-labs/avalanchego/pull/6511
-	f := (n - 1) / 3
-	// Obtained from the equation:
-	// Quorum * 2 = N + F + 1
-	return (n+f)/2 + 1
 }
 
 func F(n int) int {
