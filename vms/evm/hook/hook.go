@@ -264,7 +264,9 @@ func SettledHeight(h Points, hdr *types.Header) uint64 {
 }
 
 // SettledGasTime is a helper that given a header and its settler, returns the
-// [gastime.Time] associated with the post-execution state of the header.
+// [gastime.Time] associated with the post-execution state of the header. The
+// settler MUST be asynchronous, even if the settled header is synchronous. A
+// synchronous header can not be passed as its own settler.
 func SettledGasTime(h Points, settled, settler *types.Header) (*gastime.Time, error) {
 	s := h.SettledBy(settler)
 	if s == nil {

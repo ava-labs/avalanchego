@@ -963,9 +963,9 @@ func TestVerifyWhenBootstrapping(t *testing.T) {
 	}
 }
 
-// TestUnusualGenesis ensures that a chain can build, verify, and accept blocks
-// from genesis configurations that are valid but unusual.
-func TestUnusualGenesis(t *testing.T) {
+// TestCustomGenesis ensures that a chain can build, verify, and accept blocks
+// from valid custom genesis configurations.
+func TestCustomGenesis(t *testing.T) {
 	tests := []struct {
 		name   string
 		modify func(*core.Genesis)
