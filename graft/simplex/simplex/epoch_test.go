@@ -2668,67 +2668,6 @@ func advanceRound(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, notariz
 	return block, notarization
 }
 
-func TestQuorum(t *testing.T) {
-	for _, testCase := range []struct {
-		n int
-		f int
-		q int
-	}{
-		{
-			n: 1, f: 0,
-			q: 1,
-		},
-		{
-			n: 2, f: 0,
-			q: 2,
-		},
-		{
-			n: 3, f: 0,
-			q: 2,
-		},
-		{
-			n: 4, f: 1,
-			q: 3,
-		},
-		{
-			n: 5, f: 1,
-			q: 4,
-		},
-		{
-			n: 6, f: 1,
-			q: 4,
-		},
-		{
-			n: 7, f: 2,
-			q: 5,
-		},
-		{
-			n: 8, f: 2,
-			q: 6,
-		},
-		{
-			n: 9, f: 2,
-			q: 6,
-		},
-		{
-			n: 10, f: 3,
-			q: 7,
-		},
-		{
-			n: 11, f: 3,
-			q: 8,
-		},
-		{
-			n: 12, f: 3,
-			q: 8,
-		},
-	} {
-		t.Run(fmt.Sprintf("%d", testCase.n), func(t *testing.T) {
-			require.Equal(t, testCase.q, Quorum(testCase.n))
-		})
-	}
-}
-
 // rejectingVerifier accepts every signature except rejected.
 type rejectingVerifier struct {
 	rejected []byte

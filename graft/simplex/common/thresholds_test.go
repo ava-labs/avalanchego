@@ -4,12 +4,100 @@
 package common
 
 import (
+	"fmt"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/ids"
 )
+
+func TestQuorum(t *testing.T) {
+	for _, testCase := range []struct {
+		name string
+		n    uint64
+		f    uint64
+		q    uint64
+	}{
+		{
+			n: 1, f: 0,
+			q: 1,
+		},
+		{
+			n: 2, f: 0,
+			q: 2,
+		},
+		{
+			n: 3, f: 0,
+			q: 2,
+		},
+		{
+			n: 4, f: 1,
+			q: 3,
+		},
+		{
+			n: 5, f: 1,
+			q: 4,
+		},
+		{
+			n: 6, f: 1,
+			q: 4,
+		},
+		{
+			n: 7, f: 2,
+			q: 5,
+		},
+		{
+			n: 8, f: 2,
+			q: 6,
+		},
+		{
+			n: 9, f: 2,
+			q: 6,
+		},
+		{
+			n: 10, f: 3,
+			q: 7,
+		},
+		{
+			n: 11, f: 3,
+			q: 8,
+		},
+		{
+			n: 12, f: 3,
+			q: 8,
+		},
+		{
+			name: "largest n where n+f fits",
+			n:    math.MaxUint64 - math.MaxUint64/4, f: math.MaxUint64 / 4,
+			q: math.MaxUint64/2 + 1,
+		},
+		{
+			name: "smallest n where n+f overflows",
+			n:    math.MaxUint64 - math.MaxUint64/4 + 1, f: math.MaxUint64/4 + 1,
+			q: math.MaxUint64/2 + 2,
+		},
+		{
+			name: "n and f both odd",
+			n:    math.MaxUint64 - 4, f: math.MaxUint64/3 - 2,
+			q: 2*(math.MaxUint64/3) - 2,
+		},
+		{
+			name: "max uint64",
+			n:    math.MaxUint64, f: math.MaxUint64/3 - 1,
+			q: 2 * (math.MaxUint64 / 3),
+		},
+	} {
+		name := testCase.name
+		if name == "" {
+			name = fmt.Sprintf("%d", testCase.n)
+		}
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, testCase.q, Quorum(testCase.n))
+		})
+	}
+}
 
 func TestIsQuorum(t *testing.T) {
 	a := NodeID{ShortID: ids.ShortID{1}}
@@ -146,6 +234,10 @@ func TestAboveByzantineThreshold(t *testing.T) {
 	unequalWeights := Nodes{{Id: a, Weight: 10}, {Id: b, Weight: 20}, {Id: c, Weight: 30}, {Id: d, Weight: 40}}
 	// Total weight 60, more than 20 is needed.
 	divisibleByThree := Nodes{{Id: a, Weight: 10}, {Id: b, Weight: 20}, {Id: c, Weight: 30}}
+	// Total weight is close to MaxUint64, so multiplying the weight of the signers may overflow.
+	largeWeights := Nodes{{Id: a, Weight: math.MaxUint64 / 4}, {Id: b, Weight: math.MaxUint64 / 4}, {Id: c, Weight: math.MaxUint64 / 4}, {Id: d, Weight: math.MaxUint64 / 4}}
+	// Total weight is exactly MaxUint64, which is divisible by three.
+	maxWeight := Nodes{{Id: a, Weight: math.MaxUint64 / 3}, {Id: b, Weight: math.MaxUint64/3 - 1}, {Id: c, Weight: math.MaxUint64/3 + 1}}
 
 	testCases := []struct {
 		name       string
@@ -223,6 +315,30 @@ func TestAboveByzantineThreshold(t *testing.T) {
 			signers:    NodeIDs{a, b},
 			validators: unequalWeights,
 			expected:   false,
+		},
+		{
+			name:       "large weights do not overflow",
+			signers:    NodeIDs{a, b},
+			validators: largeWeights,
+			expected:   true,
+		},
+		{
+			name:       "large weights below a third",
+			signers:    NodeIDs{a},
+			validators: largeWeights,
+			expected:   false,
+		},
+		{
+			name:       "max total weight exactly a third",
+			signers:    NodeIDs{a},
+			validators: maxWeight,
+			expected:   false,
+		},
+		{
+			name:       "max total weight just above a third",
+			signers:    NodeIDs{c},
+			validators: maxWeight,
+			expected:   true,
 		},
 	}
 
