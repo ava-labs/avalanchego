@@ -1,5 +1,15 @@
 # Release Notes
 
+## [v1.15.5](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.5)
+
+### Features
+
+### APIs
+
+### Configs
+
+### Fixes
+
 ## [v1.15.4](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.4)
 
 ### Features
