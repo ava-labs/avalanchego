@@ -10,6 +10,7 @@ import (
 	"maps"
 	"math/big"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ava-labs/libevm/common"
@@ -26,6 +27,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/evm/acp226"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/params/extras"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/plugin/evm"
+	"github.com/ava-labs/avalanchego/graft/subnet-evm/plugin/evm/customtypes"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/nativeminter"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/stateupgrade"
 	"github.com/ava-labs/avalanchego/ids"
@@ -37,9 +39,11 @@ import (
 	"github.com/ava-labs/avalanchego/utils/logging/loggingtest"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/vms/evm/blocks"
+	"github.com/ava-labs/avalanchego/vms/evm/imp/dynamic"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/vmtest"
 	"github.com/ava-labs/avalanchego/vms/evm/saetest"
 
+	snowcommon "github.com/ava-labs/avalanchego/snow/engine/common"
 	ethparams "github.com/ava-labs/libevm/params"
 )
 
@@ -59,13 +63,23 @@ type SUT struct {
 
 type (
 	sutConfig struct {
-		genesis  core.Genesis
-		upgrades extras.UpgradeConfig
-		vmConfig config
-		clock    *saetest.Clock
+		genesis          core.Genesis
+		upgrades         extras.UpgradeConfig
+		vmConfig         config
+		clock            *saetest.Clock
+		skipRPCTransport bool
 	}
 	sutOption = options.Option[sutConfig]
 )
+
+// withoutRPCTransport skips the SUT's real HTTP/WebSocket transport. Required
+// under testing/synctest, where real sockets never reach a durable block. The
+// resulting SUT has no [SUT.EthClient].
+func withoutRPCTransport() sutOption {
+	return options.Func[sutConfig](func(c *sutConfig) {
+		c.skipRPCTransport = true
+	})
+}
 
 func withMaxAllocFor(addrs ...common.Address) sutOption {
 	return options.Func[sutConfig](func(c *sutConfig) {
@@ -93,6 +107,14 @@ func withVMTime(startTime time.Time) (sutOption, *saetest.Clock) {
 		cfg.clock = c
 	})
 	return opt, c
+}
+
+// withMinDelayTarget sets the ACP-226 minimum block delay (ms) the VM votes
+// for; nil is no vote.
+func withMinDelayTarget(ms *uint64) sutOption {
+	return options.Func[sutConfig](func(c *sutConfig) {
+		c.vmConfig.MinDelayTarget = ms
+	})
 }
 
 // newSUT returns a new SUT in [snow.NormalOp]. The returned context is
@@ -126,12 +148,15 @@ func newSUT(tb testing.TB, opts ...sutOption) (context.Context, *SUT) {
 
 	ctx := log.CancelOnError(tb.Context())
 	vmSUT, err := vmtest.New(ctx, tb, vm, snowCtx, vmtest.Config{
-		DB:       memdb.New(),
-		Genesis:  genesisBytes,
-		Upgrades: upgradeBytes,
-		Config:   configBytes,
-		Sender:   appSender,
-		State:    snow.NormalOp,
+		DB:                memdb.New(),
+		Genesis:           genesisBytes,
+		Upgrades:          upgradeBytes,
+		Config:            configBytes,
+		Sender:            appSender,
+		State:             snow.NormalOp,
+		SkipRPCTransport:  cfg.skipRPCTransport,
+		Clock:             cfg.clock,
+		EarliestBuildTime: earliestBuildTime,
 	})
 	require.NoError(tb, err, "vmtest.New()")
 	sut := &SUT{
@@ -287,6 +312,108 @@ func TestPrecompileActivation(t *testing.T) {
 
 	require.Equal(t, upgradeUnix, activating.Header().Time, "block time MUST activate the precompile")
 	assert.Equal(t, *amount, sut.Balance(t, recipient), "balance(recipient) after activating block")
+}
+
+// newTransfer returns a minimal transfer signed by wallet's first account.
+func newTransfer(tb testing.TB, wallet *saetest.Wallet) *types.Transaction {
+	tb.Helper()
+
+	return wallet.SetNonceAndSign(tb, 0, &types.DynamicFeeTx{
+		To:        &common.Address{1},
+		Gas:       ethparams.TxGas,
+		GasFeeCap: big.NewInt(1_000 * ethparams.GWei),
+		GasTipCap: big.NewInt(1),
+	})
+}
+
+func TestVerifyRejectsBlockTimeBelowMinDelay(t *testing.T) {
+	wallet := saetest.NewUNSAFEWallet(t, 1, types.LatestSignerForChainID(big.NewInt(testChainID)))
+	ctx, sut := newSUT(t, withMaxAllocFor(wallet.Addresses()...))
+
+	sut.SendTx(ctx, t, newTransfer(t, wallet))
+	parent := sut.BuildVerifyAccept(ctx, t)
+	sut.SendTx(ctx, t, newTransfer(t, wallet))
+	child := sut.BuildVerify(ctx, t, parent.ID())
+
+	earlyMS := uint64(earliestBuildTime(parent).UnixMilli()) - 1
+	err := sut.VerifyTampered(ctx, t, child, func(hdr *types.Header) {
+		hdr.Time = earlyMS / 1000
+		customtypes.GetHeaderExtra(hdr).TimeMilliseconds = &earlyMS
+	})
+	require.ErrorIsf(t, err, errBelowMinBlockDelay, "%T.VerifyBlock() (block below the ACP-226 minimum delay)", sut.VM)
+}
+
+// TestWaitForEventMinDelayPacing asserts that [VM.WaitForEvent] doesn't report
+// a pending tx until the preferred block's ACP-226 minimum delay has elapsed.
+func TestWaitForEventMinDelayPacing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// This test MUST NOT build or execute blocks. Doing so can trigger a
+		// libevm shutdown leak that [saetest.GoleakOptions] ignores, and a
+		// leaked goroutine deadlocks the synctest bubble.
+		wallet := saetest.NewUNSAFEWallet(t, 1, types.LatestSignerForChainID(big.NewInt(testChainID)))
+		timeOpt, _ := withVMTime(upgrade.InitiallyActiveTime)
+		ctx, sut := newSUT(t, withMaxAllocFor(wallet.Addresses()...), timeOpt, withoutRPCTransport())
+
+		sut.SendTx(ctx, t, newTransfer(t, wallet))
+
+		start := time.Now()
+		got, err := sut.WaitForEvent(ctx)
+		require.NoErrorf(t, err, "%T.WaitForEvent()", sut.VM)
+		require.Equalf(t, snowcommon.PendingTxs, got, "%T.WaitForEvent()", sut.VM)
+		require.Equalf(t, dynamic.InitialDelayExponent.DelayDuration(), time.Since(start), "%T.WaitForEvent() blocking duration", sut.VM)
+	})
+}
+
+// TestDynamicMinDelayExcess asserts that each built block's MinDelayExcess
+// moves from its parent's toward the builder's ACP-226 vote, and that a node
+// that doesn't vote accepts the blocks.
+func TestDynamicMinDelayExcess(t *testing.T) {
+	const maxDiff = 200 // ACP-226 per-block cap
+	tests := []struct {
+		name    string
+		desired *uint64
+		want    []dynamic.DelayExponent
+	}{
+		{
+			name: "no_vote",
+			want: []dynamic.DelayExponent{
+				dynamic.InitialDelayExponent,
+				dynamic.InitialDelayExponent,
+			},
+		},
+		{
+			name:    "vote_up_capped",
+			desired: new(uint64(4000)), // above the 2000ms initial delay
+			want: []dynamic.DelayExponent{
+				dynamic.InitialDelayExponent + maxDiff,
+				dynamic.InitialDelayExponent + 2*maxDiff,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wallet := saetest.NewUNSAFEWallet(t, 1, types.LatestSignerForChainID(big.NewInt(testChainID)))
+			timeOpt, clock := withVMTime(testStartTime)
+			opts := []sutOption{withMaxAllocFor(wallet.Addresses()...), timeOpt}
+			var (
+				ctx, builder = newSUT(t, append(opts, withMinDelayTarget(tt.desired))...)
+				_, verifier  = newSUT(t, opts...)
+			)
+
+			for _, want := range tt.want {
+				builder.SendTx(ctx, t, newTransfer(t, wallet))
+				builder.WaitForPendingTxs(ctx, t)
+				blk := builder.BuildVerifyAccept(ctx, t)
+				verifier.ParseVerifyAccept(ctx, t, blk)
+
+				he := customtypes.GetHeaderExtra(blk.Header())
+				require.NotNilf(t, he.MinDelayExcess, "block %d %T.MinDelayExcess", blk.Height(), he)
+				got := dynamic.DelayExponent(*he.MinDelayExcess)
+				assert.Equalf(t, want, got, "block %d %T.MinDelayExcess", blk.Height(), he)
+				clock.Advance(got.DelayDuration())
+			}
+		})
+	}
 }
 
 // TestStateUpgradeApplied asserts that a state upgrade activating in a block is
