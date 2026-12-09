@@ -21,6 +21,7 @@ import (
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/vms/evm/blocks"
+	"github.com/ava-labs/avalanchego/vms/evm/hook"
 
 	saeparams "github.com/ava-labs/avalanchego/vms/evm/params"
 	saetypes "github.com/ava-labs/avalanchego/vms/evm/types"
@@ -121,7 +122,7 @@ func (vm *VM) verifyWhenBootstrapping(b, parent *blocks.Block) error {
 		if got, want := lastSettled.PostExecutionStateRoot(), b.SettledStateRoot(); got != want {
 			return fmt.Errorf("%w: got %#x ; want %#x", errSettledRootMismatch, got, want)
 		}
-		if got, want := lastSettled.NumberU64(), vm.hooks.SettledBy(header).Height; got != want {
+		if got, want := lastSettled.NumberU64(), hook.SettledHeight(vm.hooks, header); got != want {
 			return fmt.Errorf("%w: got %d ; want %d", errSettledHeightMismatch, got, want)
 		}
 	}

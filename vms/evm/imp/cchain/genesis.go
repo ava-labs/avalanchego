@@ -264,10 +264,9 @@ func (g *genesis) block() (*types.Block, error) {
 		headerExtra.TargetExponent = new(dynamic.InitialTargetExponent)
 		headerExtra.MinPriceExponent = new(dynamic.InitialPriceExponent)
 
-		// The genesis block is synchronous, so the markers must be zero to
-		// conform with [hook.Synchronous]. Most synchronous blocks omit these
-		// fields entirely. Genesis needs to include them with values that mark
-		// it as synchronous to allow future upgrade fields to be included.
+		// Most synchronous blocks omit these fields entirely. Genesis needs to
+		// include them to allow future upgrade fields to be included, but is
+		// always treated as synchronous regardless of their values.
 		headerExtra.SettledHeight = new(uint64)
 		headerExtra.SettledGasUnix = new(uint64)
 		headerExtra.SettledGasNumerator = new(uint64)

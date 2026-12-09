@@ -46,10 +46,9 @@ func buildEthBlock(tb testing.TB, num, time uint64, parent *types.Block, lastSet
 		hdr.ParentHash = parent.Hash()
 	}
 
-	var s hook.Settled
+	var s *hook.Settled
 	if ls := lastSettled; ls != nil {
-		s.Height = ls.Height()
-		s.GasNumerator = 1
+		s = &hook.Settled{Height: ls.Height()}
 	}
 	b, err := hookstest.BuildBlock(hdr, nil, nil, nil, nil, s)
 	require.NoErrorf(tb, err, "hookstest.BuildBlock(%+v, ..., %+v)", hdr, s)

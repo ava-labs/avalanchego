@@ -74,9 +74,9 @@ type PointsWithoutBlockOps interface {
 	BlockTime(h *types.Header) time.Time
 	// SettledBy returns the extra information for the settled block of the
 	// provided header. It MUST match the value passed to
-	// [BlockBuilder.BuildBlock] and MUST be the zero value for synchronously
-	// executed (pre-SAE) headers.
-	SettledBy(*types.Header) Settled
+	// [BlockBuilder.BuildBlock] and MUST be nil for synchronously executed
+	// (pre-SAE) headers.
+	SettledBy(*types.Header) *Settled
 	// VerifyBlockSyntax checks chain-specific syntactic invariants of a parsed
 	// block, beyond the universal invariants enforced by [blocks.Parse]. It
 	// MUST be stateless.
@@ -175,7 +175,10 @@ type AccountDebit struct {
 	MinBalance uint256.Int
 }
 
-var errMinBalanceBelowAmount = errors.New("minimum balance below amount to debit")
+var (
+	errMinBalanceBelowAmount = errors.New("minimum balance below amount to debit")
+	errSynchronousSettler    = errors.New("synchronous settler has no settlement marker")
+)
 
 // Op is an operation that can be applied to state during the execution of a
 // block.
@@ -245,21 +248,16 @@ type Settled struct {
 	Excess       gas.Gas
 }
 
-// Self reports whether Settled represents a self-settling synchronous block.
-func (s Settled) Self() bool {
-	return s == Settled{}
-}
-
 // Synchronous reports whether the header is that of a synchronously executed
 // (pre-SAE) block.
 func Synchronous(h Points, hdr *types.Header) bool {
-	return h.SettledBy(hdr).Self()
+	return h.SettledBy(hdr) == nil
 }
 
 // SettledHeight returns the height of the last block settled by the header. A
 // synchronous block settles itself.
 func SettledHeight(h Points, hdr *types.Header) uint64 {
-	if s := h.SettledBy(hdr); !s.Self() {
+	if s := h.SettledBy(hdr); s != nil {
 		return s.Height
 	}
 	return hdr.Number.Uint64()
@@ -268,8 +266,11 @@ func SettledHeight(h Points, hdr *types.Header) uint64 {
 // SettledGasTime is a helper that given a header and its settler, returns the
 // [gastime.Time] associated with the post-execution state of the header.
 func SettledGasTime(h Points, settled, settler *types.Header) (*gastime.Time, error) {
-	target, cfg := h.GasConfigAfter(settled)
 	s := h.SettledBy(settler)
+	if s == nil {
+		return nil, errSynchronousSettler
+	}
+	target, cfg := h.GasConfigAfter(settled)
 
 	pt := proxytime.New(s.GasUnix, s.GasNumerator, gastime.SafeRateOfTarget(target))
 	return gastime.FromProxyTime(pt, s.Excess, cfg)
