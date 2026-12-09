@@ -304,5 +304,13 @@ func (b *backend) server(filter *filters.FilterAPI) (*rpc.Server, error) {
 			return nil, fmt.Errorf("%T.RegisterName(%q, %T): %v", s, svc.namespace, r, err)
 		}
 	}
+	for _, e := range b.config.Extensions {
+		if !b.config.APIs.Contains(e.API) {
+			continue
+		}
+		if err := s.RegisterName(e.Namespace, e.Receiver); err != nil {
+			return nil, fmt.Errorf("%T.RegisterName(%q, %T): %v", s, e.Namespace, e.Receiver, err)
+		}
+	}
 	return s, nil
 }

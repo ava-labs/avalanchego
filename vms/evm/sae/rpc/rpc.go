@@ -66,6 +66,8 @@ type Config struct {
 	// APIs are the [API]s to register. Methods of an absent API are not served,
 	// returning a "method not found" error instead. See [DefaultAPIs].
 	APIs set.Set[API]
+	// Extensions are [API]s provided by the VM, served like the built-in ones.
+	Extensions []Extension
 
 	// Resource limits
 	BlocksPerBloomSection uint64
@@ -88,12 +90,23 @@ var (
 	ErrUnknownAPI = errors.New("unknown API")
 )
 
+// An Extension is a VM-specific JSON-RPC service, enabled through
+// [Config.APIs] like a built-in [API].
+type Extension struct {
+	API       API
+	Namespace string
+	Receiver  any // exported methods are served as <Namespace>_<method>
+}
+
 // Verify checks that all values in c are within usable bounds.
 func (c Config) Verify() error {
 	if c.BatchRequestLimit > math.MaxInt {
 		return fmt.Errorf("%w: %d > %d", ErrBatchRequestLimitTooLarge, c.BatchRequestLimit, math.MaxInt)
 	}
 	known := AllAPIs()
+	for _, e := range c.Extensions {
+		known.Add(e.API)
+	}
 	for a := range c.APIs {
 		if !known.Contains(a) {
 			return fmt.Errorf("%w: %q", ErrUnknownAPI, a)

@@ -137,14 +137,15 @@ func Default() Config {
 
 // A config is a VM's config, which embeds [Config].
 type config interface {
-	verify() error
+	verify(extraAPIs []rpc.API) error
 }
 
 // Parse parses b as a JSON-encoded T into c, which SHOULD hold T's defaults,
 // verifies the embedded [Config], and returns the top-level keys of b. This
 // should be preferred over [json.Unmarshal] because it warns about, and
-// ignores, keys that don't unmarshal into a field of T.
-func Parse[T config](log logging.Logger, b []byte, c *T) (map[string]json.RawMessage, error) {
+// ignores, keys that don't unmarshal into a field of T. The "apis" option also
+// accepts extraAPIs, which are those of the VM's [rpc.Extension]s.
+func Parse[T config](log logging.Logger, b []byte, c *T, extraAPIs ...rpc.API) (map[string]json.RawMessage, error) {
 	if len(b) == 0 {
 		return nil, nil
 	}
@@ -170,7 +171,7 @@ func Parse[T config](log logging.Logger, b []byte, c *T) (map[string]json.RawMes
 			zap.Strings("options", unrecognized),
 		)
 	}
-	if err := (*c).verify(); err != nil {
+	if err := (*c).verify(extraAPIs); err != nil {
 		return nil, err
 	}
 	return keys, nil
@@ -196,8 +197,11 @@ func jsonKeys[T any]() set.Set[string] {
 }
 
 // verify returns an error if c is invalid.
-func (c Config) verify() error {
+func (c Config) verify(extraAPIs []rpc.API) error {
 	saeCfg := c.SAEConfig(nil)
+	for _, a := range extraAPIs {
+		saeCfg.RPCConfig.Extensions = append(saeCfg.RPCConfig.Extensions, rpc.Extension{API: a})
+	}
 	if err := saeCfg.RPCConfig.Verify(); err != nil {
 		return err
 	}
