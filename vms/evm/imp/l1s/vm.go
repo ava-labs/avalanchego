@@ -127,7 +127,8 @@ func (vm *VM) Initialize(
 	return nil
 }
 
-// Connected notifies the uptime tracker and the embedded [network.Network].
+// Connected marks nodeID as connected, so it starts earning uptime and can be
+// used for networking.
 func (vm *VM) Connected(ctx context.Context, nodeID ids.NodeID, ver *version.Application) error {
 	if err := vm.uptime.Connect(nodeID); err != nil {
 		return err
@@ -135,7 +136,8 @@ func (vm *VM) Connected(ctx context.Context, nodeID ids.NodeID, ver *version.App
 	return vm.Network.Connected(ctx, nodeID, ver)
 }
 
-// Disconnected notifies the uptime tracker and the embedded [network.Network].
+// Disconnected marks nodeID as disconnected, so it stops earning uptime and
+// can no longer be used for networking.
 func (vm *VM) Disconnected(ctx context.Context, nodeID ids.NodeID) error {
 	if err := vm.uptime.Disconnect(nodeID); err != nil {
 		return err
@@ -162,7 +164,7 @@ func (vm *VM) SetState(ctx context.Context, state snow.State) error {
 	return nil
 }
 
-// unixClock is a time source for [uptimetracker.New].
+// unixClock reports the time returned by the function it wraps.
 type unixClock func() time.Time
 
 // UnixTime returns the current time, truncated to the second.
@@ -185,9 +187,7 @@ func earliestBuildTime(b *blocks.Block) time.Time {
 func (vm *VM) Shutdown(ctx context.Context) error {
 	var errs []error
 	if vm.uptime != nil {
-		if err := vm.uptime.Shutdown(); err != nil {
-			errs = append(errs, fmt.Errorf("shutting down uptime tracker: %w", err))
-		}
+		errs = append(errs, vm.uptime.Shutdown())
 	}
 	if vm.VM != nil {
 		errs = append(errs, vm.VM.Shutdown(ctx))

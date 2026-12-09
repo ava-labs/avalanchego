@@ -179,7 +179,8 @@ func (u *UptimeTracker) Start(ctx context.Context, period time.Duration, log log
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := u.Sync(ctx); err != nil {
+				// An error after Shutdown cancels ctx is expected.
+				if err := u.Sync(ctx); err != nil && ctx.Err() == nil {
 					log.Error("syncing uptime tracker", zap.Error(err))
 				}
 			}

@@ -199,6 +199,7 @@ func jsonKeys[T any]() set.Set[string] {
 // verify returns an error if c is invalid.
 func (c Config) verify(extraAPIs []rpc.API) error {
 	saeCfg := c.SAEConfig(nil)
+	// The VM creates its extensions later, so only their APIs are known here.
 	for _, a := range extraAPIs {
 		saeCfg.RPCConfig.Extensions = append(saeCfg.RPCConfig.Extensions, rpc.Extension{API: a})
 	}

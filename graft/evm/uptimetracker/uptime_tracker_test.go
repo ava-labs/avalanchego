@@ -17,6 +17,7 @@ import (
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/snow/validators/validatorstest"
 	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/utils/logging/loggingtest"
 	"github.com/ava-labs/avalanchego/utils/timer/mockable"
 )
 
@@ -800,6 +801,7 @@ func TestUptimeTracker_Start(t *testing.T) {
 
 			current atomic.Pointer[map[ids.ID]*validators.GetCurrentValidatorOutput]
 			height  atomic.Uint64 // bumped with every change to current
+			fetches atomic.Uint64
 		)
 		setValidators := func(validationIDs ...ids.ID) {
 			vdrs := make(map[ids.ID]*validators.GetCurrentValidatorOutput)
@@ -817,6 +819,7 @@ func TestUptimeTracker_Start(t *testing.T) {
 
 		validatorState := &validatorstest.State{
 			GetCurrentValidatorSetF: func(context.Context, ids.ID) (map[ids.ID]*validators.GetCurrentValidatorOutput, uint64, error) {
+				fetches.Add(1)
 				return *current.Load(), height.Load(), nil
 			},
 		}
@@ -824,7 +827,10 @@ func TestUptimeTracker_Start(t *testing.T) {
 		require.NoError(t, err, "New()")
 
 		const period = time.Minute
-		require.NoErrorf(t, tracker.Start(t.Context(), period, logging.NoLog{}), "%T.Start()", tracker)
+		for range 2 {
+			require.NoErrorf(t, tracker.Start(t.Context(), period, logging.NoLog{}), "%T.Start()", tracker)
+		}
+		require.Equalf(t, uint64(1), fetches.Load(), "validator set fetches after calling %T.Start() twice", tracker)
 		_, _, err = tracker.GetUptime(first)
 		require.NoErrorf(t, err, "%T.GetUptime(%s) after Start()", tracker, first)
 
@@ -839,5 +845,32 @@ func TestUptimeTracker_Start(t *testing.T) {
 
 		// [synctest.Test] fails if the sync loop outlives Shutdown.
 		require.NoErrorf(t, tracker.Shutdown(), "%T.Shutdown()", tracker)
+	})
+}
+
+func TestUptimeTracker_ShutdownDuringSync(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var started atomic.Bool
+		validatorState := &validatorstest.State{
+			GetCurrentValidatorSetF: func(ctx context.Context, _ ids.ID) (map[ids.ID]*validators.GetCurrentValidatorOutput, uint64, error) {
+				if started.Load() {
+					<-ctx.Done() // block until Shutdown cancels the background sync
+					return nil, 0, ctx.Err()
+				}
+				return nil, 0, nil
+			},
+		}
+		tracker, err := New(validatorState, ids.GenerateTestID(), memdb.New(), &mockable.Clock{})
+		require.NoError(t, err, "New()")
+
+		const period = time.Minute
+		log := loggingtest.NewRecorder(logging.Error)
+		require.NoErrorf(t, tracker.Start(t.Context(), period, log), "%T.Start()", tracker)
+		started.Store(true)
+
+		time.Sleep(period)
+		synctest.Wait()
+		require.NoErrorf(t, tracker.Shutdown(), "%T.Shutdown()", tracker)
+		require.Emptyf(t, log.Records, "errors logged by %T.Start() loop", tracker)
 	})
 }
