@@ -2053,3 +2053,75 @@ func TestReplicationContinuesPastAlreadyNotarizedRound(t *testing.T) {
 
 	testutil.WaitToEnterRoundWithTimeout(t, e, 2, testutil.DefaultTimeout)
 }
+
+func TestReplicationNotarizedBlockAfterProposalDuplicateWALRecordIsOK(t *testing.T) {
+	nodes := ShortIDs(4)
+	quorum := common.Quorum(len(nodes))
+
+	bb := testutil.NewTestBlockBuilder()
+	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[2], testutil.NewNoopComm(nodes), bb)
+	conf.ReplicationEnabled = true
+
+	e := testutil.NewEpoch(t, conf, bb)
+	t.Cleanup(e.Stop)
+	require.NoError(t, e.Start())
+
+	_, ok := bb.BuildBlock(context.Background(), e.Metadata(), emptyBlacklist)
+	require.True(t, ok)
+	block := bb.GetBuiltBlock()
+	// Each verification of the block consumes a token from the channel, so we can count verifications.
+	block.VerificationDelay = make(chan struct{}, 2)
+
+	// Send the proposal from the leader but it will get stuck in verifying because of the verification delay channel.
+	vote, err := testutil.NewTestVote(block, nodes[0])
+	require.NoError(t, err)
+	require.NoError(t, e.HandleMessage(&common.Message{
+		BlockMessage: &common.BlockMessage{Block: block, Vote: *vote},
+	}, nodes[0]))
+
+	// Send a replication message with the same block and notarization.
+	notarization, err := testutil.NewNotarization(e.Logger, e.SignatureAggregatorCreator(e.Comm.Validators()), block, nodes[:quorum])
+	require.NoError(t, err)
+	require.NoError(t, e.HandleMessage(&common.Message{
+		ReplicationResponse: &common.ReplicationResponse{
+			Data: []common.QuorumRound{{Block: block, Notarization: &notarization}},
+		},
+	}, nodes[1]))
+
+	wal.AssertWALSize(0)
+	block.VerificationDelay <- struct{}{}
+	block.VerificationDelay <- struct{}{}
+	wal.AssertWALSize(3) // Two block proposals and one notarization for that block.
+
+	require.Eventually(t, func() bool {
+		return wal.ContainsNotarization(0)
+	}, testutil.DefaultTimeout, 10*time.Millisecond)
+	wal.AssertHealthy(conf.BlockDeserializer, conf.QCDeserializer)
+	require.Len(t, block.VerificationDelay, 1, "block should be verified once before the restart")
+
+	// Restart the node to see if it can successfully recover from the WAL now that it contains the block twice.
+	// Blocks deserialized from the WAL consume a token from the channel when verified.
+	e.Stop()
+	verifications := make(chan struct{}, 2)
+	verifications <- struct{}{}
+	verifications <- struct{}{}
+	conf.BlockDeserializer = &testutil.BlockDeserializer{DelayedVerification: verifications}
+	e = testutil.NewEpoch(t, conf, bb)
+	t.Cleanup(e.Stop)
+	require.NoError(t, e.Start())
+	require.Equal(t, uint64(1), e.Metadata().Round)
+	require.Len(t, verifications, 1, "block should be verified once when recovering from the WAL")
+
+	// Finalize round 0 that was recovered from the WAL.
+	for _, node := range []common.NodeID{nodes[0], nodes[1], nodes[3]} {
+		testutil.InjectTestFinalizeVote(t, e, block, node)
+	}
+	require.Equal(t, block.BlockHeader().Digest, storage.WaitForBlockCommit(0).BlockHeader().Digest)
+
+	// The node keeps operating in the following rounds.
+	for range 5 {
+		notarizeAndFinalizeRound(t, e, bb)
+	}
+	require.Equal(t, uint64(6), e.Metadata().Round)
+	require.Equal(t, uint64(6), storage.NumBlocks())
+}
