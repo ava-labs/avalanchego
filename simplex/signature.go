@@ -270,8 +270,9 @@ func (a *SignatureAggregator) encodeSignatures(signatures []common.Signature) ([
 	return sigs, signerMask, nil
 }
 
+// AboveByzantineThreshold returns true if the given nodes hold more than half of the total weight.
 func (a *SignatureAggregator) AboveByzantineThreshold(nodes []common.NodeID) bool {
-	return 2*a.weightOfNodes(deduplicateNodeIDs(nodes)) > a.totalWeight
+	return a.weightOfNodes(deduplicateNodeIDs(nodes)) > a.totalWeight/2
 }
 
 // IsQuorum checks if the provided nodes are a quorum of the membership set.

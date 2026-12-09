@@ -5,6 +5,7 @@ package simplex
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"testing"
 
@@ -272,6 +273,103 @@ func TestIsQuorum(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.expected, aggregator.IsQuorum(tt.nodes))
+		})
+	}
+}
+
+func TestAboveByzantineThreshold(t *testing.T) {
+	nodeIDs := make([]common.NodeID, 4)
+	for i := range nodeIDs {
+		nodeIDs[i] = common.NodeIDFromAvalancheID(ids.GenerateTestNodeID())
+	}
+	unknownNodeID := common.NodeIDFromAvalancheID(ids.GenerateTestNodeID())
+
+	nodesWithWeights := func(weights ...uint64) []common.Node {
+		nodes := make([]common.Node, len(weights))
+		for i, weight := range weights {
+			nodes[i] = common.Node{Id: nodeIDs[i], Weight: weight}
+		}
+		return nodes
+	}
+
+	tests := []struct {
+		name     string
+		weights  []uint64
+		nodes    []common.NodeID
+		expected bool
+	}{
+		{
+			name:     "empty",
+			weights:  []uint64{1, 1, 1, 1},
+			nodes:    nil,
+			expected: false,
+		},
+		{
+			name:     "exactly half of even total",
+			weights:  []uint64{1, 1, 1, 1},
+			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1]},
+			expected: false,
+		},
+		{
+			name:     "more than half of even total",
+			weights:  []uint64{1, 1, 1, 1},
+			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1], nodeIDs[2]},
+			expected: true,
+		},
+		{
+			name:     "less than half of odd total",
+			weights:  []uint64{1, 1, 1},
+			nodes:    []common.NodeID{nodeIDs[0]},
+			expected: false,
+		},
+		{
+			name:     "more than half of odd total",
+			weights:  []uint64{1, 1, 1},
+			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1]},
+			expected: true,
+		},
+		{
+			name:     "duplicates are not double counted",
+			weights:  []uint64{1, 1, 1, 1},
+			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[0], nodeIDs[1]},
+			expected: false,
+		},
+		{
+			name:     "unknown node has no weight",
+			weights:  []uint64{1, 1, 1, 1},
+			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1], unknownNodeID},
+			expected: false,
+		},
+		{
+			name:     "single heavy node",
+			weights:  []uint64{1, 1, 1, 97},
+			nodes:    []common.NodeID{nodeIDs[3]},
+			expected: true,
+		},
+		{
+			name:     "many light nodes",
+			weights:  []uint64{1, 1, 1, 97},
+			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1], nodeIDs[2]},
+			expected: false,
+		},
+		{
+			name:     "large weights do not overflow",
+			weights:  []uint64{math.MaxUint64 / 4, math.MaxUint64 / 4, math.MaxUint64 / 4, math.MaxUint64 / 4},
+			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1], nodeIDs[2]},
+			expected: true,
+		},
+		{
+			name:     "large weights exactly half",
+			weights:  []uint64{math.MaxUint64 / 4, math.MaxUint64 / 4, math.MaxUint64 / 4, math.MaxUint64 / 4},
+			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1]},
+			expected: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			aggregator := newSignatureAggregator(1, ids.GenerateTestID(), nodesWithWeights(tt.weights...))
+			require.Equal(t, tt.expected, aggregator.AboveByzantineThreshold(tt.nodes))
 		})
 	}
 }

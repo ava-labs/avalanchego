@@ -2670,9 +2670,10 @@ func advanceRound(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, notariz
 
 func TestQuorum(t *testing.T) {
 	for _, testCase := range []struct {
-		n int
-		f int
-		q int
+		name string
+		n    uint64
+		f    uint64
+		q    uint64
 	}{
 		{
 			n: 1, f: 0,
@@ -2722,8 +2723,32 @@ func TestQuorum(t *testing.T) {
 			n: 12, f: 3,
 			q: 8,
 		},
+		{
+			name: "largest n where n+f fits",
+			n:    math.MaxUint64 - math.MaxUint64/4, f: math.MaxUint64 / 4,
+			q: math.MaxUint64/2 + 1,
+		},
+		{
+			name: "smallest n where n+f overflows",
+			n:    math.MaxUint64 - math.MaxUint64/4 + 1, f: math.MaxUint64/4 + 1,
+			q: math.MaxUint64/2 + 2,
+		},
+		{
+			name: "n and f both odd",
+			n:    math.MaxUint64 - 4, f: math.MaxUint64/3 - 2,
+			q: 2*(math.MaxUint64/3) - 2,
+		},
+		{
+			name: "max uint64",
+			n:    math.MaxUint64, f: math.MaxUint64/3 - 1,
+			q: 2 * (math.MaxUint64 / 3),
+		},
 	} {
-		t.Run(fmt.Sprintf("%d", testCase.n), func(t *testing.T) {
+		name := testCase.name
+		if name == "" {
+			name = fmt.Sprintf("%d", testCase.n)
+		}
+		t.Run(name, func(t *testing.T) {
 			require.Equal(t, testCase.q, Quorum(testCase.n))
 		})
 	}
