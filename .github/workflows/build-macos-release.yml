@@ -84,12 +84,12 @@ jobs:
           aws-region: us-east-1
 
       - name: Upload avalanchego to S3
-        run: aws s3 cp avalanchego-macos-${TAG}.zip "s3://${BUCKET}/macos/"
+        run: aws s3 cp "avalanchego-macos-${TAG}.zip" "s3://${BUCKET}/macos/"
         env:
           BUCKET: ${{ secrets.BUCKET }}
 
       - name: Upload subnet-evm to S3
-        run: aws s3 cp subnet-evm-macos-${TAG}.zip "s3://${BUCKET}/macos/"
+        run: aws s3 cp "subnet-evm-macos-${TAG}.zip" "s3://${BUCKET}/macos/"
         env:
           BUCKET: ${{ secrets.BUCKET }}
 
