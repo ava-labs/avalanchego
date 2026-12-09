@@ -4,6 +4,8 @@
 
 ### Features
 
+- Updated the minimum Go version from `1.26.10` to `1.27.4`.
+
 - Added certificate-based subnet membership. A `validatorOnly` subnet can name a membership CA and admit any peer whose staking certificate chains to one of its roots, so admitting a non-validator needs no change on other nodes. See `network/membership.md`.
 
 ### APIs

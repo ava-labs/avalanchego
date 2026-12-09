@@ -8,7 +8,7 @@
 # setup-task rather than resolving its Go package graph.
 local	.	github.com/StephenButtolph/canoto/canoto
 local	.	go.uber.org/mock/mockgen
-local	tools/external	github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+local	tools/external/golangci-lint	github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 local	tools/external	github.com/palantir/go-license
 local	tools/external	github.com/rhysd/actionlint/cmd/actionlint
 pinned	github.com/ava-labs/libevm@v1.13.14-0.2.0.release	github.com/ava-labs/libevm/cmd/abigen
