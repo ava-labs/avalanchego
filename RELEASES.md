@@ -12,8 +12,6 @@
 
 ## [v1.15.4](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.4)
 
-### Features
-
 ### APIs
 
 - Added an `Rpc-Error-Codes` header to C-Chain `/rpc` responses with the count of each JSON-RPC error code in the response, e.g. `-32601;count=1, 3;count=2`.
@@ -23,8 +21,6 @@
   - `avm.getBalance`
   - `avm.getAllBalances`
   - `avm.getTxStatus`
-
-### Configs
 
 ### Fixes
 
