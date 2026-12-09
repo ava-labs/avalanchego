@@ -12,6 +12,7 @@ go_library(
         "//config",
         "//ids",
         "//message",
+        "//staking",
         "//staking/stakingtest",
         "//tests",
         "//tests/fixture/e2e",

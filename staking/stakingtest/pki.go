@@ -28,7 +28,7 @@ func NewPKI(t *testing.T) (root, intermediate *CA) {
 func NodeChain(t *testing.T, ca *CA, commonName string, validity time.Duration) []*x509.Certificate {
 	t.Helper()
 
-	leaf, _ := ca.issueNode(t, commonName, validity)
+	leaf := ca.issueNode(t, commonName, validity, newKey(t).Public())
 	return []*x509.Certificate{leaf, ca.cert}
 }
 
