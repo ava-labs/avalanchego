@@ -6,6 +6,7 @@ package validators_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -180,4 +181,24 @@ func TestCachedState_GetWarpValidatorSets(t *testing.T) {
 		require.Equal(test.want, got)
 		require.Equal(test.expectCached, !cacheMiss)
 	}
+}
+
+// TestLockedState_GetL1ValidatorSet checks that the lock is held while the
+// wrapped state is queried, because the P-chain state isn't safe to read while
+// a block is being accepted.
+func TestLockedState_GetL1ValidatorSet(t *testing.T) {
+	require := require.New(t)
+
+	var lock sync.Mutex
+	s := NewLockedState(&lock, &validatorstest.State{
+		T: t,
+		GetL1ValidatorSetF: func(context.Context, uint64, ids.ID) (map[ids.NodeID]*GetValidatorOutput, error) {
+			require.False(lock.TryLock(), "lock must be held")
+			return nil, nil
+		},
+	})
+
+	_, err := s.GetL1ValidatorSet(t.Context(), 0, ids.Empty)
+	require.NoError(err)
+	require.True(lock.TryLock(), "lock must be released")
 }

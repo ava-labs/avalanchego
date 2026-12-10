@@ -6,6 +6,7 @@
 
 ### APIs
 
+- Added `GetL1ValidatorSet` to `validators.State`, including over `rpcchainvm`. It returns every validator of an L1, active or inactive, at a P-Chain height. Nodes only index heights accepted while running this version or later, and return `ErrL1ValidatorSetNotIndexed` for earlier heights.
 - Added an `Rpc-Error-Codes` header to C-Chain `/rpc` responses with the count of each JSON-RPC error code in the response, e.g. `-32601;count=1, 3;count=2`.
 - Removed:
   - `platform.getBalance`
@@ -15,6 +16,10 @@
   - `avm.getTxStatus`
 
 ### Configs
+
+### Metrics
+
+- Added `avalanche_platformvm_l1_validator_sets_cached`, `avalanche_platformvm_l1_validator_sets_created` and `avalanche_platformvm_l1_validator_sets_duration_sum` for `GetL1ValidatorSet`.
 
 ### Fixes
 

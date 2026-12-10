@@ -24,6 +24,15 @@ service ValidatorState {
   // GetCurrentValidatorSet returns the validator set for the provided subnet at
   // the current P-chain height.
   rpc GetCurrentValidatorSet(GetCurrentValidatorSetRequest) returns (GetCurrentValidatorSetResponse);
+  // GetL1ValidatorSet returns every L1 validator of the provided subnet,
+  // active or inactive, at the requested P-chain height.
+  //
+  // A node can only answer for heights it has indexed: every height if it
+  // bootstrapped the P-chain from genesis with a version that indexes L1
+  // validator sets, otherwise the heights from its last accepted block when it
+  // started such a version. For other heights it returns an error. See
+  // validators.State.GetL1ValidatorSet.
+  rpc GetL1ValidatorSet(GetL1ValidatorSetRequest) returns (GetL1ValidatorSetResponse);
 }
 
 message GetMinimumHeightResponse {
@@ -53,6 +62,11 @@ message GetValidatorSetRequest {
 
 message GetCurrentValidatorSetRequest {
   bytes subnet_id = 1;
+}
+
+message GetL1ValidatorSetRequest {
+  uint64 height = 1;
+  bytes subnet_id = 2;
 }
 
 message Validator {
@@ -89,4 +103,8 @@ message GetValidatorSetResponse {
 message GetCurrentValidatorSetResponse {
   repeated Validator validators = 1;
   uint64 current_height = 2;
+}
+
+message GetL1ValidatorSetResponse {
+  repeated Validator validators = 1;
 }

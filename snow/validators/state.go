@@ -23,39 +23,15 @@ var (
 	_ State = (*cachedState)(nil)
 
 	ErrUnfinalizedHeight = errors.New("validator set height not yet finalized")
-	// ErrL1ValidatorSetNotIndexed is returned by [L1State.GetL1ValidatorSet]
-	// when this node didn't index the heights needed to reconstruct the set at
-	// the requested height.
+	// ErrL1ValidatorSetNotIndexed is returned by [State.GetL1ValidatorSet] when
+	// this node didn't index the heights needed to reconstruct the set at the
+	// requested height.
 	ErrL1ValidatorSetNotIndexed = errors.New("L1 validator set is not indexed")
-	// ErrNotL1 is returned by [L1State.GetL1ValidatorSet] when the subnet has
-	// no L1 validators at the requested height. An L1 always has at least one
+	// ErrNotL1 is returned by [State.GetL1ValidatorSet] when the subnet has no
+	// L1 validators at the requested height. An L1 always has at least one
 	// validator, so the subnet was not an L1 at that height.
 	ErrNotL1 = errors.New("subnet is not an L1")
 )
-
-// L1State allows the lookup of the full L1 validator set, including inactive
-// validators, at the requested P-chain height.
-//
-// It is kept separate from [State] because only in-process consumers, such as
-// Simplex, need it, so it is not exposed to VMs over rpcchainvm.
-type L1State interface {
-	// GetL1ValidatorSet returns every L1 validator of the provided subnet,
-	// active or inactive, at the requested P-chain height. Unlike
-	// [State.GetValidatorSet], inactive validators are returned with their own
-	// NodeID and public key rather than merged under [ids.EmptyNodeID], and
-	// legacy subnet validators are not included.
-	// It returns [ErrUnfinalizedHeight] if the height isn't finalized yet,
-	// [ErrL1ValidatorSetNotIndexed] if this node didn't index the heights
-	// needed to reconstruct the set at the requested height, and [ErrNotL1] if
-	// the subnet was not an L1 at the requested height. The returned set is
-	// never empty.
-	// The returned map should not be modified.
-	GetL1ValidatorSet(
-		ctx context.Context,
-		height uint64,
-		subnetID ids.ID,
-	) (map[ids.NodeID]*GetValidatorOutput, error)
-}
 
 // State allows the lookup of validator sets on specified subnets at the
 // requested P-chain height.
@@ -94,6 +70,38 @@ type State interface {
 		ctx context.Context,
 		subnetID ids.ID,
 	) (map[ids.ID]*GetCurrentValidatorOutput, uint64, error)
+
+	// GetL1ValidatorSet returns every L1 validator of the provided subnet,
+	// active or inactive, at the requested P-chain height. Unlike
+	// [State.GetValidatorSet], inactive validators are returned with their own
+	// NodeID and public key rather than merged under [ids.EmptyNodeID], and
+	// legacy subnet validators are not included.
+	//
+	// The set is rebuilt from an index that a node writes as it accepts
+	// P-chain blocks, and that is not backfilled. So a node can answer for:
+	//   - every height, if it bootstrapped the P-chain from genesis with a
+	//     version that writes the index;
+	//   - otherwise, every height from its last accepted block when it first
+	//     started such a version, or, if it later accepted blocks with a
+	//     version that doesn't write the index, from its last accepted block
+	//     when it started such a version again.
+	//
+	// For any other height it returns [ErrL1ValidatorSetNotIndexed]. That
+	// depends on the node's history rather than on the height alone, so a
+	// caller that verifies blocks must not treat it as the block being
+	// invalid. A node bootstrapped again from an empty database can answer for
+	// every height.
+	//
+	// It returns [ErrUnfinalizedHeight] if the height isn't finalized yet,
+	// [ErrL1ValidatorSetNotIndexed] as described above, and [ErrNotL1] if the
+	// subnet was not an L1 at the requested height. The returned set is never
+	// empty.
+	// The returned map should not be modified.
+	GetL1ValidatorSet(
+		ctx context.Context,
+		height uint64,
+		subnetID ids.ID,
+	) (map[ids.NodeID]*GetValidatorOutput, error)
 }
 
 type lockedState struct {
@@ -160,6 +168,17 @@ func (s *lockedState) GetCurrentValidatorSet(
 	return s.s.GetCurrentValidatorSet(ctx, subnetID)
 }
 
+func (s *lockedState) GetL1ValidatorSet(
+	ctx context.Context,
+	height uint64,
+	subnetID ids.ID,
+) (map[ids.NodeID]*GetValidatorOutput, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	return s.s.GetL1ValidatorSet(ctx, height, subnetID)
+}
+
 type noValidators struct {
 	State
 }
@@ -181,6 +200,10 @@ func (*noValidators) GetValidatorSet(context.Context, uint64, ids.ID) (map[ids.N
 func (n *noValidators) GetCurrentValidatorSet(ctx context.Context, _ ids.ID) (map[ids.ID]*GetCurrentValidatorOutput, uint64, error) {
 	height, err := n.GetCurrentHeight(ctx)
 	return nil, height, err
+}
+
+func (*noValidators) GetL1ValidatorSet(context.Context, uint64, ids.ID) (map[ids.NodeID]*GetValidatorOutput, error) {
+	return nil, nil
 }
 
 type cachedState struct {
