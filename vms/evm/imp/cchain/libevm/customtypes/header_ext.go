@@ -30,6 +30,9 @@ func WithHeaderExtra(h *ethtypes.Header, extra *HeaderExtra) *ethtypes.Header {
 	return h
 }
 
+
+var _ types.HeaderHooks = (*HeaderExtra)(nil)
+
 // HeaderExtra is a struct that contains extra fields used by Avalanche
 // in the block header.
 // This type uses [HeaderSerializable] to encode and decode the extra fields
