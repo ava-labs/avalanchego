@@ -9,16 +9,17 @@ package(default_visibility = [
 go_library(
     name = "customtypes",
     srcs = [
-        "block_ext.go",
+        "block.go",
         "extra.go",
         "gen_header_serializable_json.go",
         "gen_header_serializable_rlp.go",
-        "header_ext.go",
+        "header.go",
         "register.go",
-        "state_account_ext.go",
+        "state_account.go",
     ],
     importpath = "github.com/ava-labs/avalanchego/vms/evm/imp/cchain/libevm/customtypes",
     deps = [
+        "//graft/evm/acp226",
         "//graft/evm/predicate",
         "//upgrade",
         "//utils/wrappers",
@@ -36,16 +37,16 @@ go_library(
 go_test(
     name = "customtypes_test",
     srcs = [
-        "block_ext_test.go",
+        "block_test.go",
         "extra_test.go",
-        "header_ext_test.go",
+        "header_test.go",
         "main_test.go",
         "rlp_fuzz_test.go",
     ],
     embed = [":customtypes"],
     deps = [
+        "//graft/evm/acp226",
         "//upgrade",
-        "//utils",
         "//utils/wrappers",
         "//vms/evm/imp/dynamic",
         "@com_github_ava_labs_libevm//common",

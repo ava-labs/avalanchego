@@ -16,6 +16,7 @@ import (
 	"github.com/ava-labs/libevm/rlp"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ava-labs/avalanchego/graft/evm/acp226"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/dynamic"
 )
 
@@ -24,16 +25,15 @@ func TestHeaderRLP(t *testing.T) {
 
 	got := testHeaderEncodeDecode(t, rlp.EncodeToBytes, rlp.DecodeBytes)
 
-	// Golden data from original coreth implementation, before integration of
-	// libevm. WARNING: changing these values can break backwards compatibility
-	// with extreme consequences as block-hash calculation may break.
+	// Golden data. WARNING: a header's RLP defines its hash, so if this
+	// changes for any reason other than a new field being added, the hashes
+	// of existing blocks change too.
 	const wantHex = "f9023ca00100000000000000000000000000000000000000000000000000000000000000a00200000000000000000000000000000000000000000000000000000000000000940300000000000000000000000000000000000000a00400000000000000000000000000000000000000000000000000000000000000a00500000000000000000000000000000000000000000000000000000000000000a00600000000000000000000000000000000000000000000000000000000000000b901000700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008090a0b0c0da00e00000000000000000000000000000000000000000000000000000000000000880f00000000000000a015000000000000000000000000000000000000000000000000000000000000001016171213a0140000000000000000000000000000000000000000000000000000000000000018191a1b1c1d1e1f"
 
 	require.Equal(t, wantHex, hex.EncodeToString(got), "Header RLP")
 
-	header, _ := headerWithNonZeroFields()
 	wantHash := crypto.Keccak256Hash(common.FromHex(wantHex))
-	require.Equal(t, wantHash, header.Hash(), "Header.Hash()")
+	require.Equal(t, wantHash, headerWithNonZeroFields().Hash(), "Header.Hash()")
 }
 
 func TestHeaderJSON(t *testing.T) {
@@ -51,77 +51,92 @@ func testHeaderEncodeDecode(
 ) (encoded []byte) {
 	t.Helper()
 
-	input, _ := headerWithNonZeroFields() // the Header carries the HeaderExtra so we can ignore it
-	encoded, err := encode(input)
+	encoded, err := encode(headerWithNonZeroFields())
 	require.NoError(t, err, "encode")
 
-	gotHeader := new(types.Header)
-	err = decode(encoded, gotHeader)
-	require.NoError(t, err, "decode")
-	gotExtra := GetHeaderExtra(gotHeader)
+	got := new(types.Header)
+	require.NoError(t, decode(encoded, got), "decode")
 
-	wantHeader, wantExtra := headerWithNonZeroFields()
-	wantHeader.WithdrawalsHash = nil
-	require.Equal(t, wantHeader, gotHeader)
-	require.Equal(t, wantExtra, gotExtra)
+	want := headerWithNonZeroFields()
+	want.WithdrawalsHash = nil
+	require.Equal(t, want, got, "decoded header") // includes the HeaderExtra
 
 	return encoded
 }
 
-// TestHeaderRLPHistoricalShapes pins the hashes of headers that end at the
-// fields older upgrades introduced. WARNING: these MUST NOT change.
+// TestHeaderRLPHistoricalShapes pins the hash of a header ending at each
+// point where an upgrade appended fields, so that reordering fields or
+// changing how absent ones are encoded is caught.
+//
+// WARNING: existing hashes MUST NOT change. When fields are appended to the
+// header, add a case here.
 func TestHeaderRLPHistoricalShapes(t *testing.T) {
 	t.Parallel()
 
-	legacy := func() (*types.Header, *HeaderExtra) {
-		return &types.Header{
-			ParentHash: common.Hash{1},
-			Difficulty: big.NewInt(2),
-			Number:     big.NewInt(3),
-			GasLimit:   4,
-			Extra:      []byte{5},
-		}, &HeaderExtra{ExtDataHash: common.Hash{6}}
-	}
+	// Each case adds its fields to those of the cases before it.
 	tests := []struct {
 		name     string
-		set      func(*types.Header, *HeaderExtra)
+		add      func(*types.Header, *HeaderExtra)
 		wantHash string
 	}{
 		{
 			name:     "legacy",
-			set:      func(*types.Header, *HeaderExtra) {},
+			add:      func(*types.Header, *HeaderExtra) {},
 			wantHash: "0xe272980c8ef59ba764abb94b9acfaa81c66f6d21f7e409c94717f42acd7a26c6",
 		},
 		{
 			name:     "ap3_base_fee",
-			set:      func(h *types.Header, _ *HeaderExtra) { h.BaseFee = big.NewInt(7) },
+			add:      func(h *types.Header, _ *HeaderExtra) { h.BaseFee = big.NewInt(7) },
 			wantHash: "0xed36ac91e314208bc39a5f5881d9be35400d33e79705e638e98e28d4e8ffe71d",
 		},
 		{
 			name: "ap4_block_gas_cost",
-			set: func(h *types.Header, e *HeaderExtra) {
-				h.BaseFee = big.NewInt(7)
+			add: func(_ *types.Header, e *HeaderExtra) {
 				e.ExtDataGasUsed = big.NewInt(8)
 				e.BlockGasCost = big.NewInt(9)
 			},
 			wantHash: "0x938ef82156f5fede5c1e0065a5ccc4723802c3c0f609ff0836be51eda26db217",
 		},
+		{
+			name: "cancun_blob_gas",
+			add: func(h *types.Header, _ *HeaderExtra) {
+				h.BlobGasUsed = new(uint64(10))
+				h.ExcessBlobGas = new(uint64(11))
+				h.ParentBeaconRoot = &common.Hash{12}
+			},
+			wantHash: "0x44b26da4ac8204ece15a4ca545ff12e011a70aa9ba2dd0cc20f71bd6f7c960ed",
+		},
+		{
+			name: "granite_min_delay",
+			add: func(_ *types.Header, e *HeaderExtra) {
+				e.TimeMilliseconds = new(uint64(13))
+				e.MinDelayExcess = new(acp226.DelayExcess(14))
+			},
+			wantHash: "0x25ba859897f65d82d954498dc5a455e9bc8598d645c188c9011ef18617651d9c",
+		},
 	}
-	for _, tt := range tests {
+	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			want, wantExtra := legacy()
-			tt.set(want, wantExtra)
-			header := WithHeaderExtra(want, wantExtra)
+			extra := &HeaderExtra{ExtDataHash: common.Hash{6}}
+			header := WithHeaderExtra(&types.Header{
+				ParentHash: common.Hash{1},
+				Difficulty: big.NewInt(2),
+				Number:     big.NewInt(3),
+				GasLimit:   4,
+				Extra:      []byte{5},
+			}, extra)
+			for _, prev := range tests[:i+1] {
+				prev.add(header, extra)
+			}
 			require.Equal(t, common.HexToHash(tt.wantHash), header.Hash(), "Header.Hash()")
 
 			encoded, err := rlp.EncodeToBytes(header)
 			require.NoError(t, err, "rlp.EncodeToBytes(header)")
 			decoded := new(types.Header)
 			require.NoError(t, rlp.DecodeBytes(encoded, decoded), "rlp.DecodeBytes(header RLP)")
-			require.Equal(t, want, decoded, "decoded header")
-			require.Equal(t, wantExtra, GetHeaderExtra(decoded), "decoded HeaderExtra")
+			require.Equal(t, header, decoded, "decoded header") // includes the HeaderExtra
 		})
 	}
 }
@@ -138,19 +153,18 @@ func TestHeaderTimeMilliseconds(t *testing.T) {
 func TestHeaderWithNonZeroFields(t *testing.T) {
 	t.Parallel()
 
-	header, extra := headerWithNonZeroFields()
+	header := headerWithNonZeroFields()
 	t.Run("Header", func(t *testing.T) { allFieldsSet(t, header) })
-	t.Run("HeaderExtra", func(t *testing.T) { allFieldsSet(t, extra) })
+	t.Run("HeaderExtra", func(t *testing.T) { allFieldsSet(t, GetHeaderExtra(header)) })
 }
 
-// headerWithNonZeroFields returns a [Header] and a [HeaderExtra],
-// each with all fields set to non-zero values.
-// The [HeaderExtra] extra payload is set in the [Header] via [WithHeaderExtra].
+// headerWithNonZeroFields returns a header whose fields, and those of its
+// [HeaderExtra], are all non-zero.
 //
 // NOTE: They can be used to demonstrate that RLP and JSON round-trip encoding
 // can recover all fields, but not that the encoded format is correct. This is
 // very important as the RLP encoding of a [Header] defines its hash.
-func headerWithNonZeroFields() (*types.Header, *HeaderExtra) {
+func headerWithNonZeroFields() *types.Header {
 	header := &types.Header{
 		ParentHash:       common.Hash{1},
 		UncleHash:        common.Hash{2},
@@ -178,7 +192,7 @@ func headerWithNonZeroFields() (*types.Header, *HeaderExtra) {
 		ExtDataGasUsed:      big.NewInt(22),
 		BlockGasCost:        big.NewInt(23),
 		TimeMilliseconds:    new(uint64(24)),
-		MinDelayExcess:      new(dynamic.DelayExponent(25)),
+		MinDelayExcess:      new(acp226.DelayExcess(25)),
 		TargetExponent:      new(dynamic.TargetExponent(26)),
 		MinPriceExponent:    new(dynamic.PriceExponent(27)),
 		SettledHeight:       new(uint64(28)),
@@ -186,7 +200,7 @@ func headerWithNonZeroFields() (*types.Header, *HeaderExtra) {
 		SettledGasNumerator: new(uint64(30)),
 		SettledExcess:       new(uint64(31)),
 	}
-	return WithHeaderExtra(header, extra), extra
+	return WithHeaderExtra(header, extra)
 }
 
 // allFieldsSet checks that a test fixture sets every exported field, so that

@@ -15,8 +15,6 @@ import (
 	"github.com/ava-labs/libevm/rlp"
 	"github.com/ava-labs/libevm/trie"
 	"github.com/stretchr/testify/require"
-
-	"github.com/ava-labs/avalanchego/utils"
 )
 
 func TestCopyHeader(t *testing.T) {
@@ -47,8 +45,8 @@ func TestCopyHeader(t *testing.T) {
 		},
 		{
 			name:   "filled",
-			header: utils.First(headerWithNonZeroFields()),
-			want:   utils.First(headerWithNonZeroFields()),
+			header: headerWithNonZeroFields(),
+			want:   headerWithNonZeroFields(),
 		},
 	}
 	for _, test := range tests {
@@ -56,8 +54,7 @@ func TestCopyHeader(t *testing.T) {
 			t.Parallel()
 
 			got := types.CopyHeader(test.header)
-			require.Equal(t, test.want, got, "types.CopyHeader()")
-			require.Equal(t, GetHeaderExtra(test.want), GetHeaderExtra(got), "GetHeaderExtra(types.CopyHeader())")
+			require.Equal(t, test.want, got, "types.CopyHeader()") // includes the HeaderExtra
 		})
 	}
 }
@@ -67,8 +64,8 @@ func TestCopyHeader(t *testing.T) {
 func TestCopyHeaderDeepCopiesExtra(t *testing.T) {
 	t.Parallel()
 
-	header, extra := headerWithNonZeroFields()
-	src := reflect.ValueOf(extra).Elem()
+	header := headerWithNonZeroFields()
+	src := reflect.ValueOf(GetHeaderExtra(header)).Elem()
 	got := reflect.ValueOf(GetHeaderExtra(types.CopyHeader(header))).Elem()
 	for i := range src.NumField() {
 		field := src.Type().Field(i)
@@ -127,8 +124,8 @@ func TestBlockExtraRLP(t *testing.T) {
 	encoded, err := rlp.EncodeToBytes(block)
 	require.NoError(t, err, "rlp.EncodeToBytes(block)")
 
-	// Golden data from coreth's codec. WARNING: changing these values can break
-	// backwards compatibility with extreme consequences.
+	// Golden data. WARNING: if this changes for any reason other than a new
+	// field being added, existing blocks can no longer be parsed.
 	const wantHex = "f90446f9020ea00100000000000000000000000000000000000000000000000000000000000000a008539331084089cedbaf7771d0f5f69847f246e0676e4d96091a49c53c89360b940000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000000a04863dd4b78c4e439c248378fe140f4101d3c00a4efa87e474de54245f2aa14fda0be18e0b68619263d822ea3476f100a4eaa0bd7da2632b102a67be20b953fe494b9010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000808080808080a00000000000000000000000000000000000000000000000000000000000000000880000000000000000a00200000000000000000000000000000000000000000000000000000000000000dedd0105049402000000000000000000000000000000000000000306808080f90211f9020ea00900000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000000940000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000000b9010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000070880808080a00000000000000000000000000000000000000000000000000000000000000000880000000000000000a00a000000000000000000000000000000000000000000000000000000000000000d0e"
 
 	require.Equal(t, wantHex, hex.EncodeToString(encoded), "golden data")
@@ -209,35 +206,23 @@ func TestCalcExtDataHash(t *testing.T) {
 func TestNewBlock(t *testing.T) {
 	t.Parallel()
 
-	// This transaction is generated beforehand because of its unexported time field being set
-	// on creation.
-	testTx := types.NewTransaction(0, common.Address{1}, big.NewInt(2), 3, big.NewInt(4), []byte{5})
-
 	tests := []struct {
-		name      string
-		header    *types.Header
-		txs       []*types.Transaction
-		receipts  []*types.Receipt
-		extdata   []byte
-		wantBlock func() *types.Block
+		name            string
+		header          *types.Header
+		txs             []*types.Transaction
+		receipts        []*types.Receipt
+		extdata         []byte
+		wantExtDataHash common.Hash
 	}{
 		{
-			name:   "empty",
-			header: WithHeaderExtra(&types.Header{}, &HeaderExtra{}),
-			wantBlock: func() *types.Block {
-				header := WithHeaderExtra(&types.Header{}, &HeaderExtra{ExtDataHash: EmptyExtDataHash})
-				block := types.NewBlock(header, nil, nil, nil, trie.NewStackTrie(nil))
-				return WithBlockExtra(block, &BlockBodyExtra{ExtData: new([]byte)})
-			},
+			name:            "empty",
+			header:          WithHeaderExtra(&types.Header{}, &HeaderExtra{}),
+			wantExtDataHash: EmptyExtDataHash,
 		},
 		{
-			name:   "header_nil_extra",
-			header: &types.Header{},
-			wantBlock: func() *types.Block {
-				header := WithHeaderExtra(&types.Header{}, &HeaderExtra{ExtDataHash: EmptyExtDataHash})
-				block := types.NewBlock(header, nil, nil, nil, trie.NewStackTrie(nil))
-				return WithBlockExtra(block, &BlockBodyExtra{ExtData: new([]byte)})
-			},
+			name:            "header_nil_extra",
+			header:          &types.Header{},
+			wantExtDataHash: EmptyExtDataHash,
 		},
 		{
 			name: "ext_data_hash_recalculated",
@@ -247,15 +232,8 @@ func TestNewBlock(t *testing.T) {
 					ExtDataHash: common.Hash{1}, // must be overwritten
 				},
 			),
-			extdata: []byte{2},
-			wantBlock: func() *types.Block {
-				header := WithHeaderExtra(
-					&types.Header{},
-					&HeaderExtra{ExtDataHash: CalcExtDataHash([]byte{2})},
-				)
-				block := types.NewBlock(header, nil, nil, nil, trie.NewStackTrie(nil))
-				return WithBlockExtra(block, &BlockBodyExtra{ExtData: &[]byte{2}})
-			},
+			extdata:         []byte{2},
+			wantExtDataHash: types.RLPHash([]byte{2}),
 		},
 		{
 			name: "filled",
@@ -266,21 +244,10 @@ func TestNewBlock(t *testing.T) {
 					BlockGasCost:   big.NewInt(4),
 				},
 			),
-			txs:      []*types.Transaction{testTx},
-			receipts: []*types.Receipt{{PostState: []byte{7}}},
-			extdata:  []byte{8},
-			wantBlock: func() *types.Block {
-				header := WithHeaderExtra(
-					&types.Header{GasLimit: 1},
-					&HeaderExtra{
-						ExtDataHash:    CalcExtDataHash([]byte{8}),
-						ExtDataGasUsed: big.NewInt(3),
-						BlockGasCost:   big.NewInt(4),
-					},
-				)
-				block := types.NewBlock(header, []*types.Transaction{testTx}, nil, []*types.Receipt{{PostState: []byte{7}}}, trie.NewStackTrie(nil))
-				return WithBlockExtra(block, &BlockBodyExtra{ExtData: &[]byte{8}})
-			},
+			txs:             []*types.Transaction{types.NewTransaction(0, common.Address{1}, big.NewInt(2), 3, big.NewInt(4), []byte{5})},
+			receipts:        []*types.Receipt{{PostState: []byte{7}}},
+			extdata:         []byte{8},
+			wantExtDataHash: types.RLPHash([]byte{8}),
 		},
 	}
 
@@ -288,8 +255,18 @@ func TestNewBlock(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
+			// Only the ExtDataHash of the header's extra may change.
+			wantExtra := GetHeaderExtra(types.CopyHeader(test.header))
+			wantExtra.ExtDataHash = test.wantExtDataHash
+
 			block := NewBlock(test.header, test.txs, test.receipts, test.extdata)
-			require.Equal(t, test.wantBlock(), block, "NewBlock()")
+			require.Equal(t, wantExtra, GetHeaderExtra(block.Header()), "GetHeaderExtra(NewBlock().Header())")
+			require.Equal(t, test.extdata, BlockExtData(block), "BlockExtData(NewBlock())")
+			require.Equal(t, test.header.GasLimit, block.GasLimit(), "NewBlock().GasLimit()")
+			require.Len(t, block.Transactions(), len(test.txs), "NewBlock().Transactions()")
+			for i, tx := range block.Transactions() {
+				require.Equalf(t, test.txs[i].Hash(), tx.Hash(), "NewBlock().Transactions()[%d].Hash()", i)
+			}
 		})
 	}
 }

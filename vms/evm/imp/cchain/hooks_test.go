@@ -22,33 +22,6 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/imp/dynamic"
 )
 
-func TestDelayExponent(t *testing.T) {
-	tests := []struct {
-		name   string
-		header *types.Header
-		want   dynamic.DelayExponent
-	}{
-		{
-			name: "header_carries_excess",
-			header: customtypes.WithHeaderExtra(
-				&types.Header{},
-				&customtypes.HeaderExtra{MinDelayExcess: new(dynamic.DelayExponent(42))},
-			),
-			want: dynamic.DelayExponent(42),
-		},
-		{
-			name:   "no_field_defaults_to_initial",
-			header: &types.Header{},
-			want:   dynamic.InitialDelayExponent,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, delayExponent(tt.header), "delayExponent()")
-		})
-	}
-}
-
 func TestAncestorInputIDs(t *testing.T) {
 	var (
 		w       = newWallet(txtest.NewKey(t), snowtest.Context(t, snowtest.CChainID), nil)

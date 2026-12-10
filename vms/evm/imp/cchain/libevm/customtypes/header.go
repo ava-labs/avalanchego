@@ -12,6 +12,7 @@ import (
 	"github.com/ava-labs/libevm/common/hexutil"
 	"github.com/ava-labs/libevm/rlp"
 
+	"github.com/ava-labs/avalanchego/graft/evm/acp226"
 	"github.com/ava-labs/avalanchego/graft/evm/predicate"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/dynamic"
 
@@ -30,8 +31,7 @@ func WithHeaderExtra(h *ethtypes.Header, extra *HeaderExtra) *ethtypes.Header {
 	return h
 }
 
-
-var _ types.HeaderHooks = (*HeaderExtra)(nil)
+var _ ethtypes.HeaderHooks = (*HeaderExtra)(nil)
 
 // HeaderExtra is a struct that contains extra fields used by Avalanche
 // in the block header.
@@ -42,7 +42,7 @@ type HeaderExtra struct {
 	ExtDataGasUsed   *big.Int
 	BlockGasCost     *big.Int
 	TimeMilliseconds *uint64
-	MinDelayExcess   *dynamic.DelayExponent
+	MinDelayExcess   *acp226.DelayExcess
 	TargetExponent   *dynamic.TargetExponent
 	MinPriceExponent *dynamic.PriceExponent
 
@@ -260,7 +260,7 @@ func (h *HeaderSerializable) updateToExtras(extras *HeaderExtra) {
 	extras.ExtDataGasUsed = h.ExtDataGasUsed
 	extras.BlockGasCost = h.BlockGasCost
 	extras.TimeMilliseconds = h.TimeMilliseconds
-	extras.MinDelayExcess = (*dynamic.DelayExponent)(h.MinDelayExcess)
+	extras.MinDelayExcess = (*acp226.DelayExcess)(h.MinDelayExcess)
 	extras.TargetExponent = (*dynamic.TargetExponent)(h.TargetExponent)
 	extras.MinPriceExponent = (*dynamic.PriceExponent)(h.MinPriceExponent)
 	extras.SettledHeight = h.SettledHeight

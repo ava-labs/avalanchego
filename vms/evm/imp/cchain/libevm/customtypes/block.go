@@ -46,11 +46,6 @@ func (b *BlockBodyExtra) Copy() *BlockBodyExtra {
 }
 
 // BodyRLPFieldsForEncoding returns the fields that should be encoded
-// for the [Body] and [BlockBodyExtra].
-// Note the following fields are added (+) and removed (-) compared to geth:
-// - (-) [ethtypes.Body] `Withdrawals` field
-// - (+) [BlockBodyExtra] `Version` field
-// BodyRLPFieldsForEncoding returns the fields that should be encoded
 // for the [ethtypes.Body] and [BlockBodyExtra].
 // Note that in addition to the new `Version` and `ExtData` fields being copied, libevm's `Withdrawals` field is NOT copied.
 func (b *BlockBodyExtra) BodyRLPFieldsForEncoding(body *ethtypes.Body) *rlp.Fields {
@@ -119,11 +114,14 @@ func BlockTimeMilliseconds(b *ethtypes.Block) *uint64 {
 // CalcExtDataHash returns the hash a header commits to for its block's ext
 // data; nil and empty ext data hash identically.
 func CalcExtDataHash(extdata []byte) common.Hash {
+	if len(extdata) == 0 {
+		return EmptyExtDataHash
+	}
 	return ethtypes.RLPHash(extdata)
 }
 
 // EmptyExtDataHash is [CalcExtDataHash] of no ext data.
-var EmptyExtDataHash = CalcExtDataHash(nil)
+var EmptyExtDataHash = ethtypes.RLPHash([]byte(nil))
 
 // NewBlock builds a block whose header commits to `extdata` via
 // [HeaderExtra.ExtDataHash] and whose body carries it. The block keeps

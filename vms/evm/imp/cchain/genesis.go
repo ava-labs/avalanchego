@@ -20,6 +20,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/ava-labs/avalanchego/graft/coreth/precompile/contracts/warp"
+	"github.com/ava-labs/avalanchego/graft/evm/acp226"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/cparams"
@@ -256,7 +257,7 @@ func (g *genesis) block() (*types.Block, error) {
 
 	if r.Is(upgrade.Granite) {
 		headerExtra.TimeMilliseconds = new(g.Timestamp * 1000)
-		headerExtra.MinDelayExcess = new(dynamic.InitialDelayExponent)
+		headerExtra.MinDelayExcess = new(acp226.InitialDelayExcess)
 	}
 
 	if r.Is(upgrade.Helicon) {

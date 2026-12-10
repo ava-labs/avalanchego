@@ -52,6 +52,7 @@ go_library(
         "//database",
         "//database/prefixdb",
         "//graft/coreth/precompile/contracts/warp",
+        "//graft/evm/acp226",
         "//ids",
         "//network/p2p",
         "//network/p2p/acp118",

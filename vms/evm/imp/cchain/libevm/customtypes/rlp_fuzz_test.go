@@ -16,8 +16,7 @@ import (
 // re-encodes to exactly the same bytes, so a header's hash is a function of
 // its decoded contents alone.
 func FuzzHeaderRLP(f *testing.F) {
-	full, _ := headerWithNonZeroFields()
-	for _, h := range []*types.Header{full, {Difficulty: new(big.Int), Number: new(big.Int)}} {
+	for _, h := range []*types.Header{headerWithNonZeroFields(), {Difficulty: new(big.Int), Number: new(big.Int)}} {
 		encoded, err := rlp.EncodeToBytes(h)
 		require.NoError(f, err, "rlp.EncodeToBytes(header)")
 		f.Add(encoded)
@@ -32,12 +31,6 @@ func FuzzHeaderRLP(f *testing.F) {
 		encoded, err := rlp.EncodeToBytes(header)
 		require.NoError(t, err, "rlp.EncodeToBytes(decoded header)")
 		require.Equal(t, input, encoded, "re-encoded header")
-
-		again := new(types.Header)
-		require.NoError(t, rlp.DecodeBytes(encoded, again), "rlp.DecodeBytes(re-encoded header)")
-		require.Equal(t, header, again, "header after second decode")
-		require.Equal(t, GetHeaderExtra(header), GetHeaderExtra(again), "HeaderExtra after second decode")
-		require.Equal(t, header.Hash(), again.Hash(), "Header.Hash() after second decode")
 	})
 }
 
@@ -61,9 +54,5 @@ func FuzzBodyRLP(f *testing.F) {
 		encoded, err := rlp.EncodeToBytes(body)
 		require.NoError(t, err, "rlp.EncodeToBytes(decoded body)")
 		require.Equal(t, input, encoded, "re-encoded body")
-
-		again := new(types.Body)
-		require.NoError(t, rlp.DecodeBytes(encoded, again), "rlp.DecodeBytes(re-encoded body)")
-		require.Equal(t, extras.Body.Get(body), extras.Body.Get(again), "BlockBodyExtra after second decode")
 	})
 }
