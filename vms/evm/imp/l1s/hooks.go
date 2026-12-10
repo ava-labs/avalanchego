@@ -103,6 +103,10 @@ func (*hooks) GasConfigAfter(*types.Header) (gas.Gas, gastime.GasPriceConfig) {
 }
 
 func (*hooks) SettledBy(h *types.Header) *hook.Settled {
+	// The genesis block is always synchronous, even if it includes markers.
+	if h.Number.Sign() == 0 {
+		return nil
+	}
 	he := customtypes.GetHeaderExtra(h)
 	if he.SettledHeight == nil ||
 		he.SettledGasUnix == nil ||

@@ -162,7 +162,7 @@ func targetExponent(config *cparams.ChainConfig, h *types.Header) (dynamic.Targe
 	if te := customtypes.GetHeaderExtra(h).TargetExponent; te != nil {
 		return *te, nil
 	}
-	if !config.IsActive(upgrade.Fortuna, h.Time) || hook.IsGenesis(h) {
+	if !config.IsActive(upgrade.Fortuna, h.Time) || h.Number.Sign() == 0 {
 		return dynamic.InitialTargetExponent, nil
 	}
 
@@ -193,7 +193,7 @@ func (h *hooks) GasConfigAfter(header *types.Header) (gas.Gas, gastime.GasPriceC
 
 func (*hooks) SettledBy(h *types.Header) *hook.Settled {
 	// The genesis block is always synchronous, even if it includes markers.
-	if hook.IsGenesis(h) {
+	if h.Number.Sign() == 0 {
 		return nil
 	}
 	he := customtypes.GetHeaderExtra(h)

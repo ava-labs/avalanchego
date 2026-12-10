@@ -248,21 +248,21 @@ type Settled struct {
 	Excess       gas.Gas
 }
 
-// IsGenesis reports whether the header is that of the genesis block.
-func IsGenesis(hdr *types.Header) bool {
-	return hdr.Number.Sign() == 0
+// Self reports whether Settled represents a self-settling synchronous block.
+func (s *Settled) Self() bool {
+	return s == nil
 }
 
 // Synchronous reports whether the header is that of a synchronously executed
 // (pre-SAE) block.
 func Synchronous(h Points, hdr *types.Header) bool {
-	return h.SettledBy(hdr) == nil
+	return h.SettledBy(hdr).Self()
 }
 
 // SettledHeight returns the height of the last block settled by the header. A
 // synchronous block settles itself.
 func SettledHeight(h Points, hdr *types.Header) uint64 {
-	if s := h.SettledBy(hdr); s != nil {
+	if s := h.SettledBy(hdr); !s.Self() {
 		return s.Height
 	}
 	return hdr.Number.Uint64()
@@ -274,7 +274,7 @@ func SettledHeight(h Points, hdr *types.Header) uint64 {
 // synchronous header can not be passed as its own settler.
 func SettledGasTime(h Points, settled, settler *types.Header) (*gastime.Time, error) {
 	s := h.SettledBy(settler)
-	if s == nil {
+	if s.Self() {
 		return nil, errSynchronousSettler
 	}
 	target, cfg := h.GasConfigAfter(settled)
