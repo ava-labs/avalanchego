@@ -10,7 +10,7 @@ fi
 # the versions here should match those of the binaries installed in the nix dev shell
 
 ## ensure the correct version of "buf" is installed
-BUF_VERSION='1.70.0'
+BUF_VERSION='1.76.0'
 ACTUAL_BUF_VERSION=$(buf --version 2>/dev/null | cut -f2 -d' ' || echo "not found")
 if [[ "${ACTUAL_BUF_VERSION}" != "${BUF_VERSION}" ]]; then
   echo "buf version mismatch: expected ${BUF_VERSION}, got ${ACTUAL_BUF_VERSION}"
@@ -18,7 +18,7 @@ if [[ "${ACTUAL_BUF_VERSION}" != "${BUF_VERSION}" ]]; then
 fi
 
 ## ensure the correct version of "protoc-gen-go" is installed
-PROTOC_GEN_GO_VERSION='v1.36.11'
+PROTOC_GEN_GO_VERSION='v1.36.12'
 ACTUAL_PROTOC_GEN_GO_VERSION=$(protoc-gen-go --version 2>/dev/null | cut -f2 -d' ' || echo "not found")
 if [[ "${ACTUAL_PROTOC_GEN_GO_VERSION}" != "${PROTOC_GEN_GO_VERSION}" ]]; then
   echo "protoc-gen-go version mismatch: expected ${PROTOC_GEN_GO_VERSION}, got ${ACTUAL_PROTOC_GEN_GO_VERSION}"
