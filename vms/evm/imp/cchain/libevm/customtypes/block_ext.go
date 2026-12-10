@@ -65,7 +65,7 @@ func (b *BlockBodyExtra) BodyRLPFieldsForEncoding(body *ethtypes.Body) *rlp.Fiel
 }
 
 // BodyRLPFieldPointersForDecoding returns the fields that should be decoded to
-// for the [Body] and [BlockBodyExtra].
+// for the [ethtypes.Body] and [BlockBodyExtra].
 func (b *BlockBodyExtra) BodyRLPFieldPointersForDecoding(body *ethtypes.Body) *rlp.Fields {
 	return &rlp.Fields{
 		Required: []any{
