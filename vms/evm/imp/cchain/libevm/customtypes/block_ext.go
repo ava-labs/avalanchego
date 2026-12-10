@@ -50,7 +50,9 @@ func (b *BlockBodyExtra) Copy() *BlockBodyExtra {
 // Note the following fields are added (+) and removed (-) compared to geth:
 // - (-) [ethtypes.Body] `Withdrawals` field
 // - (+) [BlockBodyExtra] `Version` field
-// - (+) [BlockBodyExtra] `ExtData` field
+// BodyRLPFieldsForEncoding returns the fields that should be encoded
+// for the [ethtypes.Body] and [BlockBodyExtra].
+// Note that in addition to the new `Version` and `ExtData` fields being copied, libevm's `Withdrawals` field is NOT copied.
 func (b *BlockBodyExtra) BodyRLPFieldsForEncoding(body *ethtypes.Body) *rlp.Fields {
 	return &rlp.Fields{
 		Required: []any{
