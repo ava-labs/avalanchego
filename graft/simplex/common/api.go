@@ -179,7 +179,7 @@ type SignatureAggregator interface {
 	// In the case of PoS, this means at least two thirds of the st.
 	IsQuorum([]NodeID) bool
 
-	// AboveByzantineThreshold returns true if the given signers constitute a set that includes at least one non Byzantine node.
+	// AboveByzantineThreshold returns true if the given signers constitute a set that includes sufficient non-byzantine nodes.
 	AboveByzantineThreshold([]NodeID) bool
 }
 
@@ -264,11 +264,17 @@ func SortNodes(nodes Nodes) {
 	})
 }
 
+// Quorum returns the minimal weight Q such that any two sets of weight Q
+// intersect in more than F, where F = ⌊(N-1)/3⌋ is the maximal Byzantine weight.
+// That is, 2Q > N + F, so Q = ⌊(N + F) / 2⌋ + 1.
 func Quorum[N constraints.Integer](n N) N {
+	// N + F may overflow when N is close to the max value,
+	// so N and F are halved separately: ⌊(N + F) / 2⌋ = ⌊N/2⌋ + ⌊F/2⌋ + carry,
+	// where carry is 1 if both N and F are odd (two remainders of 1/2 add up to 1),
+	// and 0 otherwise.
 	f := (n - 1) / 3
-	// Obtained from the equation:
-	// Quorum * 2 = N + F + 1
-	return (n+f)/2 + 1
+	carry := n & f & 1
+	return n/2 + f/2 + carry + 1
 }
 
 func F(n int) int {
