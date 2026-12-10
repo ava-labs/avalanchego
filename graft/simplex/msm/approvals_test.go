@@ -19,12 +19,12 @@ func makeNodeID(seed byte) common.NodeID {
 	return n
 }
 
-func makeValidators(n int) NodeBLSMappings {
-	vdrs := make(NodeBLSMappings, n)
+func makeValidators(n int) NodePKMappings {
+	vdrs := make(NodePKMappings, n)
 	for i := 0; i < n; i++ {
-		vdrs[i] = NodeBLSMapping{
+		vdrs[i] = NodePKMapping{
 			NodeID: NewEncodedNodeID(makeNodeID(byte(i + 1))),
-			BLSKey: []byte{byte(i + 1)},
+			PubKey: []byte{byte(i + 1)},
 			Weight: 1,
 		}
 	}

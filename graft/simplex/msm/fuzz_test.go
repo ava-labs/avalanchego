@@ -158,15 +158,15 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	node2 := [20]byte{2}
 	node3 := [20]byte{3}
 
-	validatorSet1 := NodeBLSMappings{
-		{NodeID: EncodedNodeID{ShortID: node1}, BLSKey: []byte{1}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node2}, BLSKey: []byte{2}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node3}, BLSKey: []byte{3}, Weight: 1},
+	validatorSet1 := NodePKMappings{
+		{NodeID: EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{2}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{3}, Weight: 1},
 	}
-	validatorSet2 := NodeBLSMappings{
-		{NodeID: EncodedNodeID{ShortID: node1}, BLSKey: []byte{1}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node2}, BLSKey: []byte{4}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node3}, BLSKey: []byte{5}, Weight: 1},
+	validatorSet2 := NodePKMappings{
+		{NodeID: EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{4}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{5}, Weight: 1},
 	}
 
 	pChainHeight1 := uint64(100)
@@ -176,7 +176,7 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	// (see the comment in TestMSMFullEpochLifecycle).
 	startTime := time.Now().Truncate(time.Second)
 
-	getValidatorSet := func(height uint64) (NodeBLSMappings, error) {
+	getValidatorSet := func(height uint64) (NodePKMappings, error) {
 		if height >= pChainHeight2 {
 			return validatorSet2, nil
 		}

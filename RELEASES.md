@@ -1,14 +1,18 @@
 # Release Notes
 
-## Pending
+## [v1.15.5](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.5)
+
+### Features
+
+### APIs
 
 ### Configs
 
 - The `db-dir` and `chain-data-dir` flags are deprecated. Instead, use `data-dir`, which contains both `db/` and `chainData/` as subdirectories.
 
-## [v1.15.4](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.4)
+### Fixes
 
-### Features
+## [v1.15.4](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.4)
 
 ### APIs
 
@@ -19,8 +23,6 @@
   - `avm.getBalance`
   - `avm.getAllBalances`
   - `avm.getTxStatus`
-
-### Configs
 
 ### Fixes
 
