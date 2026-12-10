@@ -133,7 +133,7 @@ func waitForHeights(tc tests.TestContext, uri string, nodes []tmpnet.NodeURI) {
 	ctx := tc.DefaultContext()
 	var want heights
 	for _, node := range nodes {
-		h, err := fetchHeights(ctx, node.URI)
+		h, err := getHeights(ctx, node.URI)
 		require.NoError(tc, err)
 		want = heights{
 			p: max(want.p, h.p),
@@ -144,7 +144,7 @@ func waitForHeights(tc tests.TestContext, uri string, nodes []tmpnet.NodeURI) {
 
 	tc.Eventually(
 		func() bool {
-			got, err := fetchHeights(ctx, uri)
+			got, err := getHeights(ctx, uri)
 			require.NoError(tc, err)
 			return got.p >= want.p && got.x >= want.x && got.c >= want.c
 		},
@@ -156,27 +156,27 @@ func waitForHeights(tc tests.TestContext, uri string, nodes []tmpnet.NodeURI) {
 	)
 }
 
-// fetchHeights fetches the heights of the node at uri.
-func fetchHeights(ctx context.Context, uri string) (heights, error) {
+// getHeights fetches the heights of the node at uri.
+func getHeights(ctx context.Context, uri string) (heights, error) {
 	p, err := platformvm.NewClient(uri).GetHeight(ctx)
 	if err != nil {
-		return heights{}, fmt.Errorf("get P-Chain height: %w", err)
+		return heights{}, fmt.Errorf("getting P-Chain height: %w", err)
 	}
 
 	x, err := avm.NewClient(uri, "X").GetHeight(ctx)
 	if err != nil {
-		return heights{}, fmt.Errorf("get X-Chain height: %w", err)
+		return heights{}, fmt.Errorf("getting X-Chain height: %w", err)
 	}
 
 	ethClient, err := ethclient.DialContext(ctx, uri+"/ext/bc/C/rpc")
 	if err != nil {
-		return heights{}, fmt.Errorf("dial C-Chain: %w", err)
+		return heights{}, fmt.Errorf("dialing C-Chain: %w", err)
 	}
 	defer ethClient.Close()
 
 	c, err := ethClient.BlockNumber(ctx)
 	if err != nil {
-		return heights{}, fmt.Errorf("get C-Chain height: %w", err)
+		return heights{}, fmt.Errorf("getting C-Chain height: %w", err)
 	}
 
 	return heights{p: p, x: x, c: c}, nil
