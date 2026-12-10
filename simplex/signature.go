@@ -7,6 +7,7 @@ package simplex
 
 import (
 	"cmp"
+	"crypto/mldsa"
 	"errors"
 	"fmt"
 	"slices"
@@ -35,6 +36,9 @@ type KeyType uint8
 const (
 	KeyTypeUndefined KeyType = iota
 	KeyTypeBLS
+	KeyTypeMLDSA44
+	KeyTypeMLDSA65
+	KeyTypeMLDSA87
 )
 
 type EncodedPublicKey struct {
@@ -153,9 +157,34 @@ func verifyEncodedSignature(message2Verify []byte, encodedPK EncodedPublicKey, e
 	switch encodedPK.Type {
 	case KeyTypeBLS:
 		return verifyBLSSignature(message2Verify, encodedPK, encodedSig)
+	case KeyTypeMLDSA44, KeyTypeMLDSA65, KeyTypeMLDSA87:
+		return verifyMLDSASignature(encodedPK, message2Verify, encodedSig)
 	default:
 		return fmt.Errorf("%w: %d", errUnsupportedKeyType, encodedPK.Type)
 	}
+}
+
+func verifyMLDSASignature(encodedPK EncodedPublicKey, message2Verify []byte, encodedSig EncodedSignature) error {
+	var err error
+	var pk *mldsa.PublicKey
+	switch encodedPK.Type {
+	case KeyTypeMLDSA44:
+		pk, err = mldsa.NewPublicKey(mldsa.MLDSA44(), encodedPK.Bytes)
+	case KeyTypeMLDSA65:
+		pk, err = mldsa.NewPublicKey(mldsa.MLDSA65(), encodedPK.Bytes)
+	case KeyTypeMLDSA87:
+		pk, err = mldsa.NewPublicKey(mldsa.MLDSA87(), encodedPK.Bytes)
+	default:
+		return fmt.Errorf("%w: %d", errUnsupportedKeyType, encodedPK.Type)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", errInvalidPK, err)
+	}
+
+	if err := mldsa.Verify(pk, message2Verify, encodedSig.Bytes, nil); err != nil {
+		return errSignatureVerificationFailed
+	}
+	return nil
 }
 
 func verifyBLSSignature(message []byte, encodedPK EncodedPublicKey, encodedSig EncodedSignature) error {
