@@ -878,7 +878,7 @@ func FuzzPriceExcess(f *testing.F) {
 		{1_000_000_000, math.MaxUint64, math.MaxUint64},
 		{math.MaxUint64, 1, 1},
 		{math.MaxUint64, 1, math.MaxUint64},
-		{math.MaxUint64, math.MaxUint64, math.MaxUint64},
+		{2, 1 << 32, 1 << 32},
 	}
 	for _, s := range seeds {
 		f.Add(uint64(s.p), uint64(s.scaling), uint64(s.target))

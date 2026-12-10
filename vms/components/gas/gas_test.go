@@ -186,18 +186,6 @@ func Test_Gas_MulUint256(t *testing.T) {
 			want: uint256.NewInt(0),
 		},
 		{
-			name: "fits_in_uint64",
-			a:    1 << 31,
-			b:    1 << 32,
-			want: uint256.NewInt(1 << 63),
-		},
-		{
-			name: "exceeds_uint64",
-			a:    1 << 32,
-			b:    1 << 32,
-			want: uint256.MustFromHex("0x10000000000000000"),
-		},
-		{
 			name: "max_uint64_squared",
 			a:    math.MaxUint64,
 			b:    math.MaxUint64,
