@@ -58,30 +58,30 @@ run_download() {
     RUNNER_TEMP="${runner_temp}" \
     RUNNER_OS=Linux \
     RUNNER_ARCH=X64 \
-    TASK_VERSION=v3.48.0 \
+    TASK_VERSION=v3.53.1 \
     "${SETUP_TASK}" download
 }
 
 # Read the Task version that CI pins in tools/external/go.mod.
 VERSION="$("${SETUP_TASK}" version)"
-if [[ "${VERSION}" != v3.48.0 ]]; then
-  echo "expected pinned Task version v3.48.0, got ${VERSION}" >&2
+if [[ "${VERSION}" != v3.53.1 ]]; then
+  echo "expected pinned Task version v3.53.1, got ${VERSION}" >&2
   exit 1
 fi
 
 # Download and extract the release archive into the cache path.
-TASK_CHECKSUM="$(TASK_VERSION=v3.48.0 "${SETUP_TASK}" checksum task_linux_amd64.tar.gz)"
+TASK_CHECKSUM="$(TASK_VERSION=v3.53.1 "${SETUP_TASK}" checksum task_linux_amd64.tar.gz)"
 RUNNER_TEMP="${WORKDIR}/runner-temp"
 mkdir -p "${RUNNER_TEMP}"
 run_download "${RUNNER_TEMP}"
-TASK_PATH="${RUNNER_TEMP}/task/v3.48.0/Linux-X64/task"
+TASK_PATH="${RUNNER_TEMP}/task/v3.53.1/Linux-X64/task"
 if [[ ! -x "${TASK_PATH}" ]]; then
   echo "expected Task archive to contain an executable task binary" >&2
   exit 1
 fi
 
 # Return the directory that contains the extracted Task binary.
-RESOLVED_PATH="$(RUNNER_TEMP="${RUNNER_TEMP}" RUNNER_OS=Linux RUNNER_ARCH=X64 TASK_VERSION=v3.48.0 "${SETUP_TASK}" path)"
+RESOLVED_PATH="$(RUNNER_TEMP="${RUNNER_TEMP}" RUNNER_OS=Linux RUNNER_ARCH=X64 TASK_VERSION=v3.53.1 "${SETUP_TASK}" path)"
 if [[ "${RESOLVED_PATH}" != "${TASK_PATH%/task}" ]]; then
   echo "expected task path ${TASK_PATH%/task}, got ${RESOLVED_PATH}" >&2
   exit 1
@@ -109,7 +109,7 @@ if ! grep -q "checksum verification failed" "${WORKDIR}/stderr"; then
 fi
 
 # Reject a runner platform without a supported Task release mapping.
-if RUNNER_TEMP="${WORKDIR}/unsupported" RUNNER_OS=macOS RUNNER_ARCH=X64 TASK_VERSION=v3.48.0 \
+if RUNNER_TEMP="${WORKDIR}/unsupported" RUNNER_OS=macOS RUNNER_ARCH=X64 TASK_VERSION=v3.53.1 \
   "${SETUP_TASK}" download >"${WORKDIR}/stdout" 2>"${WORKDIR}/stderr"; then
   echo "expected unsupported platform to fail" >&2
   exit 1

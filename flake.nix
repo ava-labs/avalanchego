@@ -9,8 +9,8 @@
 
   # Flake inputs
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
-    # promtail is deprecated and is not provided by 26.05. Source promtail from 25.11
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+    # promtail is deprecated and is not provided by 26.11. Source promtail from 25.11
     # pending a switch to Grafana Alloy.
     # Tracking issue: https://github.com/ava-labs/avalanchego/issues/5550
     nixpkgs-promtail.url = "github:NixOS/nixpkgs/nixos-25.11";
@@ -23,7 +23,6 @@
       allSystems = [
         "x86_64-linux" # 64-bit Intel/AMD Linux
         "aarch64-linux" # 64-bit ARM Linux
-        "x86_64-darwin" # 64-bit Intel macOS
         "aarch64-darwin" # 64-bit ARM macOS
       ];
 
