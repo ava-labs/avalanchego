@@ -7,6 +7,8 @@ on:
 
 jobs:
   route_team_items:
+    # Fork and Dependabot PRs get a read-only GITHUB_TOKEN and no secrets, so writes would fail.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-24.04
     permissions:
       issues: write # Required for GITHUB_TOKEN to add the evm label to issues
