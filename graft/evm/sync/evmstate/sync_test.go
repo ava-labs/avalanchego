@@ -660,6 +660,8 @@ func TestSyncOverProtoLeafProtocol(t *testing.T) {
 	assertDBConsistency(t, root, clientDB, serverDB)
 }
 
+// TestResumeSyncSharedStorageTrie ensures that if any database writes fail,
+// the syncer can recover gracefully on restart.
 func TestResumeSyncSharedStorageTrie(t *testing.T) {
 	t.Parallel()
 	messagetest.ForEachCodec(t, func(c codec.Manager, leafReqType message.LeafsRequestType) {
@@ -689,7 +691,7 @@ func TestResumeSyncSharedStorageTrie(t *testing.T) {
 
 		// The exact db write where some values for a storage root are written is unknown.
 		for failAfter := range numWrites {
-			t.Run(fmt.Sprintf("failAfter=%d", failAfter), func(t *testing.T) {
+			t.Run(fmt.Sprintf("fail_after_%d", failAfter), func(t *testing.T) {
 				t.Parallel()
 
 				fdb := saetest.NewFlakyDB(memdb.New(), math.MaxInt)

@@ -33,7 +33,7 @@ type syncTask interface {
 
 	// callbacks used to form a LeafSyncTask
 	OnStart() (bool, error)
-	OnLeafs(ctx context.Context, db ethdb.Batch, keys, vals [][]byte) error
+	OnLeafs(ctx context.Context, batch ethdb.Batch, keys, vals [][]byte) error
 	OnFinish() error
 }
 

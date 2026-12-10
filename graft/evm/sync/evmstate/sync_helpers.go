@@ -39,11 +39,13 @@ func writeAccountStorageSnapshotFromTrie(batch ethdb.Batch, batchSize uint, acco
 }
 
 func writeBatchIfFull(batch ethdb.Batch, batchSize uint) error {
-	if batch.ValueSize() > int(batchSize) {
-		if err := batch.Write(); err != nil {
-			return err
-		}
-		batch.Reset()
+	if batch.ValueSize() < int(batchSize) {
+		return nil
 	}
+
+	if err := batch.Write(); err != nil {
+		return err
+	}
+	batch.Reset()
 	return nil
 }
