@@ -21,7 +21,9 @@ import (
 	"github.com/ava-labs/avalanchego/tests"
 	"github.com/ava-labs/avalanchego/tests/fixture/tmpnet"
 	"github.com/ava-labs/avalanchego/utils/crypto/secp256k1"
+	"github.com/ava-labs/avalanchego/vms/avm"
 	"github.com/ava-labs/avalanchego/vms/components/gas"
+	"github.com/ava-labs/avalanchego/vms/platformvm"
 	"github.com/ava-labs/avalanchego/vms/platformvm/txs/fee"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 	"github.com/ava-labs/avalanchego/wallet/chain/p/builder"
@@ -62,12 +64,27 @@ func NewWallet(tc tests.TestContext, keychain *secp256k1fx.Keychain, nodeURI tmp
 	return NewWalletWithConfig(tc, keychain, nodeURI, primary.WalletConfig{})
 }
 
-func NewWalletWithConfig(tc tests.TestContext, keychain *secp256k1fx.Keychain, nodeURI tmpnet.NodeURI, config primary.WalletConfig) *primary.Wallet {
+func NewWalletWithConfig(
+	tc tests.TestContext,
+	keychain *secp256k1fx.Keychain,
+	nodeURI tmpnet.NodeURI,
+	config primary.WalletConfig,
+) *primary.Wallet {
 	log := tc.Log()
 	log.Info("initializing a new wallet",
 		zap.Stringer("nodeID", nodeURI.NodeID),
 		zap.String("URI", nodeURI.URI),
 	)
+
+	// Specs in one process share a pre-funded key. A node that lags could give
+	// the wallet UTXOs that an earlier spec spent through another node.
+	//
+	// Antithesis has no e2e environment, so it skips this wait. That is safe
+	// only while Antithesis makes one wallet per key.
+	if te := GetEnv(tc); te != nil {
+		waitForHeights(tc, nodeURI.URI, te.GetNetwork().GetNodeURIs())
+	}
+
 	baseWallet, err := primary.MakeWallet(
 		tc.DefaultContext(),
 		nodeURI.URI,
@@ -98,6 +115,71 @@ func NewWalletWithConfig(tc tests.TestContext, keychain *secp256k1fx.Keychain, n
 	)
 	OutputWalletBalances(tc, wallet)
 	return wallet
+}
+
+// heights holds the chain heights of one node.
+type heights struct {
+	// p is the P-Chain last accepted height
+	p uint64
+	// x is the X-Chain last accepted height
+	x uint64
+	// c is the C-Chain last executed height, not the last accepted height.
+	c uint64
+}
+
+// waitForHeights waits until the node at uri reaches the highest heights of
+// nodes.
+func waitForHeights(tc tests.TestContext, uri string, nodes []tmpnet.NodeURI) {
+	ctx := tc.DefaultContext()
+	var want heights
+	for _, node := range nodes {
+		h, err := fetchHeights(ctx, node.URI)
+		require.NoError(tc, err)
+		want = heights{
+			p: max(want.p, h.p),
+			x: max(want.x, h.x),
+			c: max(want.c, h.c),
+		}
+	}
+
+	tc.Eventually(
+		func() bool {
+			got, err := fetchHeights(ctx, uri)
+			require.NoError(tc, err)
+			return got.p >= want.p && got.x >= want.x && got.c >= want.c
+		},
+		DefaultTimeout,
+		// Poll faster than DefaultPollingInterval, because this wait runs
+		// every time a spec makes a wallet.
+		10*time.Millisecond,
+		fmt.Sprintf("node at %s did not reach heights %+v", uri, want),
+	)
+}
+
+// fetchHeights fetches the heights of the node at uri.
+func fetchHeights(ctx context.Context, uri string) (heights, error) {
+	p, err := platformvm.NewClient(uri).GetHeight(ctx)
+	if err != nil {
+		return heights{}, fmt.Errorf("get P-Chain height: %w", err)
+	}
+
+	x, err := avm.NewClient(uri, "X").GetHeight(ctx)
+	if err != nil {
+		return heights{}, fmt.Errorf("get X-Chain height: %w", err)
+	}
+
+	ethClient, err := ethclient.DialContext(ctx, uri+"/ext/bc/C/rpc")
+	if err != nil {
+		return heights{}, fmt.Errorf("dial C-Chain: %w", err)
+	}
+	defer ethClient.Close()
+
+	c, err := ethClient.BlockNumber(ctx)
+	if err != nil {
+		return heights{}, fmt.Errorf("get C-Chain height: %w", err)
+	}
+
+	return heights{p: p, x: x, c: c}, nil
 }
 
 // OutputWalletBalances outputs the X-Chain and P-Chain balances of the provided wallet.
