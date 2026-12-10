@@ -378,6 +378,13 @@ func TestQCVerify(t *testing.T) {
 	require.NoError(t, fullQC.UnmarshalCanoto(buildQCWithBytes(t, configs, msg)))
 	sigs := fullQC.Signatures
 
+	mldsaSign, mldsaPK := newMLDSAKey(t, metadata.KeyTypeMLDSA44)
+	mldsaSigBytes, err := (&Signer{chainID: configs[0].Ctx.ChainID, networkID: configs[0].Ctx.NetworkID, sign: mldsaSign}).Sign(msg)
+	require.NoError(t, err)
+	var mldsaSig metadata.EncodedSignature
+	require.NoError(t, mldsaSig.UnmarshalCanoto(mldsaSigBytes))
+	mldsaSig.NodeID = sigs[0].NodeID
+
 	heavy := func(nodes common.Nodes, _ []metadata.EncodedSignature) { nodes[3].Weight = 97 }
 
 	for _, tt := range []struct {
@@ -411,8 +418,16 @@ func TestQCVerify(t *testing.T) {
 		{
 			name:    "signature type does not match key type",
 			signers: []int{0, 1, 2},
-			modify:  func(_ common.Nodes, sigs []metadata.EncodedSignature) { sigs[0].Type = 99 },
+			modify:  func(_ common.Nodes, sigs []metadata.EncodedSignature) { sigs[0].Type = metadata.KeyTypeMLDSA44 },
 			err:     errInvalidSignature,
+		},
+		{
+			name:    "mixed BLS and ML-DSA signatures",
+			signers: []int{0, 1, 2},
+			modify: func(nodes common.Nodes, sigs []metadata.EncodedSignature) {
+				nodes[0].PK = mldsaPK
+				sigs[0] = mldsaSig
+			},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
