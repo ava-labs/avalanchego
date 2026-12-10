@@ -5,6 +5,7 @@ package simplex
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -165,7 +166,11 @@ func (cs *CachedStorage) Index(ctx context.Context, block common.VerifiedBlock, 
 	cs.lock.Lock()
 	defer cs.lock.Unlock()
 
-	err := cs.Storage.Index(ctx, block, certificate)
+	parsed, ok := block.(*ParsedBlock)
+	if !ok {
+		return errors.New("Wrong block type expected when indexing")
+	}
+	err := cs.Storage.Index(ctx, parsed.StateMachineBlock, certificate)
 
 	if err == nil {
 		// We delete the block from the cache after it has been indexed because now that it is persisted,
@@ -276,8 +281,15 @@ func (bw *blockBuilderWaiter) BuildBlock(ctx context.Context, metadata common.Pr
 }
 
 type blockDeserializer struct {
-	vm VM
-	cs *CachedStorage
+	parser Parser
+	cs     *CachedStorage
+}
+
+func newBlockDeserializer(parser Parser, cs *CachedStorage) *blockDeserializer {
+	return &blockDeserializer{
+		parser: parser,
+		cs:     cs,
+	}
 }
 
 func (bd *blockDeserializer) DeserializeBlock(ctx context.Context, bytes []byte) (common.Block, error) {
@@ -288,7 +300,7 @@ func (bd *blockDeserializer) DeserializeBlock(ctx context.Context, bytes []byte)
 
 	var innerBlock common.VMBlock
 	if len(rawBlock.InnerBlockBytes) > 0 {
-		block, err := bd.vm.ParseBlock(ctx, rawBlock.InnerBlockBytes)
+		block, err := bd.parser.ParseBlock(ctx, rawBlock.InnerBlockBytes)
 		if err != nil {
 			return nil, err
 		}

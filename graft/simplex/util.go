@@ -4,6 +4,7 @@
 package simplex
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -111,7 +112,11 @@ func constructValidatorSetFromSealingBlock(bvd *metadata.BlockValidationDescript
 }
 
 func getLatestPlatformChainValidatorSet(platformChain PlatformChain) (metadata.NodeBLSMappings, error) {
-	height := platformChain.GetCurrentHeight()
+	height, err := platformChain.GetCurrentHeight(context.TODO())
+	if err != nil {
+		return nil, err
+	}
+
 	mappings, err := platformChain.GetValidatorSet(height)
 	return mappings, err
 }

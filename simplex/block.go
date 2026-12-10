@@ -138,7 +138,7 @@ func (bt *blockTracker) verifyAndTrackBlock(ctx context.Context, block *Block) e
 	return nil
 }
 
-// indexBlock calls accept on the block with the given digest, and reject on competing blocks.
+// indexBlock calls accept on the block with the given block id, and reject on competing blocks.
 func (bt *blockTracker) indexBlock(ctx context.Context, id ids.ID) error {
 	bt.lock.Lock()
 	defer bt.lock.Unlock()

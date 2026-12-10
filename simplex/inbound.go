@@ -20,7 +20,7 @@ var (
 	errInvalidSigner       = errors.New("invalid signer")
 )
 
-func emptyNotarizationMessageFromP2P(emptyNotarization *p2p.EmptyNotarization, qcDeserializer *QCDeserializer) (*common.Message, error) {
+func emptyNotarizationMessageFromP2P(emptyNotarization *p2p.EmptyNotarization, qcDeserializer common.QCDeserializer) (*common.Message, error) {
 	notarization, err := emptyNotarizationFromP2P(emptyNotarization, qcDeserializer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert empty notarization: %w", err)
@@ -31,7 +31,7 @@ func emptyNotarizationMessageFromP2P(emptyNotarization *p2p.EmptyNotarization, q
 	}, nil
 }
 
-func notarizationMessageFromP2P(notarization *p2p.QuorumCertificate, qcDeserializer *QCDeserializer) (*common.Message, error) {
+func notarizationMessageFromP2P(notarization *p2p.QuorumCertificate, qcDeserializer common.QCDeserializer) (*common.Message, error) {
 	note, err := notarizationFromP2P(notarization, qcDeserializer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert notarization: %w", err)
@@ -42,7 +42,7 @@ func notarizationMessageFromP2P(notarization *p2p.QuorumCertificate, qcDeseriali
 	}, nil
 }
 
-func finalizationMessageFromP2P(finalization *p2p.QuorumCertificate, qcDeserializer *QCDeserializer) (*common.Message, error) {
+func finalizationMessageFromP2P(finalization *p2p.QuorumCertificate, qcDeserializer common.QCDeserializer) (*common.Message, error) {
 	finalizationMsg, err := finalizationFromP2P(finalization, qcDeserializer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert finalization: %w", err)
@@ -53,7 +53,7 @@ func finalizationMessageFromP2P(finalization *p2p.QuorumCertificate, qcDeseriali
 	}, nil
 }
 
-func blockProposalFromP2P(ctx context.Context, blockProposal *p2p.BlockProposal, deserializer *vmBlockDeserializer) (*common.Message, error) {
+func blockProposalFromP2P(ctx context.Context, blockProposal *p2p.BlockProposal, deserializer common.BlockDeserializer) (*common.Message, error) {
 	if len(blockProposal.Block) == 0 {
 		return nil, errNilField
 	}
@@ -139,7 +139,7 @@ func replicationRequestFromP2P(replicationRequest *p2p.ReplicationRequest) *comm
 	}
 }
 
-func replicationResponseFromP2P(ctx context.Context, replicationResponse *p2p.ReplicationResponse, blockDeserializer *vmBlockDeserializer, qcDeserializer *QCDeserializer) (*common.Message, error) {
+func replicationResponseFromP2P(ctx context.Context, replicationResponse *p2p.ReplicationResponse, blockDeserializer common.BlockDeserializer, qcDeserializer common.QCDeserializer) (*common.Message, error) {
 	latestRound, err := maybeQuorumRoundFromP2P(ctx, replicationResponse.LatestRound, blockDeserializer, qcDeserializer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert latest round: %w", err)
@@ -319,7 +319,7 @@ func digestFromP2P(p2pDigest []byte) (common.Digest, error) {
 	return digest, nil
 }
 
-func quorumCertificateFromP2P(qcBytes []byte, qcDeserializer *QCDeserializer) (common.QuorumCertificate, error) {
+func quorumCertificateFromP2P(qcBytes []byte, qcDeserializer common.QCDeserializer) (common.QuorumCertificate, error) {
 	if qcBytes == nil {
 		return nil, errNilField
 	}
@@ -332,7 +332,7 @@ func quorumCertificateFromP2P(qcBytes []byte, qcDeserializer *QCDeserializer) (c
 	return simplexQC, nil
 }
 
-func notarizationFromP2P(notarization *p2p.QuorumCertificate, qcDeserializer *QCDeserializer) (*common.Notarization, error) {
+func notarizationFromP2P(notarization *p2p.QuorumCertificate, qcDeserializer common.QCDeserializer) (*common.Notarization, error) {
 	bh, err := p2pBlockHeaderToSimplexBlockHeader(notarization.BlockHeader)
 	if err != nil {
 		return nil, err
@@ -351,7 +351,7 @@ func notarizationFromP2P(notarization *p2p.QuorumCertificate, qcDeserializer *QC
 	}, nil
 }
 
-func emptyNotarizationFromP2P(emptyNotarization *p2p.EmptyNotarization, qcDeserializer *QCDeserializer) (*common.EmptyNotarization, error) {
+func emptyNotarizationFromP2P(emptyNotarization *p2p.EmptyNotarization, qcDeserializer common.QCDeserializer) (*common.EmptyNotarization, error) {
 	if emptyNotarization == nil {
 		return nil, errNilField
 	}
@@ -374,7 +374,7 @@ func emptyNotarizationFromP2P(emptyNotarization *p2p.EmptyNotarization, qcDeseri
 	}, nil
 }
 
-func finalizationFromP2P(finalization *p2p.QuorumCertificate, qcDeserializer *QCDeserializer) (*common.Finalization, error) {
+func finalizationFromP2P(finalization *p2p.QuorumCertificate, qcDeserializer common.QCDeserializer) (*common.Finalization, error) {
 	bh, err := p2pBlockHeaderToSimplexBlockHeader(finalization.BlockHeader)
 	if err != nil {
 		return nil, err
@@ -395,14 +395,14 @@ func finalizationFromP2P(finalization *p2p.QuorumCertificate, qcDeserializer *QC
 
 // maybeQuorumRoundFromP2P is equivalent to quorumRoundFromP2P, but does not
 // error when [qr] is nil.
-func maybeQuorumRoundFromP2P(ctx context.Context, qr *p2p.QuorumRound, blockDeserializer *vmBlockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
+func maybeQuorumRoundFromP2P(ctx context.Context, qr *p2p.QuorumRound, blockDeserializer common.BlockDeserializer, qcDeserializer common.QCDeserializer) (*common.QuorumRound, error) {
 	if qr == nil {
 		return nil, nil
 	}
 	return quorumRoundFromP2P(ctx, qr, blockDeserializer, qcDeserializer)
 }
 
-func quorumRoundFromP2P(ctx context.Context, qr *p2p.QuorumRound, blockDeserializer *vmBlockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
+func quorumRoundFromP2P(ctx context.Context, qr *p2p.QuorumRound, blockDeserializer common.BlockDeserializer, qcDeserializer common.QCDeserializer) (*common.QuorumRound, error) {
 	if qr == nil {
 		return nil, errNilField
 	}

@@ -183,9 +183,9 @@ type Config struct {
 	// GetTime returns the current time.
 	GetTime func() time.Time
 	// GetPChainHeightForProposing returns the latest known P-chain height to be used when building a block.
-	GetPChainHeightForProposing func() uint64
+	GetPChainHeightForProposing func(context.Context) (uint64, error)
 	// GetPChainHeightForVerifying returns the latest known P-chain height to be used when verifying a block.
-	GetPChainHeightForVerifying func() uint64
+	GetPChainHeightForVerifying func(context.Context) (uint64, error)
 	// BlockBuilder builds new VM blocks.
 	BlockBuilder BlockBuilder
 	// Logger is used for logging state machine operations.

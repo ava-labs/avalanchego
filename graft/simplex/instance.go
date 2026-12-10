@@ -65,6 +65,7 @@ type Instance struct {
 	lock                       sync.Mutex
 	started                    bool
 	cs                         *CachedStorage
+	bd                         *blockDeserializer
 	transitionListener         *epochTransitionListener
 	wal                        *wal.GarbageCollectedWAL
 	msm                        *metadata.StateMachine
@@ -78,6 +79,7 @@ type Instance struct {
 
 func NewInstance(config Config) *Instance {
 	cs := NewCachedStorage(config.Storage, config.LastNonSimplexInnerBlock.Height())
+
 	// Non-validators have no block builder, so they pass a nil approval handler:
 	// they broadcast approvals but do not need to record their own locally.
 	transitionListener := newEpochTransitionListener(
@@ -107,6 +109,7 @@ func NewInstance(config Config) *Instance {
 		epochChanges:       make(chan epochChange, 1),
 		cs:                 cs,
 		transitionListener: transitionListener,
+		bd:                 newBlockDeserializer(config.VM, cs),
 	}
 }
 
@@ -378,23 +381,6 @@ func (i *Instance) HandleMessage(msg *common.Message, from common.NodeID) error 
 		return nil
 	}
 
-	// We need to artificially wire the MSM and the cache to the block,
-	// in order to intercept the Verify() call.
-	switch {
-	case msg.BlockMessage != nil:
-		err := i.wireBlockMessage(msg)
-		if err != nil {
-			i.Config.Logger.Debug("Error wiring block message", zap.Error(err))
-			return nil
-		}
-	case msg.ReplicationResponse != nil:
-		err := i.wireReplicationResponse(msg)
-		if err != nil {
-			i.Config.Logger.Debug("Error wiring replication response message", zap.Error(err))
-			return nil
-		}
-	}
-
 	if i.e != nil {
 		return i.handleMessageForEpoch(msg, from)
 	}
@@ -432,57 +418,6 @@ func (i *Instance) handleMessageForEpoch(msg *common.Message, from common.NodeID
 	}
 
 	return i.e.HandleMessage(msg, from)
-}
-
-func (i *Instance) wireReplicationResponse(msg *common.Message) error {
-	resp := msg.ReplicationResponse
-	if resp.LatestRound != nil && resp.LatestRound.Block != nil {
-		block, err := i.wireBlock(resp.LatestRound.Block)
-		if err != nil {
-			return err
-		}
-		resp.LatestRound.Block = block
-	}
-	if resp.LatestSeq != nil && resp.LatestSeq.Block != nil {
-		block, err := i.wireBlock(resp.LatestSeq.Block)
-		if err != nil {
-			return err
-		}
-		resp.LatestSeq.Block = block
-	}
-	for j, datum := range resp.Data {
-		if datum.Block == nil {
-			continue
-		}
-		block, err := i.wireBlock(datum.Block)
-		if err != nil {
-			return err
-		}
-		resp.Data[j].Block = block
-	}
-	return nil
-}
-
-func (i *Instance) wireBlock(block common.Block) (common.Block, error) {
-	pb, isParsedBlock := block.(*ParsedBlock)
-	if !isParsedBlock {
-		return nil, fmt.Errorf("expected ParsedBlock, got %T", block)
-	}
-	block = &cachedBlock{
-		cache:       i.cs,
-		ParsedBlock: pb,
-	}
-	pb.msm = i.msm
-	return block, nil
-}
-
-func (i *Instance) wireBlockMessage(msg *common.Message) error {
-	block, err := i.wireBlock(msg.BlockMessage.Block)
-	if err != nil {
-		return err
-	}
-	msg.BlockMessage.Block = block
-	return nil
 }
 
 func (i *Instance) listenForEpochChanges() {
@@ -655,7 +590,7 @@ func (i *Instance) createEpochConfig(validators common.Nodes) (*epochConfig, err
 		Storage:                    instanceStorage,
 		Comm:                       comm,
 		BlockBuilder:               blockBuilder,
-		BlockDeserializer:          &blockDeserializer{vm: i.Config.VM, cs: i.cs},
+		BlockDeserializer:          i.bd,
 	}
 	return &epochConfig{
 		EpochConfig: ec,
@@ -706,4 +641,9 @@ func (i *Instance) onHigherSealingBlock(sealingBlock *common.QuorumRound) {
 
 	sealingInfo := sealingBlock.Block.SealingBlockInfo()
 	i.notifyEpochChange(epoch, sealingInfo.ValidatorSet)
+}
+
+// DeserializeBlock deserializes the block using the instance's block deserializer which also wires the block into the cache and the msm.
+func (i *Instance) DeserializeBlock(ctx context.Context, bytes []byte) (common.Block, error) {
+	return i.bd.DeserializeBlock(ctx, bytes)
 }

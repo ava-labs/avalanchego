@@ -15,6 +15,7 @@ import (
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/networking/sender"
 	"github.com/ava-labs/avalanchego/subnets"
+	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/set"
 
 	"github.com/ava-labs/avalanchego/graft/simplex"
@@ -22,57 +23,34 @@ import (
 )
 
 var (
-	_               simplex.Broadcaster = (*Comm)(nil)
-	_               simplex.Sender      = (*Comm)(nil)
+	_               simplex.Broadcaster = (*comm)(nil)
+	_               simplex.Sender      = (*comm)(nil)
 	errNodeNotFound                     = errors.New("node not found in the validator list")
 )
 
-type Comm struct {
-	logger   simplexcommon.Logger
-	subnetID ids.ID
-	chainID  ids.ID
-	// broadcastNodes are the nodes that should receive broadcast messages
-	broadcastNodes set.Set[ids.NodeID]
+type comm struct {
+	logger simplexcommon.Logger
+	ctx    SimplexChainContext
+
+	// connectedNodes are the nodes that should receive broadcast messages(all nodes connected to us)
+	connectedNodes set.Set[ids.NodeID]
 
 	// sender is used to send messages to other nodes
 	sender     sender.ExternalSender
 	msgBuilder message.OutboundMsgBuilder
 }
 
-func NewComm(config *Config) (*Comm, error) {
-	broadcastNodes := set.NewSet[ids.NodeID](len(config.Params.InitialValidators) - 1)
-
-	includesOurNodeID := false
-	// grab all the nodes that are validators for the subnet
-	for _, vd := range config.Params.InitialValidators {
-		if vd.NodeID == config.Ctx.NodeID {
-			includesOurNodeID = true
-			continue // skip our own node ID
-		}
-
-		broadcastNodes.Add(vd.NodeID)
+func NewComm(log logging.Logger, simplexContext SimplexChainContext, sender sender.ExternalSender, msgBuilder message.OutboundMsgBuilder) *comm {
+	return &comm{
+		ctx:            simplexContext,
+		connectedNodes: set.Set[ids.NodeID]{},
+		logger:         log,
+		sender:         sender,
+		msgBuilder:     msgBuilder,
 	}
-
-	if !includesOurNodeID {
-		config.Log.Warn("Our node is not a validator for the subnet",
-			zap.Stringer("nodeID", config.Ctx.NodeID),
-			zap.Stringer("chainID", config.Ctx.ChainID),
-			zap.Stringer("subnetID", config.Ctx.SubnetID),
-		)
-		return nil, fmt.Errorf("our %w: %s", errNodeNotFound, config.Ctx.NodeID)
-	}
-
-	return &Comm{
-		subnetID:       config.Ctx.SubnetID,
-		broadcastNodes: broadcastNodes,
-		logger:         config.Log,
-		sender:         config.Sender,
-		msgBuilder:     config.OutboundMsgBuilder,
-		chainID:        config.Ctx.ChainID,
-	}, nil
 }
 
-func (c *Comm) Send(msg *simplexcommon.Message, destination simplexcommon.NodeID) {
+func (c *comm) Send(msg *simplexcommon.Message, destination simplexcommon.NodeID) {
 	outboundMsg, err := c.simplexMessageToOutboundMessage(msg)
 	if err != nil {
 		c.logger.Error("Failed creating message", zap.Error(err))
@@ -90,21 +68,21 @@ func (c *Comm) Send(msg *simplexcommon.Message, destination simplexcommon.NodeID
 		return
 	}
 
-	c.sender.Send(outboundMsg, common.SendConfig{NodeIDs: set.Of(dest)}, c.subnetID, subnets.NoOpAllower)
+	c.sender.Send(outboundMsg, common.SendConfig{NodeIDs: set.Of(dest)}, c.ctx.SubnetID, subnets.NoOpAllower)
 }
 
-func (c *Comm) Broadcast(msg *simplexcommon.Message) {
+func (c *comm) Broadcast(msg *simplexcommon.Message) {
 	outboundMsg, err := c.simplexMessageToOutboundMessage(msg)
 	if err != nil {
 		c.logger.Error("Failed creating message", zap.Error(err))
 		return
 	}
 
-	c.sender.Send(outboundMsg, common.SendConfig{NodeIDs: c.broadcastNodes}, c.subnetID, subnets.NoOpAllower)
+	c.sender.Send(outboundMsg, common.SendConfig{NodeIDs: c.connectedNodes}, c.ctx.SubnetID, subnets.NoOpAllower)
 }
 
-func (c *Comm) simplexMessageToOutboundMessage(msg *simplexcommon.Message) (*message.OutboundMessage, error) {
-	simplexMsg, err := simplexMessageToP2P(c.chainID, msg)
+func (c *comm) simplexMessageToOutboundMessage(msg *simplexcommon.Message) (*message.OutboundMessage, error) {
+	simplexMsg, err := simplexMessageToP2P(c.ctx.ChainID, msg)
 	if err != nil {
 		return nil, err
 	}
@@ -141,4 +119,15 @@ func simplexMessageToP2P(chainID ids.ID, msg *simplexcommon.Message) (*p2p.Simpl
 	default:
 		return nil, fmt.Errorf("unknown message type: %+v", msg)
 	}
+}
+
+func (c *comm) connected(nodeID ids.NodeID) {
+	if c.ctx.NodeID == nodeID {
+		return
+	}
+	c.connectedNodes.Add(nodeID)
+}
+
+func (c *comm) disconnected(nodeID ids.NodeID) {
+	c.connectedNodes.Remove(nodeID)
 }

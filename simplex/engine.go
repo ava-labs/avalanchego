@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
+	"sync"
 
 	"go.uber.org/zap"
 
@@ -16,11 +16,14 @@ import (
 	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/version"
+	"github.com/ava-labs/avalanchego/vms/proposervm/acp181"
+	"github.com/ava-labs/avalanchego/vms/proposervm/block"
 
 	simplexcommon "github.com/ava-labs/avalanchego/graft/simplex/common"
-	simplexparams "github.com/ava-labs/avalanchego/snow/consensus/simplex"
+	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 )
 
 var _ common.Engine = (*Engine)(nil)
@@ -47,63 +50,59 @@ type Engine struct {
 	validators.Connector
 	vm *vm
 
-	instance           *simplex.Instance
-	quorumDeserializer *QCDeserializer
-	logger             logging.Logger
+	instance *simplex.Instance
+	comm     *comm
+	crypto   simplex.CryptoOps
+	logger   logging.Logger
 
-	// tickInterval time.Duration
-	// shutdown     chan struct{}
-	// shutdownOnce sync.Once
+	shutdown     chan struct{}
+	shutdownOnce sync.Once
 }
 
 // NewEngine creates a new simplex engine. The VM must be initialized before
 // calling this function.
 func NewEngine(ctx context.Context, config *Config) (*Engine, error) {
-	if config.Params == nil {
-		return nil, errNilSimplexParameters
-	}
-
-	signer, verifier, err := NewBLSAuth(config)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create BLS auth: %w", err)
-	}
-
-	return newEngineWithSignerVerifier(ctx, config, signer, verifier)
+	return newEngineWithSignerVerifier(ctx, config)
 }
 
-func newEngineWithSignerVerifier(ctx context.Context, config *Config, signer BLSSigner, verifier BLSVerifier) (*Engine, error) {
-	if config.Params == nil {
-		return nil, errNilSimplexParameters
+func newEngineWithSignerVerifier(ctx context.Context, config *Config) (*Engine, error) {
+	comm := NewComm(config.Log, config.Ctx, config.Sender, config.OutboundMsgBuilder)
+	vm := newVM(config.Log, config.VM)
+
+	genesisBlock, err := getGenesisBlock(ctx, config, vm.blockTracker)
+	if err != nil {
+		return nil, fmt.Errorf("Could not retrieve genesis block %w", err)
 	}
 
-	comm, err := NewComm(config)
+	crypto := &tmpCryptoOps{}
+	storage, err := newStorage(ctx, config, crypto, vm.blockTracker)
 	if err != nil {
 		return nil, err
 	}
 
-	vm := newVM(config.Log, config.VM)
-
-	qcDeserializer := &QCDeserializer{
-		verifier: &verifier,
+	wals, err := getWALs(config.WalDirectory)
+	if err != nil {
+		return nil, err
 	}
 
-	genesisBlock, err := getGenesisBlock(ctx, config, vm.blockTracker)
-
 	instanceConfig := simplex.Config{
+		ID: simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID),
+
+		LastNonSimplexInnerBlock: genesisBlock,
+		ParameterConfig:          config.Params,
+		PlatformChain:            newPlatformChain(config.Ctx.SubnetID, config.State, config.Params.InitialValidators, config.PChainProgressWaiter),
+
 		Broadcaster: comm,
 		Sender:      comm,
 
-		LastNonSimplexInnerBlock: genesisBlock,                                                        // TODO
-		ParameterConfig:          simplex.ParameterConfig{},                                           // TODO:
-		PlatformChain:            newPlatformChain(config.Ctx.SubnetID, state, genesis, pchainWaiter), // TODO
-		CryptoOps:                nil,
-		WalCreator:               nil,
-		Storage:                  nil,
-		Logger:                   config.Log,
-		WALs:                     nil,
-		VM:                       vm,
-		ICMETransition:           nil,
-		ID:                       simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID),
+		CryptoOps:  crypto,
+		WalCreator: newWALCreator(config.WalDirectory),
+
+		Storage:        storage,
+		Logger:         config.Log,
+		WALs:           wals,
+		VM:             vm,
+		ICMETransition: newICMEpochTransition(config.UpgradeConfig),
 	}
 
 	return &Engine{
@@ -120,113 +119,16 @@ func newEngineWithSignerVerifier(ctx context.Context, config *Config, signer BLS
 		Connector:                   config.VM,
 		vm:                          vm,
 
-		instance:           simplex.NewInstance(instanceConfig),
-		quorumDeserializer: qcDeserializer,
-		logger:             config.Log,
+		instance: simplex.NewInstance(instanceConfig),
+		crypto:   crypto,
+		logger:   config.Log,
 
-		// tickInterval: getTickInterval(config.Params),
-		// shutdown:     make(chan struct{}, 1),
+		shutdown: make(chan struct{}, 1),
 	}, nil
 }
 
-// qcDeserializer := &QCDeserializer{
-// 	verifier: &verifier,
-// }
-
-// comm, err := NewComm(config)
-// if err != nil {
-// 	return nil, err
-// }
-
-// bt := newBlockTracker(config.VM)
-
-// storage, err := newStorage(ctx, config, qcDeserializer, bt)
-// if err != nil {
-// 	return nil, err
-// }
-
-// if storage.NumBlocks() == 0 {
-// 	return nil, errors.New("storage has no blocks")
-// }
-
-// lastBlock, _, err := storage.Retrieve(storage.NumBlocks() - 1)
-// if err != nil {
-// 	return nil, fmt.Errorf("couldn't find last block at height %d: %w", storage.NumBlocks()-1, err)
-// }
-
-// simplexBlock, ok := lastBlock.(*Block)
-// if !ok {
-// 	return nil, fmt.Errorf("expected last block to be of type *Block but got %T", lastBlock)
-// }
-
-// // Initialize the blockTracker with the last block fetched from Storage.
-// bt.init(simplexBlock)
-
-// blockBuilder := &BlockBuilder{
-// 	vm:           config.VM,
-// 	blockTracker: bt,
-// 	log:          config.Log,
-// }
-
-// blockDeserializer := &blockDeserializer{
-// 	parser:       config.VM,
-// 	blockTracker: bt,
-// }
-
-// epochConfig := simplex.EpochConfig{
-// 	MaxProposalWait:    config.Params.MaxNetworkDelay,
-// 	MaxRebroadcastWait: config.Params.MaxRebroadcastWait,
-// 	QCDeserializer:     qcDeserializer,
-// 	Logger:             config.Log,
-// 	ID:                 simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID),
-// 	Signer:             &signer,
-// 	Verifier:           &verifier,
-// 	BlockDeserializer:  blockDeserializer,
-// 	SignatureAggregatorCreator: func([]simplexcommon.Node) simplexcommon.SignatureAggregator {
-// 		return &SignatureAggregator{verifier: &verifier}
-// 	},
-// 	Comm:               comm,
-// 	Storage:            storage,
-// 	WAL:                config.WAL,
-// 	BlockBuilder:       blockBuilder,
-// 	StartTime:          time.Now(),
-// 	ReplicationEnabled: true,
-// }
-
-func (e *Engine) Start(_ context.Context, _ uint32) error {
-	e.logger.Info(
-		"Starting simplex engine",
-		zap.Duration("TickInterval", e.tickInterval),
-		zap.Duration("MaxProposalWait", e.epoch.MaxProposalWait),
-		zap.Duration("MaxRebroadcastWait", e.epoch.MaxRebroadcastWait),
-	)
-	if err := e.epoch.Start(); err != nil {
-		return fmt.Errorf("failed to start simplex epoch: %w", err)
-	}
-
-	go e.tick()
-	return nil
-}
-
-// getTickInterval defines a reasonable tick interval for simplex to advance time.
-func getTickInterval(params *simplexparams.Parameters) time.Duration {
-	tick := min(int64(params.MaxNetworkDelay), int64(params.MaxRebroadcastWait)) / 10
-	return time.Duration(tick)
-}
-
-// tick periodically advances the engine's time.
-func (e *Engine) tick() {
-	ticker := time.NewTicker(e.tickInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case tick := <-ticker.C:
-			e.epoch.AdvanceTime(tick)
-		case <-e.shutdown:
-			return
-		}
-	}
+func (e *Engine) Start(ctx context.Context, _ uint32) error {
+	return e.instance.Start(ctx)
 }
 
 func (e *Engine) Simplex(ctx context.Context, nodeID ids.NodeID, msg *p2p.Simplex) error {
@@ -236,7 +138,7 @@ func (e *Engine) Simplex(ctx context.Context, nodeID ids.NodeID, msg *p2p.Simple
 		return nil
 	}
 
-	return e.epoch.HandleMessage(simplexMsg, simplexcommon.NodeIDFromAvalancheID(nodeID))
+	return e.instance.HandleMessage(simplexMsg, simplexcommon.NodeIDFromAvalancheID(nodeID))
 }
 
 func (e *Engine) p2pToSimplexMessage(ctx context.Context, msg *p2p.Simplex) (*simplexcommon.Message, error) {
@@ -246,23 +148,23 @@ func (e *Engine) p2pToSimplexMessage(ctx context.Context, msg *p2p.Simplex) (*si
 
 	switch {
 	case msg.GetBlockProposal() != nil:
-		return blockProposalFromP2P(ctx, msg.GetBlockProposal(), e.blockDeserializer)
+		return blockProposalFromP2P(ctx, msg.GetBlockProposal(), e.instance)
 	case msg.GetEmptyNotarization() != nil:
-		return emptyNotarizationMessageFromP2P(msg.GetEmptyNotarization(), e.quorumDeserializer)
+		return emptyNotarizationMessageFromP2P(msg.GetEmptyNotarization(), e.crypto)
 	case msg.GetVote() != nil:
 		return voteFromP2P(msg.GetVote())
 	case msg.GetEmptyVote() != nil:
 		return emptyVoteFromP2P(msg.GetEmptyVote())
 	case msg.GetNotarization() != nil:
-		return notarizationMessageFromP2P(msg.GetNotarization(), e.quorumDeserializer)
+		return notarizationMessageFromP2P(msg.GetNotarization(), e.crypto)
 	case msg.GetFinalizeVote() != nil:
 		return finalizeVoteFromP2P(msg.GetFinalizeVote())
 	case msg.GetFinalization() != nil:
-		return finalizationMessageFromP2P(msg.GetFinalization(), e.quorumDeserializer)
+		return finalizationMessageFromP2P(msg.GetFinalization(), e.crypto)
 	case msg.GetReplicationRequest() != nil:
 		return replicationRequestFromP2P(msg.GetReplicationRequest()), nil
 	case msg.GetReplicationResponse() != nil:
-		return replicationResponseFromP2P(ctx, msg.GetReplicationResponse(), e.blockDeserializer, e.quorumDeserializer)
+		return replicationResponseFromP2P(ctx, msg.GetReplicationResponse(), e.instance, e.crypto)
 	case msg.GetBlockDigestRequest() != nil:
 		return blockDigestRequestFromP2P(msg.GetBlockDigestRequest())
 	case msg.GetAuxiliaryInfo() != nil:
@@ -288,7 +190,7 @@ func (*Engine) Notify(_ context.Context, _ common.Message) error {
 }
 
 func (e *Engine) HealthCheck(ctx context.Context) (interface{}, error) {
-	vmIntf, vmErr := e.vm.HealthCheck(ctx)
+	vmIntf, vmErr := e.vm.vm.HealthCheck(ctx)
 	intf := map[string]interface{}{
 		"consensus": struct{}{},
 		"vm":        vmIntf,
@@ -299,19 +201,40 @@ func (e *Engine) HealthCheck(ctx context.Context) (interface{}, error) {
 
 func (e *Engine) Shutdown(_ context.Context) error {
 	e.shutdownOnce.Do(func() {
-		e.epoch.Stop()
-		e.logger.Info("Stopped simplex engine")
+		e.instance.Stop()
+		e.logger.Info("Stopped simplex instance")
 		close(e.shutdown)
 	})
 	return nil
 }
 
 func (e *Engine) Connected(ctx context.Context, nodeID ids.NodeID, v *version.Application) error {
-	e.comm.Connected(nodeID)
-	return e.vm.Connected(ctx, nodeID, v)
+	e.comm.connected(nodeID)
+	return e.vm.vm.Connected(ctx, nodeID, v)
 }
 
 func (e *Engine) Disconnected(ctx context.Context, nodeID ids.NodeID) error {
-	e.comm.Disconnected(nodeID)
-	return e.vm.Disconnected(ctx, nodeID)
+	e.comm.disconnected(nodeID)
+	return e.vm.vm.Disconnected(ctx, nodeID)
+}
+
+func newICMEpochTransition(upgrades upgrade.Config) metadata.ICMEpochTransition {
+	return func(input metadata.ICMEpochInput) metadata.ICMEpochInfo {
+		epoch := acp181.NewEpoch(
+			upgrades,
+			input.ParentPChainHeight,
+			block.Epoch{
+				PChainHeight: input.ParentEpoch.PChainEpochHeight,
+				Number:       input.ParentEpoch.EpochNumber,
+				StartTime:    int64(input.ParentEpoch.EpochStartTime),
+			},
+			input.ParentTimestamp,
+			input.ChildTimestamp,
+		)
+		return metadata.ICMEpochInfo{
+			PChainEpochHeight: epoch.PChainHeight,
+			EpochNumber:       epoch.Number,
+			EpochStartTime:    uint64(epoch.StartTime),
+		}
+	}
 }

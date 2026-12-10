@@ -5,6 +5,8 @@ package simplex
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
@@ -14,21 +16,38 @@ import (
 // DefaultWALGCInterval is the WALGCInterval used when none is configured.
 const DefaultWALGCInterval uint64 = 10_000
 
+var ErrInvalidParameters = errors.New("simplex parameters must be valid")
+
 type ParameterConfig struct {
+	InitialValidators []metadata.NodeBLSMapping `json:"initialValidators" yaml:"initialValidators"`
 	// WALMaxSizeBytes is the maximum size, in bytes, that a write-ahead log may reach
 	// before it is closed and a new one is started. Zero selects the default.
-	WALMaxSizeBytes int
+	WALMaxSizeBytes int `json:"walMaxSizeBytes" yaml:"walMaxSizeBytes"`
 	// MaxNetworkDelay is the assumed upper bound on the network delay for messages to be delivered.
-	MaxNetworkDelay time.Duration
+	MaxNetworkDelay time.Duration `json:"maxNetworkDelay" yaml:"maxNetworkDelay"`
 	// MaxRoundWindow is the maximum number of rounds that can be stored in memory.
-	MaxRoundWindow uint64
+	MaxRoundWindow uint64 `json:"maxRoundWindow" yaml:"maxRoundWindow"`
 	// WALGCInterval is the number of indexed blocks between WAL garbage collections.
 	// Defaults to DefaultWALGCInterval.
-	WALGCInterval uint64
+	WALGCInterval uint64 `json:"walGCInterval" yaml:"walGCInterval"`
 	// MaxBlacklistedRounds is the maximum number of rounds a node may remain blacklisted for.
 	// Changing it takes effect gradually, as each block may only move the value recorded in the chain by a single orbit.
 	// Defaults to DefaultMaxBlacklistedRounds
-	MaxBlacklistedRounds uint16
+	MaxBlacklistedRounds uint16 `json:"maxBlacklistedRounds" yaml:"maxBlacklistedRounds"`
+	// LastNonSimplexBlock is the height of the last non simplex block. If the network started with simplex consensus this should be 0, or empty.
+	LastNonSimplexBlock uint16 `json:"lastNonSimplexBlock" yaml:"lastNonSimplexBlock"`
+}
+
+func (p ParameterConfig) Verify() error {
+	if p.MaxNetworkDelay <= 0 {
+		return fmt.Errorf("%w: maxNetworkDelay must be positive", ErrInvalidParameters)
+	}
+	// TODO: we need to validate InitialValidators contains only unique nodes with valid keys.
+	// See: https://github.com/ava-labs/avalanchego/issues/5023
+	if len(p.InitialValidators) == 0 {
+		return fmt.Errorf("%w: initialValidators must be non-empty", ErrInvalidParameters)
+	}
+	return nil
 }
 
 // PlatformChain is an interface that abstracts the interaction with the P-chain.
@@ -56,16 +75,20 @@ type Sender interface {
 	Send(msg *common.Message, destination common.NodeID)
 }
 
+type Parser interface {
+	// ParseBlock parses the given block bytes into a VMBlock.
+	ParseBlock(context.Context, []byte) (common.VMBlock, error)
+}
+
 type VM interface {
+	Parser
+
 	// BuildBlock builds a block given the current context and the P-chain height.
 	BuildBlock(ctx context.Context, pChainHeight uint64) (common.VMBlock, error)
 
 	// WaitForPendingBlock returns when either the given context is cancelled,
 	// or when the VM signals that a block should be built.
 	WaitForPendingBlock(ctx context.Context)
-
-	// ParseBlock parses the given block bytes into a VMBlock.
-	ParseBlock(context.Context, []byte) (common.VMBlock, error)
 }
 
 type Storage interface {
@@ -78,10 +101,12 @@ type Storage interface {
 	NumBlocks() uint64
 
 	// Index indexes the given block and finalization in the storage.
-	Index(ctx context.Context, block common.VerifiedBlock, certificate common.Finalization) error
+	Index(ctx context.Context, block metadata.StateMachineBlock, certificate common.Finalization) error
 }
 
 type CryptoOps interface {
+	common.QCDeserializer
+
 	// Sign signs the given message.
 	Sign(message []byte) (common.SignatureBytes, error)
 	// AggregateKeys combines the given public keys into a single aggregated public key.
@@ -90,6 +115,4 @@ type CryptoOps interface {
 	VerifySignature(message []byte, signature common.SignatureBytes, publicKey common.PublicKeyBytes) error
 	// CreateSignatureAggregator creates a new signature aggregator for the given nodes.
 	CreateSignatureAggregator([]common.Node) common.SignatureAggregator
-	// DeserializeQuorumCertificate deserializes the given bytes into a QuorumCertificate.
-	DeserializeQuorumCertificate(bytes []byte) (common.QuorumCertificate, error)
 }

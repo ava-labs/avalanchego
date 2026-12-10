@@ -48,6 +48,7 @@ type GarbageCollectedWAL struct {
 // It takes in a list of existing WALs to load, a Creator to create new WALs,
 // a Reader to read the round of entries, and a maximum WAL size.
 // A new WAL is created when the given maximum WAL size of a WAL is reached.
+// TODO: the wals inserted must be done in order of creation, with the most recent wal being last.
 func NewGarbageCollectedWAL(WALs []DeletableWAL, creator Creator, reader Reader, maxWALSize int) (*GarbageCollectedWAL, error) {
 	wals := make([]garbageCollectedWAL, 0, len(WALs))
 	for _, wal := range WALs {

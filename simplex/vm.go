@@ -102,7 +102,7 @@ func backoff(ctx context.Context, backoff time.Duration) time.Duration {
 }
 
 func (v *vm) ParseBlock(ctx context.Context, bytes []byte) (common.VMBlock, error) {
-	vmblock, err := v.parser.ParseBlock(ctx, bytes)
+	vmblock, err := v.vm.ParseBlock(ctx, bytes)
 	if err != nil {
 		return nil, err
 	}

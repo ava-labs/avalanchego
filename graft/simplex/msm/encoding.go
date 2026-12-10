@@ -5,6 +5,7 @@ package metadata
 
 import (
 	"bytes"
+	"encoding/json"
 	"slices"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
@@ -195,9 +196,10 @@ func (smm *StateMachineMetadata) NextState() state {
 }
 
 type NodeBLSMapping struct {
-	NodeID EncodedNodeID `canoto:"value,1"`
-	BLSKey []byte        `canoto:"bytes,2"`
-	Weight uint64        `canoto:"uint,3"`
+	NodeID EncodedNodeID `canoto:"value,1" json:"nodeID" yaml:"nodeID"`
+	// BLSKey is the validator's public key, in the compressed public key format.
+	BLSKey []byte `canoto:"bytes,2" json:"blsKey" yaml:"blsKey"`
+	Weight uint64 `canoto:"uint,3" json:"weight" yaml:"weight"`
 
 	canotoData canotoData_NodeBLSMapping
 }
@@ -468,6 +470,33 @@ type EncodedNodeID struct {
 	LongID  [32]byte    `canoto:"fixed bytes,2"`
 
 	canotoData canotoData_EncodedNodeID
+}
+
+// encodedNodeIDJSON is the JSON representation of [EncodedNodeID].
+// LongID is represented as an [ids.ID] so that it is encoded as a string
+// rather than as an array of 32 numbers, and is omitted when empty.
+type encodedNodeIDJSON struct {
+	ShortID ids.ShortID `json:"shortID"`
+	LongID  ids.ID      `json:"longID,omitzero"`
+}
+
+func (nodeID EncodedNodeID) MarshalJSON() ([]byte, error) {
+	return json.Marshal(encodedNodeIDJSON{
+		ShortID: nodeID.ShortID,
+		LongID:  nodeID.LongID,
+	})
+}
+
+func (nodeID *EncodedNodeID) UnmarshalJSON(b []byte) error {
+	var v encodedNodeIDJSON
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*nodeID = EncodedNodeID{
+		ShortID: v.ShortID,
+		LongID:  v.LongID,
+	}
+	return nil
 }
 
 // NewEncodedNodeID converts a [common.NodeID] to its serializable form.
