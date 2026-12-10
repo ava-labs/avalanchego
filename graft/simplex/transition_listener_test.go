@@ -42,15 +42,15 @@ type stubAuxInfoApp struct {
 	generated  []byte
 }
 
-func (s *stubAuxInfoApp) IsLegalAppend(common.VersionID, metadata.NodeBLSMappings, [][]byte, []byte) error {
+func (s *stubAuxInfoApp) IsLegalAppend(common.VersionID, metadata.NodePKMappings, [][]byte, []byte) error {
 	return nil
 }
 
-func (s *stubAuxInfoApp) IsSufficient(common.VersionID, metadata.NodeBLSMappings, [][]byte) (bool, error) {
+func (s *stubAuxInfoApp) IsSufficient(common.VersionID, metadata.NodePKMappings, [][]byte) (bool, error) {
 	return s.sufficient, nil
 }
 
-func (s *stubAuxInfoApp) Generate(common.VersionID, metadata.NodeBLSMappings, [][]byte) ([]byte, error) {
+func (s *stubAuxInfoApp) Generate(common.VersionID, metadata.NodePKMappings, [][]byte) ([]byte, error) {
 	return s.generated, nil
 }
 
@@ -66,10 +66,10 @@ type listenerTestEnv struct {
 }
 
 // newListenerTestEnv builds a listener wired to the given next-epoch validator set and auxApp.
-func newListenerTestEnv(t *testing.T, nextEpochValidatorSet metadata.NodeBLSMappings, auxApp metadata.AuxiliaryInfoGenVerifier) *listenerTestEnv {
+func newListenerTestEnv(t *testing.T, nextEpochValidatorSet metadata.NodePKMappings, auxApp metadata.AuxiliaryInfoGenVerifier) *listenerTestEnv {
 	env := &listenerTestEnv{sender: &recordingSender{}}
 
-	getValidatorSet := func(uint64) (metadata.NodeBLSMappings, error) {
+	getValidatorSet := func(uint64) (metadata.NodePKMappings, error) {
 		return nextEpochValidatorSet, nil
 	}
 	getBlock := func(seq uint64, _ common.Digest) (metadata.StateMachineBlock, *common.Finalization, error) {
@@ -114,7 +114,7 @@ func newTransitionBlock(t *testing.T, nextPChainRef uint64) *ParsedBlock {
 
 func TestTransitionNotInValidatorSet(t *testing.T) {
 	// the next validator set does not contain our node
-	otherValidator := metadata.NodeBLSMappings{{NodeID: metadata.NewEncodedNodeID(ShortID(2)), Weight: 1}}
+	otherValidator := metadata.NodePKMappings{{NodeID: metadata.NewEncodedNodeID(ShortID(2)), Weight: 1}}
 	auxApp := &stubAuxInfoApp{sufficient: false, generated: []byte("more aux info")}
 	env := newListenerTestEnv(t, otherValidator, auxApp)
 
@@ -130,7 +130,7 @@ func TestTransitionNotInValidatorSet(t *testing.T) {
 func TestTransitionNotEnoughAuxiliary(t *testing.T) {
 	peer1 := ShortID(2)
 	peer2 := ShortID(3)
-	validatorSet := metadata.NodeBLSMappings{{NodeID: metadata.NewEncodedNodeID(testNodeID), Weight: 1}, {NodeID: metadata.NewEncodedNodeID(peer1), Weight: 1}, {NodeID: metadata.NewEncodedNodeID(peer2), Weight: 1}}
+	validatorSet := metadata.NodePKMappings{{NodeID: metadata.NewEncodedNodeID(testNodeID), Weight: 1}, {NodeID: metadata.NewEncodedNodeID(peer1), Weight: 1}, {NodeID: metadata.NewEncodedNodeID(peer2), Weight: 1}}
 	auxApp := &stubAuxInfoApp{sufficient: false, generated: []byte("more aux info")}
 	env := newListenerTestEnv(t, validatorSet, auxApp)
 
@@ -154,7 +154,7 @@ func TestTransitionSendsApproval(t *testing.T) {
 	const nextPChainRef = uint64(100)
 
 	peer := ShortID(2)
-	validatorSet := metadata.NodeBLSMappings{{NodeID: metadata.NewEncodedNodeID(testNodeID), Weight: 1}, {NodeID: metadata.NewEncodedNodeID(peer), Weight: 1}}
+	validatorSet := metadata.NodePKMappings{{NodeID: metadata.NewEncodedNodeID(testNodeID), Weight: 1}, {NodeID: metadata.NewEncodedNodeID(peer), Weight: 1}}
 	env := newListenerTestEnv(t, validatorSet, &stubAuxInfoApp{sufficient: true})
 
 	block := newTransitionBlock(t, nextPChainRef)
@@ -183,7 +183,7 @@ func TestTransitionSendsApproval(t *testing.T) {
 // transition, exactly like a validator does. Non-validators pass a nil handleApproval, so
 // nothing is recorded locally, but the auxiliary info is still sent.
 func TestNonValidatorContributesAuxiliaryInfo(t *testing.T) {
-	validatorSet := metadata.NodeBLSMappings{{NodeID: metadata.NewEncodedNodeID(testNodeID), Weight: 1}, {NodeID: metadata.NewEncodedNodeID(ShortID(2)), Weight: 1}}
+	validatorSet := metadata.NodePKMappings{{NodeID: metadata.NewEncodedNodeID(testNodeID), Weight: 1}, {NodeID: metadata.NewEncodedNodeID(ShortID(2)), Weight: 1}}
 	auxApp := &stubAuxInfoApp{sufficient: false, generated: []byte("non-validator aux")}
 	env := newListenerTestEnv(t, validatorSet, auxApp)
 
@@ -205,7 +205,7 @@ func TestNonValidatorContributesAuxiliaryInfo(t *testing.T) {
 func TestNonValidatorContributesApproval(t *testing.T) {
 	const nextPChainRef = uint64(100)
 
-	validatorSet := metadata.NodeBLSMappings{{NodeID: metadata.NewEncodedNodeID(testNodeID), Weight: 1}, {NodeID: metadata.NewEncodedNodeID(ShortID(2)), Weight: 1}}
+	validatorSet := metadata.NodePKMappings{{NodeID: metadata.NewEncodedNodeID(testNodeID), Weight: 1}, {NodeID: metadata.NewEncodedNodeID(ShortID(2)), Weight: 1}}
 	env := newListenerTestEnv(t, validatorSet, &stubAuxInfoApp{sufficient: true})
 
 	block := newTransitionBlock(t, nextPChainRef)

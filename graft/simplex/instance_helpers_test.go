@@ -83,7 +83,7 @@ type testPlatformChain struct {
 	// lock guards the sets, which the running instances read while a test installs new ones.
 	lock sync.Mutex
 	// validatorSetAtHeight maps a P-chain height to the validator set in force from it on.
-	validatorSetAtHeight map[uint64]metadata.NodeBLSMappings
+	validatorSetAtHeight map[uint64]metadata.NodePKMappings
 
 	height uint64
 	// heightChanged is closed and replaced on every advanceHeight, waking waiters
@@ -93,10 +93,10 @@ type testPlatformChain struct {
 
 // newTestPChain returns a P-chain holding only the genesis validator set, in force from
 // genesisPChainHeight on.
-func newTestPChain(genesisSet metadata.NodeBLSMappings) *testPlatformChain {
+func newTestPChain(genesisSet metadata.NodePKMappings) *testPlatformChain {
 	return &testPlatformChain{
 		genesisHeight: genesisPChainHeight,
-		validatorSetAtHeight: map[uint64]metadata.NodeBLSMappings{
+		validatorSetAtHeight: map[uint64]metadata.NodePKMappings{
 			genesisPChainHeight: genesisSet,
 		},
 		height:        genesisPChainHeight,
@@ -112,7 +112,7 @@ func (pc *testPlatformChain) currentHeight() uint64 {
 
 // GetValidatorSet grabs the validator set at `height`. If one does not directly exist at that height,
 // it returns validator set at the first height less than `height`.
-func (pc *testPlatformChain) GetValidatorSet(height uint64) (metadata.NodeBLSMappings, error) {
+func (pc *testPlatformChain) GetValidatorSet(height uint64) (metadata.NodePKMappings, error) {
 	pc.lock.Lock()
 	defer pc.lock.Unlock()
 
@@ -140,7 +140,7 @@ func (pc *testPlatformChain) GetValidatorSet(height uint64) (metadata.NodeBLSMap
 	return set, nil
 }
 
-func (pc *testPlatformChain) GenesisValidatorSet() metadata.NodeBLSMappings {
+func (pc *testPlatformChain) GenesisValidatorSet() metadata.NodePKMappings {
 	pc.lock.Lock()
 	defer pc.lock.Unlock()
 
@@ -175,7 +175,7 @@ func (pc *testPlatformChain) WaitForProgress(ctx context.Context, pChainHeight u
 	}
 }
 
-func (pc *testPlatformChain) setValidatorSetAt(height uint64, validatorSet metadata.NodeBLSMappings) {
+func (pc *testPlatformChain) setValidatorSetAt(height uint64, validatorSet metadata.NodePKMappings) {
 	pc.lock.Lock()
 	defer pc.lock.Unlock()
 
@@ -940,14 +940,14 @@ func (n *network) waitUntilSealingBlock(expectedValidatorSet common.Nodes) commo
 	}
 }
 
-// newNodeMapping creates a mapping with a nodeID, BLSKey and Weight with a given [id].
+// newNodeMapping creates a mapping with a nodeID, PubKey and Weight with a given [id].
 // id is passed as an int for consistent logs between runs.
-func newNodeMapping(id int) metadata.NodeBLSMapping {
+func newNodeMapping(id int) metadata.NodePKMapping {
 	avaID := [20]byte{byte(id)}
 
-	return metadata.NodeBLSMapping{
+	return metadata.NodePKMapping{
 		NodeID: metadata.EncodedNodeID{ShortID: avaID},
-		BLSKey: []byte{avaID[0], byte(id + 1)},
+		PubKey: []byte{avaID[0], byte(id + 1)},
 		Weight: 1,
 	}
 }

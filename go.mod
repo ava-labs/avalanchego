@@ -23,10 +23,10 @@ require (
 	github.com/StephenButtolph/canoto v0.20.0
 	github.com/antithesishq/antithesis-sdk-go v0.3.8
 	github.com/arr4n/shed v0.0.0-20260908170710-35e123a98127
-	github.com/ava-labs/avalanchego/graft/coreth v1.15.4
-	github.com/ava-labs/avalanchego/graft/evm v1.15.4
-	github.com/ava-labs/avalanchego/graft/simplex v1.15.4
-	github.com/ava-labs/avalanchego/graft/subnet-evm v1.15.4
+	github.com/ava-labs/avalanchego/graft/coreth v1.15.5
+	github.com/ava-labs/avalanchego/graft/evm v1.15.5
+	github.com/ava-labs/avalanchego/graft/simplex v1.15.5
+	github.com/ava-labs/avalanchego/graft/subnet-evm v1.15.5
 	github.com/ava-labs/firewood-go/ffi v0.9.1
 	github.com/ava-labs/libevm v1.13.15-0.20261111112450-a335c2ecf4df
 	github.com/btcsuite/btcd/btcutil v1.1.3

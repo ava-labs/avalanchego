@@ -122,7 +122,7 @@ func (smb *StateMachineBlock) SealingBlockInfo() *common.SealingBlockInfo {
 		nodes = append(nodes, common.Node{
 			Id:     vdr.NodeID.ToNodeID(),
 			Weight: vdr.Weight,
-			PK:     vdr.BLSKey,
+			PK:     vdr.PubKey,
 		})
 	}
 
