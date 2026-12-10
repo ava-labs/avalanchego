@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -706,5 +707,58 @@ func TestResumeSyncSharedStorageTrie(t *testing.T) {
 				testSync(t, syncTest{prepareForTest: prepare(clientDB)}, c, leafReqType)
 			})
 		}
+	})
+}
+
+// maxBatchDB records the size of the largest batch written to it.
+type maxBatchDB struct {
+	ethdb.Database
+
+	lock sync.Mutex
+	max  int
+}
+
+func (m *maxBatchDB) NewBatch() ethdb.Batch {
+	return &maxBatch{Batch: m.Database.NewBatch(), db: m}
+}
+
+type maxBatch struct {
+	ethdb.Batch
+	db *maxBatchDB
+}
+
+func (b *maxBatch) Write() error {
+	b.db.lock.Lock()
+	b.db.max = max(b.db.max, b.ValueSize())
+	b.db.lock.Unlock()
+	return b.Batch.Write()
+}
+
+// TestSharedStorageTrieBatchSize ensures that the largest batch written during
+// a sync does not grow with the number of accounts sharing a storage root.
+func TestSharedStorageTrieBatchSize(t *testing.T) {
+	t.Parallel()
+	messagetest.ForEachCodec(t, func(c codec.Manager, leafReqType message.LeafsRequestType) {
+		largestBatch := func(numSharing int) int {
+			r := rand.New(rand.NewSource(1))
+			serverDB := state.NewDatabase(rawdb.NewMemoryDatabase())
+			sharedRoot, _, _ := synctest.GenerateIndependentTrie(t, r, serverDB.TrieDB(), 500, common.HashLength)
+			root, _ := synctest.FillAccounts(t, r, serverDB, common.Hash{}, 20, func(_ *testing.T, index int, _ common.Address, account types.StateAccount, _ state.Trie) types.StateAccount {
+				if index < numSharing {
+					account.Root = sharedRoot
+				}
+				return account
+			})
+
+			db := &maxBatchDB{Database: rawdb.NewMemoryDatabase()}
+			testSync(t, syncTest{
+				prepareForTest: func(*testing.T, *rand.Rand) (state.Database, state.Database, common.Hash) {
+					return state.NewDatabase(db), serverDB, root
+				},
+			}, c, leafReqType)
+			return db.max
+		}
+
+		require.Equal(t, largestBatch(1), largestBatch(10), "largest batch with 1 vs 10 accounts sharing a storage root")
 	})
 }
