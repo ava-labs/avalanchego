@@ -4,6 +4,7 @@
 package simplex
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -84,7 +85,7 @@ func TestVerifier(t *testing.T) {
 			name:      "signature_type_mismatch",
 			expectErr: errInvalidSignature,
 			pk:        ownPK,
-			sig:       encodedSig(99, []byte{1}),
+			sig:       encodedSig(KeyTypeMLDSA44, []byte{1}),
 		},
 		{
 			name:      "undefined_signature_type",
@@ -116,6 +117,25 @@ func TestVerifier(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := verifier.VerifySignature(msg, tt.sig, tt.pk)
 			require.ErrorIs(t, err, tt.expectErr)
+		})
+	}
+}
+
+func TestVerifierMLDSA(t *testing.T) {
+	var verifier Verifier
+	msg := []byte("msg")
+
+	for _, keyType := range []KeyType{KeyTypeMLDSA44, KeyTypeMLDSA65, KeyTypeMLDSA87} {
+		t.Run(fmt.Sprint(keyType), func(t *testing.T) {
+			sign, pk := newMLDSAKey(t, keyType)
+			sig, err := (&Signer{sign: sign}).Sign(msg)
+			require.NoError(t, err)
+
+			require.NoError(t, verifier.VerifySignature(msg, sig, pk))
+			require.ErrorIs(t, verifier.VerifySignature([]byte("other msg"), sig, pk), errSignatureVerificationFailed)
+			require.ErrorIs(t, verifier.VerifySignature(msg, (&EncodedSignature{Type: keyType}).MarshalCanoto(), pk), errFailedToParseSignature)
+			malformedPK := (&EncodedPublicKey{Type: keyType, Bytes: []byte{1, 2, 3}}).MarshalCanoto()
+			require.ErrorIs(t, verifier.VerifySignature(msg, sig, malformedPK), errInvalidPK)
 		})
 	}
 }
