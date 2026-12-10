@@ -655,12 +655,12 @@ func TestUptimeTracker_Restart(t *testing.T) {
 		wantUptime time.Duration
 	}{
 		{
-			name:       "active validator",
+			name:       "active_validator",
 			isActive:   true,
 			wantUptime: end.Sub(start),
 		},
 		{
-			name:     "inactive validator",
+			name:     "inactive_validator",
 			isActive: false,
 		},
 	}

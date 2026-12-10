@@ -151,21 +151,14 @@ func (u *UptimeTracker) Sync(ctx context.Context) error {
 	return u.state.writeModifications()
 }
 
-// shouldBeOnline returns whether nodeID should be earning uptime
-func (u *UptimeTracker) shouldBeOnline(nodeID ids.NodeID) bool {
-	if !u.connectedPeers.Contains(nodeID) {
-		return false
-	}
-
-	v, ok := u.state.getValidatorByNodeID(nodeID)
-	return !ok || v.IsActive
-}
-
 // reconcile reports nodeID to the uptime manager as connected or disconnected
 // if its online status differs from what was last reported. It MUST be called
 // after any change to connectedPeers or to the validator state of nodeID.
 func (u *UptimeTracker) reconcile(nodeID ids.NodeID) error {
-	shouldBeOnline := u.shouldBeOnline(nodeID)
+	// A node is considered "online" if it connected and not an inactive validator.
+	v, isValidator := u.state.getValidatorByNodeID(nodeID)
+	shouldBeOnline := u.connectedPeers.Contains(nodeID) && (!isValidator || v.IsActive)
+
 	isOnline := u.online.Contains(nodeID)
 	switch {
 	case shouldBeOnline && !isOnline:
