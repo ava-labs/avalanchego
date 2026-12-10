@@ -73,8 +73,6 @@ same values used for the Primary Network, which are given [CLI Snow Parameters](
 | --snow-max-time-processing        | `snowParameters.maxItemProcessingTime`     |
 | --snow-avalanche-batch-size       | `snowParameters.batchSize`                 |
 | --snow-avalanche-num-parents      | `snowParameters.parentSize`                |
-| --simplex-max-network-delay       | `simplexParameters.maxNetworkDelay`        |
-| --simplex-max-rebroadcast-wait    | `simplexParameters.maxRebroadcastWait`     |
 
 ### Gossip Configs
 

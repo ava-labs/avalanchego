@@ -78,6 +78,8 @@ type Instance struct {
 }
 
 func NewInstance(config Config) *Instance {
+	maybeAssignDefaultConfig(&config)
+
 	cs := NewCachedStorage(config.Storage, config.LastNonSimplexInnerBlock.Height())
 
 	// Non-validators have no block builder, so they pass a nil approval handler:
@@ -99,10 +101,6 @@ func NewInstance(config Config) *Instance {
 		PlatformChain: config.PlatformChain,
 	}
 
-	if config.ParameterConfig.WALGCInterval == 0 {
-		config.ParameterConfig.WALGCInterval = DefaultWALGCInterval
-	}
-
 	return &Instance{
 		Config:             config,
 		stopCh:             make(chan struct{}),
@@ -110,6 +108,23 @@ func NewInstance(config Config) *Instance {
 		cs:                 cs,
 		transitionListener: transitionListener,
 		bd:                 newBlockDeserializer(config.VM, cs),
+	}
+}
+
+// maybeAssignDefaultConfig sets every unset (zero) parameter in [config] to its default.
+func maybeAssignDefaultConfig(config *Config) {
+	params := &config.ParameterConfig
+	if params.MaxNetworkDelay == 0 {
+		params.MaxNetworkDelay = DefaultMaxNetworkDelay
+	}
+	if params.MaxRoundWindow == 0 {
+		params.MaxRoundWindow = simplex.DefaultMaxRoundWindow
+	}
+	if params.MaxBlacklistedRounds == 0 {
+		params.MaxBlacklistedRounds = simplex.DefaultMaxBlacklistedRounds
+	}
+	if params.WALGCInterval == 0 {
+		params.WALGCInterval = DefaultWALGCInterval
 	}
 }
 

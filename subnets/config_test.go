@@ -9,8 +9,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/ava-labs/avalanchego/graft/simplex"
+	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/snow/consensus/simplex"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowball"
 	"github.com/ava-labs/avalanchego/utils/set"
 )
@@ -62,10 +64,13 @@ func TestValidParameters(t *testing.T) {
 		{
 			name: "valid simplex parameters",
 			s: Config{
-				SimplexParameters: &simplex.Parameters{
-					MaxNetworkDelay:    1 * time.Second,
-					MaxRebroadcastWait: 1 * time.Second,
-					InitialValidators:  []simplex.ValidatorInfo{{NodeID: ids.GenerateTestNodeID(), PublicKey: []byte{0x01}}},
+				SimplexParameters: &simplex.ParameterConfig{
+					MaxNetworkDelay: 1 * time.Second,
+					InitialValidators: []metadata.NodeBLSMapping{{
+						NodeID: metadata.NewEncodedNodeID(common.NodeIDFromAvalancheID(ids.GenerateTestNodeID())),
+						BLSKey: []byte{0x01},
+						Weight: 1,
+					}},
 				},
 				ValidatorOnly: false,
 			},
@@ -79,9 +84,8 @@ func TestValidParameters(t *testing.T) {
 		{
 			name: "invalid simplex parameters",
 			s: Config{
-				SimplexParameters: &simplex.Parameters{
-					MaxNetworkDelay:    -1,
-					MaxRebroadcastWait: -10,
+				SimplexParameters: &simplex.ParameterConfig{
+					MaxNetworkDelay: -1,
 				},
 			},
 			expectedErr: simplex.ErrInvalidParameters,
@@ -110,11 +114,11 @@ func TestValidConsensusConfiguration(t *testing.T) {
 		},
 		{
 			name:   "one set",
-			config: Config{SimplexParameters: &simplex.Parameters{}},
+			config: Config{SimplexParameters: &simplex.ParameterConfig{}},
 		},
 		{
 			name:    "two set",
-			config:  Config{SimplexParameters: &simplex.Parameters{}, SnowParameters: &snowball.Parameters{}},
+			config:  Config{SimplexParameters: &simplex.ParameterConfig{}, SnowParameters: &snowball.Parameters{}},
 			wantErr: ErrTooManyConsensusParameters,
 		},
 	}

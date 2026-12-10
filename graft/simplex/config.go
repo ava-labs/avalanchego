@@ -13,8 +13,12 @@ import (
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 )
 
-// DefaultWALGCInterval is the WALGCInterval used when none is configured.
-const DefaultWALGCInterval uint64 = 10_000
+const (
+	// DefaultWALGCInterval is the WALGCInterval used when none is configured.
+	DefaultWALGCInterval uint64 = 10_000
+	// DefaultMaxNetworkDelay is the MaxNetworkDelay used when none is configured.
+	DefaultMaxNetworkDelay = 5 * time.Second
+)
 
 var ErrInvalidParameters = errors.New("simplex parameters must be valid")
 
@@ -22,10 +26,12 @@ type ParameterConfig struct {
 	InitialValidators []metadata.NodeBLSMapping `json:"initialValidators" yaml:"initialValidators"`
 	// WALMaxSizeBytes is the maximum size, in bytes, that a write-ahead log may reach
 	// before it is closed and a new one is started. Zero selects the default.
-	WALMaxSizeBytes int `json:"walMaxSizeBytes" yaml:"walMaxSizeBytes"`
+	WALMaxSizeBytes uint64 `json:"walMaxSizeBytes" yaml:"walMaxSizeBytes"`
 	// MaxNetworkDelay is the assumed upper bound on the network delay for messages to be delivered.
+	// Must not be negative. Zero selects DefaultMaxNetworkDelay.
 	MaxNetworkDelay time.Duration `json:"maxNetworkDelay" yaml:"maxNetworkDelay"`
 	// MaxRoundWindow is the maximum number of rounds that can be stored in memory.
+	// Defaults to simplex.DefaultMaxRoundWindow.
 	MaxRoundWindow uint64 `json:"maxRoundWindow" yaml:"maxRoundWindow"`
 	// WALGCInterval is the number of indexed blocks between WAL garbage collections.
 	// Defaults to DefaultWALGCInterval.
@@ -35,12 +41,12 @@ type ParameterConfig struct {
 	// Defaults to DefaultMaxBlacklistedRounds
 	MaxBlacklistedRounds uint16 `json:"maxBlacklistedRounds" yaml:"maxBlacklistedRounds"`
 	// LastNonSimplexBlock is the height of the last non simplex block. If the network started with simplex consensus this should be 0, or empty.
-	LastNonSimplexBlock uint16 `json:"lastNonSimplexBlock" yaml:"lastNonSimplexBlock"`
+	LastNonSimplexBlock uint64 `json:"lastNonSimplexBlock" yaml:"lastNonSimplexBlock"`
 }
 
 func (p ParameterConfig) Verify() error {
-	if p.MaxNetworkDelay <= 0 {
-		return fmt.Errorf("%w: maxNetworkDelay must be positive", ErrInvalidParameters)
+	if p.MaxNetworkDelay < 0 {
+		return fmt.Errorf("%w: maxNetworkDelay must not be negative", ErrInvalidParameters)
 	}
 	// TODO: we need to validate InitialValidators contains only unique nodes with valid keys.
 	// See: https://github.com/ava-labs/avalanchego/issues/5023
