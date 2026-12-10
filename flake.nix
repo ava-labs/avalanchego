@@ -14,14 +14,10 @@
     # pending a switch to Grafana Alloy.
     # Tracking issue: https://github.com/ava-labs/avalanchego/issues/5550
     nixpkgs-promtail.url = "github:NixOS/nixpkgs/nixos-25.11";
-    # Task 3.48.0 from 26.05 does not build against the go.yaml.in/yaml/v4
-    # version that golangci-lint pulls in via gosec. Source Task 3.53.1 from 26.11.
-    # TODO: remove this input once nixpkgs is updated to nixos-26.11.
-    nixpkgs-task.url = "github:NixOS/nixpkgs/nixos-26.11";
   };
 
   # Flake outputs
-  outputs = { self, nixpkgs, nixpkgs-promtail, nixpkgs-task }:
+  outputs = { self, nixpkgs, nixpkgs-promtail }:
     let
       # Systems supported
       allSystems = [
@@ -35,12 +31,11 @@
       forAllSystems = f: nixpkgs.lib.genAttrs allSystems (system: f {
         pkgs = import nixpkgs { inherit system; };
         pkgsPromtail = import nixpkgs-promtail { inherit system; };
-        pkgsTask = import nixpkgs-task { inherit system; };
       });
     in
     {
       # Development environment output
-      devShells = forAllSystems ({ pkgs, pkgsPromtail, pkgsTask }: {
+      devShells = forAllSystems ({ pkgs, pkgsPromtail }: {
         default = pkgs.mkShell {
           # The Nix packages provided in the environment
           packages = with pkgs; [
@@ -50,7 +45,7 @@
             git
 
             # Task runner
-            pkgsTask.go-task
+            go-task
 
             # Local Go package
             (import ./nix/go { inherit pkgs; })

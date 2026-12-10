@@ -32,27 +32,10 @@
         "type": "github"
       }
     },
-    "nixpkgs-task": {
-      "locked": {
-        "lastModified": 1796465000,
-        "narHash": "sha256-XLk/3XG8HewsCup96zvoSelliDgIY5J/uQJTBHFRLLk=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "c8885d2a398f53541d10ffc942829889bb43c941",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "ref": "nixos-26.11",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
     "root": {
       "inputs": {
         "nixpkgs": "nixpkgs",
-        "nixpkgs-promtail": "nixpkgs-promtail",
-        "nixpkgs-task": "nixpkgs-task"
+        "nixpkgs-promtail": "nixpkgs-promtail"
       }
     }
   },
