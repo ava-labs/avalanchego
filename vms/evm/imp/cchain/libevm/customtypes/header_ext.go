@@ -117,7 +117,6 @@ func (h *HeaderExtra) DecodeJSON(eth *ethtypes.Header, input []byte) error {
 
 func (h *HeaderExtra) PostCopy(dst *ethtypes.Header) {
 	if h == nil {
-		WithHeaderExtra(dst, nil)
 		return
 	}
 	cp := &HeaderExtra{
