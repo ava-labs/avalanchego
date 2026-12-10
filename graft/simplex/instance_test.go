@@ -794,10 +794,10 @@ func TestValidatorSetsMetadataFromSnowman(t *testing.T) {
 			Seq:   uint64(i),
 		}
 		innerBlock := &testInnerBlock{Height_: uint64(i), TS: time.Now(), Payload: []byte{byte(i)}}
-		pb := &ParsedBlock{StateMachineBlock: metadata.StateMachineBlock{InnerBlock: innerBlock, Metadata: metadata.StateMachineMetadata{
+		smb := metadata.StateMachineBlock{InnerBlock: innerBlock, Metadata: metadata.StateMachineMetadata{
 			SimplexProtocolMetadata: md,
-		}}}
-		require.NoError(t, storage.Index(t.Context(), pb, common.Finalization{}))
+		}}
+		require.NoError(t, storage.Index(t.Context(), smb, common.Finalization{}))
 		lastBlock = innerBlock
 	}
 

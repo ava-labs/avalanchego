@@ -410,8 +410,8 @@ func TestMSMNormalOp(t *testing.T) {
 				tc.validatorSetRetriever.resultMap = map[uint64]NodeBLSMappings{
 					newPChainHeight: newValidatorSet,
 				}
-				sm.GetPChainHeightForProposing = func() uint64 { return newPChainHeight }
-				sm.GetPChainHeightForVerifying = func() uint64 { return newPChainHeight }
+				sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return newPChainHeight, nil }
+				sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) { return newPChainHeight, nil }
 			},
 			expectedPChainHeight:        newPChainHeight,
 			expectedNextPChainRefHeight: newPChainHeight,
@@ -428,8 +428,8 @@ func TestMSMNormalOp(t *testing.T) {
 				tc.validatorSetRetriever.resultMap = map[uint64]NodeBLSMappings{
 					newPChainHeight: newValidatorSet,
 				}
-				sm.GetPChainHeightForProposing = func() uint64 { return newPChainHeight }
-				sm.GetPChainHeightForVerifying = func() uint64 { return newPChainHeight }
+				sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return newPChainHeight, nil }
+				sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) { return newPChainHeight, nil }
 				tc.blockStore[simplexStartHeight].finalization = nil
 			},
 			expectedPChainHeight:        newPChainHeight,
@@ -533,11 +533,11 @@ func TestByzantinePChainHeightStallsHonestBuilders(t *testing.T) {
 	}
 
 	// The attacker proposes at the current P-chain height, the highest height verifiers accept.
-	attacker.GetPChainHeightForProposing = func() uint64 { return currentPChainHeight }
+	attacker.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return currentPChainHeight, nil }
 	// The honest builder proposes at the lagging minimum height.
-	honestBuilder.GetPChainHeightForProposing = func() uint64 { return minimumPChainHeight }
-	honestBuilder.GetPChainHeightForVerifying = func() uint64 { return currentPChainHeight }
-	verifier.GetPChainHeightForVerifying = func() uint64 { return currentPChainHeight }
+	honestBuilder.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return minimumPChainHeight, nil }
+	honestBuilder.GetPChainHeightForVerifying = func(context.Context) (uint64, error) { return currentPChainHeight, nil }
+	verifier.GetPChainHeightForVerifying = func(context.Context) (uint64, error) { return currentPChainHeight, nil }
 
 	lastBlock := chain[len(chain)-1]
 	blockTime := lastBlock.InnerBlock.Timestamp().Add(time.Second)
@@ -684,11 +684,11 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 			// getVerifyingPChainHeight stays ahead of it, modelling the more up-to-date height
 			// the verifier checks against.
 			const pChainHeightLag = uint64(50)
-			getProposingPChainHeight := func() uint64 {
-				return currentPChainHeight
+			getProposingPChainHeight := func(context.Context) (uint64, error) {
+				return currentPChainHeight, nil
 			}
-			getVerifyingPChainHeight := func() uint64 {
-				return currentPChainHeight + pChainHeightLag
+			getVerifyingPChainHeight := func(context.Context) (uint64, error) {
+				return currentPChainHeight + pChainHeightLag, nil
 			}
 
 			// Since we explicitly compare the built block with an expected value,
@@ -747,14 +747,14 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 			// Each one fails the test if it consults the P-chain height function it must not use,
 			// proving that building reads GetPChainHeightForProposing and verifying reads GetPChainHeightForVerifying.
 			sm.GetPChainHeightForProposing = getProposingPChainHeight
-			sm.GetPChainHeightForVerifying = func() uint64 {
+			sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) {
 				require.FailNow(t, "builder must not use GetPChainHeightForVerifying when proposing")
-				return 0
+				return 0, nil
 			}
 
-			smVerify.GetPChainHeightForProposing = func() uint64 {
+			smVerify.GetPChainHeightForProposing = func(context.Context) (uint64, error) {
 				require.FailNow(t, "verifier must not use GetPChainHeightForProposing when verifying")
-				return 0
+				return 0, nil
 			}
 			smVerify.GetPChainHeightForVerifying = getVerifyingPChainHeight
 
@@ -1278,7 +1278,7 @@ func TestVerifyNextPChainRefHeightNormal(t *testing.T) {
 				tt.setup(tc)
 			}
 
-			err := sm.verifyNextPChainRefHeightNormal(&StateMachineBlock{Metadata: prevMD}, tt.next)
+			err := sm.verifyNextPChainRefHeightNormal(context.Background(), &StateMachineBlock{Metadata: prevMD}, tt.next)
 			if tt.err == nil {
 				require.NoError(t, err)
 				return
@@ -1313,8 +1313,8 @@ func TestVerifyDoesNotInitializeApprovalStore(t *testing.T) {
 	lastBlock := chain[len(chain)-1]
 	blockTime := lastBlock.InnerBlock.Timestamp().Add(time.Second)
 	sm.GetTime = func() time.Time { return blockTime }
-	sm.GetPChainHeightForProposing = func() uint64 { return newPChainHeight }
-	sm.GetPChainHeightForVerifying = func() uint64 { return newPChainHeight }
+	sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return newPChainHeight, nil }
+	sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) { return newPChainHeight, nil }
 
 	md := lastBlock.Metadata.SimplexProtocolMetadata
 	md.Seq++
@@ -1849,8 +1849,8 @@ func TestVerifyCollectingApprovalsNotReady(t *testing.T) {
 		sm, tc := newStateMachine(t)
 		// Default app (AuxiliaryInfoGenVerifier) for newStateMachine has threshold 2
 		// so IsSufficient returns false: the aux info is not ready.
-		sm.GetPChainHeightForProposing = func() uint64 { return nextPChainRefHeight }
-		sm.GetPChainHeightForVerifying = func() uint64 { return nextPChainRefHeight }
+		sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return nextPChainRefHeight, nil }
+		sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) { return nextPChainRefHeight, nil }
 
 		// Parent block: epoch transition in progress (NextPChainReferenceHeight > 0),
 		// not yet sealed, so NextState() is stateBuildCollectingApprovals.
@@ -1933,8 +1933,8 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 	)
 
 	sm, tc := newStateMachine(t)
-	sm.GetPChainHeightForProposing = func() uint64 { return nextPChainRefHeight }
-	sm.GetPChainHeightForVerifying = func() uint64 { return nextPChainRefHeight }
+	sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return nextPChainRefHeight, nil }
+	sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) { return nextPChainRefHeight, nil }
 
 	// Deterministic votes so the built auxiliary info is predictable.
 	vote1 := []byte("vote-1")
@@ -2063,8 +2063,8 @@ func TestVerifyCollectingApprovalsRejectsIllegalAuxInfoBatch(t *testing.T) {
 	)
 
 	sm, tc := newStateMachine(t)
-	sm.GetPChainHeightForProposing = func() uint64 { return nextPChainRefHeight }
-	sm.GetPChainHeightForVerifying = func() uint64 { return nextPChainRefHeight }
+	sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return nextPChainRefHeight, nil }
+	sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) { return nextPChainRefHeight, nil }
 
 	validators := NodeBLSMappings{
 		{NodeID: NewEncodedNodeID(sm.MyNodeID), BLSKey: []byte{1}, Weight: 1},
@@ -2130,8 +2130,8 @@ func TestCollectingApprovalsAuxInfoVersionIDIsBackwardCompatible(t *testing.T) {
 	)
 
 	sm, tc := newStateMachine(t)
-	sm.GetPChainHeightForVerifying = func() uint64 { return nextPChainRefHeight }
-	sm.GetPChainHeightForProposing = func() uint64 { return nextPChainRefHeight }
+	sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) { return nextPChainRefHeight, nil }
+	sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return nextPChainRefHeight, nil }
 
 	// threshold 4 so the history never becomes sufficient across the three collecting blocks we
 	// build: every block collects a freshly received auxiliary vote (never approvals), giving one
@@ -2224,8 +2224,8 @@ func TestCollectingApprovalsIncludesMultipleAuxInfoMessages(t *testing.T) {
 	)
 
 	sm, tc := newStateMachine(t)
-	sm.GetPChainHeightForProposing = func() uint64 { return nextPChainRefHeight }
-	sm.GetPChainHeightForVerifying = func() uint64 { return nextPChainRefHeight }
+	sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return nextPChainRefHeight, nil }
+	sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) { return nextPChainRefHeight, nil }
 
 	// A high threshold keeps the history from ever becoming sufficient, so the block stays in the
 	// collecting-approvals state and carries the received auxiliary info instead of sealing.
@@ -2476,8 +2476,8 @@ func TestMSMWaitForPendingBlock(t *testing.T) {
 			sm.BlockBuilder = bb
 			sm.MaxBlockBuildingWaitTime = waitTime
 			if tt.pChainHeight != 0 {
-				sm.GetPChainHeightForProposing = func() uint64 { return tt.pChainHeight }
-				sm.GetPChainHeightForVerifying = func() uint64 { return tt.pChainHeight }
+				sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return tt.pChainHeight, nil }
+				sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) { return tt.pChainHeight, nil }
 			}
 			cfg.validatorSetRetriever.resultMap = tt.validatorSets
 			for seq, blk := range tt.blocks {
