@@ -169,8 +169,11 @@ type hookStub struct {
 	hook.Points
 }
 
-func (hookStub) SettledBy(hdr *types.Header) hook.Settled {
-	return hook.Settled{Height: settledHeightFor(hdr.Number.Uint64(), settleLag)}
+func (hookStub) SettledBy(hdr *types.Header) *hook.Settled {
+	if hdr.Number.Sign() == 0 {
+		return nil
+	}
+	return &hook.Settled{Height: settledHeightFor(hdr.Number.Uint64(), settleLag)}
 }
 
 // exportBuilder produces export txs with unique amounts so that each applied

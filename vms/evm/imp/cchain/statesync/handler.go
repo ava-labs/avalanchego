@@ -167,5 +167,5 @@ func (h *Handler) settledHeight(hash common.Hash, height uint64) (uint64, error)
 	if hdr == nil {
 		return 0, database.ErrNotFound
 	}
-	return h.hooks.SettledBy(hdr).Height, nil
+	return hook.SettledHeight(h.hooks, hdr), nil
 }
