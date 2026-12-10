@@ -855,8 +855,9 @@ func BenchmarkPriceExcess(b *testing.B) {
 	}
 	for _, bm := range benchmarks {
 		b.Run(bm.name, func(b *testing.B) {
+			k := excessScalingFactor(bm.target, bm.scaling)
 			for b.Loop() {
-				excessForPrice(bm.p, bm.scaling, bm.target)
+				excessForPrice(bm.p, &k)
 			}
 		})
 	}
@@ -892,15 +893,16 @@ func FuzzPriceExcess(f *testing.F) {
 			t.Skip("div by zero is undefined")
 		}
 
-		x := excessForPrice(p, scaling, target)
-		gotP := calculatePrice(x, scaling, target)
+		k := excessScalingFactor(target, scaling)
+		x := excessForPrice(p, &k)
+		gotP := calculatePrice(x, &k)
 		assert.LessOrEqual(t, gotP, p, "gotPrice <= wantPrice")
 
 		if gotP < p && x != math.MaxUint64 {
-			require.Greater(t, calculatePrice(x+1, scaling, target), p, "calculatePrice(x+1) > wantPrice")
+			require.Greater(t, calculatePrice(x+1, &k), p, "calculatePrice(x+1) > wantPrice")
 		}
 		if gotP == p && x != 0 {
-			require.Less(t, calculatePrice(x-1, scaling, target), p, "calculatePrice(x-1) < wantPrice")
+			require.Less(t, calculatePrice(x-1, &k), p, "calculatePrice(x-1) < wantPrice")
 		}
 	})
 }

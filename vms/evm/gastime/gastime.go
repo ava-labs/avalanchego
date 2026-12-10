@@ -45,7 +45,8 @@ type Time struct {
 // second.
 func New(at time.Time, target gas.Gas, startingPrice gas.Price, c GasPriceConfig) (*Time, error) {
 	target = clampTarget(target)
-	excess := excessForPrice(startingPrice, c.TargetToExcessScaling, target)
+	k := excessScalingFactor(target, c.TargetToExcessScaling)
+	excess := excessForPrice(startingPrice, &k)
 	return newFromExcess(at, target, excess, c)
 }
 
@@ -127,11 +128,22 @@ func (tm *Time) Excess() gas.Gas {
 }
 
 // Price returns the price of a unit of gas, i.e. the "base fee", determined by
-// [gas.CalculatePriceWithExcessConversion].
+// [gas.CalculatePriceUint256].
 func (tm *Time) Price() gas.Price {
-	p := calculatePrice(tm.excess, tm.config.TargetToExcessScaling, tm.target)
+	k := tm.excessScalingFactor()
+	p := calculatePrice(tm.excess, &k)
 	// When minPrice can't be represented by e^(x/k), p may be too low.
 	return max(tm.config.MinPrice, p)
+}
+
+// excessScalingFactor returns the K variable of ACP-103/176, i.e.
+// [GasPriceConfig.TargetToExcessScaling] * T.
+func (tm *Time) excessScalingFactor() uint256.Int {
+	return excessScalingFactor(tm.target, tm.config.TargetToExcessScaling)
+}
+
+func excessScalingFactor(target gas.Gas, scalingFactor gas.Gas) uint256.Int {
+	return target.MulUint256(scalingFactor)
 }
 
 // BaseFee is equivalent to [Time.Price], returning the result as a uint256 for

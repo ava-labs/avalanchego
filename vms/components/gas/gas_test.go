@@ -8,6 +8,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 )
 
@@ -172,6 +173,45 @@ func Test_Gas_SubOverTime(t *testing.T) {
 	}
 }
 
+func Test_Gas_MulUint256(t *testing.T) {
+	tests := []struct {
+		name string
+		a, b Gas
+		want *uint256.Int
+	}{
+		{
+			name: "zero",
+			a:    0,
+			b:    math.MaxUint64,
+			want: uint256.NewInt(0),
+		},
+		{
+			name: "fits_in_uint64",
+			a:    1 << 31,
+			b:    1 << 32,
+			want: uint256.NewInt(1 << 63),
+		},
+		{
+			name: "exceeds_uint64",
+			a:    1 << 32,
+			b:    1 << 32,
+			want: uint256.MustFromHex("0x10000000000000000"),
+		},
+		{
+			name: "max_uint64_squared",
+			a:    math.MaxUint64,
+			b:    math.MaxUint64,
+			want: uint256.MustFromHex("0xfffffffffffffffe0000000000000001"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.a.MulUint256(tt.b)
+			require.Equal(t, tt.want, &got)
+		})
+	}
+}
+
 func Test_CalculatePrice(t *testing.T) {
 	for _, test := range calculatePriceTests {
 		t.Run(fmt.Sprintf("%d*e^(%d/%d)=%d", test.minPrice, test.excess, test.excessConversionConstant, test.expected), func(t *testing.T) {
@@ -181,38 +221,66 @@ func Test_CalculatePrice(t *testing.T) {
 	}
 }
 
-func Test_CalculatePriceWithExcessConversion(t *testing.T) {
+func Test_CalculatePriceUint256(t *testing.T) {
 	tests := []struct {
-		name             string
-		minPrice         Price
-		excess           Gas
-		factor1, factor2 Gas
-		want             Price
+		name                     string
+		minPrice                 Price
+		excess                   Gas
+		excessConversionConstant uint256.Int
+		want                     Price
 	}{
 		{
-			name:     "denominator_2x_max_uint64",
-			minPrice: 10,
-			excess:   math.MaxUint64,
-			factor1:  2,
-			factor2:  math.MaxUint64,
-			want:     16, // floor(10 * e^0.5)
+			name:                     "max_uint64_plus_1",
+			minPrice:                 1_000_000_000,
+			excess:                   math.MaxUint64,
+			excessConversionConstant: Gas(1 << 32).MulUint256(1 << 32),
+			want:                     2_718_281_828, // floor(1e9 * e^(MaxUint64/(MaxUint64+1)))
 		},
 		{
-			name:     "denominator_4x_max_uint64",
-			minPrice: 10,
-			excess:   math.MaxUint64,
-			factor1:  math.MaxUint64,
-			factor2:  4,
-			want:     12, // floor(10 * e^0.25)
+			name:                     "2x_max_uint64",
+			minPrice:                 10,
+			excess:                   math.MaxUint64,
+			excessConversionConstant: Gas(2).MulUint256(math.MaxUint64),
+			want:                     16, // floor(10 * e^0.5)
+		},
+		{
+			name:                     "max_uint64_squared_large_min_price",
+			minPrice:                 math.MaxUint64 - 1,
+			excess:                   math.MaxUint64,
+			excessConversionConstant: Gas(math.MaxUint64).MulUint256(math.MaxUint64),
+			want:                     math.MaxUint64 - 1,
+		},
+		{
+			name:                     "overflow_returns_max_uint64",
+			minPrice:                 math.MaxUint64,
+			excess:                   math.MaxUint64,
+			excessConversionConstant: Gas(2).MulUint256(math.MaxUint64),
+			want:                     math.MaxUint64,
 		},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := CalculatePriceWithExcessConversion(tt.minPrice, tt.excess, tt.factor1, tt.factor2)
-			require.Equal(t, tt.want, got, "CalculatePriceWithExcessConversion(%d, %d, %d, %d)", tt.minPrice, tt.excess, tt.factor1, tt.factor2)
+			got := CalculatePriceUint256(tt.minPrice, tt.excess, &tt.excessConversionConstant)
+			require.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// FuzzCalculatePriceUint256 checks that widening the excess
+// conversion constant to a uint256 doesn't change the price for constants that
+// fit in a uint64.
+func FuzzCalculatePriceUint256(f *testing.F) {
+	for _, test := range calculatePriceTests {
+		f.Add(uint64(test.minPrice), uint64(test.excess), uint64(test.excessConversionConstant))
+	}
+	f.Fuzz(func(t *testing.T, minPrice, excess, excessConversionConstant uint64) {
+		if excessConversionConstant == 0 {
+			t.Skip("excess conversion constant must be non-zero")
+		}
+		want := CalculatePrice(Price(minPrice), Gas(excess), Gas(excessConversionConstant))
+		got := CalculatePriceUint256(Price(minPrice), Gas(excess), uint256.NewInt(excessConversionConstant))
+		require.Equal(t, want, got)
+	})
 }
 
 func Benchmark_CalculatePrice(b *testing.B) {
