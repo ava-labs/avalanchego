@@ -17,6 +17,7 @@ import (
 	"github.com/ava-labs/libevm/core/types"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -79,7 +80,20 @@ type proposal struct {
 // such as "127.0.0.1:9660" or "unix:///path/to/socket". It doesn't wait for
 // the builder to be reachable. [Client.Close] MUST be called.
 func New(target string, log logging.Logger) (*Client, error) {
-	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(target,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		// The default backoff grows to 2 minutes, during which blocks are
+		// built without the builder even once it is back.
+		grpc.WithConnectParams(grpc.ConnectParams{
+			Backoff: backoff.Config{
+				BaseDelay:  minReconnectDelay,
+				Multiplier: backoff.DefaultConfig.Multiplier,
+				Jitter:     backoff.DefaultConfig.Jitter,
+				MaxDelay:   maxReconnectDelay,
+			},
+			MinConnectTimeout: time.Second,
+		}),
+	)
 	if err != nil {
 		return nil, err
 	}
