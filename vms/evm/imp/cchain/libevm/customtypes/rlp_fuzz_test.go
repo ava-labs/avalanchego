@@ -1,0 +1,58 @@
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
+// See the file LICENSE for licensing terms.
+
+package customtypes
+
+import (
+	"math/big"
+	"testing"
+
+	"github.com/ava-labs/libevm/core/types"
+	"github.com/ava-labs/libevm/rlp"
+	"github.com/stretchr/testify/require"
+)
+
+// FuzzHeaderRLP checks that any byte string the header decoder accepts
+// re-encodes to exactly the same bytes, so a header's hash is a function of
+// its decoded contents alone.
+func FuzzHeaderRLP(f *testing.F) {
+	for _, h := range []*types.Header{headerWithNonZeroFields(), {Difficulty: new(big.Int), Number: new(big.Int)}} {
+		encoded, err := rlp.EncodeToBytes(h)
+		require.NoError(f, err, "rlp.EncodeToBytes(header)")
+		f.Add(encoded)
+	}
+
+	f.Fuzz(func(t *testing.T, input []byte) {
+		header := new(types.Header)
+		if err := rlp.DecodeBytes(input, header); err != nil {
+			return
+		}
+
+		encoded, err := rlp.EncodeToBytes(header)
+		require.NoError(t, err, "rlp.EncodeToBytes(decoded header)")
+		require.Equal(t, input, encoded, "re-encoded header")
+	})
+}
+
+// FuzzBodyRLP is the same property for block bodies, which carry the block
+// version and ExtData after the transactions and uncles.
+func FuzzBodyRLP(f *testing.F) {
+	block, _ := blockWithNonZeroFields()
+	body := block.Body()
+	encoded, err := rlp.EncodeToBytes(body)
+	require.NoError(f, err, "rlp.EncodeToBytes(body)")
+	f.Add(encoded)
+	f.Add([]byte{0xc4, 0xc0, 0xc0, 0x80, 0x80})       // empty body: [[], [], 0, ""]
+	f.Add([]byte{0xc4, 0xc0, 0xc3, 0xc0, 0x30, 0x30}) // uncle list holding an empty-list header; once decoded as [[], [], 0x30, "0"]
+
+	f.Fuzz(func(t *testing.T, input []byte) {
+		body := new(types.Body)
+		if err := rlp.DecodeBytes(input, body); err != nil {
+			return
+		}
+
+		encoded, err := rlp.EncodeToBytes(body)
+		require.NoError(t, err, "rlp.EncodeToBytes(decoded body)")
+		require.Equal(t, input, encoded, "re-encoded body")
+	})
+}

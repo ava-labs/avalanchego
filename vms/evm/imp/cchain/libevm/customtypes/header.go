@@ -24,17 +24,14 @@ func GetHeaderExtra(h *ethtypes.Header) *HeaderExtra {
 	return extras.Header.Get(h)
 }
 
-// SetHeaderExtra sets the given [HeaderExtra] on the [Header].
-func SetHeaderExtra(h *ethtypes.Header, extra *HeaderExtra) {
-	extras.Header.Set(h, extra)
-}
-
 // WithHeaderExtra sets the given [HeaderExtra] on the [Header]
 // and returns the [Header] for chaining.
 func WithHeaderExtra(h *ethtypes.Header, extra *HeaderExtra) *ethtypes.Header {
-	SetHeaderExtra(h, extra)
+	extras.Header.Set(h, extra)
 	return h
 }
+
+var _ ethtypes.HeaderHooks = (*HeaderExtra)(nil)
 
 // HeaderExtra is a struct that contains extra fields used by Avalanche
 // in the block header.
@@ -119,6 +116,9 @@ func (h *HeaderExtra) DecodeJSON(eth *ethtypes.Header, input []byte) error {
 }
 
 func (h *HeaderExtra) PostCopy(dst *ethtypes.Header) {
+	if h == nil {
+		return
+	}
 	cp := &HeaderExtra{
 		ExtDataHash: h.ExtDataHash,
 	}
@@ -160,7 +160,7 @@ func (h *HeaderExtra) PostCopy(dst *ethtypes.Header) {
 		v := *h.SettledExcess
 		cp.SettledExcess = &v
 	}
-	SetHeaderExtra(dst, cp)
+	WithHeaderExtra(dst, cp)
 }
 
 func (h *HeaderExtra) PostRPCMarshal(_ *ethtypes.Header, m map[string]any) {
@@ -269,9 +269,6 @@ func (h *HeaderSerializable) updateToExtras(extras *HeaderExtra) {
 	extras.SettledExcess = h.SettledExcess
 }
 
-// NOTE: both generators currently do not support type aliases.
-// We are using custom versions of these programs for now to support type aliases,
-// see https://github.com/ava-labs/coreth/pull/746#discussion_r1969673252
 //go:generate go tool gencodec -type HeaderSerializable -field-override headerMarshaling -out gen_header_serializable_json.go
 //go:generate go tool rlpgen -type HeaderSerializable -out gen_header_serializable_rlp.go
 
@@ -368,7 +365,7 @@ type headerMarshaling struct {
 
 // Hash returns the block hash of the header, which is simply the keccak256 hash of its
 // RLP encoding.
-// This function MUST be exported and is used in [HeaderSerializable.EncodeJSON] which is
+// This function MUST be exported and is used in [HeaderSerializable.MarshalJSON] which is
 // generated to the file gen_header_json.go.
 func (h *HeaderSerializable) Hash() common.Hash {
 	return ethtypes.RLPHash(h)
