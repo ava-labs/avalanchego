@@ -19,6 +19,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/logging/loggingtest"
+	"github.com/ava-labs/avalanchego/vms/evm/blocks"
 
 	snowcommon "github.com/ava-labs/avalanchego/snow/engine/common"
 )
@@ -318,4 +319,81 @@ func TestWaitForEventExternalBuilderReady(t *testing.T) {
 	ev, err := sut.WaitForEvent(ctx)
 	require.NoError(t, err, "WaitForEvent()")
 	require.Equal(t, snowcommon.PendingTxs, ev, "WaitForEvent()")
+}
+
+func TestPreparerRetries(t *testing.T) {
+	const attempts = 5
+	errTooEarly := errors.New("too early")
+
+	tests := []struct {
+		name string
+		// failures is how many calls fail before one succeeds.
+		failures int
+		want     int
+	}{
+		{name: "succeeds_at_once", failures: 0, want: 1},
+		{name: "succeeds_after_retries", failures: 2, want: 3},
+		{name: "gives_up", failures: attempts + 10, want: attempts},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := make(chan *blocks.Block, attempts+10)
+			var n int
+			p := startPreparer(func(parent *blocks.Block) error {
+				calls <- parent
+				n++
+				if n <= tt.failures {
+					return errTooEarly
+				}
+				return nil
+			}, time.Millisecond, attempts)
+
+			parent := &blocks.Block{}
+			p.set(parent)
+			for i := range tt.want {
+				select {
+				case got := <-calls:
+					require.Samef(t, parent, got, "prepare() call %d", i)
+				case <-time.After(5 * time.Second):
+					t.Fatalf("prepare() called %d times; want %d", i, tt.want)
+				}
+			}
+			select {
+			case <-calls:
+				t.Errorf("prepare() called more than %d times", tt.want)
+			case <-time.After(50 * time.Millisecond):
+			}
+			require.NoError(t, p.Close(), "Close()")
+		})
+	}
+
+	t.Run("new_parent_replaces_retries", func(t *testing.T) {
+		first, second := &blocks.Block{}, &blocks.Block{}
+		calls := make(chan *blocks.Block, 2*attempts)
+		p := startPreparer(func(parent *blocks.Block) error {
+			calls <- parent
+			if parent == first {
+				return errTooEarly
+			}
+			return nil
+		}, 20*time.Millisecond, attempts)
+		t.Cleanup(func() { require.NoError(t, p.Close(), "Close()") })
+
+		p.set(first)
+		require.Same(t, first, <-calls, "first prepare() call")
+		p.set(second)
+		require.Eventually(t, func() bool {
+			select {
+			case got := <-calls:
+				return got == second
+			default:
+				return false
+			}
+		}, 5*time.Second, time.Millisecond, "prepare() called with the new parent")
+		select {
+		case got := <-calls:
+			t.Errorf("prepare(%p) called after the new parent succeeded", got)
+		case <-time.After(100 * time.Millisecond):
+		}
+	})
 }

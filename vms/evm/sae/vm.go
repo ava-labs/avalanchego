@@ -227,7 +227,7 @@ func NewVM[T hook.Transaction](
 
 	// ==========  External Builder  ==========
 	if cfg.ExternalBuilder != nil {
-		vm.preparer = startPreparer(vm.blockBuilder)
+		vm.preparer = startPreparer(vm.blockBuilder.prepare, prepareRetryInterval, prepareAttempts)
 		vm.closers.Push(vm.preparer)
 		vm.preparer.set(vm.preference.Load())
 	}

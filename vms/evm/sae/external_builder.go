@@ -56,16 +56,26 @@ type ExternalBuilder interface {
 	Ready() <-chan struct{}
 }
 
-// preparer calls [blockBuilder.prepare] from a single goroutine for the last
-// block passed to [preparer.set], so that [VM.SetPreference] doesn't wait for
-// the worst-case state and blocks are prepared in order.
+const (
+	// prepareRetryInterval is how often a block that could not be prepared is
+	// tried again, typically because building on its parent now would be
+	// before the minimum block delay.
+	prepareRetryInterval = 100 * time.Millisecond
+	// prepareAttempts bounds the attempts to prepare a block on a parent.
+	prepareAttempts = 100
+)
+
+// preparer calls prepare from a single goroutine for the last block passed to
+// [preparer.set], so that [VM.SetPreference] doesn't wait for the worst-case
+// state and blocks are prepared in order. A failed call is retried every
+// retryEvery, up to attempts times, until another block is set.
 type preparer struct {
 	next   chan *blocks.Block
 	cancel context.CancelFunc
 	done   chan struct{}
 }
 
-func startPreparer(b blockBuilder) *preparer {
+func startPreparer(prepare func(parent *blocks.Block) error, retryEvery time.Duration, attempts int) *preparer {
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &preparer{
 		next:   make(chan *blocks.Block, 1),
@@ -74,12 +84,23 @@ func startPreparer(b blockBuilder) *preparer {
 	}
 	go func() {
 		defer close(p.done)
+		var (
+			parent *blocks.Block
+			left   int
+			retry  <-chan time.Time // nil unless retrying
+		)
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case parent := <-p.next:
-				b.prepare(parent)
+			case parent = <-p.next:
+				left = attempts
+			case <-retry:
+			}
+			retry = nil
+			left--
+			if err := prepare(parent); err != nil && left > 0 {
+				retry = time.After(retryEvery)
 			}
 		}
 	}()

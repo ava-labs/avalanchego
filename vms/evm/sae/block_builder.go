@@ -45,8 +45,9 @@ type blockBuilder interface {
 	// MAY be nil.
 	rebuild(ctx context.Context, bCtx *block.Context, parent, block *blocks.Block) (*blocks.Block, error)
 	// prepare passes the header of the block that would be built on parent
-	// now to [ExternalBuilder.Prepare], if there is an external builder.
-	prepare(parent *blocks.Block)
+	// now to [ExternalBuilder.Prepare], if there is an external builder. It
+	// returns an error if no block can be built on parent now.
+	prepare(parent *blocks.Block) error
 }
 
 type blockBuilderG[T hook.Transaction] struct {
@@ -136,18 +137,19 @@ func (b *blockBuilderG[_]) rebuild(
 	)
 }
 
-func (b *blockBuilderG[_]) prepare(parent *blocks.Block) {
+func (b *blockBuilderG[_]) prepare(parent *blocks.Block) error {
 	if b.external == nil {
-		return
+		return nil
 	}
 	hdr, _, _, log, err := b.startBlock(parent, b.hooks)
 	if err != nil {
-		log.Debug("Not preparing external builder",
+		log.Debug("Not preparing external builder yet",
 			zap.Error(err),
 		)
-		return
+		return err
 	}
 	b.external.Prepare(hdr)
+	return nil
 }
 
 var (
