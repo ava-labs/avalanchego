@@ -5,6 +5,7 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -29,6 +30,8 @@ var errFoo = &common.AppError{
 	Code:    123,
 	Message: "foo",
 }
+
+var errSendAppRequest = errors.New("connection closed after the request was sent")
 
 func TestMessageRouting(t *testing.T) {
 	require := require.New(t)
@@ -475,6 +478,150 @@ func TestAppRequestDuplicateRequestIDs(t *testing.T) {
 	network.router.requestID = 1
 	err = client.AppRequest(t.Context(), set.Of(ids.EmptyNodeID), []byte{}, noOpCallback)
 	require.ErrorIs(err, ErrRequestPending)
+}
+
+// An error from SendAppRequest does not guarantee that the request was not
+// sent, so at most one response or failure may still arrive for it. That
+// message must not be treated as unrequested, and must not be given to a later
+// request.
+func TestAppRequestLateMessageAfterSendError(t *testing.T) {
+	deliverResponse := func(ctx context.Context, network *Network, nodeID ids.NodeID, requestID uint32) error {
+		return network.AppResponse(ctx, nodeID, requestID, []byte("stale"))
+	}
+	deliverFailure := func(ctx context.Context, network *Network, nodeID ids.NodeID, requestID uint32) error {
+		return network.AppRequestFailed(ctx, nodeID, requestID, common.ErrTimeout)
+	}
+
+	tests := []struct {
+		name string
+		// beforeNextRequest delivers the late message before the next request
+		// is issued, instead of after.
+		beforeNextRequest bool
+		deliver           func(context.Context, *Network, ids.NodeID, uint32) error
+	}{
+		{
+			name:              "response before next request",
+			beforeNextRequest: true,
+			deliver:           deliverResponse,
+		},
+		{
+			name:              "failure before next request",
+			beforeNextRequest: true,
+			deliver:           deliverFailure,
+		},
+		{
+			name:    "response after next request",
+			deliver: deliverResponse,
+		},
+		{
+			name:    "failure after next request",
+			deliver: deliverFailure,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			ctx := t.Context()
+
+			var sentRequestIDs []uint32
+			sender := &enginetest.Sender{
+				SendAppRequestF: func(_ context.Context, _ set.Set[ids.NodeID], requestID uint32, _ []byte) error {
+					sentRequestIDs = append(sentRequestIDs, requestID)
+					if len(sentRequestIDs) == 1 {
+						return errSendAppRequest
+					}
+					return nil
+				},
+			}
+			network, err := NewNetwork(
+				logging.NoLog{},
+				sender,
+				prometheus.NewRegistry(),
+				"",
+			)
+			require.NoError(err)
+			client := network.NewClient(handlerID)
+			nodeID := ids.GenerateTestNodeID()
+
+			failedCallback := func(context.Context, ids.NodeID, []byte, error) {
+				t.Fatal("should not be called")
+			}
+			err = client.AppRequest(ctx, set.Of(nodeID), []byte("request"), failedCallback)
+			require.ErrorIs(err, errSendAppRequest)
+			require.Len(sentRequestIDs, 1)
+
+			if tt.beforeNextRequest {
+				require.NoError(tt.deliver(ctx, network, nodeID, sentRequestIDs[0]))
+			}
+
+			var gotResponse []byte
+			callback := func(_ context.Context, _ ids.NodeID, response []byte, err error) {
+				require.NoError(err)
+				gotResponse = response
+			}
+			require.NoError(client.AppRequest(ctx, set.Of(nodeID), []byte("request"), callback))
+			require.Len(sentRequestIDs, 2)
+			require.NotEqual(sentRequestIDs[0], sentRequestIDs[1])
+
+			if !tt.beforeNextRequest {
+				require.NoError(tt.deliver(ctx, network, nodeID, sentRequestIDs[0]))
+				require.Nil(gotResponse)
+			}
+
+			wantResponse := []byte("response")
+			require.NoError(network.AppResponse(ctx, nodeID, sentRequestIDs[1], wantResponse))
+			require.Equal(wantResponse, gotResponse)
+		})
+	}
+}
+
+// A request ID reserved by a failed send must not block the request ID from
+// being reused after it wraps around, because no message may ever arrive for
+// it.
+func TestAppRequestReusesRequestIDOfFailedSend(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+
+	var sendCount int
+	sender := &enginetest.Sender{
+		SendAppRequestF: func(context.Context, set.Set[ids.NodeID], uint32, []byte) error {
+			sendCount++
+			if sendCount == 1 {
+				return errSendAppRequest
+			}
+			return nil
+		},
+	}
+	network, err := NewNetwork(
+		logging.NoLog{},
+		sender,
+		prometheus.NewRegistry(),
+		"",
+	)
+	require.NoError(err)
+	client := network.NewClient(handlerID)
+
+	failedCallback := func(context.Context, ids.NodeID, []byte, error) {
+		t.Fatal("should not be called")
+	}
+	network.router.requestID = 1
+	err = client.AppRequest(ctx, set.Of(ids.EmptyNodeID), []byte{}, failedCallback)
+	require.ErrorIs(err, errSendAppRequest)
+
+	// force the network to use the same requestID
+	network.router.requestID = 1
+	var gotResponse []byte
+	callback := func(_ context.Context, _ ids.NodeID, response []byte, err error) {
+		require.NoError(err)
+		gotResponse = response
+	}
+	require.NoError(client.AppRequest(ctx, set.Of(ids.EmptyNodeID), []byte{}, callback))
+	require.Equal(2, sendCount)
+
+	wantResponse := []byte("response")
+	require.NoError(network.AppResponse(ctx, ids.EmptyNodeID, 1, wantResponse))
+	require.Equal(wantResponse, gotResponse)
 }
 
 // Sample should always return up to [limit] peers, and less if fewer than
