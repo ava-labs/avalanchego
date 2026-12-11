@@ -50,6 +50,9 @@ type Diff struct {
 
 	// Subnet ID --> Owner of the subnet
 	subnetOwners map[ids.ID]fx.Owner
+	// (Staker txID, role) --> Rotated owner of an auto-renewed validator. If
+	// the owner is nil, it has been removed.
+	autoRenewedOwners map[autoRenewedOwnerKey]fx.Owner
 	// Subnet ID --> Conversion of the subnet
 	subnetToL1Conversions map[ids.ID]SubnetToL1Conversion
 	// Subnet ID --> Tx that transforms the subnet
@@ -87,6 +90,7 @@ func NewDiff(
 		expiryDiff:                  newExpiryDiff(),
 		l1ValidatorsDiff:            newL1ValidatorsDiff(),
 		subnetOwners:                make(map[ids.ID]fx.Owner),
+		autoRenewedOwners:           make(map[autoRenewedOwnerKey]fx.Owner),
 		subnetToL1Conversions:       make(map[ids.ID]SubnetToL1Conversion),
 	}, nil
 }

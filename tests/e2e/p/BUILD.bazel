@@ -9,6 +9,7 @@ go_library(
         "interchain_workflow.go",
         "l1.go",
         "owner_retrieval.go",
+        "owner_rotation.go",
         "staking_rewards.go",
         "validator_helpers.go",
         "validator_sets.go",

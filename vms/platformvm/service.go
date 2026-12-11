@@ -706,7 +706,14 @@ func (s *Service) getPrimaryOrSubnetValidators(subnetID ids.ID, nodeIDs set.Set[
 
 		switch currentStaker.Priority {
 		case platform.PrimaryNetworkValidatorCurrentPriority, platform.SubnetPermissionlessValidatorCurrentPriority:
-			attr, err := s.loadStakerTxAttributes(currentStaker.TxID)
+			cachedAttr, err := s.loadStakerTxAttributes(currentStaker.TxID)
+			if err != nil {
+				return nil, err
+			}
+			// Report the owners currently in effect, which may have been
+			// rotated since the staker tx. The cached attributes are not
+			// modified.
+			attr, stakeOwner, err := s.applyOwnerRotations(cachedAttr, currentStaker.TxID)
 			if err != nil {
 				return nil, err
 			}
@@ -773,8 +780,16 @@ func (s *Service) getPrimaryOrSubnetValidators(subnetID ids.ID, nodeIDs set.Set[
 				if err != nil {
 					return nil, err
 				}
+				var apiStakeOwner *platformapi.Owner
+				if stakeOwner != nil {
+					apiStakeOwner, err = s.getAPIOwner(stakeOwner)
+					if err != nil {
+						return nil, err
+					}
+				}
 				vdr.AutoRenewedConfig = &platformapi.AutoRenewedConfig{
 					ValidatorAuthority:        apiAuthority,
+					StakeOwner:                apiStakeOwner,
 					NextPeriod:                avajson.Uint64(stakingInfo.NextPeriod),
 					AutoCompoundRewardShares:  avajson.Uint32(stakingInfo.AutoCompoundRewardShares),
 					RestakedValidationRewards: new(avajson.Uint64(stakingInfo.AccruedValidationRewards)),
@@ -1874,4 +1889,45 @@ func toPlatformStaker(staker *state.Staker) platformapi.Staker {
 		Weight:    avajson.Uint64(staker.Weight),
 		NodeID:    staker.NodeID,
 	}
+}
+
+// applyOwnerRotations returns a copy of [attr] with the owners replaced by any
+// owners rotated by a SetAutoRenewedValidatorOwnerTx for the auto-renewed
+// validator created by [txID], and the rotated stake owner, if any.
+func (s *Service) applyOwnerRotations(
+	attr *stakerAttributes,
+	txID ids.ID,
+) (*stakerAttributes, *secp256k1fx.OutputOwners, error) {
+	// Only auto-renewed validators have a validator authority, and only they
+	// can rotate owners.
+	if attr.autoRenewedValidatorAuthority == nil {
+		return attr, nil, nil
+	}
+
+	rotated := *attr
+	var stakeOwner *secp256k1fx.OutputOwners
+	for role := range platform.NumOwnerRoles {
+		owner, err := s.vm.state.GetAutoRenewedValidatorOwner(txID, role)
+		if errors.Is(err, database.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("getting %s owner: %w", role, err)
+		}
+		switch role {
+		case platform.ValidationRewardsOwnerRole:
+			rotated.validationRewardsOwner = owner
+		case platform.DelegationRewardsOwnerRole:
+			rotated.delegationRewardsOwner = owner
+		case platform.StakeOwnerRole:
+			var ok bool
+			stakeOwner, ok = owner.(*secp256k1fx.OutputOwners)
+			if !ok {
+				return nil, nil, fmt.Errorf("expected *secp256k1fx.OutputOwners but got %T", owner)
+			}
+		case platform.ValidatorAuthorityRole:
+			rotated.autoRenewedValidatorAuthority = owner
+		}
+	}
+	return &rotated, stakeOwner, nil
 }
