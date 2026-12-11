@@ -949,16 +949,16 @@ func (c *SimplexEpochInfo) AppendCanoto(w canoto.Writer) canoto.Writer {
 }
 
 const (
-	canotoNumber_NodeBLSMapping__NodeID = 1
-	canotoNumber_NodeBLSMapping__BLSKey = 2
-	canotoNumber_NodeBLSMapping__Weight = 3
+	canotoNumber_NodePKMapping__NodeID = 1
+	canotoNumber_NodePKMapping__PubKey = 2
+	canotoNumber_NodePKMapping__Weight = 3
 
-	canotoTag_NodeBLSMapping__NodeID = "\x0a" // canoto.Tag(canotoNumber_NodeBLSMapping__NodeID, canoto.Len)
-	canotoTag_NodeBLSMapping__BLSKey = "\x12" // canoto.Tag(canotoNumber_NodeBLSMapping__BLSKey, canoto.Len)
-	canotoTag_NodeBLSMapping__Weight = "\x18" // canoto.Tag(canotoNumber_NodeBLSMapping__Weight, canoto.Varint)
+	canotoTag_NodePKMapping__NodeID = "\x0a" // canoto.Tag(canotoNumber_NodePKMapping__NodeID, canoto.Len)
+	canotoTag_NodePKMapping__PubKey = "\x12" // canoto.Tag(canotoNumber_NodePKMapping__PubKey, canoto.Len)
+	canotoTag_NodePKMapping__Weight = "\x18" // canoto.Tag(canotoNumber_NodePKMapping__Weight, canoto.Varint)
 )
 
-type canotoData_NodeBLSMapping struct {
+type canotoData_NodePKMapping struct {
 	size uint64
 }
 
@@ -966,15 +966,15 @@ type canotoData_NodeBLSMapping struct {
 // message and their wire types.
 //
 // types is used as a stack of ancestor messages to detect recursive specs.
-func (*NodeBLSMapping) DescribeCanoto(types ...reflect.Type) *canoto.Spec {
-	types = append(types, reflect.TypeFor[NodeBLSMapping]())
-	var zero NodeBLSMapping
+func (*NodePKMapping) DescribeCanoto(types ...reflect.Type) *canoto.Spec {
+	types = append(types, reflect.TypeFor[NodePKMapping]())
+	var zero NodePKMapping
 	return &canoto.Spec{
-		Name: "NodeBLSMapping",
+		Name: "NodePKMapping",
 		Fields: []canoto.FieldType{
 			canoto.FieldTypeFromField(
 				/*type inference:*/ (&zero.NodeID),
-				/*FieldNumber:   */ canotoNumber_NodeBLSMapping__NodeID,
+				/*FieldNumber:   */ canotoNumber_NodePKMapping__NodeID,
 				/*Name:          */ "NodeID",
 				/*FixedLength:   */ 0,
 				/*Repeated:      */ false,
@@ -983,13 +983,13 @@ func (*NodeBLSMapping) DescribeCanoto(types ...reflect.Type) *canoto.Spec {
 				/*types:         */ types,
 			),
 			{
-				FieldNumber: canotoNumber_NodeBLSMapping__BLSKey,
-				Name:        "BLSKey",
+				FieldNumber: canotoNumber_NodePKMapping__PubKey,
+				Name:        "PubKey",
 				OneOf:       "",
 				TypeBytes:   true,
 			},
 			{
-				FieldNumber: canotoNumber_NodeBLSMapping__Weight,
+				FieldNumber: canotoNumber_NodePKMapping__Weight,
 				Name:        "Weight",
 				OneOf:       "",
 				TypeUint:    canoto.SizeOf(zero.Weight),
@@ -1001,7 +1001,7 @@ func (*NodeBLSMapping) DescribeCanoto(types ...reflect.Type) *canoto.Spec {
 // UnmarshalCanoto unmarshals a Canoto-encoded byte slice into the struct.
 //
 // During parsing, the canoto cache is saved.
-func (c *NodeBLSMapping) UnmarshalCanoto(bytes []byte) error {
+func (c *NodePKMapping) UnmarshalCanoto(bytes []byte) error {
 	r := canoto.Reader{
 		B:               bytes,
 		MemoryRemaining: canoto.DefaultMemoryLimit,
@@ -1017,9 +1017,9 @@ func (c *NodeBLSMapping) UnmarshalCanoto(bytes []byte) error {
 // During parsing, the canoto cache is saved.
 //
 // This function enables configuration of reader options.
-func (c *NodeBLSMapping) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalResult, error) {
+func (c *NodePKMapping) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalResult, error) {
 	// Zero the struct before unmarshaling.
-	*c = NodeBLSMapping{}
+	*c = NodePKMapping{}
 	atomic.StoreUint64(&c.canotoData.size, uint64(len(r.B)))
 
 	var minField uint32
@@ -1033,7 +1033,7 @@ func (c *NodeBLSMapping) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalR
 		}
 
 		switch field {
-		case canotoNumber_NodeBLSMapping__NodeID:
+		case canotoNumber_NodePKMapping__NodeID:
 			if wireType != canoto.Len {
 				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
 			}
@@ -1051,18 +1051,18 @@ func (c *NodeBLSMapping) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalR
 				return canoto.UnmarshalResult{}, err
 			}
 			r.MemoryRemaining = result.MemoryRemaining
-		case canotoNumber_NodeBLSMapping__BLSKey:
+		case canotoNumber_NodePKMapping__PubKey:
 			if wireType != canoto.Len {
 				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
 			}
 
-			if err := canoto.ReadBytes(&r, &c.BLSKey); err != nil {
+			if err := canoto.ReadBytes(&r, &c.PubKey); err != nil {
 				return canoto.UnmarshalResult{}, err
 			}
-			if len(c.BLSKey) == 0 {
+			if len(c.PubKey) == 0 {
 				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
 			}
-		case canotoNumber_NodeBLSMapping__Weight:
+		case canotoNumber_NodePKMapping__Weight:
 			if wireType != canoto.Varint {
 				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
 			}
@@ -1084,17 +1084,17 @@ func (c *NodeBLSMapping) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalR
 
 // CacheCanoto populates size and OneOf caches based on the current values in
 // the struct.
-func (c *NodeBLSMapping) CacheCanoto() {
+func (c *NodePKMapping) CacheCanoto() {
 	var size uint64
 	(&c.NodeID).CacheCanoto()
 	if fieldSize := (&c.NodeID).SizeCanoto(); fieldSize != 0 {
-		size += uint64(len(canotoTag_NodeBLSMapping__NodeID)) + canoto.SizeUint(fieldSize) + fieldSize
+		size += uint64(len(canotoTag_NodePKMapping__NodeID)) + canoto.SizeUint(fieldSize) + fieldSize
 	}
-	if len(c.BLSKey) != 0 {
-		size += uint64(len(canotoTag_NodeBLSMapping__BLSKey)) + canoto.SizeBytes(c.BLSKey)
+	if len(c.PubKey) != 0 {
+		size += uint64(len(canotoTag_NodePKMapping__PubKey)) + canoto.SizeBytes(c.PubKey)
 	}
 	if !canoto.IsZero(&c.Weight) {
-		size += uint64(len(canotoTag_NodeBLSMapping__Weight)) + canoto.SizeUint(c.Weight)
+		size += uint64(len(canotoTag_NodePKMapping__Weight)) + canoto.SizeUint(c.Weight)
 	}
 	canoto.CacheUint64(&c.canotoData.size, size)
 }
@@ -1104,13 +1104,13 @@ func (c *NodeBLSMapping) CacheCanoto() {
 //
 // If CacheCanoto has not yet been called, or the struct has been modified
 // since the last call to CacheCanoto, the returned size may be incorrect.
-func (c *NodeBLSMapping) SizeCanoto() uint64 {
+func (c *NodePKMapping) SizeCanoto() uint64 {
 	return atomic.LoadUint64(&c.canotoData.size)
 }
 
 // ValidCanoto validates that the struct can be correctly marshaled into the
 // Canoto format.
-func (c *NodeBLSMapping) ValidCanoto() bool {
+func (c *NodePKMapping) ValidCanoto() bool {
 	c.CacheCanoto()
 	return c.CheckCanoto()
 }
@@ -1120,7 +1120,7 @@ func (c *NodeBLSMapping) ValidCanoto() bool {
 //
 // It is assumed that CacheCanoto has been called since the last modification
 // to this struct.
-func (c *NodeBLSMapping) CheckCanoto() bool {
+func (c *NodePKMapping) CheckCanoto() bool {
 	if !(&c.NodeID).CheckCanoto() {
 		return false
 	}
@@ -1130,7 +1130,7 @@ func (c *NodeBLSMapping) CheckCanoto() bool {
 // MarshalCanoto returns the Canoto representation of this struct.
 //
 // It is assumed that this struct is ValidCanoto.
-func (c *NodeBLSMapping) MarshalCanoto() []byte {
+func (c *NodePKMapping) MarshalCanoto() []byte {
 	c.CacheCanoto()
 	w := canoto.Writer{
 		B: make([]byte, 0, c.SizeCanoto()),
@@ -1146,18 +1146,18 @@ func (c *NodeBLSMapping) MarshalCanoto() []byte {
 // to this struct.
 //
 // It is assumed that this struct is ValidCanoto.
-func (c *NodeBLSMapping) AppendCanoto(w canoto.Writer) canoto.Writer {
+func (c *NodePKMapping) AppendCanoto(w canoto.Writer) canoto.Writer {
 	if fieldSize := (&c.NodeID).SizeCanoto(); fieldSize != 0 {
-		canoto.Append(&w, canotoTag_NodeBLSMapping__NodeID)
+		canoto.Append(&w, canotoTag_NodePKMapping__NodeID)
 		canoto.AppendUint(&w, fieldSize)
 		w = (&c.NodeID).AppendCanoto(w)
 	}
-	if len(c.BLSKey) != 0 {
-		canoto.Append(&w, canotoTag_NodeBLSMapping__BLSKey)
-		canoto.AppendBytes(&w, c.BLSKey)
+	if len(c.PubKey) != 0 {
+		canoto.Append(&w, canotoTag_NodePKMapping__PubKey)
+		canoto.AppendBytes(&w, c.PubKey)
 	}
 	if !canoto.IsZero(&c.Weight) {
-		canoto.Append(&w, canotoTag_NodeBLSMapping__Weight)
+		canoto.Append(&w, canotoTag_NodePKMapping__Weight)
 		canoto.AppendUint(&w, c.Weight)
 	}
 	return w

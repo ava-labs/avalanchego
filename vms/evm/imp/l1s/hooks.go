@@ -7,7 +7,9 @@ package l1s
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/ava-labs/libevm/common"
@@ -16,6 +18,7 @@ import (
 	"github.com/ava-labs/libevm/libevm"
 	"github.com/ava-labs/libevm/params"
 	"github.com/ava-labs/libevm/trie"
+	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/graft/evm/acp226"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/commontype"
@@ -33,6 +36,7 @@ import (
 	"github.com/ava-labs/avalanchego/x/blockdb"
 
 	legacy "github.com/ava-labs/avalanchego/graft/subnet-evm/core"
+	l1params "github.com/ava-labs/avalanchego/graft/subnet-evm/params"
 	saetypes "github.com/ava-labs/avalanchego/vms/evm/types"
 )
 
@@ -98,15 +102,19 @@ func (*hooks) GasConfigAfter(*types.Header) (gas.Gas, gastime.GasPriceConfig) {
 	}
 }
 
-func (*hooks) SettledBy(h *types.Header) hook.Settled {
+func (*hooks) SettledBy(h *types.Header) *hook.Settled {
+	// The genesis block is always synchronous, even if it includes markers.
+	if h.Number.Sign() == 0 {
+		return nil
+	}
 	he := customtypes.GetHeaderExtra(h)
 	if he.SettledHeight == nil ||
 		he.SettledGasUnix == nil ||
 		he.SettledGasNumerator == nil ||
 		he.SettledExcess == nil {
-		return hook.Settled{}
+		return nil
 	}
-	return hook.Settled{
+	return &hook.Settled{
 		Height:       *he.SettledHeight,
 		GasUnix:      *he.SettledGasUnix,
 		GasNumerator: gas.Gas(*he.SettledGasNumerator),
@@ -138,14 +146,34 @@ func (*hooks) CanExecuteTransaction(common.Address, *common.Address, libevm.Stat
 	return nil
 }
 
+// StartExecutingBlock applies the precompile and state upgrades that activate at b.
 func (h *hooks) StartExecutingBlock(_ params.Rules, sdb *state.StateDB, parent *types.Header, b *types.Block) error {
-	// TODO: Apply the scheduled state upgrades.
-	return legacy.ApplyPrecompileActivations(
-		h.chainConfig,
-		new(parent.Time),
-		legacy.NewBlockContext(b.Number(), b.Time()),
-		sdb,
+	var (
+		parentTime  = new(parent.Time)
+		currentTime = b.Time()
+		number      = b.Number()
 	)
+
+	if err := legacy.ApplyPrecompileActivations(
+		h.chainConfig,
+		parentTime,
+		legacy.NewBlockContext(number, currentTime),
+		sdb,
+	); err != nil {
+		return err
+	}
+
+	configExtra := l1params.GetExtra(h.chainConfig)
+	for _, upgrade := range configExtra.GetActivatingStateUpgrades(parentTime, currentTime) {
+		h.ctx.Log.Info("Applying state upgrade",
+			zap.Stringers("accounts", slices.Collect(maps.Keys(upgrade.Accounts))),
+			zap.Uint64("block_time", currentTime),
+			zap.Uint64("block_height", number.Uint64()),
+		)
+		upgrade.Apply(h.chainConfig, sdb, number)
+	}
+
+	return nil
 }
 
 func (*hooks) FinishExecutingBlock(*state.StateDB, *types.Block, types.Receipts) error {

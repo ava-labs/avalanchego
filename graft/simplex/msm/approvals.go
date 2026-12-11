@@ -13,7 +13,7 @@ import (
 // ApprovalStore holds the latest valid approval received from each validator of the next epoch.
 type ApprovalStore struct {
 	signatureVerifier common.SignatureVerifier
-	validators        NodeBLSMappings
+	validators        NodePKMappings
 	logger            common.Logger
 	nodeIDToPK        map[common.NodeID][]byte
 	// lock guards approvalsByNode: approvals are handled as they arrive while
@@ -22,10 +22,10 @@ type ApprovalStore struct {
 	approvalsByNode map[common.NodeID]common.ValidatorSetApproval
 }
 
-func NewApprovalStore(signatureVerifier common.SignatureVerifier, validators NodeBLSMappings, logger common.Logger) *ApprovalStore {
+func NewApprovalStore(signatureVerifier common.SignatureVerifier, validators NodePKMappings, logger common.Logger) *ApprovalStore {
 	pkByNodeID := make(map[common.NodeID][]byte, len(validators))
 	for _, vdr := range validators {
-		pkByNodeID[vdr.NodeID.ToNodeID()] = vdr.BLSKey
+		pkByNodeID[vdr.NodeID.ToNodeID()] = vdr.PubKey
 	}
 
 	return &ApprovalStore{

@@ -133,8 +133,8 @@ func TestStateSyncWithSettlementLag(t *testing.T) {
 	b4 := sourceVM.acceptBlock(t)
 
 	// Test invariants
-	require.Equal(t, b1.Height(), sourceVM.hooks.SettledBy(b3.Header()).Height, "SettledBy(b3)")
-	require.Equal(t, b2.Height(), sourceVM.hooks.SettledBy(b4.Header()).Height, "SettledBy(b4)")
+	require.Equal(t, b1.Height(), hook.SettledHeight(sourceVM.hooks, b3.Header()), "SettledHeight(b3)")
+	require.Equal(t, b2.Height(), hook.SettledHeight(sourceVM.hooks, b4.Header()), "SettledHeight(b4)")
 
 	client := newSUT(t)
 	saetest.ConnectTo[saetest.Peer](t, client, sourceVM)
@@ -169,7 +169,7 @@ func TestStateSyncSynchronousSettled(t *testing.T) {
 
 	accepted := sourceVM.blockAtHeight(t, summary.Height())
 	require.Falsef(t, hook.Synchronous(sourceVM.hooks, accepted.Header()), "hook.Synchronous() last accepted block")
-	settled := sourceVM.blockAtHeight(t, sourceVM.hooks.SettledBy(accepted.Header()).Height)
+	settled := sourceVM.blockAtHeight(t, hook.SettledHeight(sourceVM.hooks, accepted.Header()))
 	require.Truef(t, hook.Synchronous(sourceVM.hooks, settled.Header()), "hook.Synchronous() settled block")
 
 	client := newSUT(t)

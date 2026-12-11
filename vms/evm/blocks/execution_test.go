@@ -74,7 +74,7 @@ func TestMarkExecuted(t *testing.T) {
 		txs,
 		nil, // receipts
 		nil, // ops
-		hook.Settled{Height: settles.Height()},
+		&hook.Settled{Height: settles.Height()},
 	)
 	require.NoError(t, err, "hookstest.BuildBlock(...)")
 	rawdb.WriteBlock(db, ethB)
@@ -195,7 +195,7 @@ func errIsNot(target error) testerr.Want {
 
 func TestRestoreExecutionArtefacts(t *testing.T) {
 	const height = 2
-	asynchronous := hook.Settled{Height: height - 1}
+	asynchronous := &hook.Settled{Height: height - 1}
 
 	putCorruptResults := func(t *testing.T, _ ethdb.Database, xdb saetypes.ExecutionResults, _ hook.Points, ethB *types.Block) {
 		t.Helper()
@@ -209,7 +209,7 @@ func TestRestoreExecutionArtefacts(t *testing.T) {
 
 	tests := []struct {
 		name             string
-		settled          hook.Settled
+		settled          *hook.Settled
 		txs              []*types.Transaction
 		hookOpts         []hookstest.HookOption
 		checkSynchronous bool

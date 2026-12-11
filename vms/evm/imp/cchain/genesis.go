@@ -264,10 +264,10 @@ func (g *genesis) block() (*types.Block, error) {
 		headerExtra.TargetExponent = new(dynamic.InitialTargetExponent)
 		headerExtra.MinPriceExponent = new(dynamic.InitialPriceExponent)
 
-		// The genesis block is synchronous, so the markers must be zero to
-		// conform with [hook.Synchronous]. Most synchronous blocks omit these
-		// fields entirely. Genesis needs to include them with values that mark
-		// it as synchronous to allow future upgrade fields to be included.
+		// Starting at Helicon, blocks are executed asynchronously. A
+		// post-Helicon genesis is still synchronous, but its header includes
+		// the same fields as all other post-Helicon headers for RLP encoding
+		// compatibility.
 		headerExtra.SettledHeight = new(uint64)
 		headerExtra.SettledGasUnix = new(uint64)
 		headerExtra.SettledGasNumerator = new(uint64)

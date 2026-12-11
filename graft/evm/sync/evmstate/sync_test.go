@@ -7,7 +7,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"math/rand"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -23,6 +26,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/ava-labs/avalanchego/codec"
+	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/graft/evm/core/state/snapshot"
 	"github.com/ava-labs/avalanchego/graft/evm/customrawdb"
 	"github.com/ava-labs/avalanchego/graft/evm/message"
@@ -36,10 +40,12 @@ import (
 	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/logging/loggingtest"
+	"github.com/ava-labs/avalanchego/vms/evm/saetest"
 	"github.com/ava-labs/avalanchego/vms/evm/statesync/statesynctest"
 
 	handlerstats "github.com/ava-labs/avalanchego/graft/evm/sync/handlers/stats"
 	leafproto "github.com/ava-labs/avalanchego/vms/evm/statesync/hashdb"
+	evmtypes "github.com/ava-labs/avalanchego/vms/evm/types"
 )
 
 const testRequestSize = 1024
@@ -49,6 +55,7 @@ var errInterrupted = errors.New("interrupted sync")
 type syncTest struct {
 	ctx               context.Context
 	prepareForTest    func(t *testing.T, r *rand.Rand) (clientDB state.Database, serverDB state.Database, syncRoot common.Hash)
+	afterSetup        func()
 	expectedError     error
 	GetLeafsIntercept func(message.LeafsRequest, message.LeafsResponse) (message.LeafsResponse, error)
 	GetCodeIntercept  func([]common.Hash, [][]byte) ([][]byte, error)
@@ -92,6 +99,10 @@ func testSync(t *testing.T, test syncTest, c codec.Manager, leafReqType message.
 	)
 	require.NoError(t, err, "failed to create state syncer")
 
+	if test.afterSetup != nil {
+		test.afterSetup()
+	}
+
 	// Run both syncers concurrently and wait for the first error.
 	eg, egCtx := errgroup.WithContext(ctx)
 	eg.Go(func() error { return codeSyncer.Sync(egCtx) })
@@ -100,7 +111,6 @@ func testSync(t *testing.T, test syncTest, c codec.Manager, leafReqType message.
 	err = eg.Wait()
 	require.ErrorIs(t, err, test.expectedError, "unexpected error during sync")
 
-	// Only assert database consistency if the sync was expected to succeed.
 	if test.expectedError != nil {
 		return
 	}
@@ -649,4 +659,106 @@ func TestSyncOverProtoLeafProtocol(t *testing.T) {
 	require.NoError(t, stateSyncer.Sync(ctx))
 
 	assertDBConsistency(t, root, clientDB, serverDB)
+}
+
+// TestResumeSyncSharedStorageTrie ensures that if any database writes fail,
+// the syncer can recover gracefully on restart.
+func TestResumeSyncSharedStorageTrie(t *testing.T) {
+	t.Parallel()
+	messagetest.ForEachCodec(t, func(c codec.Manager, leafReqType message.LeafsRequestType) {
+		r := rand.New(rand.NewSource(1))
+		serverDB := state.NewDatabase(rawdb.NewMemoryDatabase())
+
+		sharedRoot, _, _ := synctest.GenerateIndependentTrie(t, r, serverDB.TrieDB(), 500, common.HashLength)
+		root, _ := synctest.FillAccounts(t, r, serverDB, common.Hash{}, 20, func(_ *testing.T, index int, _ common.Address, account types.StateAccount, _ state.Trie) types.StateAccount {
+			if index >= 5 && index < 10 {
+				account.Root = sharedRoot
+			}
+			return account
+		})
+		prepare := func(clientDB state.Database) func(*testing.T, *rand.Rand) (state.Database, state.Database, common.Hash) {
+			return func(*testing.T, *rand.Rand) (state.Database, state.Database, common.Hash) {
+				return clientDB, serverDB, root
+			}
+		}
+
+		// The required number of writes for success is deterministic.
+		fdb := saetest.NewFlakyDB(memdb.New(), math.MaxInt)
+		testSync(t, syncTest{
+			prepareForTest: prepare(state.NewDatabase(evmtypes.NewEthDB(fdb))),
+			afterSetup:     func() { fdb.SetFailAfter(math.MaxInt) }, // Resets the call count.
+		}, c, leafReqType)
+		numWrites := fdb.Calls()
+
+		// The exact db write where some values for a storage root are written is unknown.
+		for failAfter := range numWrites {
+			t.Run(fmt.Sprintf("fail_after_%d", failAfter), func(t *testing.T) {
+				t.Parallel()
+
+				fdb := saetest.NewFlakyDB(memdb.New(), math.MaxInt)
+				clientDB := state.NewDatabase(evmtypes.NewEthDB(fdb))
+				testSync(t, syncTest{
+					prepareForTest: prepare(clientDB),
+					afterSetup:     func() { fdb.SetFailAfter(failAfter) }, // Setup writes are exempt.
+					expectedError:  saetest.ErrInjected,
+				}, c, leafReqType)
+
+				fdb.SetFailAfter(math.MaxInt)
+				testSync(t, syncTest{prepareForTest: prepare(clientDB)}, c, leafReqType)
+			})
+		}
+	})
+}
+
+// maxBatchDB records the size of the largest batch written to it.
+type maxBatchDB struct {
+	ethdb.Database
+
+	lock sync.Mutex
+	max  int
+}
+
+func (m *maxBatchDB) NewBatch() ethdb.Batch {
+	return &maxBatch{Batch: m.Database.NewBatch(), db: m}
+}
+
+type maxBatch struct {
+	ethdb.Batch
+	db *maxBatchDB
+}
+
+func (b *maxBatch) Write() error {
+	b.db.lock.Lock()
+	b.db.max = max(b.db.max, b.ValueSize())
+	b.db.lock.Unlock()
+	return b.Batch.Write()
+}
+
+// TestSharedStorageTrieBatchSize ensures that the largest batch written during
+// a sync does not grow with the number of accounts sharing a storage root.
+func TestSharedStorageTrieBatchSize(t *testing.T) {
+	t.Parallel()
+	messagetest.ForEachCodec(t, func(c codec.Manager, leafReqType message.LeafsRequestType) {
+		largestBatch := func(numSharing int) int {
+			r := rand.New(rand.NewSource(1))
+			serverDB := state.NewDatabase(rawdb.NewMemoryDatabase())
+			sharedRoot, _, _ := synctest.GenerateIndependentTrie(t, r, serverDB.TrieDB(), 500, common.HashLength)
+			root, _ := synctest.FillAccounts(t, r, serverDB, common.Hash{}, 20, func(_ *testing.T, index int, _ common.Address, account types.StateAccount, _ state.Trie) types.StateAccount {
+				if index < numSharing {
+					account.Root = sharedRoot
+				}
+				return account
+			})
+
+			db := &maxBatchDB{Database: rawdb.NewMemoryDatabase()}
+			testSync(t, syncTest{
+				prepareForTest: func(*testing.T, *rand.Rand) (state.Database, state.Database, common.Hash) {
+					return state.NewDatabase(db), serverDB, root
+				},
+			}, c, leafReqType)
+			return db.max
+		}
+
+		require.Equal(t, largestBatch(1), largestBatch(10), "largest batch with 1 vs 10 accounts sharing a storage root")
+	})
 }

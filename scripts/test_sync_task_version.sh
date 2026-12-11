@@ -16,18 +16,18 @@ cp "${setup_task_source}" "${setup_task}"
 
 checksums="${workdir}/task_checksums.txt"
 cat >"${checksums}" <<'EOF'
-9a2727b7b74821e1a0a1fb17c477a7e84b7f1bbc8c3ca3bf47ed9a9557c2b986  task_darwin_arm64.tar.gz
-f4bfc4eef1b2557b262f3cc0a79976a421885cb7b9e71cfe75568a2ebe4d7ae5  task_linux_amd64.tar.gz
-15a54fd45f706ce0f4c679c93cf04e02d72ca7223f157209201a1576008056d6  task_linux_arm64.tar.gz
+85d2d96c2380b33d7855b07b3f7a20dc7ca0eda999a26efa0fb5f6f32b366cd7  task_darwin_arm64.tar.gz
+a54a408f6861ff921f6e87774180db31bacd8c1e7c944ca696db9fea49a82fc7  task_linux_amd64.tar.gz
+e3ad19101493a0112e1f22ae8ccc54bf03e533b1076a0ca1e6c782a09ad2e588  task_linux_arm64.tar.gz
 EOF
 
-perl -0pi -e 's/(v3\.48\.0:task_(?:darwin|linux)_(?:amd64|arm64)\.tar\.gz\) echo )[0-9a-f]{64}/$1 . ("0" x 64)/ge' "${setup_task}"
+perl -0pi -e 's/(v3\.53\.1:task_(?:darwin|linux)_(?:amd64|arm64)\.tar\.gz\) echo )[0-9a-f]{64}/$1 . ("0" x 64)/ge' "${setup_task}"
 if ! grep -q 'echo 0\{64\}' "${setup_task}"; then
   echo "failed to replace Task archive checksums" >&2
   exit 1
 fi
 
-"${sync_task_checksums}" v3.48.0 "file://${checksums}" "${setup_task}"
+"${sync_task_checksums}" v3.53.1 "file://${checksums}" "${setup_task}"
 if ! cmp -s "${setup_task_source}" "${setup_task}"; then
   echo "Task version synchronization did not restore the archive checksums" >&2
   exit 1
