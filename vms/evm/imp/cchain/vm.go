@@ -214,7 +214,9 @@ func (vm *VM) Initialize(
 				return nil
 			})
 			saeConfig.ExternalBuilder = builder
-			snowCtx.Log.Info("using external block builder")
+			snowCtx.Log.Info("using external block builder",
+				zap.String("url", url),
+			)
 		}
 
 		// Uses of [sae.VM] are NOT protected by [VM.closeMu]. However,

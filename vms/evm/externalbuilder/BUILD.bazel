@@ -19,10 +19,13 @@ go_test(
     srcs = ["client_test.go"],
     embed = [":externalbuilder"],
     deps = [
+        "//vms/evm/cmputils",
+        "@com_github_arr4n_shed//testerr",
         "@com_github_ava_labs_libevm//common",
         "@com_github_ava_labs_libevm//common/hexutil",
         "@com_github_ava_labs_libevm//core/types",
         "@com_github_ava_labs_libevm//rpc",
+        "@com_github_google_go_cmp//cmp",
         "@com_github_stretchr_testify//require",
     ],
 )

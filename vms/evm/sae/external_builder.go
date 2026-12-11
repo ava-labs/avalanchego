@@ -46,7 +46,7 @@ type ExternalBuilder interface {
 
 // proposedTxs applies the transactions proposed by external, which MAY be nil,
 // to state, which MUST have started the block with header hdr. It returns them
-// and their total size.
+// and their total size in bytes.
 //
 // If any of them can not be included, none are: state is left unchanged and
 // nil is returned.
@@ -57,7 +57,7 @@ func (b *blockBuilderG[_]) proposedTxs(
 	state *worstcase.State,
 	byteBudget uint64,
 	log logging.Logger,
-) ([]*types.Transaction, uint64) {
+) (txs []*types.Transaction, bytes uint64) {
 	if external == nil {
 		return nil, 0
 	}
@@ -77,11 +77,10 @@ func (b *blockBuilderG[_]) proposedTxs(
 	}
 
 	snap := state.Snapshot()
-	var size uint64
 	for i, tx := range txs {
-		size += tx.Size()
+		bytes += tx.Size()
 		err := errBlockByteBudget
-		if size <= byteBudget {
+		if bytes <= byteBudget {
 			err = state.ApplyTx(tx)
 		}
 		if err != nil {
@@ -94,5 +93,5 @@ func (b *blockBuilderG[_]) proposedTxs(
 			return nil, 0
 		}
 	}
-	return txs, size
+	return txs, bytes
 }
