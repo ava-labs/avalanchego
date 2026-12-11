@@ -34,6 +34,7 @@ go_test(
         "//vms/components/gas",
         "//vms/evm/blocks",
         "//vms/evm/blocks/blockstest",
+        "//vms/evm/cmputils",
         "//vms/evm/gastime",
         "//vms/evm/hook",
         "//vms/evm/hook/hookstest",

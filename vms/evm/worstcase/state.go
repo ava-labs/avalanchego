@@ -349,8 +349,11 @@ func (s *State) Snapshot() Snapshot {
 func (s *State) Revert(snap Snapshot) {
 	s.db.RevertToSnapshot(snap.db)
 	s.blockSize = snap.blockSize
-	clear(s.minOpBurnerBalances[snap.numOps:])
-	s.minOpBurnerBalances = s.minOpBurnerBalances[:snap.numOps]
+	s.minOpBurnerBalances = slices.Delete(
+		s.minOpBurnerBalances,
+		snap.numOps,
+		len(s.minOpBurnerBalances),
+	)
 }
 
 // FinishBlock advances the [gastime.Time] in preparation for the next block.

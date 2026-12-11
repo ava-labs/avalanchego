@@ -29,6 +29,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/components/gas"
 	"github.com/ava-labs/avalanchego/vms/evm/blocks"
 	"github.com/ava-labs/avalanchego/vms/evm/blocks/blockstest"
+	"github.com/ava-labs/avalanchego/vms/evm/cmputils"
 	"github.com/ava-labs/avalanchego/vms/evm/gastime"
 	"github.com/ava-labs/avalanchego/vms/evm/hook"
 	"github.com/ava-labs/avalanchego/vms/evm/hook/hookstest"
@@ -746,19 +747,37 @@ func TestSnapshotRevert(t *testing.T) {
 	}
 	require.NoError(t, sut.ApplyTx(newTx()), "ApplyTx()")
 
+	before := *sut.State
+	before.db = before.db.Copy()
+	before.clock = before.clock.Clone()
+
 	snap := sut.Snapshot()
-	balance := sut.State.db.GetBalance(sender)
-	require.NoError(t, sut.ApplyTx(newTx()), "ApplyTx() after Snapshot()")
-	require.NoError(t, sut.ApplyTx(newTx()), "ApplyTx() after Snapshot()")
+	const numTxs = 2
+	for range numTxs {
+		require.NoError(t, sut.ApplyTx(newTx()), "ApplyTx() after Snapshot()")
+	}
 	sut.Revert(snap)
 
-	assert.Equal(t, uint64(1), sut.State.db.GetNonce(sender), "nonce after Revert()")
-	assert.Equal(t, balance, sut.State.db.GetBalance(sender), "balance after Revert()")
-	assert.Equal(t, params.TxGas, sut.GasUsed(), "GasUsed() after Revert()")
+	opts := cmp.Options{
+		cmp.AllowUnexported(State{}),
+		gastime.CmpOpt(),
+		// [cmputils.StateDBs] dumps only committed state, which Revert()
+		// doesn't touch.
+		cmp.Transformer("IntermediateRoot", func(db *state.StateDB) common.Hash {
+			return db.Copy().IntermediateRoot(true)
+		}),
+		cmputils.Headers(),
+		cmpopts.IgnoreTypes(params.ChainConfig{}),
+		cmpopts.IgnoreInterfaces(struct{ hook.Points }{}),
+	}
+	if diff := cmp.Diff(&before, sut.State, opts); diff != "" {
+		t.Errorf("%T after Revert() diff (-want +got):\n%s", sut.State, diff)
+	}
 
-	// The reverted nonces are available again.
-	wallet.DecrementNonce(t, 0)
-	wallet.DecrementNonce(t, 0)
+	for range numTxs {
+		// The reverted nonces are available again.
+		wallet.DecrementNonce(t, 0)
+	}
 	require.NoError(t, sut.ApplyTx(newTx()), "ApplyTx() after Revert()")
 	bounds, err := sut.FinishBlock()
 	require.NoError(t, err, "FinishBlock()")
