@@ -12,56 +12,50 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
+	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/utils/logging"
-
-	simplexcommon "github.com/ava-labs/avalanchego/graft/simplex/common"
 )
 
-var emptyBlacklist = simplexcommon.Blacklist{}
+// newTestBlockBuilder returns a blockBuilder backed by [vm] whose block tracker
+// has the genesis block as its latest block.
+func newTestBlockBuilder(vm *wrappedVM) *blockBuilder {
+	bt := newBlockTracker(vm)
+	bt.init(newBlock(&wrappedBlock{Block: snowmantest.Genesis, vm: vm}, bt))
+
+	bb := newBlockBuilder(logging.NoLog{}, vm, bt)
+	return &bb
+}
 
 func TestBlockBuilder(t *testing.T) {
-	ctx := t.Context()
-	genesis := newTestBlock(newBlockConfig{})
-	child := newTestBlock(newBlockConfig{
-		prev: genesis,
-	})
+	child := snowmantest.BuildChild(snowmantest.Genesis)
 
 	tests := []struct {
 		name          string
-		block         snowman.Block
-		shouldBuild   bool
-		expectedBlock simplexcommon.VerifiedBlock
 		vmBlockBuildF func(ctx context.Context) (snowman.Block, error)
+		expectedErr   error
 	}{
 		{
-			name:          "build block successfully",
-			block:         child.vmBlock,
-			shouldBuild:   true,
-			expectedBlock: child,
-			vmBlockBuildF: func(_ context.Context) (snowman.Block, error) {
-				return child.vmBlock, nil
+			name: "build block successfully",
+			vmBlockBuildF: func(context.Context) (snowman.Block, error) {
+				return child, nil
 			},
 		},
 		{
-			name:        "fail to build block",
-			block:       nil,
-			shouldBuild: false,
-			vmBlockBuildF: func(_ context.Context) (snowman.Block, error) {
+			name: "fail to build block",
+			vmBlockBuildF: func(context.Context) (snowman.Block, error) {
 				return nil, errors.New("failed to build block")
 			},
+			expectedErr: context.DeadlineExceeded,
 		},
 		{
-			name:  "fail to verify block",
-			block: nil,
-			vmBlockBuildF: func(_ context.Context) (snowman.Block, error) {
-				b := newTestBlock(newBlockConfig{
-					prev: genesis,
-				})
-				b.vmBlock.(*wrappedBlock).VerifyV = errors.New("verification failed")
-				return b.vmBlock, nil
+			name: "fail to verify block",
+			vmBlockBuildF: func(context.Context) (snowman.Block, error) {
+				b := snowmantest.BuildChild(snowmantest.Genesis)
+				b.VerifyV = errors.New("verification failed")
+				return b, nil
 			},
-			shouldBuild: false,
+			expectedErr: context.DeadlineExceeded,
 		},
 	}
 
@@ -69,63 +63,50 @@ func TestBlockBuilder(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			count := 0
 			vm := newTestVM()
-
-			vm.WaitForEventF = func(_ context.Context) (common.Message, error) {
+			vm.WaitForEventF = func(context.Context) (common.Message, error) {
 				count++
 				return common.PendingTxs, nil
 			}
 			vm.BuildBlockF = tt.vmBlockBuildF
 
-			bb := &BlockBuilder{
-				log:          logging.NoLog{},
-				vm:           vm,
-				blockTracker: genesis.blockTracker,
-			}
+			bb := newTestBlockBuilder(vm)
 
-			timeoutCtx, cancelCtx := context.WithTimeout(ctx, 100*time.Millisecond)
+			timeoutCtx, cancelCtx := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			defer cancelCtx()
 
-			block, built := bb.BuildBlock(timeoutCtx, child.BlockHeader().ProtocolMetadata, emptyBlacklist)
-			require.Equal(t, tt.shouldBuild, built)
-			require.Equal(t, tt.expectedBlock, block)
-			if tt.expectedBlock == nil {
+			block, err := bb.BuildBlock(timeoutCtx, 0)
+			require.ErrorIs(t, err, tt.expectedErr)
+			if tt.expectedErr != nil {
+				require.Nil(t, block)
 				require.Greater(t, count, 1)
+				return
 			}
+			require.Equal(t, [32]byte(child.ID()), block.Digest())
 		})
 	}
 }
 
 func TestBlockBuilderCancelContext(t *testing.T) {
-	ctx := t.Context()
 	vm := newTestVM()
-	genesis := newTestBlock(newBlockConfig{})
-	child := newTestBlock(newBlockConfig{
-		prev: genesis,
-	})
 	vm.WaitForEventF = func(ctx context.Context) (common.Message, error) {
 		<-ctx.Done()
 		return 0, ctx.Err()
 	}
 
-	bb := &BlockBuilder{
-		log:          logging.NoLog{},
-		vm:           vm,
-		blockTracker: genesis.blockTracker,
-	}
+	bb := newTestBlockBuilder(vm)
 
-	timeoutCtx, cancelCtx := context.WithTimeout(ctx, 100*time.Millisecond)
+	timeoutCtx, cancelCtx := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancelCtx()
 
-	_, built := bb.BuildBlock(timeoutCtx, child.BlockHeader().ProtocolMetadata, emptyBlacklist)
-	require.False(t, built, "Block should not be built when context is cancelled")
+	block, err := bb.BuildBlock(timeoutCtx, 0)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Nil(t, block)
 }
 
 func TestWaitForPendingBlock(t *testing.T) {
-	ctx := t.Context()
 	vm := newTestVM()
-	genesis := newTestBlock(newBlockConfig{})
 	count := 0
-	vm.WaitForEventF = func(_ context.Context) (common.Message, error) {
+	vm.WaitForEventF = func(context.Context) (common.Message, error) {
 		if count == 0 {
 			count++
 			return common.StateSyncDone, nil
@@ -133,70 +114,57 @@ func TestWaitForPendingBlock(t *testing.T) {
 		return common.PendingTxs, nil
 	}
 
-	bb := &BlockBuilder{
-		log:          logging.NoLog{},
-		vm:           vm,
-		blockTracker: genesis.blockTracker,
-	}
+	bb := newTestBlockBuilder(vm)
 
-	bb.WaitForPendingBlock(ctx)
+	bb.WaitForPendingBlock(t.Context())
 	require.Equal(t, 1, count)
 }
 
 func TestBlockBuildingExponentialBackoff(t *testing.T) {
-	ctx := t.Context()
-	vm := newTestVM()
-	genesis := newTestBlock(newBlockConfig{})
-	child := newTestBlock(newBlockConfig{
-		prev: genesis,
-	})
 	const (
 		failedAttempts       = 7
 		minimumExpectedDelay = initBackoff * (1<<failedAttempts - 1)
 	)
 
-	vm.WaitForEventF = func(_ context.Context) (common.Message, error) {
+	child := snowmantest.BuildChild(snowmantest.Genesis)
+	vm := newTestVM()
+	vm.WaitForEventF = func(context.Context) (common.Message, error) {
 		return common.PendingTxs, nil
 	}
 
 	count := 0
-	vm.BuildBlockF = func(_ context.Context) (snowman.Block, error) {
+	vm.BuildBlockF = func(context.Context) (snowman.Block, error) {
 		if count < failedAttempts {
 			count++
 			return nil, errors.New("failed to build block")
 		}
 
 		// on the 8th try, return the block successfully
-		return child.vmBlock, nil
+		return child, nil
 	}
 
-	bb := &BlockBuilder{
-		log:          logging.NoLog{},
-		vm:           vm,
-		blockTracker: genesis.blockTracker,
-	}
+	bb := newTestBlockBuilder(vm)
 
 	start := time.Now()
-	block, built := bb.BuildBlock(ctx, child.BlockHeader().ProtocolMetadata, emptyBlacklist)
+	block, err := bb.BuildBlock(t.Context(), 0)
 	endTime := time.Since(start)
 
-	require.True(t, built)
-	require.Equal(t, child.BlockHeader(), block.BlockHeader())
+	require.NoError(t, err)
+	require.Equal(t, [32]byte(child.ID()), block.Digest())
 
 	// 10, 20, 40, 80, 160, 320, 640 = 1270ms
 	require.GreaterOrEqual(t, endTime, minimumExpectedDelay)
 }
 
 func TestWaitForPendingBlockBackoff(t *testing.T) {
-	ctx := t.Context()
-	vm := newTestVM()
 	const (
 		failedAttempts       = 7
 		minimumExpectedDelay = initBackoff * (1<<failedAttempts - 1)
 	)
 
+	vm := newTestVM()
 	count := 0
-	vm.WaitForEventF = func(_ context.Context) (common.Message, error) {
+	vm.WaitForEventF = func(context.Context) (common.Message, error) {
 		if count < failedAttempts {
 			count++
 			return common.StateSyncDone, nil
@@ -205,14 +173,10 @@ func TestWaitForPendingBlockBackoff(t *testing.T) {
 		return common.PendingTxs, nil
 	}
 
-	bb := &BlockBuilder{
-		log:          logging.NoLog{},
-		vm:           vm,
-		blockTracker: nil,
-	}
+	bb := newBlockBuilder(logging.NoLog{}, vm, nil)
 
 	start := time.Now()
-	bb.WaitForPendingBlock(ctx)
+	bb.WaitForPendingBlock(t.Context())
 	endTime := time.Since(start)
 
 	// 10, 20, 40, 80, 160, 320, 640 = 1270ms

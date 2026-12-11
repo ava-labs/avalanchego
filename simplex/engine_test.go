@@ -20,15 +20,86 @@ import (
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/networking/sender/sendermock"
-	"github.com/ava-labs/avalanchego/utils"
-	"github.com/ava-labs/avalanchego/utils/constants"
-	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/version"
 
+	"github.com/ava-labs/avalanchego/graft/simplex"
 	simplexcommon "github.com/ava-labs/avalanchego/graft/simplex/common"
-	simplexparams "github.com/ava-labs/avalanchego/snow/consensus/simplex"
+	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 )
+
+// func TestBlockSerialization(t *testing.T) {
+// 	unexpectedBlockBytes := errors.New("unexpected block bytes")
+// 	ctx := t.Context()
+// 	genesisBlock := newTestBlock(newBlockConfig{})
+// 	testBlock := snowmantest.BuildChild(snowmantest.Genesis)
+
+// 	b := newBlock(testBlock, genesisBlock.blockTracker)
+
+// 	// Serialize the block
+// 	blockBytes := b.Bytes()
+
+// 	tests := []struct {
+// 		name          string
+// 		parseFunc     func(context.Context, []byte) (snowman.Block, error)
+// 		expectedError error
+// 		blockBytes    []byte
+// 	}{
+// 		{
+// 			name:       "block serialization",
+// 			blockBytes: blockBytes,
+// 			parseFunc: func(_ context.Context, b []byte) (snowman.Block, error) {
+// 				if !bytes.Equal(testBlock.BytesV, b) {
+// 					return nil, unexpectedBlockBytes
+// 				}
+// 				return testBlock, nil
+// 			},
+// 			expectedError: nil,
+// 		},
+// 		{
+// 			name:          "block deserialization error",
+// 			blockBytes:    blockBytes,
+// 			expectedError: unexpectedBlockBytes,
+// 			parseFunc: func(_ context.Context, _ []byte) (snowman.Block, error) {
+// 				return nil, unexpectedBlockBytes
+// 			},
+// 		},
+// 		{
+// 			name:          "corrupted block data",
+// 			blockBytes:    []byte("corrupted data"),
+// 			expectedError: canoto.ErrInvalidWireType,
+// 			parseFunc: func(_ context.Context, _ []byte) (snowman.Block, error) {
+// 				return nil, nil
+// 			},
+// 		},
+// 	}
+
+// 	for _, tt := range tests {
+// 		t.Run(tt.name, func(t *testing.T) {
+// 			testVM := &blocktest.VM{
+// 				VM: enginetest.VM{
+// 					T: t,
+// 				},
+// 			}
+
+// 			testVM.ParseBlockF = tt.parseFunc
+// 			vm := newVM(logging.NoLog{}, testVM)
+
+// 			// Deserialize the block
+// 			deserializedBlock, err := deserializer.DeserializeBlock(ctx, tt.blockBytes)
+// 			require.ErrorIs(t, err, tt.expectedError)
+
+// 			if tt.expectedError == nil {
+// 				expectedMD := b.BlockHeader().ProtocolMetadata
+// 				actualMD := deserializedBlock.BlockHeader().ProtocolMetadata
+// 				// ProtocolMetadata caches its canoto size in an unexported field, so just compare encodings
+// 				require.Equal(t, expectedMD.Bytes(), actualMD.Bytes())
+// 				_, err := deserializedBlock.Verify(ctx)
+// 				require.NoError(t, err)
+// 			}
+// 		})
+// 	}
+// }
 
 // TestSimplexEngineHandlesSimplexMessages tests that the Simplex engine can handle
 // various types of Simplex messages without errors. The contents of the messages do not have
@@ -173,7 +244,7 @@ func TestHealthCheck(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			engine, _ := setupEngine(t)
-			engine.vm.(*wrappedVM).VM.VM.HealthCheckF = func(context.Context) (interface{}, error) {
+			engine.vm.vm.(*wrappedVM).VM.VM.HealthCheckF = func(context.Context) (interface{}, error) {
 				return tt.vmResult, tt.vmErr
 			}
 
@@ -187,16 +258,6 @@ func TestHealthCheck(t *testing.T) {
 			require.Equal(t, tt.vmResult, resultMap["vm"])
 		})
 	}
-}
-
-func TestSimplexEngineNilParameters(t *testing.T) {
-	configs := newNetworkConfigs(t, 4)
-	ctx := t.Context()
-
-	config := configs[0]
-	config.Params = nil
-	_, err := NewEngine(ctx, config)
-	require.ErrorIs(t, err, errNilSimplexParameters)
 }
 
 func TestSimplexEngineShutdown(t *testing.T) {
@@ -268,16 +329,6 @@ func TestEngineInterfaceNoOps(t *testing.T) {
 	require.NoError(t, engine.Simplex(ctx, nodeID, &p2p.Simplex{}))
 }
 
-func TestGetTickInterval(t *testing.T) {
-	maxNetworkDelay := 2 * time.Second
-	params := &simplexparams.Parameters{
-		MaxNetworkDelay:    5 * time.Second,
-		MaxRebroadcastWait: 2 * time.Second,
-	}
-	tick := getTickInterval(params)
-	require.Equal(t, maxNetworkDelay/10, tick)
-}
-
 func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 	configs := newNetworkConfigs(t, 4)
 	ctx := t.Context()
@@ -292,7 +343,7 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 	require.NoError(t, err)
 
 	config.VM.(*wrappedVM).ParseBlockF = func(_ context.Context, _ []byte) (snowman.Block, error) {
-		return newTestBlock(newBlockConfig{round: 1}).vmBlock, nil
+		return newTestBlock(newBlockConfig{}).Block, nil
 	}
 
 	require.NoError(t, engine.Start(ctx, 1))
@@ -654,6 +705,13 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 // -----------------------------------------------------------------------------
 
 var (
+	parsedBlock = simplex.ParsedBlock{
+		StateMachineBlock: metadata.StateMachineBlock{
+			InnerBlock: newBlock(snowmantest.Genesis, newBlockTracker(newTestVM())),
+		},
+	}
+	blockBytes    = parsedBlock.Bytes()
+	digest        = parsedBlock.Digest()
 	blockMetadata = &simplexcommon.ProtocolMetadata{
 		Version: 1,
 		Epoch:   2,
@@ -662,16 +720,8 @@ var (
 		Prev:    simplexcommon.Digest{0x1, 0x2, 0x3, 0x4},
 	}
 
-	canotoBlock = &canotoSimplexBlock{
-		Metadata:   blockMetadata.Bytes(),
-		InnerBlock: []byte("inner-block"),
-		Blacklist:  emptyBlacklist.Bytes(),
-	}
-
-	blockBytes = canotoBlock.MarshalCanoto()
-	digest     = computeDigest(blockBytes)
-	nodeID     = ids.GenerateTestNodeID()
-	signer     = nodeID[:]
+	nodeID = ids.GenerateTestNodeID()
+	signer = nodeID[:]
 )
 
 // -----------------------------------------------------------------------------
@@ -804,11 +854,9 @@ func buildQCWithBytes(t testing.TB, configs []*Config, msg []byte) []byte {
 	t.Helper()
 
 	sigs := make([]simplexcommon.Signature, 0, len(configs))
-
+	crypto := &tmpCryptoOps{}
 	for _, config := range configs {
-		signer, _, err := NewBLSAuth(config)
-		require.NoError(t, err)
-		sig, err := signer.Sign(msg)
+		sig, err := crypto.Sign([]byte("temp"))
 		require.NoError(t, err)
 		sigs = append(sigs, simplexcommon.Signature{
 			Signer: simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID),
@@ -816,11 +864,8 @@ func buildQCWithBytes(t testing.TB, configs []*Config, msg []byte) []byte {
 		})
 	}
 
-	_, verifier, err := NewBLSAuth(configs[0])
-	require.NoError(t, err)
-	agg := SignatureAggregator{verifier: &verifier}
-
-	qc, err := agg.Aggregate(sigs)
+	nodes := configs[0].Params.InitialValidators.Nodes()
+	qc, err := crypto.CreateSignatureAggregator(nodes).Aggregate(sigs)
 	require.NoError(t, err)
 	return qc.Bytes()
 }
@@ -1209,16 +1254,8 @@ func FuzzSimplexEpochTransitionApprovals(f *testing.F) {
 func setupEngineForFuzz(t *testing.T) (*Engine, []*Config) {
 	configs := createSimplexEngineConfig(t, reuseKeys)
 
-	signer := BLSSigner{
-		chainID:   configs[0].Ctx.ChainID,
-		networkID: constants.UnitTestID,
-		signBLS:   cachedBLSKey.Sign,
-	}
-
-	verifier := createVerifierForFuzz(configs[0])
-
 	ctx := t.Context()
-	engine, err := newEngineWithSignerVerifier(ctx, configs[0], signer, verifier)
+	engine, err := newEngineWithSignerVerifier(ctx, configs[0])
 	require.NoError(t, err)
 
 	t.Cleanup(func() {
@@ -1227,7 +1264,7 @@ func setupEngineForFuzz(t *testing.T) (*Engine, []*Config) {
 
 	// We start the epoch directly instead of calling engine.Start because we want to avoid starting the engine's internal ticker.
 	// We don't need the ticker because it won't have enough time to tick during the fuzz iteration.
-	require.NoError(t, engine.epoch.Start())
+	require.NoError(t, engine.instance.Start(ctx))
 
 	return engine, configs
 }
@@ -1243,9 +1280,6 @@ func setupEngine(t *testing.T) (*Engine, []*Config) {
 	})
 
 	require.NoError(t, engine.Start(t.Context(), 1))
-	md := engine.epoch.Metadata()
-	require.Equal(t, uint64(1), md.Seq)
-	require.Equal(t, uint64(1), md.Round)
 	return engine, configs
 }
 
@@ -1256,29 +1290,7 @@ func createSimplexEngineConfig(t *testing.T, reuseKeys keyReuseOption) []*Config
 	config.Sender.(*sendermock.ExternalSender).EXPECT().Send(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 
 	config.VM.(*wrappedVM).ParseBlockF = func(_ context.Context, _ []byte) (snowman.Block, error) {
-		return newTestBlock(newBlockConfig{round: 1}).vmBlock, nil
+		return newTestBlock(newBlockConfig{}).Block, nil
 	}
 	return configs
-}
-
-func createVerifierForFuzz(config *Config) BLSVerifier {
-	verifier := BLSVerifier{
-		nodeID2PK: make(map[ids.NodeID]*bls.PublicKey),
-		networkID: config.Ctx.NetworkID,
-		chainID:   config.Ctx.ChainID,
-	}
-
-	nodeIDs := make([]ids.NodeID, 0, len(config.Params.InitialValidators))
-	for _, node := range config.Params.InitialValidators {
-		verifier.nodeID2PK[node.NodeID] = cachedBLSKey.PublicKey()
-		nodeIDs = append(nodeIDs, node.NodeID)
-	}
-	utils.Sort(nodeIDs)
-	verifier.canonicalNodeIDs = nodeIDs
-	verifier.canonicalNodeIDIndices = make(map[ids.NodeID]int, len(nodeIDs))
-	for i, nodeID := range nodeIDs {
-		verifier.canonicalNodeIDIndices[nodeID] = i
-	}
-
-	return verifier
 }

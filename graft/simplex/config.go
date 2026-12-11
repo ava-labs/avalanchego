@@ -23,7 +23,7 @@ const (
 var ErrInvalidParameters = errors.New("simplex parameters must be valid")
 
 type ParameterConfig struct {
-	InitialValidators []metadata.NodeBLSMapping `json:"initialValidators" yaml:"initialValidators"`
+	InitialValidators metadata.NodeBLSMappings `json:"initialValidators" yaml:"initialValidators"`
 	// WALMaxSizeBytes is the maximum size, in bytes, that a write-ahead log may reach
 	// before it is closed and a new one is started. Zero selects the default.
 	WALMaxSizeBytes uint64 `json:"walMaxSizeBytes" yaml:"walMaxSizeBytes"`

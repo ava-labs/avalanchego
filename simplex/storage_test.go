@@ -11,6 +11,7 @@ import (
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/snow/snowtest"
@@ -56,56 +57,46 @@ func TestStorageNew(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			config := newEngineConfig(t, 1)
-			_, verifier, err := NewBLSAuth(config)
-			require.NoError(t, err)
-			qc := QCDeserializer{
-				verifier: &verifier,
-			}
-
+			crypto := &tmpCryptoOps{}
 			config.VM = tt.vm
 			config.DB = tt.db
-			s, err := newStorage(ctx, config, &qc, nil)
+			s, err := newStorage(ctx, config, crypto, nil)
 			require.NoError(t, err)
 			require.Equal(t, tt.expectedBlocks, s.NumBlocks())
 		})
 	}
 }
 
-func TestStorageRetrieve(t *testing.T) {
+func TestStorageGetBlock(t *testing.T) {
 	numNodes := 4
 	genesis := newTestBlock(newBlockConfig{})
-	genesisBytes := genesis.Bytes()
 
 	vm := newTestVM()
 	ctx := t.Context()
+	crypto := &tmpCryptoOps{}
 	config := newEngineConfig(t, uint64(numNodes))
 	config.VM = vm
-	_, verifier, err := NewBLSAuth(config)
-	require.NoError(t, err)
-	qc := QCDeserializer{
-		verifier: &verifier,
-	}
 
 	tests := []struct {
 		name                 string
 		seq                  uint64
-		expectedBlock        *Block
-		expectedBytes        []byte
+		expectedBlock        metadata.StateMachineBlock
 		expectedFinalization common.Finalization
 		expectedErr          error
 	}{
 		{
-			name:                 "retrieve genesis block",
-			seq:                  0,
-			expectedBlock:        genesis,
-			expectedBytes:        genesisBytes,
+			name: "retrieve genesis block",
+			seq:  0,
+			expectedBlock: metadata.StateMachineBlock{
+				InnerBlock: genesis,
+			},
 			expectedFinalization: common.Finalization{},
 			expectedErr:          nil,
 		},
 		{
 			name:                 "seq not found",
 			seq:                  1,
-			expectedBlock:        nil,
+			expectedBlock:        metadata.StateMachineBlock{},
 			expectedFinalization: common.Finalization{},
 			expectedErr:          common.ErrBlockNotFound,
 		},
@@ -113,16 +104,11 @@ func TestStorageRetrieve(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s, err := newStorage(ctx, config, &qc, genesis.blockTracker)
+			s, err := newStorage(ctx, config, crypto, genesis.blockTracker)
 			require.NoError(t, err)
 
-			block, finalization, err := s.Retrieve(tt.seq)
-			if tt.expectedErr == nil {
-				bytes := block.Bytes()
-
-				require.Equal(t, tt.expectedBytes, bytes)
-			}
-
+			block, finalization, err := s.GetBlock(tt.seq)
+			require.Equal(t, tt.expectedBlock, block)
 			require.Equal(t, tt.expectedFinalization, finalization)
 			require.Equal(t, tt.expectedErr, err)
 		})

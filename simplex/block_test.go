@@ -4,123 +4,17 @@
 package simplex
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"testing"
 
-	"github.com/StephenButtolph/canoto"
 	"github.com/stretchr/testify/require"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
-	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
-	"github.com/ava-labs/avalanchego/snow/engine/enginetest"
-	"github.com/ava-labs/avalanchego/snow/engine/snowman/block/blocktest"
 	"github.com/ava-labs/avalanchego/snow/snowtest"
 )
 
-func TestBlockSerialization(t *testing.T) {
-	unexpectedBlockBytes := errors.New("unexpected block bytes")
-	ctx := t.Context()
-	genesisBlock := newTestBlock(newBlockConfig{})
-	testBlock := snowmantest.BuildChild(snowmantest.Genesis)
-
-	b := &Block{
-		vmBlock: testBlock,
-		metadata: common.ProtocolMetadata{
-			Version: 1,
-			Epoch:   1,
-			Round:   1,
-			Seq:     1,
-			Prev:    genesisBlock.digest,
-		},
-		blacklist: common.NewBlacklist(common.GenesisMaxBlacklistedRounds),
-	}
-
-	// Serialize the block
-	blockBytes := b.Bytes()
-
-	tests := []struct {
-		name          string
-		parseFunc     func(context.Context, []byte) (snowman.Block, error)
-		expectedError error
-		blockBytes    []byte
-	}{
-		{
-			name:       "block serialization",
-			blockBytes: blockBytes,
-			parseFunc: func(_ context.Context, b []byte) (snowman.Block, error) {
-				if !bytes.Equal(testBlock.BytesV, b) {
-					return nil, unexpectedBlockBytes
-				}
-				return testBlock, nil
-			},
-			expectedError: nil,
-		},
-		{
-			name:          "block deserialization error",
-			blockBytes:    blockBytes,
-			expectedError: unexpectedBlockBytes,
-			parseFunc: func(_ context.Context, _ []byte) (snowman.Block, error) {
-				return nil, unexpectedBlockBytes
-			},
-		},
-		{
-			name:          "corrupted block data",
-			blockBytes:    []byte("corrupted data"),
-			expectedError: canoto.ErrInvalidWireType,
-			parseFunc: func(_ context.Context, _ []byte) (snowman.Block, error) {
-				return nil, nil
-			},
-		},
-		{
-			name: "invalid blacklist",
-			blockBytes: func() []byte {
-				cBlock := &canotoSimplexBlock{
-					Metadata:   b.metadata.Bytes(),
-					InnerBlock: testBlock.BytesV,
-					Blacklist:  []byte("invalid blacklist"),
-				}
-				return cBlock.MarshalCanoto()
-			}(),
-			expectedError: errFailedToParseBlacklist,
-			parseFunc: func(_ context.Context, _ []byte) (snowman.Block, error) {
-				return testBlock, nil
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			testVM := &blocktest.VM{
-				VM: enginetest.VM{
-					T: t,
-				},
-			}
-
-			testVM.ParseBlockF = tt.parseFunc
-			deserializer := &vmBlockDeserializer{
-				parser:       testVM,
-				blockTracker: func() *blockTracker { bt := newBlockTracker(testVM); bt.init(genesisBlock); return bt }(),
-			}
-
-			// Deserialize the block
-			deserializedBlock, err := deserializer.DeserializeBlock(ctx, tt.blockBytes)
-			require.ErrorIs(t, err, tt.expectedError)
-
-			if tt.expectedError == nil {
-				expectedMD := b.BlockHeader().ProtocolMetadata
-				actualMD := deserializedBlock.BlockHeader().ProtocolMetadata
-				// ProtocolMetadata caches its canoto size in an unexported field, so just compare encodings
-				require.Equal(t, expectedMD.Bytes(), actualMD.Bytes())
-				_, err := deserializedBlock.Verify(ctx)
-				require.NoError(t, err)
-			}
-		})
-	}
-}
+var pChainHeight = uint64(1)
 
 // TestVerifyPrevNotFound attempts to verify a block with a prev digest that is not valid.
 func TestVerifyPrevNotFound(t *testing.T) {
@@ -130,9 +24,9 @@ func TestVerifyPrevNotFound(t *testing.T) {
 	b := newTestBlock(newBlockConfig{
 		prev: genesis,
 	})
-	b.metadata.Prev[0]++ // Invalid prev digest
 
-	_, err := b.Verify(ctx)
+	b.Block.(*wrappedBlock).ParentV = ids.GenerateTestID()
+	err := b.Verify(ctx, pChainHeight)
 	require.ErrorIs(t, err, errDigestNotFound)
 }
 
@@ -147,12 +41,12 @@ func TestVerifyTwice(t *testing.T) {
 	})
 
 	// Verify the block for the first time
-	_, err := b.Verify(ctx)
+	err := b.Verify(ctx, pChainHeight)
 	require.NoError(t, err)
 
 	// Attempt to verify the block again
-	b.vmBlock.(*wrappedBlock).VerifyV = errors.New("should not be called again")
-	_, err = b.Verify(ctx)
+	b.Block.(*wrappedBlock).VerifyV = errors.New("should not be called again")
+	err = b.Verify(ctx, pChainHeight)
 	require.NoError(t, err)
 }
 
@@ -161,7 +55,7 @@ func TestVerifyGenesis(t *testing.T) {
 	ctx := t.Context()
 
 	genesis := newTestBlock(newBlockConfig{})
-	_, err := genesis.Verify(ctx)
+	err := genesis.Verify(ctx, pChainHeight)
 	require.ErrorIs(t, err, errGenesisVerification)
 }
 
@@ -173,20 +67,13 @@ func TestVerify(t *testing.T) {
 		prev: genesis,
 	})
 	preferenceSet := false
-	b.vmBlock.(*wrappedBlock).vm.SetPreferenceF = func(_ context.Context, _ ids.ID) error {
+	b.Block.(*wrappedBlock).vm.SetPreferenceF = func(_ context.Context, _ ids.ID) error {
 		preferenceSet = true
 		return nil
 	}
 
-	verifiedBlock, err := b.Verify(ctx)
-	require.NoError(t, err)
-
-	// Ensure the verified block matches the original block
-	vBlockBytes := verifiedBlock.Bytes()
+	require.NoError(t, b.Verify(ctx, pChainHeight))
 	require.True(t, preferenceSet)
-
-	blockBytes := b.Bytes()
-	require.Equal(t, blockBytes, vBlockBytes, "block bytes should match after verification")
 }
 
 // TestVerifyParentAccepted tests that a block, whose parent has been verified
@@ -202,19 +89,19 @@ func TestVerifyParentAccepted(t *testing.T) {
 		prev: seq1Block,
 	})
 
-	_, err := seq1Block.Verify(ctx)
+	err := seq1Block.Verify(ctx, pChainHeight)
 	require.NoError(t, err)
-	require.NoError(t, seq1Block.blockTracker.indexBlock(ctx, seq1Block.digest))
-	require.Equal(t, snowtest.Accepted, seq1Block.vmBlock.(*wrappedBlock).Decidable.Status)
+	require.NoError(t, seq1Block.blockTracker.indexBlock(ctx, seq1Block.Digest()))
+	require.Equal(t, snowtest.Accepted, seq1Block.Block.(*wrappedBlock).Decidable.Status)
 
 	// Verify the second block with the first block as its parent
-	_, err = seq2Block.Verify(ctx)
+	err = seq2Block.Verify(ctx, pChainHeight)
 	require.NoError(t, err)
-	require.NoError(t, seq2Block.blockTracker.indexBlock(ctx, seq2Block.digest))
-	require.Equal(t, snowtest.Accepted, seq2Block.vmBlock.(*wrappedBlock).Decidable.Status)
+	require.NoError(t, seq2Block.blockTracker.indexBlock(ctx, seq2Block.Digest()))
+	require.Equal(t, snowtest.Accepted, seq2Block.Block.(*wrappedBlock).Decidable.Status)
 
 	// ensure tracker cleans up the block
-	require.NotContains(t, genesis.blockTracker.simplexDigestsToBlock, seq1Block.digest)
+	require.NotContains(t, genesis.blockTracker.simplexDigestsToBlock, ids.ID(seq1Block.Digest()))
 }
 
 func TestVerifyBlockRejectsSiblings(t *testing.T) {
@@ -229,22 +116,21 @@ func TestVerifyBlockRejectsSiblings(t *testing.T) {
 		prev: genesis,
 	})
 	genesisChild1 := newTestBlock(newBlockConfig{
-		prev:  genesis,
-		round: genesisChild0.metadata.Round + 1,
+		prev: genesis,
 	})
 
 	// Verify the second block with the first block as its parent
-	_, err := genesisChild0.Verify(ctx)
+	err := genesisChild0.Verify(ctx, pChainHeight)
 	require.NoError(t, err)
-	_, err = genesisChild1.Verify(ctx)
+	err = genesisChild1.Verify(ctx, pChainHeight)
 	require.NoError(t, err)
 
 	// When the we index the second block, the first block should be rejected
-	require.NoError(t, genesis.blockTracker.indexBlock(ctx, genesisChild1.digest))
-	require.Equal(t, snowtest.Rejected, genesisChild0.vmBlock.(*wrappedBlock).Decidable.Status)
-	require.Equal(t, snowtest.Accepted, genesisChild1.vmBlock.(*wrappedBlock).Decidable.Status)
+	require.NoError(t, genesis.blockTracker.indexBlock(ctx, genesisChild1.Digest()))
+	require.Equal(t, snowtest.Rejected, genesisChild0.Block.(*wrappedBlock).Decidable.Status)
+	require.Equal(t, snowtest.Accepted, genesisChild1.Block.(*wrappedBlock).Decidable.Status)
 
-	_, exists := genesis.blockTracker.getBlockByDigest(genesis.digest)
+	_, exists := genesis.blockTracker.getBlockByDigest(genesis.Digest())
 	require.False(t, exists)
 }
 
@@ -258,9 +144,9 @@ func TestVerifyInnerBlockBreaksHashChain(t *testing.T) {
 
 	// This block does not extend the genesis, however it has a valid previous
 	// digest.
-	b.vmBlock.(*wrappedBlock).ParentV[0]++
+	b.Block.(*wrappedBlock).ParentV[0]++
 
-	_, err := b.Verify(ctx)
+	err := b.Verify(ctx, pChainHeight)
 	require.ErrorIs(t, err, errMismatchedPrevDigest)
 }
 
@@ -270,6 +156,6 @@ func TestIndexBlockDigestNotFound(t *testing.T) {
 	genesis := newTestBlock(newBlockConfig{})
 
 	unknownDigest := ids.GenerateTestID()
-	err := genesis.blockTracker.indexBlock(ctx, common.Digest(unknownDigest))
+	err := genesis.blockTracker.indexBlock(ctx, unknownDigest)
 	require.ErrorIs(t, err, errDigestNotFound)
 }

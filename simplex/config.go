@@ -37,7 +37,7 @@ type Config struct {
 	WalDirectory string
 
 	// SignBLS is the signing function used for this node to sign messages.
-	SignBLS SignFunc
+	// SignBLS SignFunc
 
 	// Parameters passed in by the subnet configuration
 	Params simplex.ParameterConfig

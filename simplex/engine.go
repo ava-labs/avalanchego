@@ -15,7 +15,6 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/version"
@@ -47,7 +46,6 @@ type Engine struct {
 
 	// Handler that passes application messages to the VM
 	common.AppHandler
-	validators.Connector
 	vm *vm
 
 	instance *simplex.Instance
@@ -73,6 +71,9 @@ func newEngineWithSignerVerifier(ctx context.Context, config *Config) (*Engine, 
 	if err != nil {
 		return nil, fmt.Errorf("Could not retrieve genesis block %w", err)
 	}
+
+	// TODO: actually get latest block
+	vm.blockTracker.init(genesisBlock)
 
 	crypto := &tmpCryptoOps{}
 	storage, err := newStorage(ctx, config, crypto, vm.blockTracker)
@@ -116,15 +117,29 @@ func newEngineWithSignerVerifier(ctx context.Context, config *Config) (*Engine, 
 		QueryHandler:                common.NewNoOpQueryHandler(config.Log),
 		ChitsHandler:                common.NewNoOpChitsHandler(config.Log),
 		AppHandler:                  config.VM,
-		Connector:                   config.VM,
 		vm:                          vm,
 
 		instance: simplex.NewInstance(instanceConfig),
+		comm:     comm,
 		crypto:   crypto,
 		logger:   config.Log,
 
 		shutdown: make(chan struct{}, 1),
 	}, nil
+}
+
+// Connected marks [nodeID] as connected, so that [comm] sends messages to it,
+// and notifies the VM.
+func (e *Engine) Connected(ctx context.Context, nodeID ids.NodeID, nodeVersion *version.Application) error {
+	e.comm.connected(nodeID)
+	return e.vm.vm.Connected(ctx, nodeID, nodeVersion)
+}
+
+// Disconnected marks [nodeID] as disconnected, so that [comm] stops sending
+// messages to it, and notifies the VM.
+func (e *Engine) Disconnected(ctx context.Context, nodeID ids.NodeID) error {
+	e.comm.disconnected(nodeID)
+	return e.vm.vm.Disconnected(ctx, nodeID)
 }
 
 func (e *Engine) Start(ctx context.Context, _ uint32) error {
@@ -206,16 +221,6 @@ func (e *Engine) Shutdown(_ context.Context) error {
 		close(e.shutdown)
 	})
 	return nil
-}
-
-func (e *Engine) Connected(ctx context.Context, nodeID ids.NodeID, v *version.Application) error {
-	e.comm.connected(nodeID)
-	return e.vm.vm.Connected(ctx, nodeID, v)
-}
-
-func (e *Engine) Disconnected(ctx context.Context, nodeID ids.NodeID) error {
-	e.comm.disconnected(nodeID)
-	return e.vm.vm.Disconnected(ctx, nodeID)
 }
 
 func newICMEpochTransition(upgrades upgrade.Config) metadata.ICMEpochTransition {
