@@ -19,15 +19,30 @@ import (
 
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/logging/loggingtest"
+
+	snowcommon "github.com/ava-labs/avalanchego/snow/engine/common"
 )
 
 // stubExternalBuilder proposes whatever its propose function returns and
-// records the headers it is called with.
+// records the headers it is called with. Prepared headers are sent on
+// prepared, if it is non-nil, and ready is returned by Ready.
 type stubExternalBuilder struct {
-	propose func(context.Context, *types.Header) ([]*types.Transaction, error)
+	propose  func(context.Context, *types.Header) ([]*types.Transaction, error)
+	prepared chan *types.Header
+	ready    chan struct{}
 
 	mu      sync.Mutex
 	headers []*types.Header
+}
+
+func (s *stubExternalBuilder) Prepare(hdr *types.Header) {
+	if s.prepared != nil {
+		s.prepared <- hdr
+	}
+}
+
+func (s *stubExternalBuilder) Ready() <-chan struct{} {
+	return s.ready
 }
 
 func (s *stubExternalBuilder) ProposeTxs(ctx context.Context, hdr *types.Header) ([]*types.Transaction, error) {
@@ -254,4 +269,53 @@ func TestExternalBuilderRejectedProposalIsUndone(t *testing.T) {
 	parsed, err := sut.ParseBlock(ctx, built.Bytes())
 	require.NoError(t, err, "ParseBlock()")
 	require.NoError(t, parsed.Verify(ctx), "Verify()")
+}
+
+func TestExternalBuilderPrepare(t *testing.T) {
+	stub := &stubExternalBuilder{
+		prepared: make(chan *types.Header, 1),
+	}
+	ctx, sut := newSUT(t, 1, withExternalBuilder(stub, 0))
+	stub.propose = func(context.Context, *types.Header) ([]*types.Transaction, error) {
+		return nil, nil
+	}
+
+	checkPrepared := func(t *testing.T, parent common.Hash, height uint64) {
+		t.Helper()
+		select {
+		case hdr := <-stub.prepared:
+			require.Equal(t, parent, hdr.ParentHash, "header.ParentHash")
+			require.Equal(t, height, hdr.Number.Uint64(), "header.Number")
+			require.NotZero(t, hdr.GasLimit, "header.GasLimit is the worst-case limit")
+			require.NotNil(t, hdr.BaseFee, "header.BaseFee is the worst-case base fee")
+		case <-time.After(5 * time.Second):
+			t.Fatalf("Prepare() not called for block on %#x", parent)
+		}
+	}
+	// The initial preference is prepared on startup.
+	checkPrepared(t, sut.genesis.Hash(), sut.genesis.Height()+1)
+
+	sut.sendTxsAndWaitUntilPending(t, sut.transfer(t, 0, 0))
+	built, err := sut.rawVM.blockBuilder.build(ctx, nil, sut.genesis)
+	require.NoError(t, err, "blockBuilder.build()")
+	parsed, err := sut.ParseBlock(ctx, built.Bytes())
+	require.NoError(t, err, "ParseBlock()")
+	require.NoError(t, parsed.Verify(ctx), "Verify()")
+	require.NoError(t, sut.SetPreference(ctx, parsed.ID()), "SetPreference()")
+	checkPrepared(t, built.Hash(), built.Height()+1)
+}
+
+func TestWaitForEventExternalBuilderReady(t *testing.T) {
+	stub := &stubExternalBuilder{
+		ready: make(chan struct{}, 1),
+	}
+	ctx, sut := newSUT(t, 1, withExternalBuilder(stub, 0))
+
+	// The mempool is empty, so only the external builder can unblock it.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stub.ready <- struct{}{}
+	ev, err := sut.WaitForEvent(ctx)
+	require.NoError(t, err, "WaitForEvent()")
+	require.Equal(t, snowcommon.PendingTxs, ev, "WaitForEvent()")
 }

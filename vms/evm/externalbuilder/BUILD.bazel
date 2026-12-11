@@ -7,10 +7,15 @@ go_library(
     importpath = "github.com/ava-labs/avalanchego/vms/evm/externalbuilder",
     visibility = ["//visibility:public"],
     deps = [
+        "//proto/pb/blockbuilder",
+        "//utils/logging",
         "//vms/evm/sae",
-        "@com_github_ava_labs_libevm//common/hexutil",
+        "@com_github_ava_labs_libevm//common",
         "@com_github_ava_labs_libevm//core/types",
-        "@com_github_ava_labs_libevm//rpc",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials/insecure",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+        "@org_uber_go_zap//:zap",
     ],
 )
 
@@ -19,13 +24,16 @@ go_test(
     srcs = ["client_test.go"],
     embed = [":externalbuilder"],
     deps = [
+        "//proto/pb/blockbuilder",
+        "//utils/logging",
         "//vms/evm/cmputils",
         "@com_github_arr4n_shed//testerr",
         "@com_github_ava_labs_libevm//common",
-        "@com_github_ava_labs_libevm//common/hexutil",
         "@com_github_ava_labs_libevm//core/types",
-        "@com_github_ava_labs_libevm//rpc",
         "@com_github_google_go_cmp//cmp",
         "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_protobuf//testing/protocmp",
+        "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )

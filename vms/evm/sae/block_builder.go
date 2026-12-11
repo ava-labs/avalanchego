@@ -44,6 +44,9 @@ type blockBuilder interface {
 	// set to their valid counterparts in the returned block. The block context
 	// MAY be nil.
 	rebuild(ctx context.Context, bCtx *block.Context, parent, block *blocks.Block) (*blocks.Block, error)
+	// prepare passes the header of the block that would be built on parent
+	// now to [ExternalBuilder.Prepare], if there is an external builder.
+	prepare(parent *blocks.Block)
 }
 
 type blockBuilderG[T hook.Transaction] struct {
@@ -133,6 +136,20 @@ func (b *blockBuilderG[_]) rebuild(
 	)
 }
 
+func (b *blockBuilderG[_]) prepare(parent *blocks.Block) {
+	if b.external == nil {
+		return
+	}
+	hdr, _, _, log, err := b.startBlock(parent, b.hooks)
+	if err != nil {
+		log.Debug("Not preparing external builder",
+			zap.Error(err),
+		)
+		return
+	}
+	b.external.Prepare(hdr)
+}
+
 var (
 	errBlockTimeUnderMinimum = errors.New("block time under minimum allowed time")
 	errBlockTimeBeforeParent = errors.New("block time before parent time")
@@ -140,6 +157,119 @@ var (
 	errExecutionLagging      = errors.New("execution lagging for settlement")
 	errZeroSettledMarker     = errors.New("all-zero settlement marker indistinguishable from a synchronous block")
 )
+
+// startBlock builds the header of a new block on parent and the worst-case
+// state at the start of the block, with the header's worst-case fields set.
+// The returned logger, which is never nil, describes the block.
+func (b *blockBuilderG[T]) startBlock(
+	parent *blocks.Block,
+	builder hook.BlockBuilder[T],
+) (_ *types.Header, lastSettled *blocks.Block, _ *worstcase.State, _ logging.Logger, _ error) {
+	log := b.log.With(
+		zap.Uint64("parent_height", parent.Height()),
+		zap.Stringer("parent_hash", parent.Hash()),
+	)
+	hdr, err := builder.BuildHeader(parent.Header())
+	if err != nil {
+		return nil, nil, nil, log, err
+	}
+
+	log = log.With(
+		zap.Uint64("block_time", hdr.Time),
+	)
+	if hdr.Root != (common.Hash{}) || hdr.GasLimit != 0 || hdr.BaseFee != nil || hdr.GasUsed != 0 {
+		log.Warn("Block builder returned header with at least one reserved field set",
+			zap.Stringer("root", hdr.Root),
+			zap.Uint64("gas_limit", hdr.GasLimit),
+			zap.Stringer("base_fee", hdr.BaseFee),
+			zap.Uint64("gas_used", hdr.GasUsed),
+		)
+	}
+
+	lastSettled, err = lastToSettle(b.hooks, hdr, parent, b.now(), log)
+	if err != nil {
+		return nil, nil, nil, log, err
+	}
+
+	log = log.With(
+		zap.Uint64("last_settled_height", lastSettled.Height()),
+		zap.Stringer("last_settled_hash", lastSettled.Hash()),
+		zap.Stringer("last_settled_gas_time", lastSettled.ExecutedByGasTime()),
+	)
+
+	state, err := worstcase.NewState(b.hooks, b.exec.ChainConfig(), lastSettled, b.exec)
+	if err != nil {
+		log.Warn("Worst-case state not able to be created",
+			zap.Error(err),
+		)
+		return nil, nil, nil, log, err
+	}
+
+	unsettled := blocks.Range(lastSettled, parent)
+	for _, block := range unsettled {
+		blockLog := log.With(
+			zap.Uint64("block_height", block.Height()),
+			zap.Stringer("block_hash", block.Hash()),
+		)
+		if err := state.StartBlock(block.Header()); err != nil {
+			blockLog.Warn("Could not start historical worst-case calculation",
+				zap.Error(err),
+			)
+			return nil, nil, nil, log, fmt.Errorf("starting worst-case state for block %d: %v", block.Height(), err)
+		}
+		for i, tx := range block.Transactions() {
+			if err := state.ApplyTx(tx); err != nil {
+				blockLog.Warn("Could not apply tx during historical worst-case calculation",
+					zap.Int("tx_index", i),
+					zap.Stringer("tx_hash", tx.Hash()),
+					zap.Error(err),
+				)
+				return nil, nil, nil, log, fmt.Errorf("applying tx %#x in block %d to worst-case state: %v", tx.Hash(), block.Height(), err)
+			}
+		}
+		ops, err := b.hooks.EndOfBlockOps(block.EthBlock())
+		if err != nil {
+			blockLog.Warn("Could not extract ops during historical worst-case calculation",
+				zap.Error(err),
+			)
+			return nil, nil, nil, log, fmt.Errorf("extracting ops of block %d to worst-case state: %v", block.Height(), err)
+		}
+		for i, op := range ops {
+			if err := state.Apply(op); err != nil {
+				blockLog.Warn("Could not apply op during historical worst-case calculation",
+					zap.Int("op_index", i),
+					zap.Stringer("op_id", op.ID),
+					zap.Error(err),
+				)
+				return nil, nil, nil, log, fmt.Errorf("applying op at end of block %d to worst-case state: %v", block.Height(), err)
+			}
+		}
+		if _, err := state.FinishBlock(); err != nil {
+			blockLog.Warn("Could not finish historical worst-case calculation",
+				zap.Error(err),
+			)
+			return nil, nil, nil, log, fmt.Errorf("finishing worst-case state for block %d: %v", block.Height(), err)
+		}
+	}
+
+	hdr.Root = lastSettled.PostExecutionStateRoot()
+	if err := state.StartBlock(hdr); err != nil {
+		// A full queue is a normal mode of operation (backpressure working as
+		// intended) so should not be a warning.
+		logTo := log.Warn
+		if errors.Is(err, worstcase.ErrQueueFull) {
+			logTo = log.Debug
+		}
+		logTo("Could not start worst-case block calculation",
+			zap.Error(err),
+		)
+		return nil, nil, nil, log, fmt.Errorf("starting worst-case state for new block: %w", err)
+	}
+
+	hdr.GasLimit = state.GasLimit()
+	hdr.BaseFee = state.BaseFee().ToBig()
+	return hdr, lastSettled, state, log, nil
+}
 
 // buildWithTxs implements the block-building logic shared by [blockBuilder.build]
 // and [blockBuilder.rebuild]. The block context MAY be nil.
@@ -158,107 +288,10 @@ func (b *blockBuilderG[T]) buildWithTxs(
 	builder hook.BlockBuilder[T],
 	blockByteBudget uint64,
 ) (*blocks.Block, error) {
-	hdr, err := builder.BuildHeader(parent.Header())
+	hdr, lastSettled, state, log, err := b.startBlock(parent, builder)
 	if err != nil {
 		return nil, err
 	}
-
-	log := b.log.With(
-		zap.Uint64("parent_height", parent.Height()),
-		zap.Stringer("parent_hash", parent.Hash()),
-		zap.Uint64("block_time", hdr.Time),
-	)
-	if hdr.Root != (common.Hash{}) || hdr.GasLimit != 0 || hdr.BaseFee != nil || hdr.GasUsed != 0 {
-		log.Warn("Block builder returned header with at least one reserved field set",
-			zap.Stringer("root", hdr.Root),
-			zap.Uint64("gas_limit", hdr.GasLimit),
-			zap.Stringer("base_fee", hdr.BaseFee),
-			zap.Uint64("gas_used", hdr.GasUsed),
-		)
-	}
-
-	lastSettled, err := lastToSettle(b.hooks, hdr, parent, b.now(), log)
-	if err != nil {
-		return nil, err
-	}
-
-	log = log.With(
-		zap.Uint64("last_settled_height", lastSettled.Height()),
-		zap.Stringer("last_settled_hash", lastSettled.Hash()),
-		zap.Stringer("last_settled_gas_time", lastSettled.ExecutedByGasTime()),
-	)
-
-	state, err := worstcase.NewState(b.hooks, b.exec.ChainConfig(), lastSettled, b.exec)
-	if err != nil {
-		log.Warn("Worst-case state not able to be created",
-			zap.Error(err),
-		)
-		return nil, err
-	}
-
-	unsettled := blocks.Range(lastSettled, parent)
-	for _, block := range unsettled {
-		blockLog := log.With(
-			zap.Uint64("block_height", block.Height()),
-			zap.Stringer("block_hash", block.Hash()),
-		)
-		if err := state.StartBlock(block.Header()); err != nil {
-			blockLog.Warn("Could not start historical worst-case calculation",
-				zap.Error(err),
-			)
-			return nil, fmt.Errorf("starting worst-case state for block %d: %v", block.Height(), err)
-		}
-		for i, tx := range block.Transactions() {
-			if err := state.ApplyTx(tx); err != nil {
-				blockLog.Warn("Could not apply tx during historical worst-case calculation",
-					zap.Int("tx_index", i),
-					zap.Stringer("tx_hash", tx.Hash()),
-					zap.Error(err),
-				)
-				return nil, fmt.Errorf("applying tx %#x in block %d to worst-case state: %v", tx.Hash(), block.Height(), err)
-			}
-		}
-		ops, err := b.hooks.EndOfBlockOps(block.EthBlock())
-		if err != nil {
-			blockLog.Warn("Could not extract ops during historical worst-case calculation",
-				zap.Error(err),
-			)
-			return nil, fmt.Errorf("extracting ops of block %d to worst-case state: %v", block.Height(), err)
-		}
-		for i, op := range ops {
-			if err := state.Apply(op); err != nil {
-				blockLog.Warn("Could not apply op during historical worst-case calculation",
-					zap.Int("op_index", i),
-					zap.Stringer("op_id", op.ID),
-					zap.Error(err),
-				)
-				return nil, fmt.Errorf("applying op at end of block %d to worst-case state: %v", block.Height(), err)
-			}
-		}
-		if _, err := state.FinishBlock(); err != nil {
-			blockLog.Warn("Could not finish historical worst-case calculation",
-				zap.Error(err),
-			)
-			return nil, fmt.Errorf("finishing worst-case state for block %d: %v", block.Height(), err)
-		}
-	}
-
-	hdr.Root = lastSettled.PostExecutionStateRoot()
-	if err := state.StartBlock(hdr); err != nil {
-		// A full queue is a normal mode of operation (backpressure working as
-		// intended) so should not be a warning.
-		logTo := log.Warn
-		if errors.Is(err, worstcase.ErrQueueFull) {
-			logTo = log.Debug
-		}
-		logTo("Could not start worst-case block calculation",
-			zap.Error(err),
-		)
-		return nil, fmt.Errorf("starting worst-case state for new block: %w", err)
-	}
-
-	hdr.GasLimit = state.GasLimit()
-	hdr.BaseFee = state.BaseFee().ToBig()
 
 	// Proposed transactions, if any, lead the block.
 	included, includedBytes := b.proposedTxs(ctx, external, hdr, state, blockByteBudget, log)

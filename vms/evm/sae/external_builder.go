@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/vms/evm/blocks"
 	"github.com/ava-labs/avalanchego/vms/evm/worstcase"
 )
 
@@ -35,13 +36,77 @@ var errBlockByteBudget = errors.New("block byte budget exceeded")
 // Only blocks built by this node consult the ExternalBuilder. Verification of
 // blocks, including those built by this node, is unaffected.
 type ExternalBuilder interface {
+	// Prepare describes the block that the node would build if it built one
+	// now, with the same fields set as the header passed to ProposeTxs. It is
+	// called whenever the preferred block changes, so that the builder can
+	// start working before the node builds. It MUST NOT block. The header MAY
+	// be modified.
+	Prepare(header *types.Header)
 	// ProposeTxs returns the transactions to place, in order, at the start of
 	// the block being built with the provided header. The header's
 	// [types.Header.GasLimit] and [types.Header.BaseFee] are the worst-case
 	// values against which the transactions will be validated, and its
 	// [types.Header.Root] is the post-execution state root of the last block
-	// that it settles. The header MAY be modified.
+	// that it settles. The context's deadline is when the node stops waiting.
+	// The header MAY be modified.
 	ProposeTxs(ctx context.Context, header *types.Header) ([]*types.Transaction, error)
+	// Ready returns a channel that receives a value when the builder has
+	// transactions to propose for the last prepared block, so that the node
+	// builds a block even if its mempool is empty.
+	Ready() <-chan struct{}
+}
+
+// preparer calls [blockBuilder.prepare] from a single goroutine for the last
+// block passed to [preparer.set], so that [VM.SetPreference] doesn't wait for
+// the worst-case state and blocks are prepared in order.
+type preparer struct {
+	next   chan *blocks.Block
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func startPreparer(b blockBuilder) *preparer {
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &preparer{
+		next:   make(chan *blocks.Block, 1),
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
+	go func() {
+		defer close(p.done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case parent := <-p.next:
+				b.prepare(parent)
+			}
+		}
+	}()
+	return p
+}
+
+// set replaces the block waiting to be prepared, if any, with parent.
+func (p *preparer) set(parent *blocks.Block) {
+	for {
+		select {
+		case p.next <- parent:
+			return
+		default:
+		}
+		select {
+		case <-p.next:
+		default:
+		}
+	}
+}
+
+// Close stops the preparer, waiting for any call to [blockBuilder.prepare] to
+// return.
+func (p *preparer) Close() error {
+	p.cancel()
+	<-p.done
+	return nil
 }
 
 // proposedTxs applies the transactions proposed by external, which MAY be nil,

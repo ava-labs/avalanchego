@@ -202,10 +202,10 @@ func (vm *VM) Initialize(
 			return fmt.Errorf("setting up genesis trie: %w", err)
 		}
 
-		if url := userConfig.BlockBuilderURL; url != "" {
-			builder, err := externalbuilder.Dial(ctx, url)
+		if addr := userConfig.BlockBuilderAddress; addr != "" {
+			builder, err := externalbuilder.New(addr, snowCtx.Log)
 			if err != nil {
-				return fmt.Errorf("dialing external block builder: %w", err)
+				return fmt.Errorf("creating external block builder client: %w", err)
 			}
 			// Appended before [sae.VM.Shutdown] so that the connection is
 			// closed after the VM stops building blocks.
@@ -215,7 +215,7 @@ func (vm *VM) Initialize(
 			})
 			saeConfig.ExternalBuilder = builder
 			snowCtx.Log.Info("using external block builder",
-				zap.String("url", url),
+				zap.String("address", addr),
 			)
 		}
 

@@ -93,9 +93,9 @@ func TestParseConfig(t *testing.T) {
 		},
 		{
 			name: "block_building/external_builder",
-			json: `{"block-builder-url":"http://127.0.0.1:9660","block-builder-timeout":"150ms"}`,
+			json: `{"block-builder-address":"127.0.0.1:9660","block-builder-timeout":"150ms"}`,
 			want: with(func(c *config) {
-				c.BlockBuilderURL = "http://127.0.0.1:9660"
+				c.BlockBuilderAddress = "127.0.0.1:9660"
 				c.BlockBuilderTimeout = duration{150 * time.Millisecond}
 			}),
 		},
