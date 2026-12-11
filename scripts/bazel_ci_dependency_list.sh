@@ -14,9 +14,11 @@ set -euo pipefail
 # are checked by ./scripts/run_bazel_ci_command.sh; additional dependencies are
 # validated by running their consumers with repository downloads disabled.
 
+source "$(dirname "${BASH_SOURCE[0]}")/bazel_image_dependency_list.sh"
+
 bazel_ci_target_patterns() {
+  bazel_image_dependency_targets
   cat <<'EOF'
-//main:avalanchego
 //tests/e2e:e2e_runner
 //tests/load/main:runner
 //tests/upgrade:runner
