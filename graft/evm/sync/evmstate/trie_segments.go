@@ -210,11 +210,8 @@ func (t *trieToSync) segmentFinished(ctx context.Context, idx int) error {
 			if err := t.stackTrie.Update(it.Key(), value); err != nil {
 				return err
 			}
-			if t.batch.ValueSize() > int(t.sync.batchSize) {
-				if err := t.batch.Write(); err != nil {
-					return err
-				}
-				t.batch.Reset()
+			if err := writeBatchIfFull(t.batch, t.sync.batchSize); err != nil {
+				return err
 			}
 		}
 		if err := it.Error(); err != nil {
@@ -379,11 +376,8 @@ func (t *trieSegment) OnLeafs(ctx context.Context, keys, vals [][]byte) error {
 		return err
 	}
 	// cap the segment's batch
-	if t.batch.ValueSize() > int(t.trie.sync.batchSize) {
-		if err := t.batch.Write(); err != nil {
-			return err
-		}
-		t.batch.Reset()
+	if err := writeBatchIfFull(t.batch, t.trie.sync.batchSize); err != nil {
+		return err
 	}
 	t.leafs += uint64(len(keys))
 	if len(keys) > 0 {
