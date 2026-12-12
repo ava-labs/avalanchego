@@ -206,14 +206,6 @@ func (c *testCryptoOps) Sign(message []byte) (common.SignatureBytes, error) {
 	return d[:], nil
 }
 
-func (c *testCryptoOps) AggregateKeys(keys ...common.PublicKeyBytes) (common.PublicKeyBytes, error) {
-	var out common.PublicKeyBytes
-	for _, k := range keys {
-		out = append(out, k...)
-	}
-	return out, nil
-}
-
 func (c *testCryptoOps) VerifySignature(message []byte, signature common.SignatureBytes, _ common.PublicKeyBytes) error {
 	if len(signature) == 0 || len(signature)%sha256.Size != 0 {
 		return fmt.Errorf("signature of %d bytes is not a whole number of digests", len(signature))
@@ -231,7 +223,7 @@ func (c *testCryptoOps) CreateSignatureAggregator(nodes []common.Node) common.Si
 	return &testutil.TestSignatureAggregator{N: len(nodes)}
 }
 
-func (c *testCryptoOps) DeserializeQuorumCertificate(bytes []byte) (common.QuorumCertificate, error) {
+func (c *testCryptoOps) DeserializeQuorumCertificate(bytes []byte, _ common.NodeIDs) (common.QuorumCertificate, error) {
 	qc, err := testutil.DeserializeTestQC(bytes)
 	if err != nil {
 		return nil, err

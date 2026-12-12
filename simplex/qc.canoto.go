@@ -19,11 +19,11 @@ const (
 )
 
 const (
-	canotoNumber_canotoQC__Sig     = 1
-	canotoNumber_canotoQC__Signers = 2
+	canotoNumber_canotoQC__Signatures = 1
+	canotoNumber_canotoQC__Signers    = 2
 
-	canotoTag_canotoQC__Sig     = "\x0a" // canoto.Tag(canotoNumber_canotoQC__Sig, canoto.Len)
-	canotoTag_canotoQC__Signers = "\x12" // canoto.Tag(canotoNumber_canotoQC__Signers, canoto.Len)
+	canotoTag_canotoQC__Signatures = "\x0a" // canoto.Tag(canotoNumber_canotoQC__Signatures, canoto.Len)
+	canotoTag_canotoQC__Signers    = "\x12" // canoto.Tag(canotoNumber_canotoQC__Signers, canoto.Len)
 )
 
 type canotoData_canotoQC struct {
@@ -32,17 +32,24 @@ type canotoData_canotoQC struct {
 
 // DescribeCanoto returns a [canoto.Spec] describing the fields of this
 // message and their wire types.
-func (*canotoQC) DescribeCanoto(...reflect.Type) *canoto.Spec {
+//
+// types is used as a stack of ancestor messages to detect recursive specs.
+func (*canotoQC) DescribeCanoto(types ...reflect.Type) *canoto.Spec {
+	types = append(types, reflect.TypeFor[canotoQC]())
 	var zero canotoQC
 	return &canoto.Spec{
 		Name: "canotoQC",
 		Fields: []canoto.FieldType{
-			{
-				FieldNumber:    canotoNumber_canotoQC__Sig,
-				Name:           "Sig",
-				OneOf:          "",
-				TypeFixedBytes: uint64(len(zero.Sig)),
-			},
+			canoto.FieldTypeFromField(
+				/*type inference:*/ (canoto.MakeEntryNilPointer(zero.Signatures)),
+				/*FieldNumber:   */ canotoNumber_canotoQC__Signatures,
+				/*Name:          */ "Signatures",
+				/*FixedLength:   */ 0,
+				/*Repeated:      */ true,
+				/*OneOf:         */ "",
+				/*Pointer:       */ false,
+				/*types:         */ types,
+			),
 			{
 				FieldNumber: canotoNumber_canotoQC__Signers,
 				Name:        "Signers",
@@ -88,31 +95,54 @@ func (c *canotoQC) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalResult,
 		}
 
 		switch field {
-		case canotoNumber_canotoQC__Sig:
+		case canotoNumber_canotoQC__Signatures:
 			if wireType != canoto.Len {
 				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
 			}
 
-			const (
-				expectedLength       = len(c.Sig)
-				expectedLengthUint64 = uint64(expectedLength)
-			)
-			var length uint64
-			if err := canoto.ReadUint(&r, &length); err != nil {
+			// Read the first entry manually because the tag is already
+			// stripped.
+			var msgReader canoto.Reader
+			if err := canoto.ReadSubReader(&r, &msgReader); err != nil {
 				return canoto.UnmarshalResult{}, err
 			}
-			if length != expectedLengthUint64 {
-				return canoto.UnmarshalResult{}, canoto.ErrInvalidLength
-			}
-			if expectedLength > len(r.B) {
-				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedEOF
+
+			// Count the number of additional entries after the first entry.
+			countMinus1, err := canoto.CountBytes(r.B, canotoTag_canotoQC__Signatures)
+			if err != nil {
+				return canoto.UnmarshalResult{}, err
 			}
 
-			copy((&c.Sig)[:], r.B)
-			if canoto.IsZero(&c.Sig) {
-				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
+			if err := canoto.MakeSlice(&r, &c.Signatures, countMinus1+1); err != nil {
+				return canoto.UnmarshalResult{}, err
 			}
-			r.B = r.B[expectedLength:]
+			field := c.Signatures
+			additionalField := field[1:]
+			if canoto.HasNext(&msgReader) {
+				msgReader.MemoryRemaining = r.MemoryRemaining
+				result, err := (&field[0]).UnmarshalCanotoFrom(msgReader)
+				if err != nil {
+					return canoto.UnmarshalResult{}, err
+				}
+				r.MemoryRemaining = result.MemoryRemaining
+			}
+
+			// Read the rest of the entries, stripping the tag each time.
+			for i := range additionalField {
+				r.B = r.B[len(canotoTag_canotoQC__Signatures):]
+				if err := canoto.ReadSubReader(&r, &msgReader); err != nil {
+					return canoto.UnmarshalResult{}, err
+				}
+				if !canoto.HasNext(&msgReader) {
+					continue
+				}
+
+				result, err := (&additionalField[i]).UnmarshalCanotoFrom(msgReader)
+				if err != nil {
+					return canoto.UnmarshalResult{}, err
+				}
+				r.MemoryRemaining = result.MemoryRemaining
+			}
 		case canotoNumber_canotoQC__Signers:
 			if wireType != canoto.Len {
 				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
@@ -137,8 +167,13 @@ func (c *canotoQC) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalResult,
 // the struct.
 func (c *canotoQC) CacheCanoto() {
 	var size uint64
-	if !canoto.IsZero(&c.Sig) {
-		size += uint64(len(canotoTag_canotoQC__Sig)) + canoto.SizeBytes((&c.Sig)[:])
+	{
+		field := c.Signatures
+		for i := range field {
+			(&field[i]).CacheCanoto()
+			fieldSize := (&field[i]).SizeCanoto()
+			size += uint64(len(canotoTag_canotoQC__Signatures)) + canoto.SizeUint(fieldSize) + fieldSize
+		}
 	}
 	if len(c.Signers) != 0 {
 		size += uint64(len(canotoTag_canotoQC__Signers)) + canoto.SizeBytes(c.Signers)
@@ -158,12 +193,24 @@ func (c *canotoQC) SizeCanoto() uint64 {
 // ValidCanoto validates that the struct can be correctly marshaled into the
 // Canoto format.
 func (c *canotoQC) ValidCanoto() bool {
+	c.CacheCanoto()
 	return c.CheckCanoto()
 }
 
 // CheckCanoto validates that the struct can be correctly marshaled into the
 // Canoto format. Most users should just use ValidCanoto.
+//
+// It is assumed that CacheCanoto has been called since the last modification
+// to this struct.
 func (c *canotoQC) CheckCanoto() bool {
+	{
+		field := c.Signatures
+		for i := range field {
+			if !(&field[i]).CheckCanoto() {
+				return false
+			}
+		}
+	}
 	return true
 }
 
@@ -187,9 +234,13 @@ func (c *canotoQC) MarshalCanoto() []byte {
 //
 // It is assumed that this struct is ValidCanoto.
 func (c *canotoQC) AppendCanoto(w canoto.Writer) canoto.Writer {
-	if !canoto.IsZero(&c.Sig) {
-		canoto.Append(&w, canotoTag_canotoQC__Sig)
-		canoto.AppendBytes(&w, (&c.Sig)[:])
+	{
+		field := c.Signatures
+		for i := range field {
+			canoto.Append(&w, canotoTag_canotoQC__Signatures)
+			canoto.AppendUint(&w, (&field[i]).SizeCanoto())
+			w = (&field[i]).AppendCanoto(w)
+		}
 	}
 	if len(c.Signers) != 0 {
 		canoto.Append(&w, canotoTag_canotoQC__Signers)
