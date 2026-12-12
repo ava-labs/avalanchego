@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ava-labs/libevm/common"
@@ -268,51 +269,40 @@ func TestSetRejectsLowGasPerByte(t *testing.T) {
 }
 
 func TestExecutorIntegration(t *testing.T) {
-	ctx := t.Context()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
 
-	const numAccounts = 3
-	s := newSUT(t, numAccounts)
+		const numAccounts = 3
+		s := newSUT(t, numAccounts)
 
-	rng := rand.New(rand.NewPCG(0, 0)) //#nosec G404 -- Reproducibility is valuable for tests
+		rng := rand.New(rand.NewPCG(0, 0)) //#nosec G404 -- Reproducibility is valuable for tests
 
-	const txPerAccount = 5
-	const numTxs = numAccounts * txPerAccount
-	signedTxs := make([]*types.Transaction, 0, numTxs)
-	for range txPerAccount {
-		for i := range numAccounts {
-			signedTxs = append(signedTxs, s.wallet.SetNonceAndSign(t, i, &types.DynamicFeeTx{
-				To:        &common.Address{},
-				Gas:       params.TxGas,
-				GasFeeCap: big.NewInt(100),
-				GasTipCap: big.NewInt(1 + rng.Int64N(3)),
-			}))
+		const txPerAccount = 5
+		const numTxs = numAccounts * txPerAccount
+		for range txPerAccount {
+			for i := range numAccounts {
+				tx := s.wallet.SetNonceAndSign(t, i, &types.DynamicFeeTx{
+					To:        &common.Address{},
+					Gas:       params.TxGas,
+					GasFeeCap: big.NewInt(100),
+					GasTipCap: big.NewInt(1 + rng.Int64N(3)),
+				})
+				require.NoErrorf(t, s.Add(Transaction{tx}), "%T.Add()", s.set)
+				time.Sleep(time.Millisecond) // distinct times per tx
+			}
 		}
-	}
+		synctest.Wait()
 
-	for _, tx := range signedTxs {
-		require.NoErrorf(t, s.Add(Transaction{tx}), "%T.Add()", s.set)
-	}
-	txgossiptest.WaitUntilPending(t, ctx, poolMempool{s.Pool}, signedTxs...)
-
-	t.Run("Iterate_after_Add", func(t *testing.T) {
 		require.Lenf(t, slices.Collect(s.Iterate), numTxs, "slices.Collect(%T.Iterate)", s.Set)
-	})
-	if t.Failed() {
-		t.FailNow()
-	}
 
-	var (
-		txs  types.Transactions
-		last *LazyTransaction
-	)
-	for ltx := range s.TransactionsByPriority(txpool.PendingFilter{}) {
-		tx, ok := ltx.Resolve()
-		require.True(t, ok, "%T.Resolve() `ok` on tx returned by %T.TransactionsByPriority()", ltx, s)
-		txs = append(txs, tx)
-
-		t.Run("priority_ordering", func(t *testing.T) {
-			defer func() { last = ltx }()
-
+		var (
+			txs  types.Transactions
+			last *LazyTransaction
+		)
+		for ltx := range s.TransactionsByPriority(txpool.PendingFilter{}) {
+			tx, ok := ltx.Resolve()
+			require.True(t, ok)
+			txs = append(txs, tx)
 			switch {
 			case last == nil:
 			case ltx.Sender == last.Sender:
@@ -322,37 +312,25 @@ func TestExecutorIntegration(t *testing.T) {
 			default:
 				require.Greater(t, last.GasTipCap.Uint64(), ltx.GasTipCap.Uint64(), "larger gas tips first")
 			}
-		})
-	}
-	require.Lenf(t, txs, numTxs, "%T.TransactionsByPriority()", s.Set)
-	require.Equalf(t, numTxs, s.Len(), "%T.Len()", s.Set)
+			last = ltx
+		}
+		require.Lenf(t, txs, numTxs, "%T.TransactionsByPriority()", s.Set)
 
-	b := s.chain.NewBlock(t, txs)
-	require.NoErrorf(t, s.exec.Enqueue(ctx, b), "%T.Enqueue([txs from %T.TransactionsByPriority()])", s.exec, s.Set)
+		b := s.chain.NewBlock(t, txs)
+		require.NoErrorf(t, s.exec.Enqueue(ctx, b), "%T.Enqueue()", s.exec)
 
-	// After the block is executed, a [core.ChainHeadEvent] triggers a reorg
-	// in the mempool. We can't be explicitly notified when the reorg completes,
-	// so polling is necessary.
-	assert.EventuallyWithTf(
-		t, func(c *assert.CollectT) {
-			assert.Zerof(c, s.Len(), "%T.Len()", s.Set)
-			assert.Emptyf(c, slices.Collect(s.Iterate), "slices.Collect(%T.Iterate)", s.Set)
-			for _, tx := range txs {
-				assert.Falsef(c, s.Has(ids.ID(tx.Hash())), "%T.Has(%#x)", s.Set, tx.Hash())
-			}
-		},
-		2*time.Second, 10*time.Millisecond,
-		"empty %T after transactions included in a block", s.Set,
-	)
+		// Execution, the head event, and the mempool reorg all occur asynchronously
+		synctest.Wait()
 
-	t.Run("block_execution", func(t *testing.T) {
-		// The above test for nonce ordering only runs if the same sender has 2
-		// consecutive transactions. Successful execution demonstrates correct
-		// nonce ordering across the board.
-		require.NoErrorf(t, b.WaitUntilExecuted(ctx), "%T.WaitUntilExecuted()", b)
-
+		require.Truef(t, b.Executed(), "%T.Executed()", b)
 		for i, r := range b.Receipts() {
 			assert.Equalf(t, types.ReceiptStatusSuccessful, r.Status, "%T[%d].Status", r, i)
+		}
+
+		require.Zerof(t, s.Len(), "%T.Len()", s.Set)
+		require.Emptyf(t, slices.Collect(s.Iterate), "slices.Collect(%T.Iterate)", s.Set)
+		for _, tx := range txs {
+			require.Falsef(t, s.Has(ids.ID(tx.Hash())), "%T.Has(%#x)", s.Set, tx.Hash())
 		}
 	})
 }
