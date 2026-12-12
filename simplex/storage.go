@@ -210,18 +210,8 @@ func getGenesisBlock(ctx context.Context, config *Config, blockTracker *blockTra
 		return nil, err
 	}
 
-	genesis := &Block{
-		metadata:     genesisMetadata,
-		blockTracker: blockTracker,
-		vmBlock:      snowmanGenesis,
-		// TODO: Set maxBlacklistRounds in config
-		blacklist: common.NewBlacklist(simplex.DefaultMaxBlacklistedRounds),
-	}
-
-	// set the digest
-	bytes := genesis.Bytes()
-	genesis.digest = computeDigest(bytes)
-
+	// TODO: Set maxBlacklistRounds in config
+	genesis := newBlock(genesisMetadata, common.NewBlacklist(simplex.DefaultMaxBlacklistedRounds), snowmanGenesis, blockTracker)
 	return genesis, nil
 }
 

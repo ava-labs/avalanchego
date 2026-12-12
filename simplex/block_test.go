@@ -27,20 +27,19 @@ func TestBlockSerialization(t *testing.T) {
 	genesisBlock := newTestBlock(newBlockConfig{})
 	testBlock := snowmantest.BuildChild(snowmantest.Genesis)
 
-	b := &Block{
-		vmBlock: testBlock,
-		metadata: common.ProtocolMetadata{
-			Version: 1,
-			Epoch:   1,
-			Round:   1,
-			Seq:     1,
-			Prev:    genesisBlock.digest,
-		},
-		blacklist: common.NewBlacklist(common.GenesisMaxBlacklistedRounds),
+	md := common.ProtocolMetadata{
+		Version: 1,
+		Epoch:   1,
+		Round:   1,
+		Seq:     1,
+		Prev:    genesisBlock.digest,
 	}
+
+	b := newBlock(md, common.NewBlacklist(common.GenesisMaxBlacklistedRounds), testBlock, genesisBlock.blockTracker)
 
 	// Serialize the block
 	blockBytes := b.Bytes()
+	require.Len(t, blockBytes, b.Size())
 
 	tests := []struct {
 		name          string
@@ -115,6 +114,8 @@ func TestBlockSerialization(t *testing.T) {
 				actualMD := deserializedBlock.BlockHeader().ProtocolMetadata
 				// ProtocolMetadata caches its canoto size in an unexported field, so just compare encodings
 				require.Equal(t, expectedMD.Bytes(), actualMD.Bytes())
+				require.Equal(t, b.Size(), deserializedBlock.(*Block).Size())
+
 				_, err := deserializedBlock.Verify(ctx)
 				require.NoError(t, err)
 			}
