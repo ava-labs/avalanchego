@@ -49,9 +49,6 @@ func (c *Client) AppRequest(
 	// Cancellation is removed from this context to avoid erroring unexpectedly.
 	// SendAppRequest should be non-blocking and any error other than context
 	// cancellation is unexpected.
-	//
-	// This guarantees that the router should never receive an unexpected
-	// AppResponse.
 	ctxWithoutCancel := context.WithoutCancel(ctx)
 
 	c.router.lock.Lock()
@@ -60,7 +57,7 @@ func (c *Client) AppRequest(
 	appRequestBytes = PrefixMessage(c.handlerPrefix, appRequestBytes)
 	for nodeID := range nodeIDs {
 		requestID := c.router.requestID
-		if _, ok := c.router.pendingAppRequests[requestID]; ok {
+		if pending, ok := c.router.pendingAppRequests[requestID]; ok && !pending.sendFailed {
 			return fmt.Errorf(
 				"failed to issue request with request id %d: %w",
 				requestID,
@@ -80,6 +77,18 @@ func (c *Client) AppRequest(
 				zap.Uint32("requestID", requestID),
 				zap.Error(err),
 			)
+
+			// An error does not mean that the request was not sent. For
+			// example, an rpcchainvm plugin gets a transport error if its
+			// connection to the node breaks after the node handled the call.
+			// As allowed by the AppSender interface, a response or failure
+			// may still arrive for requestID, so it is reserved rather than
+			// reused and that message will be dropped.
+			c.router.pendingAppRequests[requestID] = pendingAppRequest{
+				handlerID:  c.handlerIDStr,
+				sendFailed: true,
+			}
+			c.router.requestID += 2
 			return err
 		}
 
