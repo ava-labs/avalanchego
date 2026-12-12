@@ -39,6 +39,7 @@ import (
 
 // A Syncer can fully state-sync an EVM database, sufficient for execution with
 // an [sae.VM]. Each method MUST only be called once, in the following order:
+//   - [Syncer.StateSyncEnabled]
 //   - [Syncer.ShouldAcceptSummary]
 //   - [Syncer.Sync]
 //   - [Syncer.WriteSynced]
@@ -62,6 +63,11 @@ func NewSyncer(cfg Config, hooks hook.Points, snowCtx *snow.Context, network *ne
 		db:          db,
 		blockParser: parser(hooks),
 	}
+}
+
+// StateSyncEnabled returns true if the node should query for state summaries.
+func (s *Syncer) StateSyncEnabled() bool {
+	return s.cfg.Enabled
 }
 
 // ShouldAcceptSummary returns true if the summary should be state synced to,
