@@ -13,7 +13,7 @@ import (
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/core/vm"
 	"github.com/ava-labs/libevm/crypto"
-	"github.com/ava-labs/libevm/libevm/precompiles/parallel/evmcall"
+	"github.com/ava-labs/avalanchego/vms/evm/precompiles/parallel/evmcall"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/holiman/uint256"
@@ -50,7 +50,7 @@ func makeEVMCallRequestTuple(
 	gasLimit uint64,
 	reader common.Address,
 ) types.AccessTuple {
-	chunkCount := (len(input) + 31) / 32
+	chunkCount := (len(input) + 31) / 32 // we have intmath.CeilDiv for this
 	keys := make([]common.Hash, 2+chunkCount)
 
 	copy(keys[0][0:20], target[:])
@@ -65,7 +65,7 @@ func makeEVMCallRequestTuple(
 	for i := 0; i < chunkCount; i++ {
 		start := i * 32
 		end := min(start+32, len(input))
-		copy(keys[2+i][:], input[start:end])
+		copy(keys[2+i][:], input[start:end]) // I think end is redundant because keys are 32 bytes and copy() does the min
 	}
 
 	return types.AccessTuple{
@@ -85,7 +85,7 @@ func abiEncodeBytesForTest(t *testing.T, value []byte) []byte {
 	t.Helper()
 
 	bytesType, err := abi.NewType("bytes", "", nil)
-	require.NoError(t, err)
+	require.NoErrorf(t, err, "abi.NewType(%q, %q, nil)", "bytes", "") // see https://google.github.io/styleguide/go/decisions.html re useful test cases, and identifying the function +/- inputs
 
 	encoded, err := (abi.Arguments{{Type: bytesType}}).Pack(value)
 	require.NoError(t, err)
@@ -232,6 +232,7 @@ func TestEVMHandler_PrecompileResults(t *testing.T) {
 				4,
 				WithExtraPrecompile(readerAddr, extraReader),
 			)
+			var _ = exec.ChainContext() // so you don't need the test dummy
 
 			request := makeEVMCallRequestTuple(
 				handlerAddr,
