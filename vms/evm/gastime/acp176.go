@@ -69,8 +69,8 @@ func (tm *Time) AfterBlock(used gas.Gas, target gas.Gas, c GasPriceConfig) error
 // scaleExcess returns oldX * newT * newScale / (oldT * oldScale) rounded up and
 // capped to [math.MaxUint64].
 func scaleExcess(oldX, newT, newScale, oldT, oldScale gas.Gas) gas.Gas {
-	newK := mulAsUint256(newT, newScale)
-	oldK := mulAsUint256(oldT, oldScale)
+	newK := newT.MulUint256(newScale)
+	oldK := oldT.MulUint256(oldScale)
 
 	// Overflow can't occur, the maximum possible intermediate value is:
 	// MaxUint64^3 + MaxUint64^2.
@@ -86,24 +86,16 @@ func scaleExcess(oldX, newT, newScale, oldT, oldScale gas.Gas) gas.Gas {
 	return gas.Gas(x.Uint64())
 }
 
-func mulAsUint256[T ~uint64](a, b T) uint256.Int {
-	var x, y uint256.Int
-	x.SetUint64(uint64(a))
-	y.SetUint64(uint64(b))
-	x.Mul(&x, &y)
-	return x
-}
-
 // enforceMinExcess bounds excess to be no less than excessForPrice(minPrice, k).
 func (tm *Time) enforceMinExcess() {
 	k := tm.excessScalingFactor()
 	// Avoid the binary search in [excessForPrice] when the current excess
 	// already yields a price that satisfies the minimum.
-	if calculatePrice(tm.excess, k) >= tm.config.MinPrice {
+	if calculatePrice(tm.excess, &k) >= tm.config.MinPrice {
 		return
 	}
 
-	minExcess := excessForPrice(tm.config.MinPrice, k)
+	minExcess := excessForPrice(tm.config.MinPrice, &k)
 	tm.excess = max(tm.excess, minExcess)
 }
 
@@ -112,7 +104,7 @@ func (tm *Time) enforceMinExcess() {
 // If [calculatePrice] can produce p, excessForPrice returns the minimum excess to
 // produce p. Otherwise, it returns the maximum excess to produce a number < p,
 // which may happen due to overflow or integer approximation.
-func excessForPrice(p gas.Price, k gas.Gas) gas.Gas {
+func excessForPrice(p gas.Price, k *uint256.Int) gas.Gas {
 	if p <= 1 {
 		return 0
 	}
@@ -137,6 +129,6 @@ func excessForPrice(p gas.Price, k gas.Gas) gas.Gas {
 }
 
 // calculatePrice returns an integer approximation of e^(x/k).
-func calculatePrice(x, k gas.Gas) gas.Price {
-	return gas.CalculatePrice(1, x, k)
+func calculatePrice(x gas.Gas, k *uint256.Int) gas.Price {
+	return gas.CalculatePriceUint256(1, x, k)
 }
