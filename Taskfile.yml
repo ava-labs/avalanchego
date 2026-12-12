@@ -711,9 +711,11 @@ tasks:
       - cmd: '{{.NIX_RUN}} bash -x ./scripts/tests.load.kube.kind.sh --load-timeout=30s'
 
   test-robustness:
-    desc: Deploys kind with chaos mesh. Intended to eventually run a robustness (fault-injection) test suite.
+    desc: Runs fault-injection tests against a kind cluster with Chaos Mesh
     cmds:
+      - task: build-tmpnetctl
       - cmd: '{{.NIX_RUN}} ./bin/tmpnetctl start-kind-cluster --install-chaos-mesh'
+      - cmd: '{{.NIX_RUN}} go test -tags=robustness -count=1 -v ./tests/robustness'
 
   test-run-task-launcher:
     desc: Tests the run_task launcher behavior
