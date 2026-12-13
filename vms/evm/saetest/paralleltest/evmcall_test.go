@@ -2,10 +2,10 @@ package paralleltest
 
 import (
 	"bytes"
-	"encoding/binary"
 	"math/big"
 	"testing"
 
+	"github.com/ava-labs/avalanchego/vms/evm/precompile/parallel/evmcall"
 	"github.com/ava-labs/libevm/accounts/abi"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/consensus"
@@ -13,7 +13,6 @@ import (
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/core/vm"
 	"github.com/ava-labs/libevm/crypto"
-	"github.com/ava-labs/avalanchego/vms/evm/precompiles/parallel/evmcall"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/holiman/uint256"
@@ -43,41 +42,19 @@ func (evmcallTestEngine) Author(header *types.Header) (common.Address, error) {
 	return header.Coinbase, nil
 }
 
-func makeEVMCallRequestTuple(
-	precompile common.Address,
-	target common.Address,
-	input []byte,
-	gasLimit uint64,
-	reader common.Address,
-) types.AccessTuple {
-	chunkCount := (len(input) + 31) / 32 // we have intmath.CeilDiv for this
-	keys := make([]common.Hash, 2+chunkCount)
+func getResultInput(t *testing.T, index uint64) []byte {
+	t.Helper()
 
-	copy(keys[0][0:20], target[:])
-	binary.BigEndian.PutUint64(keys[0][20:28], uint64(len(input)))
+	uint64Type, err := abi.NewType("uint64", "", nil)
+	require.NoErrorf(t, err, "abi.NewType(%q, %q, nil) for getResult argument", "uint64", "")
 
-	var gasLimitBytes [8]byte
-	binary.BigEndian.PutUint64(gasLimitBytes[:], gasLimit)
-	copy(keys[0][28:32], gasLimitBytes[:4])
-	copy(keys[1][0:4], gasLimitBytes[4:])
-	copy(keys[1][4:24], reader[:])
+	arguments, err := (abi.Arguments{{Type: uint64Type}}).Pack(index)
+	require.NoErrorf(t, err, "ABI-pack getResult argument for request index %d", index)
 
-	for i := 0; i < chunkCount; i++ {
-		start := i * 32
-		end := min(start+32, len(input))
-		copy(keys[2+i][:], input[start:end]) // I think end is redundant because keys are 32 bytes and copy() does the min
-	}
-
-	return types.AccessTuple{
-		Address:     precompile,
-		StorageKeys: keys,
-	}
-}
-
-func getResultInput(index uint64) []byte {
-	input := make([]byte, 4+32)
-	copy(input[:4], crypto.Keccak256([]byte("getResult(uint64)"))[:4])
-	binary.BigEndian.PutUint64(input[4+24:], index)
+	selector := crypto.Keccak256([]byte("getResult(uint64)"))[:4]
+	input := make([]byte, 0, len(selector)+len(arguments))
+	input = append(input, selector...)
+	input = append(input, arguments...)
 	return input
 }
 
@@ -88,7 +65,7 @@ func abiEncodeBytesForTest(t *testing.T, value []byte) []byte {
 	require.NoErrorf(t, err, "abi.NewType(%q, %q, nil)", "bytes", "") // see https://google.github.io/styleguide/go/decisions.html re useful test cases, and identifying the function +/- inputs
 
 	encoded, err := (abi.Arguments{{Type: bytesType}}).Pack(value)
-	require.NoError(t, err)
+	require.NoErrorf(t, err, "ABI-pack return bytes value of length %d", len(value))
 	return encoded
 }
 
@@ -96,15 +73,16 @@ func abiEncodeTargetRevertForTest(t *testing.T, index uint64, revertData []byte)
 	t.Helper()
 
 	uint64Type, err := abi.NewType("uint64", "", nil)
-	require.NoError(t, err)
+	require.NoErrorf(t, err, "abi.NewType(%q, %q, nil) for TargetCallReverted request index", "uint64", "")
 	bytesType, err := abi.NewType("bytes", "", nil)
-	require.NoError(t, err)
+	require.NoErrorf(t, err, "abi.NewType(%q, %q, nil) for TargetCallReverted revert data", "bytes", "")
 
 	arguments, err := (abi.Arguments{
 		{Type: uint64Type},
 		{Type: bytesType},
 	}).Pack(index, revertData)
-	require.NoError(t, err)
+	require.NoErrorf(t, err, "ABI-pack TargetCallReverted for request index %d and revert-data length %d",
+		index, len(revertData))
 
 	selector := crypto.Keccak256([]byte("TargetCallReverted(uint64,bytes)"))[:4]
 	return append(append([]byte(nil), selector...), arguments...)
@@ -112,7 +90,7 @@ func abiEncodeTargetRevertForTest(t *testing.T, index uint64, revertData []byte)
 
 func TestEVMHandler_PrecompileResults(t *testing.T) {
 	handlerAddr := common.Address{'h', 'a', 'n', 'd', 'l', 'e', 'r'}
-	readerAddr := common.Address{'r', 'e', 'a', 'd', 'e', 'r'}
+	intermediaryAddr := common.Address{'r', 'e', 'a', 'd', 'e', 'r'}
 	targetAddr := common.Address{'t', 'a', 'r', 'g', 'e', 't'}
 	unauthorizedAddr := common.Address{'n', 'o', 't', '-', 'r', 'e', 'a', 'd', 'e', 'r'}
 	secondTargetAddr := common.Address{'t', 'a', 'r', 'g', 'e', 't', '2'}
@@ -145,7 +123,7 @@ func TestEVMHandler_PrecompileResults(t *testing.T) {
 		{
 			name:             "authorized success",
 			targetCode:       successCode,
-			authorizedReader: readerAddr,
+			authorizedReader: intermediaryAddr,
 			wantStatus:       types.ReceiptStatusSuccessful,
 			wantOutput:       successOutput,
 		},
@@ -158,7 +136,7 @@ func TestEVMHandler_PrecompileResults(t *testing.T) {
 		{
 			name:             "target revert is returned as custom error",
 			targetCode:       revertCode,
-			authorizedReader: readerAddr,
+			authorizedReader: intermediaryAddr,
 			wantStatus:       types.ReceiptStatusSuccessful,
 			wantOutput:       revertOutput,
 		},
@@ -166,7 +144,7 @@ func TestEVMHandler_PrecompileResults(t *testing.T) {
 			name:             "second request index",
 			targetCode:       successCode,
 			secondTargetCode: secondSuccessCode,
-			authorizedReader: readerAddr,
+			authorizedReader: intermediaryAddr,
 			readIndex:        1,
 			wantStatus:       types.ReceiptStatusSuccessful,
 			wantOutput:       secondSuccessOutput,
@@ -196,9 +174,9 @@ func TestEVMHandler_PrecompileResults(t *testing.T) {
 				MaxGasPerRequest:  100_000,
 				Priority:          1,
 			})
-			require.NoError(t, err)
+			require.NoErrorf(t, err, "create EVMHandler for test case %q", tt.name)
 
-			extraReader := func(env vm.PrecompileEnvironment, input []byte) ([]byte, error) {
+			intermediaryPrecompile := func(env vm.PrecompileEnvironment, input []byte) ([]byte, error) {
 				ret, err := env.Call(
 					handlerAddr,
 					input,
@@ -214,7 +192,7 @@ func TestEVMHandler_PrecompileResults(t *testing.T) {
 				}
 
 				env.StateDB().AddLog(&types.Log{
-					Address: readerAddr,
+					Address: intermediaryAddr,
 					Data:    ret,
 				})
 				return ret, nil
@@ -230,11 +208,14 @@ func TestEVMHandler_PrecompileResults(t *testing.T) {
 				handler,
 				4,
 				4,
-				WithExtraPrecompile(readerAddr, extraReader),
+				WithExtraPrecompile(intermediaryAddr, intermediaryPrecompile),
 			)
-			var _ = exec.ChainContext() // so you don't need the test dummy
+			// TODO: We only get the context after we create the exec, but in order to
+			// create the exec we need to create the handler that takes in
+			// a context, so we need the dummy.
+			// var _ = exec.ChainContext() // so you don't need the test dummy
 
-			request := makeEVMCallRequestTuple(
+			request := evmcall.NewRequestTuple(
 				handlerAddr,
 				targetAddr,
 				nil,
@@ -244,7 +225,7 @@ func TestEVMHandler_PrecompileResults(t *testing.T) {
 
 			requests := types.AccessList{request}
 			if tt.secondTargetCode != nil {
-				secondRequest := makeEVMCallRequestTuple(
+				secondRequest := evmcall.NewRequestTuple(
 					handlerAddr,
 					secondTargetAddr,
 					nil,
@@ -254,26 +235,26 @@ func TestEVMHandler_PrecompileResults(t *testing.T) {
 				requests = append(requests, secondRequest)
 			}
 
-			reader := readerAddr
+			reader := intermediaryAddr
 			tx := wallet.SetNonceAndSign(t, 0, &types.DynamicFeeTx{
 				To:         &reader,
-				Data:       getResultInput(tt.readIndex),
+				Data:       getResultInput(t, tt.readIndex),
 				AccessList: requests,
 				Gas:        1_000_000,
 				GasFeeCap:  big.NewInt(100),
 			})
 
 			block := chain.NewBlock(t, types.Transactions{tx})
-			require.NoError(t, exec.Enqueue(ctx, block))
-			require.NoError(t, block.WaitUntilExecuted(ctx))
+			require.NoErrorf(t, exec.Enqueue(ctx, block), "enqueue block for test case %q", tt.name)
+			require.NoErrorf(t, block.WaitUntilExecuted(ctx), "wait until block executes for test case %q", tt.name)
 
 			receipts := block.Receipts()
-			require.Len(t, receipts, 1)
+			require.Lenf(t, receipts, 1, "case %q, request index %d", tt.name, tt.readIndex)
 
 			var wantLogs []*types.Log
 			if tt.wantOutput != nil {
 				wantLogs = []*types.Log{{
-					Address: readerAddr,
+					Address: intermediaryAddr,
 					Data:    tt.wantOutput,
 				}}
 			}
@@ -306,7 +287,12 @@ func TestEVMHandler_PrecompileResults(t *testing.T) {
 				cmpopts.EquateEmpty(),
 			}
 			if diff := cmp.Diff(wantReceipt, receipts[0], ignore, cmputils.BigInts()); diff != "" {
-				t.Errorf("receipt diff (-want +got):\n%s", diff)
+				t.Errorf(
+					"case %q, request index %d: receipt diff (-want +got):\n%s",
+					tt.name,
+					tt.readIndex,
+					diff,
+				)
 			}
 		})
 	}

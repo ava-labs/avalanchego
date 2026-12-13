@@ -16,8 +16,9 @@ import (
 	"github.com/ava-labs/libevm/crypto"
 	"github.com/ava-labs/libevm/params"
 	"github.com/stretchr/testify/require"
+
+	parallel "github.com/ava-labs/libevm/libevm/precompiles/parallel"
 )
-import parallel "github.com/ava-labs/libevm/libevm/precompiles/parallel"
 
 func makeEVMRequestTupleForTest(
 	precompile common.Address,
@@ -716,4 +717,57 @@ func TestEVMHandler_ProcessPreservesTargetRevert(t *testing.T) {
 	require.Len(t, results, 1)
 	require.Equal(t, vm.ErrExecutionReverted, results[0].Err)
 	require.Equal(t, []byte("oops"), results[0].Ret)
+}
+
+func TestNewRequestTuple(t *testing.T) {
+	precompile := common.Address{0x10}
+	target := common.Address{0x20}
+	reader := common.Address{0x30}
+	gasLimit := uint64(100_000)
+
+	for _, length := range []int{0, 1, 31, 32, 33} {
+		t.Run(fmt.Sprintf("length_%d", length), func(t *testing.T) {
+			input := make([]byte, length)
+			for i := range input {
+				input[i] = byte(i + 1)
+			}
+
+			tuple := NewRequestTuple(
+				precompile,
+				target,
+				input,
+				gasLimit,
+				reader,
+			)
+
+			require.Equal(t, precompile, tuple.Address)
+
+			chunkCount := (length + calldataChunkSize - 1) / calldataChunkSize
+			require.Len(t, tuple.StorageKeys, 2+chunkCount)
+
+			keys := tuple.StorageKeys
+			require.Equal(t, target, common.BytesToAddress(keys[0][0:20]))
+			require.Equal(t, uint64(length), binary.BigEndian.Uint64(keys[0][20:28]))
+
+			var encodedGasLimit [8]byte
+			copy(encodedGasLimit[0:4], keys[0][28:32])
+			copy(encodedGasLimit[4:8], keys[1][0:4])
+			require.Equal(t, gasLimit, binary.BigEndian.Uint64(encodedGasLimit[:]))
+
+			require.Equal(t, reader, common.BytesToAddress(keys[1][4:24]))
+			require.Equal(t, make([]byte, 8), keys[1][24:32])
+
+			gotInput := make([]byte, 0, len(keys[2:])*calldataChunkSize)
+			for _, key := range keys[2:] {
+				gotInput = append(gotInput, key[:]...)
+			}
+			gotInput = gotInput[:length]
+			require.Equal(t, input, gotInput)
+
+			if remainder := length % calldataChunkSize; remainder != 0 {
+				lastKey := keys[len(keys)-1]
+				require.Equal(t, make([]byte, calldataChunkSize-remainder), lastKey[remainder:])
+			}
+		})
+	}
 }

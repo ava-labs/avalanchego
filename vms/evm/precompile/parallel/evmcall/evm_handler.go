@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 
+	"github.com/ava-labs/avalanchego/utils/math/intmath"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core"
 	"github.com/ava-labs/libevm/core/types"
@@ -16,6 +17,8 @@ import (
 
 	parallel "github.com/ava-labs/libevm/libevm/precompiles/parallel"
 )
+
+const calldataChunkSize = 32
 
 type evmRequest struct {
 	target   common.Address
@@ -253,6 +256,44 @@ func parseEVMRequests(tx parallel.IndexedTx, precompile common.Address, maxReque
 		return nil, false
 	}
 	return requests, true
+}
+
+func NewRequestTuple(
+	precompile common.Address,
+	target common.Address,
+	input []byte,
+	gasLimit uint64,
+	reader common.Address,
+) types.AccessTuple {
+	chunkCount := int(intmath.CeilDiv(
+		uint64(len(input)),
+		uint64(calldataChunkSize),
+	))
+	keys := make([]common.Hash, 2+chunkCount)
+
+	// key[0]: 20-byte target, 8-byte calldata length, first 4 gas bytes.
+	copy(keys[0][0:20], target[:])
+	binary.BigEndian.PutUint64(keys[0][20:28], uint64(len(input)))
+
+	var gasLimitBytes [8]byte
+	binary.BigEndian.PutUint64(gasLimitBytes[:], gasLimit)
+	copy(keys[0][28:32], gasLimitBytes[:4])
+
+	// key[1]: last 4 gas bytes, 20-byte reader. The remaining 8 bytes stay zero.
+	copy(keys[1][0:4], gasLimitBytes[4:])
+	copy(keys[1][4:24], reader[:])
+
+	// Copy calldata into 32-byte keys. copy stops at the destination boundary,
+	// and the unused bytes in the final key remain zero.
+	for i := 0; i < chunkCount; i++ {
+		start := i * calldataChunkSize
+		copy(keys[2+i][:], input[start:])
+	}
+
+	return types.AccessTuple{
+		Address:     precompile,
+		StorageKeys: keys,
+	}
 }
 
 func (h *EVMHandler) Schedule(tx parallel.IndexedTx, _ vm.BlockContext) (parallel.Schedule, bool) {
