@@ -73,7 +73,7 @@ func NewEngine(ctx context.Context, config *Config) (*Engine, error) {
 	return newEngineWithSignerVerifier(ctx, config, signer, verifier)
 }
 
-func newEngineWithSignerVerifier(ctx context.Context, config *Config, signer BLSSigner, verifier BLSVerifier) (*Engine, error) {
+func newEngineWithSignerVerifier(ctx context.Context, config *Config, _ BLSSigner, verifier BLSVerifier) (*Engine, error) {
 	if config.Params == nil {
 		return nil, errNilSimplexParameters
 	}
