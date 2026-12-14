@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/avalanchego"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
@@ -201,18 +200,18 @@ func (cs *CachedStorage) insertBlock(block *ParsedBlock) {
 
 type NoopAuxiliaryInfoApp struct{}
 
-func (n *NoopAuxiliaryInfoApp) IsLegalAppend(versionID common.VersionID, nodes metadata.NodeBLSMappings, history [][]byte, x []byte) error {
+func (n *NoopAuxiliaryInfoApp) IsLegalAppend(versionID common.VersionID, nodes metadata.NodePKMappings, history [][]byte, x []byte) error {
 	if len(x) > 0 {
 		return fmt.Errorf("input should be empty")
 	}
 	return nil
 }
 
-func (n *NoopAuxiliaryInfoApp) IsSufficient(versionID common.VersionID, nodes metadata.NodeBLSMappings, history [][]byte) (bool, error) {
+func (n *NoopAuxiliaryInfoApp) IsSufficient(versionID common.VersionID, nodes metadata.NodePKMappings, history [][]byte) (bool, error) {
 	return true, nil
 }
 
-func (n *NoopAuxiliaryInfoApp) Generate(common.VersionID, metadata.NodeBLSMappings, [][]byte) ([]byte, error) {
+func (n *NoopAuxiliaryInfoApp) Generate(common.VersionID, metadata.NodePKMappings, [][]byte) ([]byte, error) {
 	return nil, nil
 }
 
@@ -289,7 +288,7 @@ func (bd *blockDeserializer) DeserializeBlock(ctx context.Context, bytes []byte)
 		return nil, err
 	}
 
-	var innerBlock avalanchego.VMBlock
+	var innerBlock common.VMBlock
 	if len(rawBlock.InnerBlockBytes) > 0 {
 		block, err := bd.vm.ParseBlock(ctx, rawBlock.InnerBlockBytes)
 		if err != nil {

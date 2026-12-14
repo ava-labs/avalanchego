@@ -40,9 +40,9 @@ task_dir() {
 task_archive_checksum() {
   case "${TASK_VERSION:?TASK_VERSION must be set}:$1" in
     # BEGIN TASK ARCHIVE CHECKSUMS
-    v3.48.0:task_darwin_arm64.tar.gz) echo 9a2727b7b74821e1a0a1fb17c477a7e84b7f1bbc8c3ca3bf47ed9a9557c2b986 ;;
-    v3.48.0:task_linux_amd64.tar.gz) echo f4bfc4eef1b2557b262f3cc0a79976a421885cb7b9e71cfe75568a2ebe4d7ae5 ;;
-    v3.48.0:task_linux_arm64.tar.gz) echo 15a54fd45f706ce0f4c679c93cf04e02d72ca7223f157209201a1576008056d6 ;;
+    v3.53.1:task_darwin_arm64.tar.gz) echo 85d2d96c2380b33d7855b07b3f7a20dc7ca0eda999a26efa0fb5f6f32b366cd7 ;;
+    v3.53.1:task_linux_amd64.tar.gz) echo a54a408f6861ff921f6e87774180db31bacd8c1e7c944ca696db9fea49a82fc7 ;;
+    v3.53.1:task_linux_arm64.tar.gz) echo e3ad19101493a0112e1f22ae8ccc54bf03e533b1076a0ca1e6c782a09ad2e588 ;;
     # END TASK ARCHIVE CHECKSUMS
     *)
       echo "No pinned checksum for Task ${TASK_VERSION} archive $1" >&2

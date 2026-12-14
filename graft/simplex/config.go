@@ -7,7 +7,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/avalanchego"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 )
@@ -34,9 +33,9 @@ type ParameterConfig struct {
 
 // PlatformChain is an interface that abstracts the interaction with the P-chain.
 type PlatformChain interface {
-	GetValidatorSet(uint64) (metadata.NodeBLSMappings, error)
+	GetValidatorSet(uint64) (metadata.NodePKMappings, error)
 	// GenesisValidatorSet returns the first ever validator set for this network.
-	GenesisValidatorSet() metadata.NodeBLSMappings
+	GenesisValidatorSet() metadata.NodePKMappings
 	// GetMinimumHeight returns the minimum height of the block still in the proposal window.
 	GetMinimumHeight() uint64
 	// GetCurrentHeight returns the current height of the P-chain.
@@ -59,14 +58,14 @@ type Sender interface {
 
 type VM interface {
 	// BuildBlock builds a block given the current context and the P-chain height.
-	BuildBlock(ctx context.Context, pChainHeight uint64) (avalanchego.VMBlock, error)
+	BuildBlock(ctx context.Context, pChainHeight uint64) (common.VMBlock, error)
 
 	// WaitForPendingBlock returns when either the given context is cancelled,
 	// or when the VM signals that a block should be built.
 	WaitForPendingBlock(ctx context.Context)
 
 	// ParseBlock parses the given block bytes into a VMBlock.
-	ParseBlock(context.Context, []byte) (avalanchego.VMBlock, error)
+	ParseBlock(context.Context, []byte) (common.VMBlock, error)
 }
 
 type Storage interface {

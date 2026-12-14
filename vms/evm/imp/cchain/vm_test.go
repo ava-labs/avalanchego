@@ -232,7 +232,7 @@ var testStartTime = upgrade.InitiallyActiveTime.Add(dynamic.InitialDelayExponent
 // withVMTime fixes the SUT's clock at startTime and returns a handle that lets
 // the test move the clock forward (e.g. past Tau to settle a block). It also
 // makes [SUT.WaitForPendingTxs] automatically advance the clock past the
-// ACP-226 min-delay pacing timer; see [SUT.unblockWaitForEvent].
+// ACP-226 min-delay pacing timer; see [vmtest.Config.Clock].
 func withVMTime(startTime time.Time) (sutOption, *saetest.Clock) {
 	c := saetest.NewClock(startTime, time.Millisecond)
 	opt := options.Func[sutConfig](func(cfg *sutConfig) {
@@ -293,9 +293,11 @@ func withGasTarget(g gas.Gas) sutOption {
 	})
 }
 
-func withMinDelayTarget(ms uint64) sutOption {
+// withMinDelayTarget sets the ACP-226 minimum block delay (ms) the VM votes
+// for; nil is no vote.
+func withMinDelayTarget(ms *uint64) sutOption {
 	return options.Func[sutConfig](func(c *sutConfig) {
-		c.vmConfig.MinDelayTarget = &ms
+		c.vmConfig.MinDelayTarget = ms
 	})
 }
 
@@ -405,14 +407,15 @@ func tryNewSUT(tb testing.TB, opts ...sutOption) (*SUT, error) {
 		logger:         log,
 	}
 	sut.SUT, err = vmtest.New(ctx, tb, vm, snowCtx, vmtest.Config{
-		DB:                 chainDB,
-		Genesis:            genesisBytes,
-		Config:             configBytes,
-		Sender:             appSender,
-		State:              cfg.state,
-		HTTPPrefix:         cchainHTTPPrefix,
-		SkipRPCTransport:   cfg.skipRPCTransport,
-		BeforeWaitForEvent: sut.unblockWaitForEvent,
+		DB:                chainDB,
+		Genesis:           genesisBytes,
+		Config:            configBytes,
+		Sender:            appSender,
+		State:             cfg.state,
+		HTTPPrefix:        cchainHTTPPrefix,
+		SkipRPCTransport:  cfg.skipRPCTransport,
+		Clock:             cfg.clock,
+		EarliestBuildTime: earliestBuildTime,
 	})
 	if err != nil {
 		return nil, err
@@ -570,14 +573,6 @@ func (s *SUT) assertTxAccepted(ctx context.Context, tb testing.TB, want *tx.Tx, 
 		tb.Errorf("%T.GetTx() (-want +got):\n%s", s.Client, diff)
 	}
 	assert.Equalf(tb, wantHeight, gotHeight, "%T.GetTx() block height", s.Client)
-}
-
-// unblockWaitForEvent advances the [withVMTime] clock to ensure that
-// [VM.WaitForEvent] will not throttle for ACP-226 delays.
-func (s *SUT) unblockWaitForEvent() {
-	if t := earliestBuildTime(s.VM.VM.GetPreference()); s.clock.Now().Before(t) {
-		s.clock.Set(t)
-	}
 }
 
 // acceptSynchronousBlocks drives blks, in order, through parse, verify, and
@@ -1616,46 +1611,51 @@ func TestDynamicTargetExponent(t *testing.T) {
 	}
 }
 
-// TestDynamicMinDelayExcess verifies each built block's MinDelayExcess steps
-// toward the node's ACP-226 vote by at most the per-block cap, and holds at the
-// initial value with no vote.
+// TestDynamicMinDelayExcess asserts that each built block's MinDelayExcess
+// moves from its parent's toward the builder's ACP-226 vote, and that a node
+// that doesn't vote accepts the blocks.
 func TestDynamicMinDelayExcess(t *testing.T) {
-	const maxDiff = 200
+	const maxDiff = 200 // ACP-226 per-block cap
 	tests := []struct {
 		name    string
 		desired *uint64
 		want    []dynamic.DelayExponent
 	}{
 		{
-			name: "unset",
-			want: []dynamic.DelayExponent{dynamic.InitialDelayExponent},
+			name: "no_vote",
+			want: []dynamic.DelayExponent{
+				dynamic.InitialDelayExponent,
+				dynamic.InitialDelayExponent,
+			},
 		},
 		{
-			name:    "votes_up_capped",
-			desired: new(uint64(4000)), // above the ~2000ms initial
+			name:    "vote_up_capped",
+			desired: new(uint64(4000)), // above the 2000ms initial delay
 			want: []dynamic.DelayExponent{
 				dynamic.InitialDelayExponent + maxDiff,
 				dynamic.InitialDelayExponent + 2*maxDiff,
 			},
 		},
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			key := txtest.NewKey(t)
 			timeOpt, clock := withVMTime(testStartTime)
 			opts := []sutOption{withMaxAllocFor(key.EthAddress()), timeOpt}
-			if test.desired != nil {
-				opts = append(opts, withMinDelayTarget(*test.desired))
-			}
-			ctx, sut := newSUT(t, opts...)
-			w := newWallet(key, sut.ctx, sut.Client)
+			var (
+				ctx, builder = newSUT(t, append(opts, withMinDelayTarget(tt.desired))...)
+				_, verifier  = newSUT(t, opts...)
+			)
+			w := newWallet(key, builder.ctx, builder.Client)
 
-			for _, wantExponent := range test.want {
-				blk := sut.issueAndExecute(ctx, t, w.newMinimalTx(t))
+			for _, want := range tt.want {
+				blk := builder.issueAndExecute(ctx, t, w.newMinimalTx(t))
+				verifier.ParseVerifyAccept(ctx, t, blk)
+
 				he := customtypes.GetHeaderExtra(blk.Header())
 				require.NotNilf(t, he.MinDelayExcess, "block %d %T.MinDelayExcess", blk.Height(), he)
 				got := dynamic.DelayExponent(*he.MinDelayExcess)
-				assert.Equalf(t, wantExponent, got, "block %d %T.MinDelayExcess", blk.Height(), he)
+				assert.Equalf(t, want, got, "block %d %T.MinDelayExcess", blk.Height(), he)
 				clock.Advance(got.DelayDuration())
 			}
 		})
