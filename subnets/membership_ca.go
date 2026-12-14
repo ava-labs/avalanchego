@@ -36,7 +36,7 @@ var (
 	errUndecodedPEM               = errors.New("holds a PEM block that does not decode")
 	errNoChain                    = errors.New("no certificate chain")
 	errChainTooLong               = errors.New("certificate chain is too long")
-	errNotStakingKey              = errors.New("certificate holds a key no staking certificate may hold")
+	errCAKeyNotAllowed            = errors.New("CA certificate holds a key that is not allowed")
 
 	errNoMembershipCRLs               = errors.New("membership CRL holds no revocation lists")
 	errMalformedMembershipCRL         = errors.New("malformed membership CRL")
@@ -220,9 +220,11 @@ func (c *MembershipCA) verifiedChains(chain []*x509.Certificate) ([][]*x509.Cert
 	case len(chain) > maxMembershipChainLen:
 		return nil, fmt.Errorf("%w: %d certificates", errChainTooLong, len(chain))
 	}
-	for _, cert := range chain {
-		if !isStakingKey(cert) {
-			return nil, fmt.Errorf("%w: %s", errNotStakingKey, cert.Subject)
+	// The leaf's key verifies nothing during path building, and staking
+	// already restricts it.
+	for _, cert := range chain[1:] {
+		if !isAllowedCAKey(cert) {
+			return nil, fmt.Errorf("%w: %s", errCAKeyNotAllowed, cert.Subject)
 		}
 	}
 
@@ -241,13 +243,14 @@ func (c *MembershipCA) verifiedChains(chain []*x509.Certificate) ([][]*x509.Cert
 	return chain[0].Verify(opts)
 }
 
-// isStakingKey accepts the keys a staking certificate may hold: ECDSA P-256 or
-// well-formed RSA-2048/4096. The peer picks the keys path building checks
-// signatures against, so a costlier key would multiply the cost of every check.
-func isStakingKey(cert *x509.Certificate) bool {
+// isAllowedCAKey accepts the staking keys, ECDSA P-256 and well-formed
+// RSA-2048/4096, and ECDSA P-384, which CAs commonly hold. The peer picks the
+// keys path building checks signatures against, so a costlier key would
+// multiply the cost of every check.
+func isAllowedCAKey(cert *x509.Certificate) bool {
 	switch key := cert.PublicKey.(type) {
 	case *ecdsa.PublicKey:
-		return key.Curve == elliptic.P256()
+		return key.Curve == elliptic.P256() || key.Curve == elliptic.P384()
 	case *rsa.PublicKey:
 		return staking.ValidateRSAPublicKeyIsWellFormed(key) == nil
 	default:

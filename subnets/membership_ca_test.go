@@ -5,9 +5,12 @@ package subnets
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -30,39 +33,65 @@ func verifies(ca *MembershipCA, chain []*x509.Certificate) bool {
 }
 
 func TestParseMembershipCA(t *testing.T) {
-	require := require.New(t)
-
 	root, intermediate := stakingtest.NewPKI(t)
 	chain := stakingtest.NodeChain(t, intermediate, "rpc-01", testLeafValidity)
 	otherRoot, otherIntermediate := stakingtest.NewPKI(t)
 	otherChain := stakingtest.NodeChain(t, otherIntermediate, "rpc-02", testLeafValidity)
 
-	// A staged root rotation trusts both roots.
-	ca, err := ParseMembershipCA(slices.Concat(root.CertPEM(), otherRoot.CertPEM()))
-	require.NoError(err)
-	require.True(verifies(ca, chain))
-	require.True(verifies(ca, otherChain))
+	tests := []struct {
+		name  string
+		caPEM []byte
+		// members are chains the loaded CA must certify.
+		members [][]*x509.Certificate
+		wantErr error
+	}{
+		{
+			name:    "staged root rotation trusts both roots",
+			caPEM:   slices.Concat(root.CertPEM(), otherRoot.CertPEM()),
+			members: [][]*x509.Certificate{chain, otherChain},
+		},
+		{
+			name:    "intermediate as the trust anchor",
+			caPEM:   intermediate.CertPEM(),
+			members: [][]*x509.Certificate{chain},
+		},
+		{
+			name:    "block of another type is skipped, not taken for a root",
+			caPEM:   slices.Concat(crlPEM(t, root, 1), root.CertPEM()),
+			members: [][]*x509.Certificate{chain},
+		},
+		{
+			name:    "not PEM",
+			caPEM:   []byte("not PEM at all"),
+			wantErr: errNoMembershipCACertificates,
+		},
+		{
+			// The first root parses, so without the check it would load as a CA
+			// trusting only the old fleet.
+			name:    "rotation file whose copy was interrupted",
+			caPEM:   slices.Concat(root.CertPEM(), cutInsideEnd(otherRoot.CertPEM())),
+			wantErr: errUndecodedPEM,
+		},
+		{
+			name: "root that still decodes but no longer parses",
+			caPEM: slices.Concat(root.CertPEM(), pem.EncodeToMemory(&pem.Block{
+				Type:  certificatePEMType,
+				Bytes: otherRoot.Certificate().Raw[:100],
+			})),
+			wantErr: errMalformedMembershipCA,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
 
-	// An intermediate can be the trust anchor.
-	ca, err = ParseMembershipCA(intermediate.CertPEM())
-	require.NoError(err)
-	require.True(verifies(ca, chain))
-
-	_, err = ParseMembershipCA([]byte("not PEM at all"))
-	require.ErrorIs(err, errNoMembershipCACertificates)
-
-	// A rotation file whose copy was interrupted: the first root parses, so
-	// without the check it would load as a CA trusting only the old fleet.
-	_, err = ParseMembershipCA(slices.Concat(root.CertPEM(), cutInsideEnd(otherRoot.CertPEM())))
-	require.ErrorIs(err, errUndecodedPEM)
-
-	// A root damaged so that it still decodes but no longer parses.
-	damaged := pem.EncodeToMemory(&pem.Block{
-		Type:  certificatePEMType,
-		Bytes: otherRoot.Certificate().Raw[:100],
-	})
-	_, err = ParseMembershipCA(slices.Concat(root.CertPEM(), damaged))
-	require.ErrorIs(err, errMalformedMembershipCA)
+			ca, err := ParseMembershipCA(tt.caPEM)
+			require.ErrorIs(err, tt.wantErr)
+			for _, chain := range tt.members {
+				require.True(verifies(ca, chain))
+			}
+		})
+	}
 }
 
 // cutInsideEnd returns [pemBytes] cut inside its last END line, which leaves
@@ -73,30 +102,74 @@ func cutInsideEnd(pemBytes []byte) []byte {
 }
 
 func TestMembershipCACertify(t *testing.T) {
-	require := require.New(t)
-
 	root, intermediate := stakingtest.NewPKI(t)
 	chain := stakingtest.NodeChain(t, intermediate, "rpc-01", testLeafValidity)
 	ca, err := ParseMembershipCA(root.CertPEM())
-	require.NoError(err)
+	require.NoError(t, err)
 
-	// Membership ends with the earliest certificate in the chain, here the leaf.
-	expiresAt, err := ca.Certify(chain)
-	require.NoError(err)
-	require.Equal(chain[0].NotAfter, expiresAt)
-
-	// A node that installed its leaf without the intermediate.
-	require.False(verifies(ca, chain[:1]))
-	// Every stock peer, and every validator.
-	require.False(verifies(ca, stakingtest.SelfSignedChain(t)))
+	shortRoot := stakingtest.NewRootCA(t, "Short-Lived Root CA", 20*time.Minute)
+	shortCA, err := ParseMembershipCA(shortRoot.CertPEM())
+	require.NoError(t, err)
+	shortIntermediate := shortRoot.NewIntermediateCA(t, "Test Nodes CA", time.Hour)
 	_, otherIntermediate := stakingtest.NewPKI(t)
-	require.False(verifies(ca, stakingtest.NodeChain(t, otherIntermediate, "rpc-02", testLeafValidity)))
-	// The whole chain's validity is checked, so a valid leaf stops being a
-	// member when its issuer expires.
 	expiredIntermediate := root.NewIntermediateCA(t, "Expired Nodes CA", -time.Minute)
-	require.False(verifies(ca, stakingtest.NodeChain(t, expiredIntermediate, "rpc-04", testLeafValidity)))
-	_, err = ca.Certify(nil)
-	require.ErrorIs(err, errNoChain)
+
+	tests := []struct {
+		name  string
+		ca    *MembershipCA
+		chain []*x509.Certificate
+		// wantExpiry is when membership ends, and zero if the chain is refused.
+		wantExpiry time.Time
+	}{
+		{
+			name:       "membership ends with the leaf that expires first",
+			ca:         ca,
+			chain:      chain,
+			wantExpiry: chain[0].NotAfter,
+		},
+		{
+			name:       "membership ends with the root that expires first",
+			ca:         shortCA,
+			chain:      stakingtest.NodeChain(t, shortIntermediate, "rpc-03", testLeafValidity),
+			wantExpiry: shortRoot.Certificate().NotAfter,
+		},
+		{
+			name:  "leaf installed without its intermediate",
+			ca:    ca,
+			chain: chain[:1],
+		},
+		{
+			// Every stock peer, and every validator.
+			name:  "self-signed leaf",
+			ca:    ca,
+			chain: stakingtest.SelfSignedChain(t),
+		},
+		{
+			name:  "chain to another root",
+			ca:    ca,
+			chain: stakingtest.NodeChain(t, otherIntermediate, "rpc-02", testLeafValidity),
+		},
+		{
+			// The whole chain's validity is checked, so a valid leaf stops being
+			// a member when its issuer expires.
+			name:  "expired intermediate",
+			ca:    ca,
+			chain: stakingtest.NodeChain(t, expiredIntermediate, "rpc-04", testLeafValidity),
+		},
+		{
+			name: "no chain",
+			ca:   ca,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+
+			expiresAt, err := tt.ca.Certify(tt.chain)
+			require.Equal(tt.wantExpiry.IsZero(), err != nil, err)
+			require.Equal(tt.wantExpiry, expiresAt)
+		})
+	}
 }
 
 // TestMembershipCACertifyAlternativeChains checks the expiry when a leaf
@@ -128,21 +201,19 @@ func TestMembershipCACertifyAlternativeChains(t *testing.T) {
 }
 
 // TestMembershipCACertifyBoundsPathBuilding checks the limits on the work a
-// peer's chain can cause: keys no staking certificate holds, and chains longer
+// peer's chain can cause: CA keys outside the allowed set, and chains longer
 // than maxMembershipChainLen, are refused before path building.
 func TestMembershipCACertifyBoundsPathBuilding(t *testing.T) {
-	require := require.New(t)
-
 	root, intermediate := stakingtest.NewPKI(t)
 	chain := stakingtest.NodeChain(t, intermediate, "rpc-01", testLeafValidity)
 	ca, err := ParseMembershipCA(root.CertPEM())
-	require.NoError(err)
+	require.NoError(t, err)
 
-	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-	require.NoError(err)
-	p384Intermediate := root.NewIntermediateCAWithKey(t, "P-384 Nodes CA", stakingtest.DefaultValidity, key)
-	_, err = ca.Certify(stakingtest.NodeChain(t, p384Intermediate, "rpc-05", testLeafValidity))
-	require.ErrorIs(err, errNotStakingKey)
+	chainWithCAKey := func(key crypto.Signer, err error) []*x509.Certificate {
+		require.NoError(t, err)
+		issuer := root.NewIntermediateCAWithKey(t, "Test Nodes CA", stakingtest.DefaultValidity, key)
+		return stakingtest.NodeChain(t, issuer, "rpc-05", testLeafValidity)
+	}
 
 	// Decoys carrying the real issuer's subject are each a candidate parent to
 	// check a signature against.
@@ -151,15 +222,52 @@ func TestMembershipCACertifyBoundsPathBuilding(t *testing.T) {
 		otherRoot := stakingtest.NewRootCA(t, "Test Root CA", stakingtest.DefaultValidity)
 		decoys = append(decoys, otherRoot.NewIntermediateCA(t, "Test Nodes CA", stakingtest.DefaultValidity).Certificate())
 	}
-	padded := slices.Concat(chain[:1], decoys, chain[1:])
-	require.Greater(len(padded), maxMembershipChainLen)
-	_, err = ca.Certify(padded)
-	require.ErrorIs(err, errChainTooLong)
 
-	// Within the limit, decoys are only wasted work.
-	withinLimit := slices.Concat(chain[:1], decoys[:maxMembershipChainLen-2], chain[1:])
-	require.Len(withinLimit, maxMembershipChainLen)
-	require.True(verifies(ca, withinLimit))
+	tests := []struct {
+		name    string
+		chain   []*x509.Certificate
+		wantErr error
+	}{
+		{
+			name:  "P-384 CA key",
+			chain: chainWithCAKey(ecdsa.GenerateKey(elliptic.P384(), rand.Reader)),
+		},
+		{
+			name:  "RSA-2048 CA key",
+			chain: chainWithCAKey(rsa.GenerateKey(rand.Reader, 2048)),
+		},
+		{
+			name:    "P-521 CA key",
+			chain:   chainWithCAKey(ecdsa.GenerateKey(elliptic.P521(), rand.Reader)),
+			wantErr: errCAKeyNotAllowed,
+		},
+		{
+			name:    "RSA-1024 CA key",
+			chain:   chainWithCAKey(rsa.GenerateKey(rand.Reader, 1024)),
+			wantErr: errCAKeyNotAllowed,
+		},
+		{
+			name:    "Ed25519 CA key",
+			chain:   chainWithCAKey(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)), nil),
+			wantErr: errCAKeyNotAllowed,
+		},
+		{
+			name:    "decoys past the length limit",
+			chain:   slices.Concat(chain[:1], decoys, chain[1:]),
+			wantErr: errChainTooLong,
+		},
+		{
+			// Within the limit, decoys are only wasted work.
+			name:  "decoys up to the length limit",
+			chain: slices.Concat(chain[:1], decoys[:maxMembershipChainLen-2], chain[1:]),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ca.Certify(tt.chain)
+			require.ErrorIs(t, err, tt.wantErr)
+		})
+	}
 }
 
 func crlPEM(t *testing.T, ca *stakingtest.CA, number int64, revoked ...*x509.Certificate) []byte {
@@ -199,8 +307,6 @@ func reencoded(t *testing.T, cert *x509.Certificate) *x509.Certificate {
 }
 
 func TestParseMembershipCAWithCRL(t *testing.T) {
-	require := require.New(t)
-
 	root, intermediate := stakingtest.NewPKI(t)
 	revokedChain := stakingtest.NodeChain(t, intermediate, "rpc-01", testLeafValidity)
 	keptChain := stakingtest.NodeChain(t, intermediate, "rpc-02", testLeafValidity)
@@ -209,42 +315,79 @@ func TestParseMembershipCAWithCRL(t *testing.T) {
 	leafTwin := []*x509.Certificate{reencoded(t, revokedChain[0]), revokedChain[1]}
 	intermediateTwin := []*x509.Certificate{keptChain[0], reencoded(t, keptChain[1])}
 
-	// An empty list revokes nothing, so the twins are valid chains.
-	ca, err := ParseMembershipCAWithCRL(root.CertPEM(), crlPEM(t, intermediate, 1))
-	require.NoError(err)
-	require.True(verifies(ca, revokedChain))
-	require.True(verifies(ca, leafTwin))
-	require.True(verifies(ca, intermediateTwin))
+	tests := []struct {
+		name   string
+		caPEM  []byte
+		crlPEM []byte
+		// members are chains the loaded CA must certify, and revoked the ones it
+		// must refuse as revoked.
+		members [][]*x509.Certificate
+		revoked [][]*x509.Certificate
+	}{
+		{
+			name:    "empty list revokes nothing, so the twins are valid chains",
+			caPEM:   root.CertPEM(),
+			crlPEM:  crlPEM(t, intermediate, 1),
+			members: [][]*x509.Certificate{revokedChain, leafTwin, intermediateTwin},
+		},
+		{
+			name:    "issuing intermediate's list revokes only what it names, by serial",
+			caPEM:   root.CertPEM(),
+			crlPEM:  crlPEM(t, intermediate, 1, revokedChain[0]),
+			members: [][]*x509.Certificate{keptChain},
+			revoked: [][]*x509.Certificate{revokedChain, leafTwin},
+		},
+		{
+			name:    "root's list revokes an intermediate and everything under it",
+			caPEM:   root.CertPEM(),
+			crlPEM:  crlPEM(t, root, 1, intermediate.Certificate()),
+			revoked: [][]*x509.Certificate{revokedChain, intermediateTwin},
+		},
+		{
+			name:    "root's list revokes an intermediate that is the trust anchor",
+			caPEM:   intermediate.CertPEM(),
+			crlPEM:  crlPEM(t, root, 1, intermediate.Certificate()),
+			revoked: [][]*x509.Certificate{revokedChain},
+		},
+		{
+			// A list names serials under its own issuer only.
+			name:    "root's list cannot revoke a leaf the intermediate issued",
+			caPEM:   root.CertPEM(),
+			crlPEM:  crlPEM(t, root, 1, revokedChain[0]),
+			members: [][]*x509.Certificate{revokedChain},
+		},
+		{
+			name:    "nextUpdate is not enforced",
+			caPEM:   root.CertPEM(),
+			crlPEM:  intermediate.CRLPEM(t, 1, -time.Minute, revokedChain[0]),
+			revoked: [][]*x509.Certificate{revokedChain},
+		},
+		{
+			name:  "two lists under one issuer revoke what either names",
+			caPEM: root.CertPEM(),
+			crlPEM: slices.Concat(
+				crlPEM(t, intermediate, 1, revokedChain[0]),
+				crlPEM(t, intermediate, 2, keptChain[0]),
+			),
+			revoked: [][]*x509.Certificate{revokedChain, keptChain},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
 
-	// A list from the issuing intermediate revokes only what it names, by
-	// serial.
-	ca, err = ParseMembershipCAWithCRL(root.CertPEM(), crlPEM(t, intermediate, 1, revokedChain[0]))
-	require.NoError(err)
-	require.Len(ca.CRLs(), 1)
-	_, err = ca.Certify(revokedChain)
-	require.ErrorIs(err, ErrChainRevoked)
-	require.False(verifies(ca, leafTwin))
-	require.True(verifies(ca, keptChain))
-
-	// A list from a root revokes an intermediate and everything under it.
-	ca, err = ParseMembershipCAWithCRL(root.CertPEM(), crlPEM(t, root, 1, intermediate.Certificate()))
-	require.NoError(err)
-	require.False(verifies(ca, revokedChain))
-	require.False(verifies(ca, intermediateTwin))
-
-	// nextUpdate is not enforced.
-	ca, err = ParseMembershipCAWithCRL(root.CertPEM(), intermediate.CRLPEM(t, 1, -time.Minute, revokedChain[0]))
-	require.NoError(err)
-	require.False(verifies(ca, revokedChain))
-
-	// Two lists under one issuer revoke what either names.
-	ca, err = ParseMembershipCAWithCRL(root.CertPEM(), slices.Concat(
-		crlPEM(t, intermediate, 1, revokedChain[0]),
-		crlPEM(t, intermediate, 2, keptChain[0]),
-	))
-	require.NoError(err)
-	require.False(verifies(ca, revokedChain))
-	require.False(verifies(ca, keptChain))
+			ca, err := ParseMembershipCAWithCRL(tt.caPEM, tt.crlPEM)
+			require.NoError(err)
+			require.Len(ca.CRLs(), bytes.Count(tt.crlPEM, []byte("-----BEGIN ")))
+			for _, chain := range tt.members {
+				require.True(verifies(ca, chain))
+			}
+			for _, chain := range tt.revoked {
+				_, err := ca.Certify(chain)
+				require.ErrorIs(err, ErrChainRevoked)
+			}
+		})
+	}
 }
 
 // TestParseMembershipCAWithCRLRefuses checks the list files that fail the
