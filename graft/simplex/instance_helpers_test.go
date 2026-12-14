@@ -546,21 +546,22 @@ func (s *pendingBlockSignal) addPendingBlock(seq uint64) {
 // as neither a new request nor notarizing or committing a block wakes it.
 const pendingBlockPollInterval = 10 * time.Millisecond
 
-// wait returns true once a block is requested at a sequence [ready] accepts, or false if ctx is cancelled first.
-func (s *pendingBlockSignal) wait(ctx context.Context, ready func(seq uint64) bool) bool {
+// wait returns the requested sequence and true once a block is requested at a sequence [ready] accepts,
+// or false if ctx is cancelled first.
+func (s *pendingBlockSignal) wait(ctx context.Context, ready func(seq uint64) bool) (uint64, bool) {
 	for {
 		s.lock.Lock()
 		pending, seq := s.pending, s.seq
 		s.lock.Unlock()
 
 		if pending && ready(seq) {
-			return true
+			return seq, true
 		}
 
 		select {
 		case <-time.After(pendingBlockPollInterval):
 		case <-ctx.Done():
-			return false
+			return 0, false
 		}
 	}
 }
@@ -592,8 +593,6 @@ func newTestBlockBuilderVM(t *testing.T, storage *testStorage) *blockBuilderVM {
 	return newBlockBuilderVM(storage, newWalCreator(t), newPendingBlockSignal(), paramConfig)
 }
 
-// errNothingToBuild is returned by BuildBlock when no block is requested at the sequence its node builds,
-// like a VM whose mempool is empty.
 var errNothingToBuild = errors.New("no block is requested at the next sequence")
 
 // nextSeq returns the sequence of the next block the node builds, which extends the highest
@@ -608,19 +607,17 @@ func (vm *blockBuilderVM) BuildBlock(ctx context.Context, pChainHeight uint64) (
 	// Otherwise, give up so the round times out, rather than block the proposer.
 	waitCtx, cancel := context.WithTimeout(ctx, vm.maxBuildWait)
 	defer cancel()
-	if !vm.pending.wait(waitCtx, func(seq uint64) bool { return vm.nextSeq() == seq }) {
+	seq, ok := vm.pending.wait(waitCtx, func(seq uint64) bool { return vm.nextSeq() == seq })
+	if !ok {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		return nil, errNothingToBuild
 	}
 
-	// the inner height is the seq of the block being built, which is how many blocks the node
-	// has committed so far
-	height := vm.storage.NumBlocks()
 	payload := make([]byte, 8)
-	binary.BigEndian.PutUint64(payload, height)
-	return &testInnerBlock{Height_: height, TS: time.Now(), Payload: payload}, nil
+	binary.BigEndian.PutUint64(payload, seq)
+	return &testInnerBlock{Height_: seq, TS: time.Now(), Payload: payload}, nil
 }
 
 func (vm *blockBuilderVM) ParseBlock(ctx context.Context, bytes []byte) (common.VMBlock, error) {
@@ -982,12 +979,8 @@ func (n *network) commitNextBlock(nodes ...*node) (common.VerifiedBlock, common.
 	return block, finalization
 }
 
-// commitTimeout bounds how long a node may take to commit a block before the test fails,
-// instead of hanging until the test binary times out.
-const commitTimeout = time.Minute
-
 // waitForCommit returns the block [nd] commits at [seq] and its finalization,
-// failing the test if it does not within commitTimeout.
+// failing the test if it does not within the default timeout.
 func (n *network) waitForCommit(nd *node, seq uint64) (common.VerifiedBlock, common.Finalization) {
 	var (
 		block        common.VerifiedBlock
@@ -997,7 +990,7 @@ func (n *network) waitForCommit(nd *node, seq uint64) (common.VerifiedBlock, com
 		var err error
 		block, finalization, err = nd.storage.Retrieve(seq)
 		return err == nil
-	}, commitTimeout, 10*time.Millisecond)
+	}, testutil.DefaultTimeout, 10*time.Millisecond)
 
 	if !committed {
 		n.logState()
@@ -1006,7 +999,7 @@ func (n *network) waitForCommit(nd *node, seq uint64) (common.VerifiedBlock, com
 	return block, finalization
 }
 
-// logState logs the pending block request and the state of every node, to debug a stalled test.
+// logState logs the pending block request and the state of every node.
 func (n *network) logState() {
 	n.pending.lock.Lock()
 	pending, requested := n.pending.pending, n.pending.seq
