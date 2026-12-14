@@ -301,7 +301,7 @@ func TestExecutorIntegration(t *testing.T) {
 		)
 		for ltx := range s.TransactionsByPriority(txpool.PendingFilter{}) {
 			tx, ok := ltx.Resolve()
-			require.True(t, ok)
+			require.Truef(t, ok, "%T.Resolve() from %s", ltx, ltx.Sender)
 			txs = append(txs, tx)
 			switch {
 			case last == nil:
