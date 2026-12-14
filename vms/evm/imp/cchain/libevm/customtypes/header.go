@@ -363,7 +363,7 @@ type headerMarshaling struct {
 // Hash returns the block hash of the header, which is simply the keccak256 hash of its
 // RLP encoding.
 // This function MUST be exported and is used in [HeaderSerializable.MarshalJSON] which is
-// generated to the file gen_header_json.go.
+// generated to the file gen_header_serializable_json.go.
 func (h *HeaderSerializable) Hash() common.Hash {
 	return ethtypes.RLPHash(h)
 }
