@@ -272,7 +272,7 @@ func TestBlockRPCJSONRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	newBlock := func() *types.Block {
-		return types.NewBlock(WithHeaderExtra(&types.Header{}, &HeaderExtra{}), nil, nil, nil, trie.NewStackTrie(nil))
+		return NewBlock(&types.Header{}, nil, nil, nil)
 	}
 	tests := []struct {
 		name    string
