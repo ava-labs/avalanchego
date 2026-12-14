@@ -86,7 +86,7 @@ func openWALs(dir string) ([]wal.DeletableWAL, *walCreator, error) {
 	if len(seqs) > 0 {
 		lastSeq := seqs[len(seqs)-1]
 		if lastSeq == math.MaxUint64 {
-			return nil, nil, fmt.Errorf("Too many WALS in %q", dir)
+			return nil, nil, fmt.Errorf("too many WALs in %q", dir)
 		}
 		creator.nextSeq = lastSeq + 1
 	}
