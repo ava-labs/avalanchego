@@ -8,8 +8,10 @@
 package saexec
 
 import (
+	"errors"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core"
@@ -40,6 +42,7 @@ type Executor struct {
 
 	queue        chan queuedBlock
 	queueErr     atomic.Pointer[Unhealthy]
+	executing    atomic.Pointer[queuedBlock]
 	lastExecuted atomic.Pointer[blocks.Block]
 	lastSettled  *atomic.Pointer[blocks.Block]
 
@@ -129,22 +132,60 @@ func (e *Unhealthy) Block() *blocks.Block {
 	return e.cause
 }
 
-// HealthCheck returns any error resulting from queue processing. It MAY return
-// nil even if the [Executor] has been closed, as long as the shutdown was
-// graceful. If non-nil, the error will be of type [Unhealthy].
-func (e *Executor) HealthCheck() error {
+// queueError returns any error resulting from queue processing, after which
+// the [Executor] no longer executes blocks.
+func (e *Executor) queueError() error {
 	if err := e.queueErr.Load(); err != nil { // Avoids returning typed nil
 		return err
 	}
 	return nil
 }
 
+// slowExecutionThreshold is the longest that a block can remain enqueued but
+// not yet executed before [Executor.HealthCheck] reports it.
+const slowExecutionThreshold = 30 * time.Second
+
+var errSlowExecution = errors.New("slow execution")
+
+// HealthCheck returns any error resulting from queue processing. It MAY return
+// nil even if the [Executor] has been closed, as long as the shutdown was
+// graceful. This error could indicate a fatal execution error (e.g. invalid
+// nonce) or a transitive error (e.g. slow execution). If non-nil, the error
+// will be of type [Unhealthy].
+func (e *Executor) HealthCheck() error {
+	if err := e.queueError(); err != nil {
+		return err
+	}
+	if err := e.slowExecution(time.Now()); err != nil { // Avoids returning typed nil
+		return err
+	}
+	return nil
+}
+
+// slowExecution returns a non-nil error i.f.f. the oldest enqueued block was
+// enqueued more than [slowExecutionThreshold] before `now` and has not yet
+// finished executing.
+func (e *Executor) slowExecution(now time.Time) *Unhealthy {
+	qb := e.executing.Load()
+	if qb == nil {
+		return nil
+	}
+	age := now.Sub(qb.enqueuedAt)
+	if age <= slowExecutionThreshold {
+		return nil
+	}
+	return &Unhealthy{
+		err:   fmt.Errorf("%w: enqueued %s ago and not yet executed (threshold %s)", errSlowExecution, age, slowExecutionThreshold),
+		cause: qb.block,
+	}
+}
+
 // Close shuts down the [Executor] and waits for all queued blocks to finish
-// executing. It returns [Executor.HealthCheck].
+// executing. It returns any error resulting from execution.
 func (e *Executor) Close() error {
 	close(e.queue)
 	<-e.done
-	return e.HealthCheck()
+	return e.queueError()
 }
 
 // ChainConfig returns the config originally passed to [New].

@@ -1412,3 +1412,40 @@ func TestExecuteReturnsStateDBError(t *testing.T) {
 		})
 	}
 }
+
+// TestSlowExecutionHealthCheck verifies that a slow executor reports a non-nil
+// health, but does not prevent new blocks from being accepted.
+func TestSlowExecutionHealthCheck(t *testing.T) {
+	var (
+		started = make(chan struct{}, 1)
+		unblock = make(chan struct{})
+	)
+	hooks := defaultHooks()
+	hooks.StartExecutingBlockFn = func(params.Rules, *state.StateDB, *types.Header, *types.Block) error {
+		started <- struct{}{}
+		<-unblock
+		return nil
+	}
+	ctx, sut := newSUT(t, withHooks(hooks))
+	e, chain := sut.Executor, sut.chain
+
+	slow := chain.NewBlock(t, nil)
+	require.NoError(t, e.Enqueue(ctx, slow), "Enqueue()")
+	<-started
+
+	require.NoError(t, e.HealthCheck(), "HealthCheck() while executing for less than the threshold")
+
+	afterThreshold := time.Now().Add(slowExecutionThreshold + time.Second)
+	got := e.slowExecution(afterThreshold)
+	require.ErrorIs(t, got, errSlowExecution, "slowExecution() after the threshold")
+	require.Equal(t, slow.Hash(), got.Block().Hash(), "%T.Block().Hash()", got)
+
+	// Slow execution MUST NOT stop blocks from being accepted.
+	queued := chain.NewBlock(t, nil)
+	require.NoError(t, e.Enqueue(ctx, queued), "Enqueue() while execution is slow")
+
+	close(unblock)
+	require.NoErrorf(t, queued.WaitUntilExecuted(ctx), "%T.WaitUntilExecuted()", queued)
+	require.NoError(t, sut.Close(), "Close()")
+	require.Nil(t, e.slowExecution(afterThreshold), "slowExecution() after the queue is drained")
+}
