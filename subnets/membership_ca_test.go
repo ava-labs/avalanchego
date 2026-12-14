@@ -113,6 +113,8 @@ func TestMembershipCACertify(t *testing.T) {
 	shortIntermediate := shortRoot.NewIntermediateCA(t, "Test Nodes CA", time.Hour)
 	_, otherIntermediate := stakingtest.NewPKI(t)
 	expiredIntermediate := root.NewIntermediateCA(t, "Expired Nodes CA", -time.Minute)
+	issuingCA := intermediate.NewIntermediateCA(t, "Issuing CA", stakingtest.DefaultValidity)
+	deepChain := stakingtest.NodeChain(t, issuingCA, "rpc-05", testLeafValidity)
 
 	tests := []struct {
 		name  string
@@ -132,6 +134,18 @@ func TestMembershipCACertify(t *testing.T) {
 			ca:         shortCA,
 			chain:      stakingtest.NodeChain(t, shortIntermediate, "rpc-03", testLeafValidity),
 			wantExpiry: shortRoot.Certificate().NotAfter,
+		},
+		{
+			name:       "issuing CA precedes its parent",
+			ca:         ca,
+			chain:      append(deepChain, intermediate.Certificate()),
+			wantExpiry: deepChain[0].NotAfter,
+		},
+		{
+			name:       "issuing CA follows its parent",
+			ca:         ca,
+			chain:      []*x509.Certificate{deepChain[0], intermediate.Certificate(), issuingCA.Certificate()},
+			wantExpiry: deepChain[0].NotAfter,
 		},
 		{
 			name:  "leaf installed without its intermediate",
@@ -215,18 +229,26 @@ func TestMembershipCACertifyBoundsPathBuilding(t *testing.T) {
 		return stakingtest.NodeChain(t, issuer, "rpc-05", testLeafValidity)
 	}
 
-	// Decoys carrying the real issuer's subject are each a candidate parent to
-	// check a signature against.
+	// The decoys name the same issuer and subject as the real intermediate.
+	// Only the signature distinguishes them during filtering.
 	decoys := make([]*x509.Certificate, 0, maxMembershipChainLen)
 	for range maxMembershipChainLen {
 		otherRoot := stakingtest.NewRootCA(t, "Test Root CA", stakingtest.DefaultValidity)
 		decoys = append(decoys, otherRoot.NewIntermediateCA(t, "Test Nodes CA", stakingtest.DefaultValidity).Certificate())
 	}
 
+	// The impostor names our root as its issuer but a subject of its own, so
+	// only the impostor could vouch for its child.
+	impostor := stakingtest.NewRootCA(t, "Test Root CA", stakingtest.DefaultValidity).NewIntermediateCA(t, "Other Nodes CA", stakingtest.DefaultValidity)
+	impostorChild := impostor.NewIntermediateCA(t, "Issuing CA", stakingtest.DefaultValidity)
+	onlyIssuer := x509.NewCertPool()
+	onlyIssuer.AddCert(intermediate.Certificate())
+
 	tests := []struct {
-		name    string
-		chain   []*x509.Certificate
-		wantErr error
+		name     string
+		chain    []*x509.Certificate
+		wantPool *x509.CertPool
+		wantErr  error
 	}{
 		{
 			name:  "P-384 CA key",
@@ -257,15 +279,33 @@ func TestMembershipCACertifyBoundsPathBuilding(t *testing.T) {
 			wantErr: errChainTooLong,
 		},
 		{
-			// Within the limit, decoys are only wasted work.
-			name:  "decoys up to the length limit",
-			chain: slices.Concat(chain[:1], decoys[:maxMembershipChainLen-2], chain[1:]),
+			name:     "decoys at the length limit stay out of the pool",
+			chain:    slices.Concat(chain[:1], decoys[:maxMembershipChainLen-2], chain[1:]),
+			wantPool: onlyIssuer,
+		},
+		{
+			name:     "an impostor under the root's name cannot vouch for its child",
+			chain:    append(chain, impostor.Certificate(), impostorChild.Certificate()),
+			wantPool: onlyIssuer,
+		},
+		{
+			name:     "another encoding of the issuer stays out of the pool",
+			chain:    append(chain, reencoded(t, intermediate.Certificate())),
+			wantPool: onlyIssuer,
+		},
+		{
+			name:     "a leaf the root issued cannot be an intermediate",
+			chain:    append(chain, stakingtest.NodeChain(t, root, "rpc-06", testLeafValidity)[0]),
+			wantPool: onlyIssuer,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := ca.Certify(tt.chain)
 			require.ErrorIs(t, err, tt.wantErr)
+			if tt.wantPool != nil {
+				require.True(t, tt.wantPool.Equal(ca.intermediates(tt.chain[1:])))
+			}
 		})
 	}
 }
