@@ -108,8 +108,8 @@ func TestMSMBuildAndVerifyBlocksAfterGenesis(t *testing.T) {
 			name: "membership mismatch",
 			md:   validMD,
 			configure: func(sm *StateMachine, tc *testConfig) {
-				sm.GenesisValidatorSet = NodeBLSMappings{
-					{BLSKey: []byte{1}, Weight: 1},
+				sm.GenesisValidatorSet = NodePKMappings{
+					{PubKey: []byte{1}, Weight: 1},
 				}
 			},
 			err: errBlockDigestMismatch,
@@ -312,8 +312,8 @@ func TestMSMNormalOp(t *testing.T) {
 	const simplexStartHeight, chainEndHeight = 5, 10
 
 	newPChainHeight := uint64(200)
-	newValidatorSet := NodeBLSMappings{
-		{BLSKey: []byte{5}, Weight: 1}, {BLSKey: []byte{6}, Weight: 1}, {BLSKey: []byte{7}, Weight: 1},
+	newValidatorSet := NodePKMappings{
+		{PubKey: []byte{5}, Weight: 1}, {PubKey: []byte{6}, Weight: 1}, {PubKey: []byte{7}, Weight: 1},
 	}
 
 	for _, testCase := range []struct {
@@ -407,7 +407,7 @@ func TestMSMNormalOp(t *testing.T) {
 		{
 			name: "validator set change detected",
 			setup: func(sm *StateMachine, tc *testConfig) {
-				tc.validatorSetRetriever.resultMap = map[uint64]NodeBLSMappings{
+				tc.validatorSetRetriever.resultMap = map[uint64]NodePKMappings{
 					newPChainHeight: newValidatorSet,
 				}
 				sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return newPChainHeight, nil }
@@ -425,7 +425,7 @@ func TestMSMNormalOp(t *testing.T) {
 			// This is needed when building blocks on top of the first ever simplex block.
 			name: "validator set change not acted upon while the epoch's opening block is not finalized",
 			setup: func(sm *StateMachine, tc *testConfig) {
-				tc.validatorSetRetriever.resultMap = map[uint64]NodeBLSMappings{
+				tc.validatorSetRetriever.resultMap = map[uint64]NodePKMappings{
 					newPChainHeight: newValidatorSet,
 				}
 				sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return newPChainHeight, nil }
@@ -599,15 +599,15 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 	node2 := [20]byte{2}
 	node3 := [20]byte{3}
 
-	validatorSet1 := NodeBLSMappings{
-		{NodeID: EncodedNodeID{ShortID: node1}, BLSKey: []byte{1}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node2}, BLSKey: []byte{2}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node3}, BLSKey: []byte{3}, Weight: 1},
+	validatorSet1 := NodePKMappings{
+		{NodeID: EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{2}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{3}, Weight: 1},
 	}
-	validatorSet2 := NodeBLSMappings{
-		{NodeID: EncodedNodeID{ShortID: node1}, BLSKey: []byte{1}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node2}, BLSKey: []byte{4}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node3}, BLSKey: []byte{5}, Weight: 1},
+	validatorSet2 := NodePKMappings{
+		{NodeID: EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{4}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{5}, Weight: 1},
 	}
 
 	pChainHeight1 := uint64(100)
@@ -671,7 +671,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 
 			currentPChainHeight := pChainHeight1
 
-			getValidatorSet := func(height uint64) (NodeBLSMappings, error) {
+			getValidatorSet := func(height uint64) (NodePKMappings, error) {
 				if height >= pChainHeight2 {
 					return validatorSet2, nil
 				}
@@ -1197,8 +1197,8 @@ func TestVerifyNextPChainRefHeightNormal(t *testing.T) {
 		sealingBlockSeq     = uint64(5)
 	)
 
-	setA := NodeBLSMappings{{BLSKey: []byte{1}, Weight: 1}}
-	setB := NodeBLSMappings{{BLSKey: []byte{2}, Weight: 1}}
+	setA := NodePKMappings{{PubKey: []byte{1}, Weight: 1}}
+	setB := NodePKMappings{{PubKey: []byte{2}, Weight: 1}}
 
 	prevMD := StateMachineMetadata{
 		SimplexProtocolMetadata: common.ProtocolMetadata{Epoch: sealingBlockSeq},
@@ -1208,7 +1208,7 @@ func TestVerifyNextPChainRefHeightNormal(t *testing.T) {
 	}
 
 	withChangedValidatorSet := func(tc *testConfig) {
-		tc.validatorSetRetriever.resultMap = map[uint64]NodeBLSMappings{
+		tc.validatorSetRetriever.resultMap = map[uint64]NodePKMappings{
 			prevPChainRefHeight: setA,
 			nextPChainRefHeight: setB,
 		}
@@ -1299,8 +1299,8 @@ func TestVerifyDoesNotInitializeApprovalStore(t *testing.T) {
 	const simplexStartHeight, chainEndHeight = 5, 10
 	newPChainHeight := uint64(200)
 
-	currentSet := NodeBLSMappings{{BLSKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {BLSKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}}
-	newSet := NodeBLSMappings{{BLSKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}, {BLSKey: []byte{3}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{3}}}}
+	currentSet := NodePKMappings{{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}}
+	newSet := NodePKMappings{{PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}, {PubKey: []byte{3}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{3}}}}
 
 	sm, tc := newStateMachine(t)
 	sm.AuxiliaryInfoApp = &noopTestAuxInfoApp{}
@@ -1309,7 +1309,7 @@ func TestVerifyDoesNotInitializeApprovalStore(t *testing.T) {
 	for i, block := range chain {
 		tc.blockStore[uint64(i)] = &outerBlock{block: block, finalization: &common.Finalization{}}
 	}
-	tc.validatorSetRetriever.resultMap = map[uint64]NodeBLSMappings{newPChainHeight: newSet}
+	tc.validatorSetRetriever.resultMap = map[uint64]NodePKMappings{newPChainHeight: newSet}
 
 	lastBlock := chain[len(chain)-1]
 	blockTime := lastBlock.InnerBlock.Timestamp().Add(time.Second)
@@ -1773,10 +1773,10 @@ func TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds(t *testing.T
 
 	// Place MyNodeID at index 0 of a 3-node validator set so quorum is not
 	// reachable from a single approval (canSeal stays false on both rounds).
-	validators := NodeBLSMappings{
-		{NodeID: NewEncodedNodeID(sm.MyNodeID), BLSKey: []byte{1}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(187)), BLSKey: []byte{2}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(204)), BLSKey: []byte{3}, Weight: 1},
+	validators := NodePKMappings{
+		{NodeID: NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
+		{NodeID: NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
+		{NodeID: NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
 	}
 	tc.validatorSetRetriever.result = validators
 
@@ -1952,10 +1952,10 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 	sm.AuxiliaryInfoApp = auxiliaryApp
 
 	// A 3-node validator set including MyNodeID at index 0
-	validators := NodeBLSMappings{
-		{NodeID: NewEncodedNodeID(sm.MyNodeID), BLSKey: []byte{1}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(187)), BLSKey: []byte{2}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(204)), BLSKey: []byte{3}, Weight: 1},
+	validators := NodePKMappings{
+		{NodeID: NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
+		{NodeID: NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
+		{NodeID: NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
 	}
 	tc.validatorSetRetriever.result = validators
 
@@ -2067,10 +2067,10 @@ func TestVerifyCollectingApprovalsRejectsIllegalAuxInfoBatch(t *testing.T) {
 	sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) { return nextPChainRefHeight, nil }
 	sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) { return nextPChainRefHeight, nil }
 
-	validators := NodeBLSMappings{
-		{NodeID: NewEncodedNodeID(sm.MyNodeID), BLSKey: []byte{1}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(187)), BLSKey: []byte{2}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(204)), BLSKey: []byte{3}, Weight: 1},
+	validators := NodePKMappings{
+		{NodeID: NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
+		{NodeID: NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
+		{NodeID: NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
 	}
 	tc.validatorSetRetriever.result = validators
 
@@ -2148,10 +2148,10 @@ func TestCollectingApprovalsAuxInfoVersionIDIsBackwardCompatible(t *testing.T) {
 	}
 	sm.AuxiliaryInfoApp = app
 
-	validators := NodeBLSMappings{
-		{NodeID: NewEncodedNodeID(sm.MyNodeID), BLSKey: []byte{1}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(187)), BLSKey: []byte{2}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(204)), BLSKey: []byte{3}, Weight: 1},
+	validators := NodePKMappings{
+		{NodeID: NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
+		{NodeID: NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
+		{NodeID: NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
 	}
 	tc.validatorSetRetriever.result = validators
 
@@ -2232,10 +2232,10 @@ func TestCollectingApprovalsIncludesMultipleAuxInfoMessages(t *testing.T) {
 	// collecting-approvals state and carries the received auxiliary info instead of sealing.
 	sm.AuxiliaryInfoApp = &voteCountingAuxInfoApp{threshold: 10}
 
-	validators := NodeBLSMappings{
-		{NodeID: NewEncodedNodeID(sm.MyNodeID), BLSKey: []byte{1}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(187)), BLSKey: []byte{2}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(204)), BLSKey: []byte{3}, Weight: 1},
+	validators := NodePKMappings{
+		{NodeID: NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
+		{NodeID: NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
+		{NodeID: NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
 	}
 	tc.validatorSetRetriever.result = validators
 
@@ -2321,9 +2321,9 @@ func TestMSMWaitForPendingBlock(t *testing.T) {
 
 	// The current validator set is now read from a block's BlockValidationDescriptor rather than
 	// from GetValidatorSet(refHeight), so every block whose set we consult must carry one.
-	defaultSet := NodeBLSMappings{
-		{BLSKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}},
-		{BLSKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
+	defaultSet := NodePKMappings{
+		{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}},
+		{PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
 	}
 
 	var (
@@ -2347,7 +2347,7 @@ func TestMSMWaitForPendingBlock(t *testing.T) {
 	}
 
 	// zeroBlock is the finalized first simplex block that opens epoch 1 and records its validator set.
-	zeroBlock := func(set NodeBLSMappings) *outerBlock {
+	zeroBlock := func(set NodePKMappings) *outerBlock {
 		return &outerBlock{
 			finalization: &common.Finalization{},
 			block: StateMachineBlock{Metadata: StateMachineMetadata{
@@ -2366,7 +2366,7 @@ func TestMSMWaitForPendingBlock(t *testing.T) {
 		// seq is the sequence of the block we are asking to build (ProtocolMetadata.Seq).
 		seq uint64
 		// validatorSets seeds the validator set retriever, keyed by P-chain reference height.
-		validatorSets map[uint64]NodeBLSMappings
+		validatorSets map[uint64]NodePKMappings
 		// pChainHeight, when non-zero, overrides the P-chain height used for proposing/verifying,
 		// i.e. the height whose validator set is compared against the current epoch's set.
 		pChainHeight uint64
@@ -2418,7 +2418,7 @@ func TestMSMWaitForPendingBlock(t *testing.T) {
 			seq:             2,
 			blocks:          blockStore{1: block(sealing, true)},
 			pChainHeight:    200,
-			validatorSets:   map[uint64]NodeBLSMappings{200: {{BLSKey: []byte{9}, Weight: 1}}},
+			validatorSets:   map[uint64]NodePKMappings{200: {{PubKey: []byte{9}, Weight: 1}}},
 			returnsOnItsOwn: true,
 		},
 		{
@@ -2462,7 +2462,7 @@ func TestMSMWaitForPendingBlock(t *testing.T) {
 			seq:             3,
 			blocks:          blockStore{1: zeroBlock(defaultSet), 2: block(SimplexEpochInfo{PChainReferenceHeight: 100}, false)},
 			pChainHeight:    200,
-			validatorSets:   map[uint64]NodeBLSMappings{200: {{BLSKey: []byte{9}, Weight: 1}}},
+			validatorSets:   map[uint64]NodePKMappings{200: {{PubKey: []byte{9}, Weight: 1}}},
 			returnsOnItsOwn: true,
 		},
 	} {
@@ -2632,10 +2632,10 @@ func TestMSMBuildBlockBuildsEmptyBlockWhenInnerBlockBuildingCancelled(t *testing
 }
 
 func TestGetCurrentValidatorSet(t *testing.T) {
-	validators := NodeBLSMappings{{BLSKey: []byte{1}, Weight: 1}, {BLSKey: []byte{2}, Weight: 1}}
+	validators := NodePKMappings{{PubKey: []byte{1}, Weight: 1}, {PubKey: []byte{2}, Weight: 1}}
 	finalized := &common.Finalization{}
 
-	descriptor := func(members NodeBLSMappings) *BlockValidationDescriptor {
+	descriptor := func(members NodePKMappings) *BlockValidationDescriptor {
 		return &BlockValidationDescriptor{AggregatedMembership: AggregatedMembership{Members: members}}
 	}
 
@@ -2678,7 +2678,7 @@ func TestGetCurrentValidatorSet(t *testing.T) {
 		parent SimplexEpochInfo
 		blocks blockStore
 
-		expected NodeBLSMappings
+		expected NodePKMappings
 		// expectedErr is a substring of the expected error message.
 		expectedErr string
 		// expectedErrIs is a sentinel the expected error must wrap.

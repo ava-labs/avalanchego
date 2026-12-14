@@ -216,12 +216,12 @@ func (n *noOpPChainListener) WaitForProgress(ctx context.Context, _ uint64) erro
 }
 
 type validatorSetRetriever struct {
-	result    NodeBLSMappings
-	resultMap map[uint64]NodeBLSMappings
+	result    NodePKMappings
+	resultMap map[uint64]NodePKMappings
 	err       error
 }
 
-func (vsr *validatorSetRetriever) getValidatorSet(height uint64) (NodeBLSMappings, error) {
+func (vsr *validatorSetRetriever) getValidatorSet(height uint64) (NodePKMappings, error) {
 	if vsr.resultMap != nil {
 		if result, ok := vsr.resultMap[height]; ok {
 			return result, vsr.err
@@ -253,7 +253,7 @@ var (
 // makeChain builds a chain of endHeight+1 blocks whose heights double as sequence numbers: genesis at
 // height 0, non-Simplex blocks below simplexStartHeight, the zero block at simplexStartHeight that opens
 // the first epoch with the given validator set, and normal Simplex blocks of that epoch above it.
-func makeChain(t *testing.T, simplexStartHeight uint64, endHeight uint64, validatorSet NodeBLSMappings) []StateMachineBlock {
+func makeChain(t *testing.T, simplexStartHeight uint64, endHeight uint64, validatorSet NodePKMappings) []StateMachineBlock {
 	startTime := time.Now().Add(-time.Duration(endHeight+2) * time.Second)
 	blocks := make([]StateMachineBlock, 0, endHeight+1)
 	var round, seq uint64
@@ -285,7 +285,7 @@ func makeChain(t *testing.T, simplexStartHeight uint64, endHeight uint64, valida
 // makeZeroBlock builds the first Simplex block on top of the last block in blocks the way buildBlockZero
 // does: it has no inner block, carries its parent's timestamp, and opens the first epoch, numbered by
 // its own sequence, with the given validator set as its block validation descriptor.
-func makeZeroBlock(blocks []StateMachineBlock, validatorSet NodeBLSMappings, round uint64, seq uint64) StateMachineBlock {
+func makeZeroBlock(blocks []StateMachineBlock, validatorSet NodePKMappings, round uint64, seq uint64) StateMachineBlock {
 	parent := blocks[len(blocks)-1]
 	epochInfo := constructSimplexZeroBlockSimplexEpochInfo(100, validatorSet, parent.InnerBlock.Height())
 
@@ -382,15 +382,15 @@ func newStateMachineWithLogger(tb testing.TB, logger common.Logger) (*StateMachi
 
 	var testConfig testConfig
 	testConfig.blockStore = bs
-	testConfig.validatorSetRetriever.result = NodeBLSMappings{
-		{BLSKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}},
-		{BLSKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
+	testConfig.validatorSetRetriever.result = NodePKMappings{
+		{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}},
+		{PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
 	}
 
 	smConfig := Config{
-		GenesisValidatorSet: NodeBLSMappings{
-			{BLSKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}},
-			{BLSKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
+		GenesisValidatorSet: NodePKMappings{
+			{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}},
+			{PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
 		},
 		LastNonSimplexBlockPChainHeight: 100,
 		GetTime:                         time.Now,
@@ -490,15 +490,15 @@ func (failingAggregator) AboveByzantineThreshold([]common.NodeID) bool {
 type noopTestAuxInfoApp struct {
 }
 
-func (t *noopTestAuxInfoApp) IsLegalAppend(common.VersionID, NodeBLSMappings, [][]byte, []byte) error {
+func (t *noopTestAuxInfoApp) IsLegalAppend(common.VersionID, NodePKMappings, [][]byte, []byte) error {
 	return nil
 }
 
-func (t *noopTestAuxInfoApp) IsSufficient(common.VersionID, NodeBLSMappings, [][]byte) (bool, error) {
+func (t *noopTestAuxInfoApp) IsSufficient(common.VersionID, NodePKMappings, [][]byte) (bool, error) {
 	return true, nil
 }
 
-func (t *noopTestAuxInfoApp) Generate(common.VersionID, NodeBLSMappings, [][]byte) ([]byte, error) {
+func (t *noopTestAuxInfoApp) Generate(common.VersionID, NodePKMappings, [][]byte) ([]byte, error) {
 	return nil, nil
 }
 
@@ -511,7 +511,7 @@ type voteCountingAuxInfoApp struct {
 	randomTape func() []byte
 }
 
-func (t *voteCountingAuxInfoApp) IsLegalAppend(_ common.VersionID, _ NodeBLSMappings, history [][]byte, addition []byte) error {
+func (t *voteCountingAuxInfoApp) IsLegalAppend(_ common.VersionID, _ NodePKMappings, history [][]byte, addition []byte) error {
 	set := make(map[string]struct{})
 	for _, item := range history {
 		set[string(item)] = struct{}{}
@@ -522,7 +522,7 @@ func (t *voteCountingAuxInfoApp) IsLegalAppend(_ common.VersionID, _ NodeBLSMapp
 	return nil
 }
 
-func (t *voteCountingAuxInfoApp) IsSufficient(appID common.VersionID, nodes NodeBLSMappings, history [][]byte) (bool, error) {
+func (t *voteCountingAuxInfoApp) IsSufficient(appID common.VersionID, nodes NodePKMappings, history [][]byte) (bool, error) {
 	if len(history) == 0 {
 		return t.threshold == 0, nil
 	}
@@ -541,7 +541,7 @@ func (t *voteCountingAuxInfoApp) IsSufficient(appID common.VersionID, nodes Node
 	return final, nil
 }
 
-func (t *voteCountingAuxInfoApp) Generate(common.VersionID, NodeBLSMappings, [][]byte) ([]byte, error) {
+func (t *voteCountingAuxInfoApp) Generate(common.VersionID, NodePKMappings, [][]byte) ([]byte, error) {
 	// Simulate a random node voting
 	if t.randomTape != nil {
 		return t.randomTape(), nil
@@ -573,7 +573,7 @@ func (a *versionRecordingAuxInfoApp) DefaultVersionID() common.VersionID {
 	return a.defaultVersionID
 }
 
-func (a *versionRecordingAuxInfoApp) IsLegalAppend(versionID common.VersionID, _ NodeBLSMappings, history [][]byte, addition []byte) error {
+func (a *versionRecordingAuxInfoApp) IsLegalAppend(versionID common.VersionID, _ NodePKMappings, history [][]byte, addition []byte) error {
 	require.Equal(a.t, a.expectedVersionID, versionID)
 	set := make(map[string]struct{})
 	for _, item := range history {
@@ -585,7 +585,7 @@ func (a *versionRecordingAuxInfoApp) IsLegalAppend(versionID common.VersionID, _
 	return nil
 }
 
-func (a *versionRecordingAuxInfoApp) IsSufficient(versionID common.VersionID, _ NodeBLSMappings, history [][]byte) (bool, error) {
+func (a *versionRecordingAuxInfoApp) IsSufficient(versionID common.VersionID, _ NodePKMappings, history [][]byte) (bool, error) {
 	require.Equal(a.t, a.expectedVersionID, versionID)
 	set := make(map[string]struct{})
 	for _, item := range history {
@@ -594,7 +594,7 @@ func (a *versionRecordingAuxInfoApp) IsSufficient(versionID common.VersionID, _ 
 	return len(set) >= a.threshold, nil
 }
 
-func (a *versionRecordingAuxInfoApp) Generate(versionID common.VersionID, _ NodeBLSMappings, _ [][]byte) ([]byte, error) {
+func (a *versionRecordingAuxInfoApp) Generate(versionID common.VersionID, _ NodePKMappings, _ [][]byte) ([]byte, error) {
 	require.Equal(a.t, a.expectedVersionID, versionID)
 	next := a.votes[0]
 	a.votes = a.votes[1:]

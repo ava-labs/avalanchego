@@ -33,7 +33,6 @@ let
   goSHA256s = {
     "linux-amd64" = "ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5";
     "linux-arm64" = "3f4227ce7b206a513e794f1393adb473a07b46e94d18bd15d1c684bbb7319797";
-    "darwin-amd64" = "e820ab780c273ae4a340b79d0f3c4313b74ee029aa3874792145d44b9f4f91da";
     "darwin-arm64" = "0b5183492292ada170f9b561a834863808dd02edba599e4ad0e89899330020b3";
   };
 
