@@ -1,0 +1,128 @@
+// Copyright (C) 2019-2025, Ava Labs, Inc. All rights reserved.
+// See the file LICENSE for licensing terms.
+
+package simplex
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+
+	"github.com/ava-labs/avalanchego/graft/simplex/wal"
+)
+
+const (
+	walFileExtension = ".wal"
+	// walDirPermissions are the permissions of the directory the WALs are stored in.
+	walDirPermissions = 0o700
+)
+
+var errInvalidWALFileName = errors.New("invalid WAL file name")
+
+// walFileName returns the file name of the WAL with sequence number [seq].
+func walFileName(seq uint64) string {
+	return strconv.FormatUint(seq, 10) + walFileExtension
+}
+
+// parseWALSeq returns the sequence number of the WAL file named [name].
+// [name] must end in walFileExtension.
+func parseWALSeq(name string) (uint64, error) {
+	seqStr := name[:len(name)-len(walFileExtension)]
+	seq, err := strconv.ParseUint(seqStr, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%w %q: %w", errInvalidWALFileName, name, err)
+	}
+	// Reject non-canonical names, such as ones with leading zeros, so that
+	// every sequence number maps to exactly one file name.
+	if name != walFileName(seq) {
+		return 0, fmt.Errorf("%w %q: expected %q", errInvalidWALFileName, name, walFileName(seq))
+	}
+	return seq, nil
+}
+
+// openWALs returns the WALs in [dir], ordered from oldest to newest, and a
+// [walCreator] that creates new WALs in [dir] after them.
+// [dir] is created if it does not exist.
+// Returns an error if a WAL file in [dir] is not named after a sequence number.
+//
+// The order matters: the last WAL is the one appended to, and
+// records are replayed in the order of the returned WALs.
+func openWALs(dir string) ([]wal.DeletableWAL, *walCreator, error) {
+	if err := os.MkdirAll(dir, walDirPermissions); err != nil {
+		return nil, nil, fmt.Errorf("failed to create WAL directory %q: %w", dir, err)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to read WAL directory %q: %w", dir, err)
+	}
+
+	// grab all the sequences
+	var seqs []uint64
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != walFileExtension {
+			continue
+		}
+		seq, err := parseWALSeq(entry.Name())
+		if err != nil {
+			return nil, nil, err
+		}
+		seqs = append(seqs, seq)
+	}
+	slices.Sort(seqs)
+
+	// create the wals in-order of sequence
+	wals := make([]wal.DeletableWAL, 0, len(seqs))
+	for _, seq := range seqs {
+		wals = append(wals, wal.New(filepath.Join(dir, walFileName(seq))))
+	}
+
+	creator := &walCreator{dir: dir}
+	if len(seqs) > 0 {
+		lastSeq := seqs[len(seqs)-1]
+		if lastSeq == math.MaxUint64 {
+			return nil, nil, fmt.Errorf("Too many WALS in %q", dir)
+		}
+		creator.nextSeq = lastSeq + 1
+	}
+	return wals, creator, nil
+}
+
+var _ wal.Creator = (*walCreator)(nil).create
+
+// walCreator creates WALs in a directory.
+// Each WAL is named after a sequence number one higher than that of the previous WAL.
+type walCreator struct {
+	dir string
+
+	lock    sync.Mutex
+	nextSeq uint64
+}
+
+// create creates a new WAL
+func (c *walCreator) create() (wal.DeletableWAL, error) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	if c.nextSeq == math.MaxUint64 {
+		return nil, fmt.Errorf("WAL sequence numbers in %q are exhausted", c.dir)
+	}
+
+	path := filepath.Join(c.dir, walFileName(c.nextSeq))
+	// Create the file exclusively, so we fail rather than reuse an existing WAL.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, wal.WalPermissions)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create WAL %q: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		return nil, fmt.Errorf("failed to close WAL %q: %w", path, err)
+	}
+
+	c.nextSeq++
+	return wal.New(path), nil
+}
