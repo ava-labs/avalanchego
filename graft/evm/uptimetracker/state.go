@@ -146,12 +146,17 @@ func (s *state) updateSet(
 	for valID, vdr := range currentSet {
 		if s.hasValidationID(valID) {
 			prev := s.validators[valID]
-			// The validator was observed as inactive until now, so it could
-			// not have earned uptime before now.
-			if tracking && !prev.IsActive && vdr.IsActive {
+			if tracking && !prev.IsActive {
+				// The validator was observed as inactive until now, so it could
+				// not have earned uptime before now.
 				prev.LastUpdated = unix
+				s.dirtyValidationIDs.Add(valID)
 			}
-			s.updateValidator(valID, vdr.IsActive)
+
+			if prev.IsActive != vdr.IsActive {
+				prev.IsActive = vdr.IsActive
+				s.dirtyValidationIDs.Add(valID)
+			}
 			continue
 		}
 

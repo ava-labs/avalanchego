@@ -140,8 +140,7 @@ func (u *UptimeTracker) Sync(ctx context.Context) error {
 		u.synced = true
 	}
 
-	// The validator state changed, so any node's online status may have
-	// changed. Only connected nodes can be online.
+	// Any node's online status may have changed. Only connected nodes can be online.
 	for nodeID := range u.connectedPeers {
 		if err := u.reconcile(nodeID); err != nil {
 			return err
@@ -155,7 +154,6 @@ func (u *UptimeTracker) Sync(ctx context.Context) error {
 // if its online status differs from what was last reported. It MUST be called
 // after any change to connectedPeers or to the validator state of nodeID.
 func (u *UptimeTracker) reconcile(nodeID ids.NodeID) error {
-	// A node is considered "online" if it connected and not an inactive validator.
 	v, isValidator := u.state.getValidatorByNodeID(nodeID)
 	shouldBeOnline := u.connectedPeers.Contains(nodeID) && (!isValidator || v.IsActive)
 

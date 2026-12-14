@@ -751,7 +751,7 @@ func TestUptimeTracker_ActivatedBeforeCrash(t *testing.T) {
 
 	clock.Set(activation)
 	vdr.IsActive = true
-	height = 1
+	height++
 	require.NoErrorf(t, uptimeTracker.Sync(t.Context()), "%T.Sync() after activation", uptimeTracker)
 
 	// The tracker is restarted without calling Shutdown. The validator is
@@ -766,6 +766,71 @@ func TestUptimeTracker_ActivatedBeforeCrash(t *testing.T) {
 		uptime, lastUpdated, err := uptimeTracker.GetUptime(validationID)
 		require.NoErrorf(t, err, "%T.GetUptime()", uptimeTracker)
 		require.Equalf(t, restart.Sub(activation), uptime, "%T.GetUptime() uptime", uptimeTracker)
+		require.Equalf(t, restart, lastUpdated, "%T.GetUptime() lastUpdated", uptimeTracker)
+	})
+}
+
+// TestUptimeTracker_DeactivatedBeforeCrash ensures that a validator observed
+// as inactive is not credited for that time if the tracker restarts without
+// shutting down and finds the validator active again.
+func TestUptimeTracker_DeactivatedBeforeCrash(t *testing.T) {
+	var (
+		start        = time.Unix(0, 0)
+		deactivation = start.Add(10 * time.Second)
+		lastSync     = start.Add(100 * time.Second)
+		restart      = start.Add(120 * time.Second)
+	)
+
+	var (
+		validationID = ids.GenerateTestID()
+		nodeID       = ids.GenerateTestNodeID()
+		subnetID     = ids.GenerateTestID()
+		height       uint64
+	)
+	vdr := &validators.GetCurrentValidatorOutput{
+		ValidationID: validationID,
+		NodeID:       nodeID,
+		StartTime:    uint64(start.Unix()),
+		IsActive:     true,
+	}
+	validatorState := &validatorstest.State{
+		GetCurrentValidatorSetF: func(context.Context, ids.ID) (map[ids.ID]*validators.GetCurrentValidatorOutput, uint64, error) {
+			return map[ids.ID]*validators.GetCurrentValidatorOutput{validationID: vdr}, height, nil
+		},
+	}
+
+	db := memdb.New()
+	clock := &mockable.Clock{}
+	clock.Set(start)
+	uptimeTracker, err := New(validatorState, subnetID, db, clock)
+	require.NoError(t, err, "New()")
+	require.NoErrorf(t, uptimeTracker.Sync(t.Context()), "%T.Sync()", uptimeTracker)
+	require.NoErrorf(t, uptimeTracker.Connect(nodeID), "%T.Connect(%s)", uptimeTracker, nodeID)
+
+	clock.Set(deactivation)
+	vdr.IsActive = false
+	height++
+	require.NoErrorf(t, uptimeTracker.Sync(t.Context()), "%T.Sync() after deactivation", uptimeTracker)
+
+	clock.Set(lastSync)
+	height++
+	require.NoErrorf(t, uptimeTracker.Sync(t.Context()), "%T.Sync() while inactive", uptimeTracker)
+
+	// The tracker is restarted without calling Shutdown. The validator is
+	// credited for the time since it was last observed as inactive, as we
+	// can't know whether it was active and online after the crash.
+	t.Run("restart", func(t *testing.T) {
+		clock.Set(restart)
+		vdr.IsActive = true
+		height++
+		uptimeTracker, err = New(validatorState, subnetID, db, clock)
+		require.NoError(t, err, "New()")
+		require.NoErrorf(t, uptimeTracker.Sync(t.Context()), "%T.Sync()", uptimeTracker)
+
+		want := deactivation.Sub(start) + restart.Sub(lastSync)
+		uptime, lastUpdated, err := uptimeTracker.GetUptime(validationID)
+		require.NoErrorf(t, err, "%T.GetUptime()", uptimeTracker)
+		require.Equalf(t, want, uptime, "%T.GetUptime() uptime", uptimeTracker)
 		require.Equalf(t, restart, lastUpdated, "%T.GetUptime() lastUpdated", uptimeTracker)
 	})
 }
