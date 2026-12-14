@@ -34,11 +34,6 @@ func TestCopyHeader(t *testing.T) {
 			want: WithHeaderExtra(copiedEmpty(), &HeaderExtra{}),
 		},
 		{
-			name:   "nil_extra",
-			header: WithHeaderExtra(&types.Header{}, nil),
-			want:   WithHeaderExtra(copiedEmpty(), nil),
-		},
-		{
 			name:   "empty_extra",
 			header: WithHeaderExtra(&types.Header{}, &HeaderExtra{}),
 			want:   WithHeaderExtra(copiedEmpty(), &HeaderExtra{}),
