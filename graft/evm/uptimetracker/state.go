@@ -187,18 +187,6 @@ func (s *state) addNewValidator(vdr *validator) {
 	s.dirtyValidationIDs.Add(vdr.validationID)
 }
 
-// updateValidator sets the isActive state of the validator with the given
-// validationID.
-func (s *state) updateValidator(validationID ids.ID, isActive bool) {
-	v := s.validators[validationID]
-	if v.IsActive == isActive {
-		return
-	}
-
-	v.IsActive = isActive
-	s.dirtyValidationIDs.Add(validationID)
-}
-
 // deleteValidator deletes the validator with the given validationID -- this
 // function assumes that a validator with the given validationID exists.
 func (s *state) deleteValidator(validationID ids.ID) {
