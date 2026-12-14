@@ -99,6 +99,8 @@ func (r *responder) Respond(_ context.Context, nodeID ids.NodeID, reqPB *syncpb.
 			nodeID,
 			err,
 			zap.Stringer("root", common.BytesToHash(reqPB.GetRootHash())),
+			zap.Stringer("account", common.BytesToHash(reqPB.GetAccountHash())),
+			zap.Int("key_length", len(r.minKey)),
 		)
 	}
 	return resp, nil
