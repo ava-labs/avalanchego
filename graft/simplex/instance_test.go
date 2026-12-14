@@ -1439,7 +1439,7 @@ func TestNonValidatorStallsOnStaleTelockDependency(t *testing.T) {
 	// The new epoch builds two blocks with sequences k+1 and k+2. Only wait for the validators to commit them,
 	// so a stalled non-validator fails the assertion below instead of hanging the test.
 	for range 2 {
-		network.acceptNewBlockOn(*node1, *node2, *node3)
+		network.acceptNewBlock(node1, node2, node3)
 	}
 
 	require.Eventually(t, func() bool {

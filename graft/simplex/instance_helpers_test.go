@@ -910,13 +910,9 @@ func (n *network) sync() {
 	require.Equal(n.t, tip, block.BlockHeader().Seq)
 }
 
-// acceptNewBlock blocks until every online node has accepted a newly indexed block.
-func (n *network) acceptNewBlock() (common.VerifiedBlock, common.Finalization) {
-	return n.acceptNewBlockOn(n.onlineNodes()...)
-}
-
-// acceptNewBlockOn is like acceptNewBlock, but only waits for [nodes] to accept the block.
-func (n *network) acceptNewBlockOn(nodes ...node) (common.VerifiedBlock, common.Finalization) {
+// acceptNewBlock blocks until [nodes] have accepted a newly indexed block.
+// If [nodes] is empty, it waits for every online node.
+func (n *network) acceptNewBlock(nodes ...*node) (common.VerifiedBlock, common.Finalization) {
 	n.waitUntilValidatorsReady()
 
 	for {
@@ -928,7 +924,7 @@ func (n *network) acceptNewBlockOn(nodes ...node) (common.VerifiedBlock, common.
 
 		// Ask for a block at the next sequence. Leaders build it until it is notarized.
 		n.pending.addPendingBlock(n.seq)
-		block, finalization := n.commitNextBlockOn(nodes...)
+		block, finalization := n.commitNextBlock(nodes...)
 		if block.(*ParsedBlock).InnerBlock != nil {
 			return block, finalization
 		}
@@ -938,24 +934,23 @@ func (n *network) acceptNewBlockOn(nodes ...node) (common.VerifiedBlock, common.
 }
 
 // onlineNodes returns the nodes of the network that are not offline.
-func (n *network) onlineNodes() []node {
-	var online []node
-	for _, node := range n.nodesSnapshot() {
-		if !n.isOffline(node.id) {
-			online = append(online, node)
+func (n *network) onlineNodes() []*node {
+	var online []*node
+	snapshot := n.nodesSnapshot()
+	for i := range snapshot {
+		if !n.isOffline(snapshot[i].id) {
+			online = append(online, &snapshot[i])
 		}
 	}
 	return online
 }
 
-// commitNextBlock waits until every online node commits the same block at the network's next sequence,
-// then advances the network past it.
-func (n *network) commitNextBlock() (common.VerifiedBlock, common.Finalization) {
-	return n.commitNextBlockOn(n.onlineNodes()...)
-}
-
-// commitNextBlockOn is like commitNextBlock, but only waits for [nodes] to commit the block.
-func (n *network) commitNextBlockOn(nodes ...node) (common.VerifiedBlock, common.Finalization) {
+// commitNextBlock waits until [nodes] commit the same block at the network's next sequence,
+// then advances the network past it. If [nodes] is empty, it waits for every online node.
+func (n *network) commitNextBlock(nodes ...*node) (common.VerifiedBlock, common.Finalization) {
+	if len(nodes) == 0 {
+		nodes = n.onlineNodes()
+	}
 	var block common.VerifiedBlock
 	var finalization common.Finalization
 	for _, node := range nodes {
@@ -989,7 +984,7 @@ func (n *network) commitNextBlockOn(nodes ...node) (common.VerifiedBlock, common
 const commitTimeout = time.Minute
 
 // waitForCommit returns the block [nd] commits at [seq], failing the test if it does not within commitTimeout.
-func (n *network) waitForCommit(nd node, seq uint64) common.VerifiedBlock {
+func (n *network) waitForCommit(nd *node, seq uint64) common.VerifiedBlock {
 	if !assert.Eventually(n.t, func() bool {
 		_, _, err := nd.storage.Retrieve(seq)
 		return err == nil
