@@ -131,6 +131,9 @@ linters:
       excludes:
         - G107 # Url provided to HTTP request as taint input https://securego.io/docs/rules/g107
         - G115 # TODO(marun) Enable this ruleset in a follow-up PR
+    govet:
+      enable:
+        - shadow
     importas:
       # Do not allow unaliased imports of aliased packages.
       no-unaliased: false
@@ -266,6 +269,10 @@ linters:
       - legacy
       - std-error-handling
     rules:
+      # Shadowing err and ctx is idiomatic and almost always intentional.
+      - linters:
+          - govet
+        text: 'declaration of "(err|ctx)" shadows'
       # Exclude some linters from running on test files.
       # 1. Exclude the top level tests/ directory.
       # 2. Exclude any file prefixed with test_ in any directory.
