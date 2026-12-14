@@ -147,12 +147,12 @@ func (pc *testPlatformChain) GenesisValidatorSet() metadata.NodeBLSMappings {
 	return pc.validatorSetAtHeight[pc.genesisHeight]
 }
 
-func (pc *testPlatformChain) GetMinimumHeight() uint64 {
-	return pc.currentHeight()
+func (pc *testPlatformChain) GetMinimumHeight(_ context.Context) (uint64, error) {
+	return pc.currentHeight(), nil
 }
 
-func (pc *testPlatformChain) GetCurrentHeight() uint64 {
-	return pc.currentHeight()
+func (pc *testPlatformChain) GetCurrentHeight(_ context.Context) (uint64, error) {
+	return pc.currentHeight(), nil
 }
 
 // WaitForProgress blocks until the context is cancelled or the P-chain height

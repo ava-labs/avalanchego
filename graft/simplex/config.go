@@ -33,13 +33,13 @@ type ParameterConfig struct {
 
 // PlatformChain is an interface that abstracts the interaction with the P-chain.
 type PlatformChain interface {
-	GetValidatorSet(uint64) (metadata.NodeBLSMappings, error)
+	GetValidatorSet(pChainHeight uint64) (metadata.NodeBLSMappings, error)
 	// GenesisValidatorSet returns the first ever validator set for this network.
 	GenesisValidatorSet() metadata.NodeBLSMappings
 	// GetMinimumHeight returns the minimum height of the block still in the proposal window.
-	GetMinimumHeight() uint64
+	GetMinimumHeight(context.Context) (uint64, error)
 	// GetCurrentHeight returns the current height of the P-chain.
-	GetCurrentHeight() uint64
+	GetCurrentHeight(context.Context) (uint64, error)
 	// WaitForProgress should block until either the context is cancelled, or the P-chain height has increased from the provided pChainHeight.
 	WaitForProgress(ctx context.Context, pChainHeight uint64) error
 	// LastNonSimplexBlockPChainHeight returns the P-chain height of the last non-simplex block in the chain.

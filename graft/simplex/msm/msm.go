@@ -183,9 +183,9 @@ type Config struct {
 	// GetTime returns the current time.
 	GetTime func() time.Time
 	// GetPChainHeightForProposing returns the latest known P-chain height to be used when building a block.
-	GetPChainHeightForProposing func() uint64
+	GetPChainHeightForProposing func(context.Context) (uint64, error)
 	// GetPChainHeightForVerifying returns the latest known P-chain height to be used when verifying a block.
-	GetPChainHeightForVerifying func() uint64
+	GetPChainHeightForVerifying func(context.Context) (uint64, error)
 	// BlockBuilder builds new VM blocks.
 	BlockBuilder BlockBuilder
 	// Logger is used for logging state machine operations.
@@ -531,7 +531,10 @@ func (sm *StateMachine) verifyNonZeroBlock(ctx context.Context, block, prevBlock
 		return fmt.Errorf("failed to verify timestamp: %w", err)
 	}
 
-	currentPChainHeight := sm.GetPChainHeightForVerifying()
+	currentPChainHeight, err := sm.GetPChainHeightForVerifying(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get P-chain height for verifying: %w", err)
+	}
 	prevPChainHeight := prevBlockMD.PChainHeight
 	proposedPChainHeight := block.Metadata.PChainHeight
 
@@ -541,11 +544,11 @@ func (sm *StateMachine) verifyNonZeroBlock(ctx context.Context, block, prevBlock
 
 	switch currentState {
 	case stateBuildBlockNormalOp:
-		return sm.verifyNormalBlock(ctx, prevBlock, block, prevSeq)
+		return sm.verifyNormalBlock(ctx, prevBlock, block, prevSeq, currentPChainHeight)
 	case stateBuildCollectingApprovals:
 		return sm.verifyCollectingApprovalsBlock(ctx, prevBlock, block, prevSeq)
 	case stateBuildBlockEpochSealed:
-		return sm.verifyBlockEpochSealed(ctx, prevBlock, block, prevSeq)
+		return sm.verifyBlockEpochSealed(ctx, prevBlock, block, prevSeq, currentPChainHeight)
 	default:
 		return fmt.Errorf("%w: %d", errUnknownState, currentState)
 	}
@@ -613,9 +616,14 @@ func (sm *StateMachine) buildBlockOrTransitionEpoch(ctx context.Context, parentB
 	decisionToBuildBlock, err := blockBuildingDecider.shouldBuildBlock(ctx)
 	if err != nil {
 		if errors.Is(context.Cause(ctx), common.ErrShouldBuildEmptyBlock) {
+			// ctx has been cancelled with ErrShouldBuildEmptyBlock, so query the P-chain without its cancellation.
+			pChainHeight, err := blockBuildingDecider.getPChainHeight(context.WithoutCancel(ctx))
+			if err != nil {
+				return nil, err
+			}
 			now := sm.GetTime()
 			icmEpochInfo := computeICMEpochInfo(parentBlock, sm.ComputeICMEpoch, now)
-			return wrapBlock(nil, newSimplexEpochInfo, blockBuildingDecider.getPChainHeight(), simplexMetadata, simplexBlacklist, now, parentBlock.Metadata.Timestamp, icmEpochInfo, nil), nil
+			return wrapBlock(nil, newSimplexEpochInfo, pChainHeight, simplexMetadata, simplexBlacklist, now, parentBlock.Metadata.Timestamp, icmEpochInfo, nil), nil
 		}
 		return nil, err
 	}
@@ -722,7 +730,7 @@ func verifyAgainstExpected(
 	return nil
 }
 
-func (sm *StateMachine) verifyNormalBlock(ctx context.Context, parentBlock *StateMachineBlock, nextBlock *StateMachineBlock, prevBlockSeq uint64) error {
+func (sm *StateMachine) verifyNormalBlock(ctx context.Context, parentBlock *StateMachineBlock, nextBlock *StateMachineBlock, prevBlockSeq uint64, currentPChainHeight uint64) error {
 	newSimplexEpochInfo := SimplexEpochInfo{
 		PChainReferenceHeight: parentBlock.Metadata.SimplexEpochInfo.PChainReferenceHeight,
 		PrevVMBlockSeq:        computePrevVMBlockSeq(parentBlock, prevBlockSeq),
@@ -734,7 +742,7 @@ func (sm *StateMachine) verifyNormalBlock(ctx context.Context, parentBlock *Stat
 
 	icmEpochInfo := computeICMEpochInfo(parentBlock, sm.ComputeICMEpoch, timestamp)
 
-	if err := sm.verifyNextPChainRefHeightNormal(parentBlock, nextBlock.Metadata.SimplexEpochInfo); err != nil {
+	if err := sm.verifyNextPChainRefHeightNormal(parentBlock, nextBlock.Metadata.SimplexEpochInfo, currentPChainHeight); err != nil {
 		return fmt.Errorf("failed to verify next P-chain reference height for normal block: %w", err)
 	}
 	newSimplexEpochInfo.NextPChainReferenceHeight = nextBlock.Metadata.SimplexEpochInfo.NextPChainReferenceHeight
@@ -755,7 +763,7 @@ func verifyPChainHeight(proposedPChainHeight uint64, currentPChainHeight uint64,
 	return nil
 }
 
-func (sm *StateMachine) verifyNextPChainRefHeightNormal(parentBlock *StateMachineBlock, next SimplexEpochInfo) error {
+func (sm *StateMachine) verifyNextPChainRefHeightNormal(parentBlock *StateMachineBlock, next SimplexEpochInfo, currentPChainHeight uint64) error {
 	prevMD := parentBlock.Metadata
 	prev := prevMD.SimplexEpochInfo
 	// Next P-chain height can only increase, not decrease.
@@ -787,10 +795,8 @@ func (sm *StateMachine) verifyNextPChainRefHeightNormal(parentBlock *StateMachin
 	}
 
 	// Make sure we have reached the next P-chain reference height, otherwise we won't be able to validate it.
-	pChainHeight := sm.GetPChainHeightForVerifying()
-
-	if pChainHeight < next.NextPChainReferenceHeight {
-		return fmt.Errorf("%w: target %d, current %d", errPChainHeightNotReached, next.NextPChainReferenceHeight, pChainHeight)
+	if currentPChainHeight < next.NextPChainReferenceHeight {
+		return fmt.Errorf("%w: target %d, current %d", errPChainHeightNotReached, next.NextPChainReferenceHeight, currentPChainHeight)
 	}
 
 	// It might be that this block is the first block that has set the next P-chain reference height for the epoch,
@@ -829,7 +835,7 @@ func (sm *StateMachine) verifyNextPChainRefHeightNormal(parentBlock *StateMachin
 // We cannot reuse verifyNextPChainRefHeightNormal here — the baseline
 // for the validator-set change check is the new epoch's PChainReferenceHeight, not the parent's,
 // as in verifyNextPChainRefHeightNormal.
-func (sm *StateMachine) verifyNextPChainRefHeightForNewEpoch(expectedEpochInfo SimplexEpochInfo, next SimplexEpochInfo, currentValidatorSet NodeBLSMappings) error {
+func (sm *StateMachine) verifyNextPChainRefHeightForNewEpoch(expectedEpochInfo SimplexEpochInfo, next SimplexEpochInfo, currentValidatorSet NodeBLSMappings, currentPChainHeight uint64) error {
 	// The first block of the epoch doesn't trigger an epoch change, we're all set.
 	if next.NextPChainReferenceHeight == 0 {
 		return nil
@@ -845,9 +851,8 @@ func (sm *StateMachine) verifyNextPChainRefHeightForNewEpoch(expectedEpochInfo S
 
 	// If we haven't reached this P-chain height yet, we cannot accept the next P-chain reference height,
 	// because there is no way of querying the validator set for the next P-chain reference height.
-	pChainHeight := sm.GetPChainHeightForVerifying()
-	if pChainHeight < next.NextPChainReferenceHeight {
-		return fmt.Errorf("%w: target %d, current %d", errPChainHeightNotReached, next.NextPChainReferenceHeight, pChainHeight)
+	if currentPChainHeight < next.NextPChainReferenceHeight {
+		return fmt.Errorf("%w: target %d, current %d", errPChainHeightNotReached, next.NextPChainReferenceHeight, currentPChainHeight)
 	}
 
 	newValidatorSet, err := sm.GetValidatorSet(next.NextPChainReferenceHeight)
@@ -868,13 +873,16 @@ func (sm *StateMachine) createBlockBuildingDecider(currentValidatorSet NodeBLSMa
 		logger:                   sm.Logger,
 		maxBlockBuildingWaitTime: sm.MaxBlockBuildingWaitTime,
 		pChainListener:           sm.PChainProgressListener,
-		getPChainHeight: func() uint64 {
+		getPChainHeight: func(ctx context.Context) (uint64, error) {
+			h, err := sm.GetPChainHeightForProposing(ctx)
+			if err != nil {
+				return 0, fmt.Errorf("failed to get P-chain height for proposing: %w", err)
+			}
 			// We want to make sure the P-chain height we propose is at least as high as the parent block's P-chain height
-			h := sm.GetPChainHeightForProposing()
 			if parentPChainHeight > 0 && parentPChainHeight > h {
 				h = parentPChainHeight
 			}
-			return h
+			return h, nil
 		},
 		waitForPendingBlock: sm.BlockBuilder.WaitForPendingBlock,
 		hasValidatorSetChanged: func(pChainHeight uint64) (bool, error) {
@@ -1557,7 +1565,7 @@ func computeSimplexEpochInfoForTelock(parentBlock *StateMachineBlock, sealingBlo
 	return newSimplexEpochInfo
 }
 
-func (sm *StateMachine) verifyBlockEpochSealed(ctx context.Context, parentBlock *StateMachineBlock, nextBlock *StateMachineBlock, prevBlockSeq uint64) error {
+func (sm *StateMachine) verifyBlockEpochSealed(ctx context.Context, parentBlock *StateMachineBlock, nextBlock *StateMachineBlock, prevBlockSeq uint64, currentPChainHeight uint64) error {
 	isSealingBlockFinalized, sealingBlockSeq, sealingBlock, err := sm.areWeReadyToTransitionEpoch(parentBlock, prevBlockSeq)
 	if err != nil {
 		return err
@@ -1584,16 +1592,10 @@ func (sm *StateMachine) verifyBlockEpochSealed(ctx context.Context, parentBlock 
 	newSimplexEpochInfo = computeSimplexEpochInfoForNewEpoch(parentBlock, prevBlockSeq)
 
 	// The first block of the new epoch may itself transition again, so trust and validate
-	// the proposed pchain height and (optional) next pchain reference height, mirroring
+	// the (optional) next pchain reference height, mirroring
 	// what buildBlockOrTransitionEpoch does on the build side.
 	proposedPChainHeight := nextBlock.Metadata.PChainHeight
-	currentPChainHeight := sm.GetPChainHeightForVerifying()
-	prevPChainHeight := parentBlock.Metadata.PChainHeight
-	if err := verifyPChainHeight(proposedPChainHeight, currentPChainHeight, prevPChainHeight); err != nil {
-		return fmt.Errorf("failed to verify P-chain height: %w", err)
-	}
-
-	if err := sm.verifyNextPChainRefHeightForNewEpoch(newSimplexEpochInfo, nextBlock.Metadata.SimplexEpochInfo, currentValidatorSet); err != nil {
+	if err := sm.verifyNextPChainRefHeightForNewEpoch(newSimplexEpochInfo, nextBlock.Metadata.SimplexEpochInfo, currentValidatorSet, currentPChainHeight); err != nil {
 		return fmt.Errorf("failed to verify next P-chain reference height for new epoch block: %w", err)
 	}
 	newSimplexEpochInfo.NextPChainReferenceHeight = nextBlock.Metadata.SimplexEpochInfo.NextPChainReferenceHeight
