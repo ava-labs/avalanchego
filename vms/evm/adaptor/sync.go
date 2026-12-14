@@ -36,6 +36,31 @@ func ConvertStateSync[SP SummaryProperties](vm SyncableVM[SP]) block.StateSyncab
 	}
 }
 
+// ChainVMWithStateSync is a [ChainVMWithContext] that also supports state
+// sync.
+type ChainVMWithStateSync interface {
+	ChainVMWithContext
+	block.StateSyncableVM
+}
+
+// ChainSyncableVM is both a [ChainVM] and a [SyncableVM].
+type ChainSyncableVM[BP BlockProperties, SP SummaryProperties] interface {
+	ChainVM[BP]
+	SyncableVM[SP]
+}
+
+// ConvertWithStateSync transforms a [ChainSyncableVM] into a
+// [ChainVMWithStateSync].
+func ConvertWithStateSync[BP BlockProperties, SP SummaryProperties](vm ChainSyncableVM[BP, SP]) ChainVMWithStateSync {
+	return struct {
+		ChainVMWithContext
+		block.StateSyncableVM
+	}{
+		Convert[BP](vm),
+		ConvertStateSync[SP](vm),
+	}
+}
+
 type syncAdaptor[SP SummaryProperties] struct {
 	SyncableVM[SP]
 }

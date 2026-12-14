@@ -6,7 +6,6 @@ package cchain
 import (
 	"time"
 
-	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/vms"
 	"github.com/ava-labs/avalanchego/vms/evm/adaptor"
@@ -25,12 +24,5 @@ func (*Factory) New(log logging.Logger) (interface{}, error) {
 		pushGossipPeriod: 100 * time.Millisecond,
 		now:              time.Now,
 	}
-	type fullVM struct {
-		adaptor.ChainVMWithContext
-		block.StateSyncableVM
-	}
-	return fullVM{
-		adaptor.Convert(vm),
-		adaptor.ConvertStateSync(vm),
-	}, nil
+	return adaptor.ConvertWithStateSync(vm), nil
 }
