@@ -242,7 +242,7 @@ func TestNewBlock(t *testing.T) {
 			txs:             []*types.Transaction{types.NewTransaction(0, common.Address{1}, big.NewInt(2), 3, big.NewInt(4), []byte{5})},
 			receipts:        []*types.Receipt{{PostState: []byte{7}}},
 			extdata:         []byte{8},
-			wantExtDataHash: types.RLPHash([]byte{8}),
+			wantExtDataHash: common.HexToHash("0xd33e25809fcaa2b6900567812852539da8559dc8b76a7ce3fc5ddd77e8d19a69"),
 		},
 	}
 
