@@ -195,7 +195,7 @@ func TestCalcExtDataHash(t *testing.T) {
 	require.Equal(t, want, EmptyExtDataHash, "EmptyExtDataHash")
 	require.Equal(t, want, CalcExtDataHash(nil), "CalcExtDataHash(nil)")
 	require.Equal(t, want, CalcExtDataHash([]byte{}), "CalcExtDataHash(empty)")
-	require.Equal(t, types.RLPHash([]byte{1}), CalcExtDataHash([]byte{1}), "CalcExtDataHash(non-empty)")
+	require.Equal(t, common.HexToHash("0x5fe7f977e71dba2ea1a68e21057beebb9be2ac30c6410aa38d4f3fbe41dcffd2"), CalcExtDataHash([]byte{1}), "CalcExtDataHash(non-empty)")
 }
 
 func TestNewBlock(t *testing.T) {
