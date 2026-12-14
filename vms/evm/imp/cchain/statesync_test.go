@@ -10,10 +10,12 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/database/memdb"
+	"github.com/ava-labs/avalanchego/network/p2p"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/snow/snowtest"
@@ -22,6 +24,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/tx/txtest"
 	"github.com/ava-labs/avalanchego/vms/evm/saetest"
 
+	syncpb "github.com/ava-labs/avalanchego/proto/pb/sync"
 	snowcommon "github.com/ava-labs/avalanchego/snow/engine/common"
 	ethparams "github.com/ava-labs/libevm/params"
 )
@@ -349,4 +352,48 @@ func TestStateSyncDBFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestLeafHandlerServesOnlyPersistedTries checks that the HashDB leaf handler
+// reads through a TrieDB of its own, so a peer can only open tries that are on
+// disk. Tries held only by execution are released as the chain advances, which
+// would fault a request mid-range.
+func TestLeafHandlerServesOnlyPersistedTries(t *testing.T) {
+	const commitInterval = 8
+
+	key := txtest.NewKey(t)
+	ethW := saetest.NewUNSAFEWallet(t, 1, types.LatestSigner(saetest.ChainConfig()))
+	timeOpt, _ := withVMTime(testStartTime)
+	ctx, sut := newSUT(
+		t,
+		timeOpt,
+		withMaxAllocFor(key.EthAddress(), ethW.Addresses()[0]),
+		withCommitInterval(commitInterval),
+	)
+	w := newWallet(key, sut.ctx, sut.Client)
+
+	requestLeaves := func(root common.Hash) *snowcommon.AppError {
+		return sut.appRequest(
+			ctx,
+			t,
+			p2p.EVMLeafRequestHandlerID,
+			&syncpb.GetLeafRequest{RootHash: root.Bytes(), KeyLimit: 1},
+			new(syncpb.GetLeafResponse),
+		)
+	}
+
+	// Mirrors the wire code of the handler's unexported root-not-found error.
+	errRootNotFound := &snowcommon.AppError{Code: 3006}
+
+	inMemoryOnly := sut.produceBlocks(ctx, t, w, ethW, 2).PostExecutionStateRoot()
+	appErr := requestLeaves(inMemoryOnly)
+	require.NotNil(t, appErr, "leaf request for a root that was never persisted was served")
+	require.ErrorIs(t, appErr, errRootNotFound, "leaf request for a root that was never persisted")
+
+	atInterval := sut.produceBlocks(ctx, t, w, ethW, commitInterval-2)
+	require.Equal(t, uint64(commitInterval), atInterval.Height(), "height of block at the commit interval")
+	// The commit follows the interval block's execution, which a later block's
+	// execution is guaranteed to follow.
+	sut.produceBlocks(ctx, t, w, ethW, 1)
+	require.Nil(t, requestLeaves(atInterval.SettledStateRoot()), "leaf request for the state committed at the interval")
 }
