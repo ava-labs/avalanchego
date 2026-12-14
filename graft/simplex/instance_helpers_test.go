@@ -580,6 +580,12 @@ func newBlockBuilderVM(storage *testStorage, wals *walCreator, pending *pendingB
 	}
 }
 
+// newTestBlockBuilderVM returns a blockBuilderVM for tests that run outside a network,
+// with its own WAL creator and a pending block signal that no one else fires.
+func newTestBlockBuilderVM(t *testing.T, storage *testStorage) *blockBuilderVM {
+	return newBlockBuilderVM(storage, &walCreator{t: t}, newPendingBlockSignal(), paramConfig)
+}
+
 // errNothingToBuild is returned by BuildBlock when no block is requested at the sequence its node builds,
 // like a VM whose mempool is empty.
 var errNothingToBuild = errors.New("no block is requested at the next sequence")
@@ -725,15 +731,15 @@ type network struct {
 
 	// lock guards nodes and offline, which comm goroutines read while tests mutate them.
 	lock  sync.Mutex
-	nodes []node
+	nodes []*node
 	// offline nodes stay in the network but neither send nor receive messages.
 	offline map[common.NodeID]struct{}
 }
 
-func (n *network) nodesSnapshot() []node {
+func (n *network) nodesSnapshot() []*node {
 	n.lock.Lock()
 	defer n.lock.Unlock()
-	return append([]node(nil), n.nodes...)
+	return append([]*node(nil), n.nodes...)
 }
 
 func (n *network) setOffline(id common.NodeID) {
@@ -830,7 +836,7 @@ func (n *network) addNodeWithConfig(id common.NodeID, cfg nodeConfig) *node {
 		ID:             id,
 	})
 
-	node := node{
+	node := &node{
 		t:       n.t,
 		net:     n,
 		id:      id,
@@ -872,7 +878,7 @@ func (n *network) addNodeWithConfig(id common.NodeID, cfg nodeConfig) *node {
 	require.NoError(n.t, instance.Start(ctx))
 	n.t.Cleanup(node.stop)
 
-	return &node
+	return node
 }
 
 // waitUntilValidatorsRunning blocks until every node that should be validator in the current epoch
@@ -936,10 +942,9 @@ func (n *network) acceptNewBlock(nodes ...*node) (common.VerifiedBlock, common.F
 // onlineNodes returns the nodes of the network that are not offline.
 func (n *network) onlineNodes() []*node {
 	var online []*node
-	snapshot := n.nodesSnapshot()
-	for i := range snapshot {
-		if !n.isOffline(snapshot[i].id) {
-			online = append(online, &snapshot[i])
+	for _, node := range n.nodesSnapshot() {
+		if !n.isOffline(node.id) {
+			online = append(online, node)
 		}
 	}
 	return online
@@ -954,10 +959,8 @@ func (n *network) commitNextBlock(nodes ...*node) (common.VerifiedBlock, common.
 	var block common.VerifiedBlock
 	var finalization common.Finalization
 	for _, node := range nodes {
-		committedBlock := n.waitForCommit(node, n.seq)
+		committedBlock, fin := n.waitForCommit(node, n.seq)
 		if block == nil {
-			_, fin, err := node.storage.Retrieve(n.seq)
-			require.NoError(n.t, err)
 			finalization = fin
 			block = committedBlock
 		} else {
@@ -983,21 +986,36 @@ func (n *network) commitNextBlock(nodes ...*node) (common.VerifiedBlock, common.
 // instead of hanging until the test binary times out.
 const commitTimeout = time.Minute
 
-// waitForCommit returns the block [nd] commits at [seq], failing the test if it does not within commitTimeout.
-func (n *network) waitForCommit(nd *node, seq uint64) common.VerifiedBlock {
-	if !assert.Eventually(n.t, func() bool {
-		_, _, err := nd.storage.Retrieve(seq)
+// waitForCommit returns the block [nd] commits at [seq] and its finalization,
+// failing the test if it does not within commitTimeout.
+func (n *network) waitForCommit(nd *node, seq uint64) (common.VerifiedBlock, common.Finalization) {
+	var (
+		block        common.VerifiedBlock
+		finalization common.Finalization
+	)
+	committed := assert.Eventually(n.t, func() bool {
+		var err error
+		block, finalization, err = nd.storage.Retrieve(seq)
 		return err == nil
-	}, commitTimeout, 10*time.Millisecond) {
-		n.pending.lock.Lock()
-		pending, requested := n.pending.pending, n.pending.seq
-		n.pending.lock.Unlock()
-		for _, o := range n.nodesSnapshot() {
-			n.t.Logf("node %x: offline=%t, committed=%d, next seq=%d", o.id, n.isOffline(o.id), o.storage.NumBlocks(), o.vm.nextSeq())
-		}
-		require.FailNow(n.t, "block not committed", "node %x did not commit seq %d (pending=%t, requested seq=%d)", nd.id, seq, pending, requested)
+	}, commitTimeout, 10*time.Millisecond)
+
+	if !committed {
+		n.logState()
+		require.FailNow(n.t, "block not committed", "node %x did not commit seq %d", nd.id, seq)
 	}
-	return nd.storage.WaitForBlockCommit(seq)
+	return block, finalization
+}
+
+// logState logs the pending block request and the state of every node, to debug a stalled test.
+func (n *network) logState() {
+	n.pending.lock.Lock()
+	pending, requested := n.pending.pending, n.pending.seq
+	n.pending.lock.Unlock()
+	n.t.Logf("pending=%t, requested seq=%d", pending, requested)
+
+	for _, o := range n.nodesSnapshot() {
+		n.t.Logf("node %x: offline=%t, committed=%d, next seq=%d", o.id, n.isOffline(o.id), o.storage.NumBlocks(), o.vm.nextSeq())
+	}
 }
 
 // waitUntilSealingBlock waits until every node commits the block at the current seq,

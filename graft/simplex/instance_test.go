@@ -63,8 +63,7 @@ func TestEpochInvokesMSMWaitForPendingBlock(t *testing.T) {
 
 	storage := newTestStorageWithGenesis(t)
 
-	wc := &walCreator{t: t}
-	vm := newBlockBuilderVM(storage, wc, newPendingBlockSignal(), paramConfig)
+	vm := newTestBlockBuilderVM(t, storage)
 	recorder := &emptyVoteRecorder{got: make(chan struct{}, 1)}
 
 	inst := NewInstance(Config{
@@ -74,7 +73,7 @@ func TestEpochInvokesMSMWaitForPendingBlock(t *testing.T) {
 		Broadcaster:              recorder,
 		Sender:                   recorder,
 		CryptoOps:                &testCryptoOps{},
-		WalCreator:               wc.createWAL,
+		WalCreator:               vm.wals.createWAL,
 		Storage:                  storage,
 		Logger:                   testutil.MakeLogger(t, 1),
 		VM:                       vm,
