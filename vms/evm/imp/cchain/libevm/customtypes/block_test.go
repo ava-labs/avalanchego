@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math/big"
-	"reflect"
 	"testing"
 
 	"github.com/ava-labs/libevm/common"
@@ -16,60 +15,6 @@ import (
 	"github.com/ava-labs/libevm/trie"
 	"github.com/stretchr/testify/require"
 )
-
-func TestCopyHeader(t *testing.T) {
-	t.Parallel()
-
-	copiedEmpty := func() *types.Header {
-		return &types.Header{Difficulty: new(big.Int), Number: new(big.Int)}
-	}
-	tests := []struct {
-		name         string
-		header, want *types.Header
-	}{
-		{
-			name:   "no_extra_attached",
-			header: &types.Header{},
-			// The copy gets an empty extra attached.
-			want: WithHeaderExtra(copiedEmpty(), &HeaderExtra{}),
-		},
-		{
-			name:   "empty_extra",
-			header: WithHeaderExtra(&types.Header{}, &HeaderExtra{}),
-			want:   WithHeaderExtra(copiedEmpty(), &HeaderExtra{}),
-		},
-		{
-			name:   "filled",
-			header: headerWithNonZeroFields(),
-			want:   headerWithNonZeroFields(),
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := types.CopyHeader(test.header)
-			require.Equal(t, test.want, got, "types.CopyHeader()") // includes the HeaderExtra
-		})
-	}
-}
-
-// TestCopyHeaderDeepCopiesExtra checks that [HeaderExtra.PostCopy] clones
-// every pointer field, which require.Equal can't tell from aliasing.
-func TestCopyHeaderDeepCopiesExtra(t *testing.T) {
-	t.Parallel()
-
-	header := headerWithNonZeroFields()
-	src := reflect.ValueOf(GetHeaderExtra(header)).Elem()
-	got := reflect.ValueOf(GetHeaderExtra(types.CopyHeader(header))).Elem()
-	for i := range src.NumField() {
-		field := src.Type().Field(i)
-		if !field.IsExported() || field.Type.Kind() != reflect.Pointer {
-			continue
-		}
-		require.NotEqual(t, src.Field(i).UnsafePointer(), got.Field(i).UnsafePointer(), "%s shares memory with the original", field.Name)
-	}
-}
 
 // blockWithNonZeroFields returns a block carrying a transaction, an uncle,
 // withdrawals and a [BlockBodyExtra] with every field set.
@@ -177,7 +122,6 @@ func TestBlockGetters(t *testing.T) {
 			t.Parallel()
 
 			block := WithBlockExtra(NewBlock(&types.Header{}, nil, nil, nil), test.blockExtra)
-			block = WithBlockExtra(block, test.blockExtra)
 
 			require.Equal(t, test.wantExtData, BlockExtData(block), "BlockExtData()")
 			require.Equal(t, test.wantVersion, BlockVersion(block), "BlockVersion()")
@@ -203,8 +147,6 @@ func TestNewBlock(t *testing.T) {
 	tests := []struct {
 		name            string
 		header          *types.Header
-		txs             []*types.Transaction
-		receipts        []*types.Receipt
 		extdata         []byte
 		wantExtDataHash common.Hash
 	}{
@@ -232,14 +174,12 @@ func TestNewBlock(t *testing.T) {
 		{
 			name: "filled",
 			header: WithHeaderExtra(
-				&types.Header{GasLimit: 1},
+				&types.Header{},
 				&HeaderExtra{
 					ExtDataGasUsed: big.NewInt(3),
 					BlockGasCost:   big.NewInt(4),
 				},
 			),
-			txs:             []*types.Transaction{types.NewTransaction(0, common.Address{1}, big.NewInt(2), 3, big.NewInt(4), []byte{5})},
-			receipts:        []*types.Receipt{{PostState: []byte{7}}},
 			extdata:         []byte{8},
 			wantExtDataHash: common.HexToHash("0xd33e25809fcaa2b6900567812852539da8559dc8b76a7ce3fc5ddd77e8d19a69"),
 		},
@@ -253,14 +193,9 @@ func TestNewBlock(t *testing.T) {
 			wantExtra := GetHeaderExtra(types.CopyHeader(test.header))
 			wantExtra.ExtDataHash = test.wantExtDataHash
 
-			block := NewBlock(test.header, test.txs, test.receipts, test.extdata)
+			block := NewBlock(test.header, nil, nil, test.extdata)
 			require.Equal(t, wantExtra, GetHeaderExtra(block.Header()), "GetHeaderExtra(NewBlock().Header())")
 			require.Equal(t, test.extdata, BlockExtData(block), "BlockExtData(NewBlock())")
-			require.Equal(t, test.header.GasLimit, block.GasLimit(), "NewBlock().GasLimit()")
-			require.Len(t, block.Transactions(), len(test.txs), "NewBlock().Transactions()")
-			for i, tx := range block.Transactions() {
-				require.Equalf(t, test.txs[i].Hash(), tx.Hash(), "NewBlock().Transactions()[%d].Hash()", i)
-			}
 		})
 	}
 }

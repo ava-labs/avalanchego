@@ -224,4 +224,56 @@ func allFieldsSet[T types.Header | HeaderExtra | BlockBodyExtra](t *testing.T, x
 	}
 }
 
-// Note [TestCopyHeader] tests the [HeaderExtra.PostCopy] method.
+func TestCopyHeader(t *testing.T) {
+	t.Parallel()
+
+	copiedEmpty := func() *types.Header {
+		return &types.Header{Difficulty: new(big.Int), Number: new(big.Int)}
+	}
+	tests := []struct {
+		name         string
+		header, want *types.Header
+	}{
+		{
+			name:   "no_extra_attached",
+			header: &types.Header{},
+			// The copy gets an empty extra attached.
+			want: WithHeaderExtra(copiedEmpty(), &HeaderExtra{}),
+		},
+		{
+			name:   "empty_extra",
+			header: WithHeaderExtra(&types.Header{}, &HeaderExtra{}),
+			want:   WithHeaderExtra(copiedEmpty(), &HeaderExtra{}),
+		},
+		{
+			name:   "filled",
+			header: headerWithNonZeroFields(),
+			want:   headerWithNonZeroFields(),
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := types.CopyHeader(test.header)
+			require.Equal(t, test.want, got, "types.CopyHeader()") // includes the HeaderExtra
+		})
+	}
+}
+
+// TestCopyHeaderDeepCopiesExtra checks that [HeaderExtra.PostCopy] clones
+// every pointer field, which require.Equal can't tell from aliasing.
+func TestCopyHeaderDeepCopiesExtra(t *testing.T) {
+	t.Parallel()
+
+	header := headerWithNonZeroFields()
+	src := reflect.ValueOf(GetHeaderExtra(header)).Elem()
+	got := reflect.ValueOf(GetHeaderExtra(types.CopyHeader(header))).Elem()
+	for i := range src.NumField() {
+		field := src.Type().Field(i)
+		if !field.IsExported() || field.Type.Kind() != reflect.Pointer {
+			continue
+		}
+		require.NotEqual(t, src.Field(i).UnsafePointer(), got.Field(i).UnsafePointer(), "%s shares memory with the original", field.Name)
+	}
+}
