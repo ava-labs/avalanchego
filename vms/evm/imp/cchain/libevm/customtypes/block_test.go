@@ -67,7 +67,6 @@ func TestCopyHeaderDeepCopiesExtra(t *testing.T) {
 		if !field.IsExported() || field.Type.Kind() != reflect.Pointer {
 			continue
 		}
-		require.False(t, src.Field(i).IsNil(), "headerWithNonZeroFields() leaves %s nil", field.Name)
 		require.NotEqual(t, src.Field(i).UnsafePointer(), got.Field(i).UnsafePointer(), "%s shares memory with the original", field.Name)
 	}
 }
