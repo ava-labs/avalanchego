@@ -108,8 +108,8 @@ func TestOnEvictCacheNoOnEvictionError(t *testing.T) {
 
 	// Other keys should still be in the cache
 	for i := maxSize; i >= 1; i-- {
-		val, ok := cache.Get(i)
-		require.True(ok)
+		val, found := cache.Get(i)
+		require.True(found)
 		require.Equal(i, val)
 	}
 

@@ -253,11 +253,6 @@ func TestEarlyTermTraversalNotAllBlocksAreVotedOn(t *testing.T) {
 	vdrs := bag.Of(vdr1, vdr2, vdr3, vdr4, vdr5) // k = 5
 	alphaPreference := 3
 	alphaConfidence := 3
-	blkID1 := ids.ID{0x01}
-	blkID2 := ids.ID{0x02}
-	blkID3 := ids.ID{0x03}
-	blkID4 := ids.ID{0x04}
-	blkID5 := ids.ID{0x05}
 
 	//    blkID1
 	//       |
@@ -346,32 +341,32 @@ func TestEarlyTermTraversalForest(t *testing.T) {
 	alphaPreference := 4
 	alphaConfidence := 4
 
-	blkID0 := ids.ID{0x00, 0x00}
-	blkID1 := ids.ID{0x0f, 0x00}
-	blkID2 := ids.ID{0xff, 0xf0}
-	blkID3 := ids.ID{0x0f, 0x0f}
-	blkID4 := ids.ID{0x00, 0x0f}
+	id0 := ids.ID{0x00, 0x00}
+	id1 := ids.ID{0x0f, 0x00}
+	id2 := ids.ID{0xff, 0xf0}
+	id3 := ids.ID{0x0f, 0x0f}
+	id4 := ids.ID{0x00, 0x0f}
 
-	//        blkID0     blkID2
-	//        /  |         |
-	//  blkID1  blkID4   blkID3
+	//   id0    id2
+	//  /  |     |
+	// id1 id4   id3
 	g := ancestryGraph{
-		blkID4: blkID0,
-		blkID3: blkID2,
-		blkID1: blkID0,
+		id4: id0,
+		id3: id2,
+		id1: id0,
 	}
 
 	factory, err := NewEarlyTermFactory(alphaPreference, alphaConfidence, prometheus.NewRegistry(), g)
 	require.NoError(err)
 	poll := factory.New(vdrs)
 
-	poll.Vote(vdr1, blkID1)
+	poll.Vote(vdr1, id1)
 	require.False(poll.Finished())
 
-	poll.Vote(vdr2, blkID2)
+	poll.Vote(vdr2, id2)
 	require.False(poll.Finished())
 
-	poll.Vote(vdr3, blkID3)
+	poll.Vote(vdr3, id3)
 	require.False(poll.Finished())
 
 	poll.Drop(vdr4)
@@ -386,13 +381,13 @@ func TestEarlyTermTraversalTransitiveTree(t *testing.T) {
 	alphaPreference := 4
 	alphaConfidence := 4
 
-	blkID0 := ids.ID{0x00, 0x00}
-	blkID1 := ids.ID{0x0f, 0x00}
-	blkID2 := ids.ID{0xff, 0xf0}
-	blkID3 := ids.ID{0x0f, 0x0f}
-	blkID4 := ids.ID{0x00, 0x0f}
-	blkID5 := ids.ID{0x00, 0xff}
-	blkID6 := ids.ID{0xff, 0xff}
+	id0 := ids.ID{0x00, 0x00}
+	id1 := ids.ID{0x0f, 0x00}
+	id2 := ids.ID{0xff, 0xf0}
+	id3 := ids.ID{0x0f, 0x0f}
+	id4 := ids.ID{0x00, 0x0f}
+	id5 := ids.ID{0x00, 0xff}
+	id6 := ids.ID{0xff, 0xff}
 
 	//      blk0
 	//    /     \
@@ -403,28 +398,28 @@ func TestEarlyTermTraversalTransitiveTree(t *testing.T) {
 	//  blk5    blk6
 
 	g := ancestryGraph{
-		blkID5: blkID3,
-		blkID3: blkID1,
-		blkID1: blkID0,
+		id5: id3,
+		id3: id1,
+		id1: id0,
 
-		blkID6: blkID4,
-		blkID4: blkID2,
-		blkID2: blkID0,
+		id6: id4,
+		id4: id2,
+		id2: id0,
 	}
 
 	factory, err := NewEarlyTermFactory(alphaPreference, alphaConfidence, prometheus.NewRegistry(), g)
 	require.NoError(err)
 	poll := factory.New(vdrs)
 
-	poll.Vote(vdr1, blkID5)
+	poll.Vote(vdr1, id5)
 	require.False(poll.Finished())
 
-	poll.Vote(vdr2, blkID6)
+	poll.Vote(vdr2, id6)
 	require.False(poll.Finished())
 
-	poll.Vote(vdr3, blkID5)
+	poll.Vote(vdr3, id5)
 	require.False(poll.Finished())
 
-	poll.Vote(vdr4, blkID6)
+	poll.Vote(vdr4, id6)
 	require.True(poll.Finished())
 }

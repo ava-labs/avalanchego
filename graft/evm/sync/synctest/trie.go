@@ -186,12 +186,12 @@ func FillAccounts(
 			storageTr, err := s.OpenStorageTrie(root, key.Address, types.EmptyRootHash, tr)
 			require.NoError(t, err)
 			acc = onAccount(t, i, key.Address, acc, storageTr)
-			root, nodes, err := storageTr.Commit(false)
+			storageRoot, nodes, err := storageTr.Commit(false)
 			require.NoError(t, err)
 			// If the storage trie was used, update the account's storage root and pass nodes to TrieDB.
 			if nodes != nil {
 				require.NoError(t, mergedSet.Merge(nodes))
-				acc.Root = root
+				acc.Root = storageRoot
 			}
 		}
 

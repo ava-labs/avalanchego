@@ -119,14 +119,14 @@ func (t *trieToSync) loadSegments() error {
 		// for each segment we need to find the last key already persisted
 		// so syncing can begin at the subsequent key
 		var lastKey []byte
-		it := segment.trie.task.IterateLeafs(common.BytesToHash(segment.start))
-		defer it.Release()
-		for it.Next() {
-			if len(segment.end) > 0 && bytes.Compare(it.Key(), segment.end) > 0 {
+		leafIt := segment.trie.task.IterateLeafs(common.BytesToHash(segment.start))
+		defer leafIt.Release()
+		for leafIt.Next() {
+			if len(segment.end) > 0 && bytes.Compare(leafIt.Key(), segment.end) > 0 {
 				// don't go past the end of the segment
 				break
 			}
-			lastKey = common.CopyBytes(it.Key())
+			lastKey = common.CopyBytes(leafIt.Key())
 			segment.leafs++
 		}
 		if lastKey != nil {

@@ -82,7 +82,7 @@ func (c *Client) Apply(requests map[ids.ID]*atomic.Requests, batches ...database
 		req.Requests = append(req.Requests, chainReq)
 	}
 	for i, batch := range batches {
-		batch := batch.Inner()
+		batch = batch.Inner()
 		fb := filteredBatch{
 			writes: make(map[string][]byte),
 		}

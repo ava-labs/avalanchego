@@ -287,7 +287,7 @@ func (s *visitor) getSigners(sourceChainID ids.ID, ins []*avax.TransferableInput
 		}
 
 		outIntf := utxo.Out
-		if stakeableOut, ok := outIntf.(*stakeable.LockOut); ok {
+		if stakeableOut, isStakeable := outIntf.(*stakeable.LockOut); isStakeable {
 			outIntf = stakeableOut.TransferableOut
 		}
 

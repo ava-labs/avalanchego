@@ -206,10 +206,10 @@ func TestGossiperGossip(t *testing.T) {
 			}
 			metrics.bloomFilterHitRate = testHistogram
 
-			marshaller := marshaller{}
+			testMarshaller := marshaller{}
 			handler := NewHandler[tx](
 				logging.NoLog{},
-				marshaller,
+				testMarshaller,
 				responseBloomSet,
 				metrics,
 				tt.targetResponseSize,
@@ -244,7 +244,7 @@ func TestGossiperGossip(t *testing.T) {
 			require.NoError(err)
 			gossiper := NewPullGossiper[tx](
 				logging.NoLog{},
-				marshaller,
+				testMarshaller,
 				requestBloomSet,
 				p2p.PeerSampler{Peers: peers},
 				requestClient,
@@ -584,7 +584,7 @@ func TestPushGossiper(t *testing.T) {
 			client := network.NewClient(0)
 			metrics, err := NewMetrics(prometheus.NewRegistry(), "")
 			require.NoError(err)
-			marshaller := marshaller{}
+			testMarshaller := marshaller{}
 
 			regossipTime := time.Hour
 			if tt.shouldRegossip {
@@ -592,7 +592,7 @@ func TestPushGossiper(t *testing.T) {
 			}
 
 			gossiper, err := NewPushGossiper[tx](
-				marshaller,
+				testMarshaller,
 				hasFunc(func(ids.ID) bool {
 					return true // Never remove the items from the set
 				}),
@@ -621,7 +621,7 @@ func TestPushGossiper(t *testing.T) {
 					}
 
 					for _, gossipable := range expected {
-						bytes, err := marshaller.MarshalGossip(gossipable)
+						bytes, err := testMarshaller.MarshalGossip(gossipable)
 						require.NoError(err)
 
 						want.Gossip = append(want.Gossip, bytes)

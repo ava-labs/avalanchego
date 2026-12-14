@@ -903,21 +903,21 @@ func (s *State) HasL1Validator(subnetID ids.ID, nodeID ids.NodeID) (bool, error)
 		return has, nil
 	}
 
-	subnetIDNodeID := subnetIDNodeID{
+	ids := subnetIDNodeID{
 		subnetID: subnetID,
 		nodeID:   nodeID,
 	}
-	if has, ok := s.subnetIDNodeIDCache.Get(subnetIDNodeID); ok {
+	if has, ok := s.subnetIDNodeIDCache.Get(ids); ok {
 		return has, nil
 	}
 
-	key := subnetIDNodeID.Marshal()
+	key := ids.Marshal()
 	has, err := s.subnetIDNodeIDDB.Has(key)
 	if err != nil {
 		return false, err
 	}
 
-	s.subnetIDNodeIDCache.Put(subnetIDNodeID, has)
+	s.subnetIDNodeIDCache.Put(ids, has)
 	return has, nil
 }
 
@@ -3133,16 +3133,16 @@ func (s *State) deleteL1Validator(l1Validator L1Validator) error {
 	}
 
 	var (
-		subnetIDNodeID = subnetIDNodeID{
+		ids = subnetIDNodeID{
 			subnetID: l1Validator.SubnetID,
 			nodeID:   l1Validator.NodeID,
 		}
-		subnetIDNodeIDKey = subnetIDNodeID.Marshal()
+		subnetIDNodeIDKey = ids.Marshal()
 	)
 	if err := s.subnetIDNodeIDDB.Delete(subnetIDNodeIDKey); err != nil {
 		return err
 	}
-	s.subnetIDNodeIDCache.Put(subnetIDNodeID, false)
+	s.subnetIDNodeIDCache.Put(ids, false)
 	return nil
 }
 
@@ -3152,16 +3152,16 @@ func (s *State) putL1Validator(
 ) error {
 	// Update the subnetIDNodeID mapping
 	var (
-		subnetIDNodeID = subnetIDNodeID{
+		ids = subnetIDNodeID{
 			subnetID: l1Validator.SubnetID,
 			nodeID:   l1Validator.NodeID,
 		}
-		subnetIDNodeIDKey = subnetIDNodeID.Marshal()
+		subnetIDNodeIDKey = ids.Marshal()
 	)
 	if err := s.subnetIDNodeIDDB.Put(subnetIDNodeIDKey, validationID[:]); err != nil {
 		return err
 	}
-	s.subnetIDNodeIDCache.Put(subnetIDNodeID, true)
+	s.subnetIDNodeIDCache.Put(ids, true)
 
 	// Add the new validator
 	var err error

@@ -237,12 +237,12 @@ func (s *Storage) retrieveFinalization(seq uint64) (common.Finalization, error) 
 		return common.Finalization{}, err
 	}
 
-	var canotoFinalization canotoFinalization
-	if err := canotoFinalization.UnmarshalCanoto(finalizationBytes); err != nil {
+	var cFinalization canotoFinalization
+	if err := cFinalization.UnmarshalCanoto(finalizationBytes); err != nil {
 		return common.Finalization{}, err
 	}
 
-	return canotoFinalization.toFinalization(s.deserializer)
+	return cFinalization.toFinalization(s.deserializer)
 }
 
 func (s *Storage) retrieveBlacklist(seq uint64) (common.Blacklist, error) {

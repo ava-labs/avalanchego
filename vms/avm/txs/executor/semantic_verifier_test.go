@@ -178,15 +178,15 @@ func TestSemanticVerifierBaseTx(t *testing.T) {
 			stateFunc: func(ctrl *gomock.Controller) state.Chain {
 				state := statemock.NewChain(ctrl)
 
-				unsignedCreateAssetTx := unsignedCreateAssetTx
-				unsignedCreateAssetTx.States = nil
+				noStatesUnsignedTx := unsignedCreateAssetTx
+				noStatesUnsignedTx.States = nil
 
-				createAssetTx := txs.Tx{
-					Unsigned: &unsignedCreateAssetTx,
+				noStatesTx := txs.Tx{
+					Unsigned: &noStatesUnsignedTx,
 				}
 
 				state.EXPECT().GetUTXO(utxoID.InputID()).Return(&utxo, nil)
-				state.EXPECT().GetTx(asset.ID).Return(&createAssetTx, nil)
+				state.EXPECT().GetTx(asset.ID).Return(&noStatesTx, nil)
 
 				return state
 			},
@@ -317,14 +317,14 @@ func TestSemanticVerifierBaseTx(t *testing.T) {
 			stateFunc: func(ctrl *gomock.Controller) state.Chain {
 				state := statemock.NewChain(ctrl)
 
-				unsignedCreateAssetTx := unsignedCreateAssetTx
-				unsignedCreateAssetTx.States = nil
+				noStatesUnsignedTx := unsignedCreateAssetTx
+				noStatesUnsignedTx.States = nil
 
-				createAssetTx := txs.Tx{
-					Unsigned: &unsignedCreateAssetTx,
+				noStatesTx := txs.Tx{
+					Unsigned: &noStatesUnsignedTx,
 				}
 
-				state.EXPECT().GetTx(asset.ID).Return(&createAssetTx, nil)
+				state.EXPECT().GetTx(asset.ID).Return(&noStatesTx, nil)
 
 				return state
 			},
@@ -570,15 +570,15 @@ func TestSemanticVerifierExportTx(t *testing.T) {
 			stateFunc: func(ctrl *gomock.Controller) state.Chain {
 				state := statemock.NewChain(ctrl)
 
-				unsignedCreateAssetTx := unsignedCreateAssetTx
-				unsignedCreateAssetTx.States = nil
+				noStatesUnsignedTx := unsignedCreateAssetTx
+				noStatesUnsignedTx.States = nil
 
-				createAssetTx := txs.Tx{
-					Unsigned: &unsignedCreateAssetTx,
+				noStatesTx := txs.Tx{
+					Unsigned: &noStatesUnsignedTx,
 				}
 
 				state.EXPECT().GetUTXO(utxoID.InputID()).Return(&utxo, nil)
-				state.EXPECT().GetTx(asset.ID).Return(&createAssetTx, nil)
+				state.EXPECT().GetTx(asset.ID).Return(&noStatesTx, nil)
 
 				return state
 			},
@@ -678,14 +678,14 @@ func TestSemanticVerifierExportTx(t *testing.T) {
 			stateFunc: func(ctrl *gomock.Controller) state.Chain {
 				state := statemock.NewChain(ctrl)
 
-				unsignedCreateAssetTx := unsignedCreateAssetTx
-				unsignedCreateAssetTx.States = nil
+				noStatesUnsignedTx := unsignedCreateAssetTx
+				noStatesUnsignedTx.States = nil
 
-				createAssetTx := txs.Tx{
-					Unsigned: &unsignedCreateAssetTx,
+				noStatesTx := txs.Tx{
+					Unsigned: &noStatesUnsignedTx,
 				}
 
-				state.EXPECT().GetTx(asset.ID).Return(&createAssetTx, nil)
+				state.EXPECT().GetTx(asset.ID).Return(&noStatesTx, nil)
 
 				return state
 			},
@@ -1042,13 +1042,13 @@ func TestSemanticVerifierImportTx(t *testing.T) {
 			name: "not allowed input feature extension",
 			stateFunc: func(ctrl *gomock.Controller) state.Chain {
 				state := statemock.NewChain(ctrl)
-				unsignedCreateAssetTx := unsignedCreateAssetTx
-				unsignedCreateAssetTx.States = nil
-				createAssetTx := txs.Tx{
-					Unsigned: &unsignedCreateAssetTx,
+				noStatesUnsignedTx := unsignedCreateAssetTx
+				noStatesUnsignedTx.States = nil
+				noStatesTx := txs.Tx{
+					Unsigned: &noStatesUnsignedTx,
 				}
 				state.EXPECT().GetUTXO(utxoID.InputID()).Return(&utxo, nil).AnyTimes()
-				state.EXPECT().GetTx(asset.ID).Return(&createAssetTx, nil).AnyTimes()
+				state.EXPECT().GetTx(asset.ID).Return(&noStatesTx, nil).AnyTimes()
 				return state
 			},
 			txFunc: func(*require.Assertions) *txs.Tx {
@@ -1082,12 +1082,12 @@ func TestSemanticVerifierImportTx(t *testing.T) {
 			name: "not allowed output feature extension",
 			stateFunc: func(ctrl *gomock.Controller) state.Chain {
 				state := statemock.NewChain(ctrl)
-				unsignedCreateAssetTx := unsignedCreateAssetTx
-				unsignedCreateAssetTx.States = nil
-				createAssetTx := txs.Tx{
-					Unsigned: &unsignedCreateAssetTx,
+				noStatesUnsignedTx := unsignedCreateAssetTx
+				noStatesUnsignedTx.States = nil
+				noStatesTx := txs.Tx{
+					Unsigned: &noStatesUnsignedTx,
 				}
-				state.EXPECT().GetTx(asset.ID).Return(&createAssetTx, nil).AnyTimes()
+				state.EXPECT().GetTx(asset.ID).Return(&noStatesTx, nil).AnyTimes()
 				return state
 			},
 			txFunc: func(require *require.Assertions) *txs.Tx {

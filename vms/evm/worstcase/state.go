@@ -229,7 +229,7 @@ func bigToUint256(v *big.Int) (_ uint256.Int, overflow bool) {
 func mulAdd(a uint64, b, c *uint256.Int) (_ uint256.Int, overflow bool) {
 	var x uint256.Int
 	x.SetUint64(a)
-	if _, overflow := x.MulOverflow(&x, b); overflow {
+	if _, mulOverflow := x.MulOverflow(&x, b); mulOverflow {
 		return uint256.Int{}, true
 	}
 	_, overflow = x.AddOverflow(&x, c)
@@ -258,7 +258,7 @@ func txToOp(from common.Address, tx *types.Transaction, baseFee *uint256.Int) (h
 		return Op{}, core.ErrTipVeryHigh
 	}
 	var effectiveGasPrice uint256.Int
-	if _, overflow := effectiveGasPrice.AddOverflow(baseFee, &gasTipCap); overflow || gasFeeCap.Lt(&effectiveGasPrice) {
+	if _, sumOverflow := effectiveGasPrice.AddOverflow(baseFee, &gasTipCap); sumOverflow || gasFeeCap.Lt(&effectiveGasPrice) {
 		effectiveGasPrice.Set(&gasFeeCap)
 	}
 

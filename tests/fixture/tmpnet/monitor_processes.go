@@ -168,7 +168,7 @@ func startPrometheus(ctx context.Context, log logging.Logger) error {
 		prometheusListenAddress,
 	)
 
-	collectorConfig, err := getCollectorConfigForPush(cmdName)
+	collectorCfg, err := getCollectorConfigForPush(cmdName)
 	if err != nil {
 		return stacktrace.Wrap(err)
 	}
@@ -200,7 +200,7 @@ remote_write:
       username: "%s"
       password: "%s"
     send_native_histograms: true
-`, prometheusScrapeInterval, serviceDiscoveryDir, collectorConfig.url, collectorConfig.username, collectorConfig.password)
+`, prometheusScrapeInterval, serviceDiscoveryDir, collectorCfg.url, collectorCfg.username, collectorCfg.password)
 
 	err = startCollector(ctx, log, cmdName, args, config)
 	if err != nil {
@@ -215,7 +215,7 @@ func startPromtail(ctx context.Context, log logging.Logger) error {
 
 	args := fmt.Sprintf("-config.file=%s.yaml", cmdName)
 
-	collectorConfig, err := getCollectorConfigForPush(cmdName)
+	collectorCfg, err := getCollectorConfigForPush(cmdName)
 	if err != nil {
 		return stacktrace.Wrap(err)
 	}
@@ -252,7 +252,7 @@ scrape_configs:
     file_sd_configs:
       - files:
           - '%s/*.json'
-`, promtailHTTPPort, workingDir, collectorConfig.url, collectorConfig.username, collectorConfig.password, serviceDiscoveryDir)
+`, promtailHTTPPort, workingDir, collectorCfg.url, collectorCfg.username, collectorCfg.password, serviceDiscoveryDir)
 
 	return startCollector(ctx, log, cmdName, args, config)
 }

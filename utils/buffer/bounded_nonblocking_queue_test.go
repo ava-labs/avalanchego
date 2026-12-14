@@ -114,14 +114,14 @@ func TestBoundedQueue(t *testing.T) {
 	require.Equal([]int{3, 4, 5}, b.List())
 
 	for i := maxSize; i < 2*maxSize; i++ {
-		got, ok := b.Index(i - maxSize)
+		got, ok = b.Index(i - maxSize)
 		require.True(ok)
 		require.Equal(i, got)
 	}
 
 	// Empty the queue
 	for i := 0; i < maxSize; i++ {
-		got, ok := b.Pop()
+		got, ok = b.Pop()
 		require.True(ok)
 		require.Equal(i+3, got)
 		require.Equal(maxSize-i-1, b.Len())

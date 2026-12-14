@@ -382,7 +382,7 @@ func FromConfig(config *Config) ([]byte, ids.ID, error) {
 	stakingOffset := time.Duration(0)
 	for i, staker := range config.InitialStakers {
 		nodeAllocations := allNodeAllocations[i]
-		endStakingTime := endStakingTime.Add(-stakingOffset)
+		nodeEndTime := endStakingTime.Add(-stakingOffset)
 		stakingOffset += time.Duration(config.InitialStakeDurationOffset) * time.Second
 
 		destAddrStr, err := address.FormatBech32(hrp, staker.RewardAddress.Bytes())
@@ -409,7 +409,7 @@ func FromConfig(config *Config) ([]byte, ids.ID, error) {
 		validators = append(validators, genesis.PermissionlessValidator{
 			Validator: genesis.Validator{
 				StartTime: uint64(genesisTime.Unix()),
-				EndTime:   uint64(endStakingTime.Unix()),
+				EndTime:   uint64(nodeEndTime.Unix()),
 				NodeID:    staker.NodeID,
 			},
 			RewardOwner: &genesis.Owner{

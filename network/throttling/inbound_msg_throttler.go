@@ -76,7 +76,7 @@ func NewInboundMsgThrottler(
 	if err != nil {
 		return nil, err
 	}
-	bandwidthThrottler, err := newBandwidthThrottler(
+	bwThrottler, err := newBandwidthThrottler(
 		log,
 		registerer,
 		throttlerConfig.BandwidthThrottlerConfig,
@@ -107,7 +107,7 @@ func NewInboundMsgThrottler(
 	return &inboundMsgThrottler{
 		byteThrottler:      byteThrottler,
 		bufferThrottler:    bufferThrottler,
-		bandwidthThrottler: bandwidthThrottler,
+		bandwidthThrottler: bwThrottler,
 		cpuThrottler:       cpuThrottler,
 		diskThrottler:      diskThrottler,
 	}, nil

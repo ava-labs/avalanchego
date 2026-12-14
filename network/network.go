@@ -847,7 +847,7 @@ func (n *network) disconnectedFromConnecting(nodeID ids.NodeID) {
 	tracked, ok := n.trackedIPs[nodeID]
 	if ok {
 		if n.ipTracker.WantsConnection(nodeID) {
-			tracked := tracked.trackNewIP(tracked.ip)
+			tracked = tracked.trackNewIP(tracked.ip)
 			n.trackedIPs[nodeID] = tracked
 			n.dial(nodeID, tracked)
 		} else {
@@ -925,11 +925,11 @@ func (n *network) dial(nodeID ids.NodeID, ip *trackedIP) {
 			// the tracked nodeID leaves the validator set and is never able to
 			// be connected to.
 			if !n.ipTracker.WantsConnection(nodeID) {
-				// Typically [n.trackedIPs[nodeID]] will already equal [ip], but
-				// the reference to [ip] is refreshed to avoid any potential
+				// Typically [n.trackedIPs[nodeID]] will already equal [existingIP], but
+				// the reference to [existingIP] is refreshed to avoid any potential
 				// race conditions before removing the entry.
-				if ip, exists := n.trackedIPs[nodeID]; exists {
-					ip.stopTracking()
+				if existingIP, exists := n.trackedIPs[nodeID]; exists {
+					existingIP.stopTracking()
 					delete(n.trackedIPs, nodeID)
 				}
 				n.peersLock.Unlock()

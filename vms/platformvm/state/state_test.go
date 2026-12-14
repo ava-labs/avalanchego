@@ -2201,13 +2201,13 @@ func TestL1Validators(t *testing.T) {
 					continue
 				}
 
-				subnetIDNodeID := subnetIDNodeID{
+				ids := subnetIDNodeID{
 					subnetID: l1Validator.SubnetID,
 					nodeID:   l1Validator.NodeID,
 				}
-				populatedSubnetIDNodeIDs.Add(subnetIDNodeID)
+				populatedSubnetIDNodeIDs.Add(ids)
 
-				subnetIDNodeIDKey := subnetIDNodeID.Marshal()
+				subnetIDNodeIDKey := ids.Marshal()
 				validatorID, err := database.GetID(state.subnetIDNodeIDDB, subnetIDNodeIDKey)
 				require.NoError(err)
 				require.Equal(l1Validator.ValidationID, validatorID)
@@ -2217,15 +2217,15 @@ func TestL1Validators(t *testing.T) {
 					continue
 				}
 
-				subnetIDNodeID := subnetIDNodeID{
+				ids := subnetIDNodeID{
 					subnetID: l1Validator.SubnetID,
 					nodeID:   l1Validator.NodeID,
 				}
-				if populatedSubnetIDNodeIDs.Contains(subnetIDNodeID) {
+				if populatedSubnetIDNodeIDs.Contains(ids) {
 					continue
 				}
 
-				subnetIDNodeIDKey := subnetIDNodeID.Marshal()
+				subnetIDNodeIDKey := ids.Marshal()
 				has, err := state.subnetIDNodeIDDB.Has(subnetIDNodeIDKey)
 				require.NoError(err)
 				require.False(has)
@@ -4112,7 +4112,7 @@ func TestStateAndDiffIntegration_Stakers(t *testing.T) {
 		s, isState := c.(*State)
 		for _, a := range assertions {
 			target := a.target
-			want := a.want
+			expected := a.want
 			pending := target.Priority.IsPending()
 			var (
 				gotValidator *Staker
@@ -4123,8 +4123,8 @@ func TestStateAndDiffIntegration_Stakers(t *testing.T) {
 			} else {
 				gotValidator, err = c.GetCurrentValidator(target.SubnetID, target.NodeID)
 			}
-			require.ErrorIs(t, err, want.err, msg)
-			require.True(t, want.validator.Equals(gotValidator), msg)
+			require.ErrorIs(t, err, expected.err, msg)
+			require.True(t, expected.validator.Equals(gotValidator), msg)
 
 			var it iterator.Iterator[*Staker]
 			if pending {
@@ -4134,27 +4134,27 @@ func TestStateAndDiffIntegration_Stakers(t *testing.T) {
 			}
 			require.NoError(t, err, msg)
 			gotDelegators := iterator.ToSlice(it)
-			require.Len(t, gotDelegators, len(want.delegators), msg)
-			for i, wantDelegator := range want.delegators {
+			require.Len(t, gotDelegators, len(expected.delegators), msg)
+			for i, wantDelegator := range expected.delegators {
 				require.True(t, wantDelegator.Equals(gotDelegators[i]), msg)
 			}
 
 			if !pending {
 				gotStakingInfo, err := c.GetStakingInfo(target.SubnetID, target.NodeID)
-				require.ErrorIs(t, err, want.err, msg)
-				require.Equal(t, want.info, gotStakingInfo, msg)
+				require.ErrorIs(t, err, expected.err, msg)
+				require.Equal(t, expected.info, gotStakingInfo, msg)
 			}
 
 			// Only State owns the validator manager, which tracks current validators.
 			if isState && target.Priority.IsCurrentValidator() {
 				vdr, exists := s.validators.GetValidator(target.SubnetID, target.NodeID)
-				require.Equal(t, want.err == nil, exists, msg)
+				require.Equal(t, expected.err == nil, exists, msg)
 				if exists {
-					wantWeight := want.validator.Weight
-					for _, delegator := range want.delegators {
+					wantWeight := expected.validator.Weight
+					for _, delegator := range expected.delegators {
 						wantWeight += delegator.Weight
 					}
-					require.Equal(t, want.validator.TxID, vdr.TxID, msg)
+					require.Equal(t, expected.validator.TxID, vdr.TxID, msg)
 					require.Equal(t, wantWeight, vdr.Weight, msg)
 				}
 			}

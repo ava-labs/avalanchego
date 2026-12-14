@@ -113,22 +113,22 @@ func (m *Mempool) Add(tx *platform.Tx) error {
 		return txmempool.ErrConflictsWithOtherTx
 	}
 
-	meteredTx, err := m.meter(tx)
+	metered, err := m.meter(tx)
 	if err != nil {
 		return fmt.Errorf("failed to meter tx: %w", err)
 	}
 
 	// Try to evict lower gas priced txs if we do not have enough remaining gas
 	// capacity
-	if !m.allocateSpace(meteredTx) {
+	if !m.allocateSpace(metered) {
 		return ErrNotEnoughGas
 	}
 
-	m.tree.ReplaceOrInsert(meteredTx)
-	m.txs[meteredTx.TxID] = meteredTx
-	m.consumedUTXOs.Put(meteredTx.TxID, meteredTx.InputIDs())
-	m.droppedTxIDs.Evict(meteredTx.TxID)
-	m.gasAvailable -= meteredTx.gasUsed
+	m.tree.ReplaceOrInsert(metered)
+	m.txs[metered.TxID] = metered
+	m.consumedUTXOs.Put(metered.TxID, metered.InputIDs())
+	m.droppedTxIDs.Evict(metered.TxID)
+	m.gasAvailable -= metered.gasUsed
 
 	m.updateMetrics()
 	m.cond.Broadcast()

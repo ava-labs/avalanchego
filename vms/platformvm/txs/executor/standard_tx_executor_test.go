@@ -478,10 +478,10 @@ func TestApricotStandardTxExecutorAddSubnetValidator(t *testing.T) {
 
 	{
 		// Case: Proposed validator isn't in pending or current validator sets
-		wallet := newWallet(t, env, walletConfig{
+		subnetWallet := newWallet(t, env, walletConfig{
 			subnetIDs: []ids.ID{subnetID},
 		})
-		tx, err := wallet.IssueAddSubnetValidatorTx(
+		tx, err := subnetWallet.IssueAddSubnetValidatorTx(
 			&platform.SubnetValidator{
 				Validator: platform.Validator{
 					NodeID: pendingDSValidatorID,
@@ -529,10 +529,10 @@ func TestApricotStandardTxExecutorAddSubnetValidator(t *testing.T) {
 	{
 		// Case: Proposed validator is pending validator of primary network
 		// but starts validating subnet before primary network
-		wallet := newWallet(t, env, walletConfig{
+		subnetWallet := newWallet(t, env, walletConfig{
 			subnetIDs: []ids.ID{subnetID},
 		})
-		tx, err := wallet.IssueAddSubnetValidatorTx(
+		tx, err := subnetWallet.IssueAddSubnetValidatorTx(
 			&platform.SubnetValidator{
 				Validator: platform.Validator{
 					NodeID: pendingDSValidatorID,
@@ -561,10 +561,10 @@ func TestApricotStandardTxExecutorAddSubnetValidator(t *testing.T) {
 	{
 		// Case: Proposed validator is pending validator of primary network
 		// but stops validating subnet after primary network
-		wallet := newWallet(t, env, walletConfig{
+		subnetWallet := newWallet(t, env, walletConfig{
 			subnetIDs: []ids.ID{subnetID},
 		})
-		tx, err := wallet.IssueAddSubnetValidatorTx(
+		tx, err := subnetWallet.IssueAddSubnetValidatorTx(
 			&platform.SubnetValidator{
 				Validator: platform.Validator{
 					NodeID: pendingDSValidatorID,
@@ -593,10 +593,10 @@ func TestApricotStandardTxExecutorAddSubnetValidator(t *testing.T) {
 	{
 		// Case: Proposed validator is pending validator of primary network and
 		// period validating subnet is subset of time validating primary network
-		wallet := newWallet(t, env, walletConfig{
+		subnetWallet := newWallet(t, env, walletConfig{
 			subnetIDs: []ids.ID{subnetID},
 		})
-		tx, err := wallet.IssueAddSubnetValidatorTx(
+		tx, err := subnetWallet.IssueAddSubnetValidatorTx(
 			&platform.SubnetValidator{
 				Validator: platform.Validator{
 					NodeID: pendingDSValidatorID,
@@ -628,10 +628,10 @@ func TestApricotStandardTxExecutorAddSubnetValidator(t *testing.T) {
 	env.state.SetTimestamp(newTimestamp)
 
 	{
-		wallet := newWallet(t, env, walletConfig{
+		subnetWallet := newWallet(t, env, walletConfig{
 			subnetIDs: []ids.ID{subnetID},
 		})
-		tx, err := wallet.IssueAddSubnetValidatorTx(
+		tx, err := subnetWallet.IssueAddSubnetValidatorTx(
 			&platform.SubnetValidator{
 				Validator: platform.Validator{
 					NodeID: nodeID,

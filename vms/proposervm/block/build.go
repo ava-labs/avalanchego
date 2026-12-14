@@ -22,7 +22,7 @@ func BuildUnsigned(
 	blockBytes []byte,
 ) (SignedBlock, error) {
 	var (
-		statelessUnsignedBlock = statelessUnsignedBlock{
+		unsignedBlock = statelessUnsignedBlock{
 			ParentID:     parentID,
 			Timestamp:    timestamp.Unix(),
 			PChainHeight: pChainHeight,
@@ -33,12 +33,12 @@ func BuildUnsigned(
 	)
 	if epoch == (Epoch{}) {
 		block = &statelessBlock{
-			StatelessBlock: statelessUnsignedBlock,
+			StatelessBlock: unsignedBlock,
 		}
 	} else {
 		block = &statelessGraniteBlock{
 			StatelessGraniteBlock: statelessUnsignedGraniteBlock{
-				StatelessBlock: statelessUnsignedBlock,
+				StatelessBlock: unsignedBlock,
 				Epoch:          epoch,
 			},
 		}
@@ -63,7 +63,7 @@ func Build(
 	key crypto.Signer,
 ) (SignedBlock, error) {
 	var (
-		statelessUnsignedBlock = statelessUnsignedBlock{
+		unsignedBlock = statelessUnsignedBlock{
 			ParentID:     parentID,
 			Timestamp:    timestamp.Unix(),
 			PChainHeight: pChainHeight,
@@ -76,7 +76,7 @@ func Build(
 	)
 	if epoch == (Epoch{}) {
 		b := &statelessBlock{
-			StatelessBlock: statelessUnsignedBlock,
+			StatelessBlock: unsignedBlock,
 		}
 		metadata = &b.statelessBlockMetadata
 		signature = &b.Signature
@@ -84,7 +84,7 @@ func Build(
 	} else {
 		b := &statelessGraniteBlock{
 			StatelessGraniteBlock: statelessUnsignedGraniteBlock{
-				StatelessBlock: statelessUnsignedBlock,
+				StatelessBlock: unsignedBlock,
 				Epoch:          epoch,
 			},
 		}

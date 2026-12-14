@@ -87,11 +87,11 @@ func TestRecovery_Success(t *testing.T) {
 				}
 
 				// Write index entry for only the first block
-				indexEntry := indexEntry{
+				entry := indexEntry{
 					Offset: 0,
 					Size:   firstBlockCompressedSize,
 				}
-				entryBytes, err := indexEntry.MarshalBinary()
+				entryBytes, err := entry.MarshalBinary()
 				if err != nil {
 					return err
 				}

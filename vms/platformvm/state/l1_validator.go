@@ -286,11 +286,11 @@ func (d *l1ValidatorsDiff) getActiveL1ValidatorsIterator(parentIterator iterator
 }
 
 func (d *l1ValidatorsDiff) hasL1Validator(subnetID ids.ID, nodeID ids.NodeID) (bool, bool) {
-	subnetIDNodeID := subnetIDNodeID{
+	ids := subnetIDNodeID{
 		subnetID: subnetID,
 		nodeID:   nodeID,
 	}
-	has, modified := d.modifiedHasNodeIDs[subnetIDNodeID]
+	has, modified := d.modifiedHasNodeIDs[ids]
 	return has, modified
 }
 
@@ -360,11 +360,11 @@ func (d *l1ValidatorsDiff) putL1Validator(state Chain, l1Validator L1Validator) 
 	}
 	d.modified[l1Validator.ValidationID] = l1Validator
 
-	subnetIDNodeID := subnetIDNodeID{
+	ids := subnetIDNodeID{
 		subnetID: l1Validator.SubnetID,
 		nodeID:   l1Validator.NodeID,
 	}
-	d.modifiedHasNodeIDs[subnetIDNodeID] = !l1Validator.isDeleted()
+	d.modifiedHasNodeIDs[ids] = !l1Validator.isDeleted()
 	if l1Validator.IsActive() {
 		d.active.ReplaceOrInsert(l1Validator)
 	}

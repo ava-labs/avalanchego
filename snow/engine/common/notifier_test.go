@@ -25,7 +25,7 @@ func TestNotifier(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(1)
 
-	notifier := notifier(func(_ context.Context, msg Message) error {
+	n := notifier(func(_ context.Context, msg Message) error {
 		defer wg.Done()
 		require.Equal(t, PendingTxs, msg)
 		return nil
@@ -43,7 +43,7 @@ func TestNotifier(t *testing.T) {
 	}
 
 	nf := NewNotificationForwarder(
-		Notifier(notifier),
+		Notifier(n),
 		subscriber,
 		&logging.NoLog{})
 
@@ -54,7 +54,7 @@ func TestNotifier(t *testing.T) {
 }
 
 func TestNotifierStopWhileSubscribing(_ *testing.T) {
-	notifier := notifier(func(ctx context.Context, _ Message) error {
+	n := notifier(func(ctx context.Context, _ Message) error {
 		<-ctx.Done()
 		return nil
 	})
@@ -69,7 +69,7 @@ func TestNotifierStopWhileSubscribing(_ *testing.T) {
 	}
 
 	nf := NewNotificationForwarder(
-		Notifier(notifier),
+		Notifier(n),
 		subscribe,
 		&logging.NoLog{})
 

@@ -133,31 +133,31 @@ func TestMarkExecuted(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		b := tt.block
+		blk := tt.block
 		t.Run(tt.name, func(t *testing.T) {
-			require.True(t, b.Executed(), "Executed()")
-			assert.NoError(t, b.CheckInvariants(Executed), "CheckInvariants(Executed)")
+			require.True(t, blk.Executed(), "Executed()")
+			assert.NoError(t, blk.CheckInvariants(Executed), "CheckInvariants(Executed)")
 
-			require.NoError(t, b.WaitUntilExecuted(t.Context()), "WaitUntilExecuted()")
+			require.NoError(t, blk.WaitUntilExecuted(t.Context()), "WaitUntilExecuted()")
 
-			assert.Zero(t, b.ExecutedByGasTime().Compare(gasTime.Time), "ExecutedByGasTime().Compare([original input])")
-			assert.Zero(t, b.ExecutedBaseFee().Cmp(baseFee), "ExecutedBaseFee().Cmp([original input])")
-			assert.Empty(t, cmp.Diff(receipts, b.Receipts(), cmputils.Receipts(), cmputils.NilSlicesAreEmpty[[]*types.Log]()), "Receipts()")
+			assert.Zero(t, blk.ExecutedByGasTime().Compare(gasTime.Time), "ExecutedByGasTime().Compare([original input])")
+			assert.Zero(t, blk.ExecutedBaseFee().Cmp(baseFee), "ExecutedBaseFee().Cmp([original input])")
+			assert.Empty(t, cmp.Diff(receipts, blk.Receipts(), cmputils.Receipts(), cmputils.NilSlicesAreEmpty[[]*types.Log]()), "Receipts()")
 
-			assert.Equal(t, stateRoot, b.PostExecutionStateRoot(), "PostExecutionStateRoot()") // i.e. this block
+			assert.Equal(t, stateRoot, blk.PostExecutionStateRoot(), "PostExecutionStateRoot()") // i.e. this block
 			// Although not directly relevant to MarkExecuted, demonstrate that the
 			// two notions of a state root are in fact different.
-			assert.Equal(t, settles.EthBlock().Root(), b.SettledStateRoot(), "SettledStateRoot()") // i.e. the block this block settles
-			assert.NotEqual(t, b.SettledStateRoot(), b.PostExecutionStateRoot(), "PostExecutionStateRoot() != SettledStateRoot()")
+			assert.Equal(t, settles.EthBlock().Root(), blk.SettledStateRoot(), "SettledStateRoot()") // i.e. the block this block settles
+			assert.NotEqual(t, blk.SettledStateRoot(), blk.PostExecutionStateRoot(), "PostExecutionStateRoot() != SettledStateRoot()")
 
 			if tt.isLastExecuted {
-				assert.Equal(t, b, lastExecuted.Load(), "Atomic pointer to last-executed block")
+				assert.Equal(t, blk, lastExecuted.Load(), "Atomic pointer to last-executed block")
 			}
 
 			t.Run("MarkExecuted_again", func(t *testing.T) {
 				rec := loggingtest.NewRecorder(logging.Warn)
-				b.log = rec
-				require.ErrorIs(t, b.MarkExecuted(db, xdb, gasTime, wallTime, baseFee.ToBig(), receipts, stateRoot, lastExecuted), errMarkBlockExecutedAgain)
+				blk.log = rec
+				require.ErrorIs(t, blk.MarkExecuted(db, xdb, gasTime, wallTime, baseFee.ToBig(), receipts, stateRoot, lastExecuted), errMarkBlockExecutedAgain)
 				// The database's head block might have been corrupted so this MUST
 				// be a fatal action.
 				assert.Len(t, rec.At(logging.Fatal), 1, "FATAL logs")

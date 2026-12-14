@@ -272,7 +272,7 @@ func testWarpMessageFromPrimaryNetwork(t *testing.T, requirePrimaryNetworkSigner
 			Validators:  make([]*validators.Warp, 0, numKeys),
 			TotalWeight: 20 * uint64(numKeys),
 		}
-		blsSignatures = make([]*bls.Signature, 0, numKeys)
+		blsSignatures = make([]*bls.Signature, 0, numKeys) //nolint:govet // shadows global
 	)
 	for i := 0; i < numKeys; i++ {
 		vdr := testVdrs[i]

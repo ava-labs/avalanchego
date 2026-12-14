@@ -19,6 +19,7 @@ var (
 	blkID2 = ids.ID{2}
 	blkID3 = ids.ID{3}
 	blkID4 = ids.ID{4}
+	blkID5 = ids.ID{5}
 
 	vdr1 = ids.BuildTestNodeID([]byte{0x01})
 	vdr2 = ids.BuildTestNodeID([]byte{0x02})

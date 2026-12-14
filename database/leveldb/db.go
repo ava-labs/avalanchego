@@ -236,13 +236,13 @@ func New(file string, configBytes []byte, log logging.Logger, reg prometheus.Reg
 		closeCh: make(chan struct{}),
 	}
 	if parsedConfig.MetricUpdateFrequency > 0 {
-		metrics, err := newMetrics(reg)
+		m, err := newMetrics(reg)
 		if err != nil {
 			// Drop any close error to report the original error
 			_ = db.Close()
 			return nil, err
 		}
-		wrappedDB.metrics = metrics
+		wrappedDB.metrics = m
 		wrappedDB.closeWg.Add(1)
 		go func() {
 			t := time.NewTicker(parsedConfig.MetricUpdateFrequency)

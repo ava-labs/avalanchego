@@ -444,7 +444,7 @@ func TestExportTx(t *testing.T) {
 
 func TestAddPermissionlessValidatorTx(t *testing.T) {
 	var (
-		utxos = makeUTXOs(
+		fundingUTXOs = makeUTXOs(
 			1*units.NanoAvax, // small UTXO
 			9*units.Avax,     // large UTXO
 		)
@@ -465,7 +465,7 @@ func TestAddPermissionlessValidatorTx(t *testing.T) {
 			var (
 				require    = require.New(t)
 				chainUTXOs = utxotest.NewDeterministicChainUTXOs(t, map[ids.ID][]*avax.UTXO{
-					constants.PlatformChainID: utxos,
+					constants.PlatformChainID: fundingUTXOs,
 				})
 				backend = wallet.NewBackend(chainUTXOs, nil)
 				builder = builder.New(set.Of(utxoAddr, rewardAddr), e.context, backend)
@@ -746,13 +746,13 @@ func TestSetL1ValidatorWeightTx(t *testing.T) {
 		weight = 7905001371
 	)
 	var (
-		validationID = ids.GenerateTestID()
-		chainID      = ids.GenerateTestID()
-		address      = utils.RandomBytes(20)
+		l1ValidationID = ids.GenerateTestID()
+		chainID        = ids.GenerateTestID()
+		address        = utils.RandomBytes(20)
 	)
 
 	addressedCallPayload, err := message.NewL1ValidatorWeight(
-		validationID,
+		l1ValidationID,
 		nonce,
 		weight,
 	)
@@ -821,7 +821,7 @@ func TestSetL1ValidatorWeightTx(t *testing.T) {
 
 func TestIncreaseL1ValidatorBalanceTx(t *testing.T) {
 	const balance = units.Avax
-	validationID := ids.GenerateTestID()
+	l1ValidationID := ids.GenerateTestID()
 	for _, e := range testEnvironment {
 		t.Run(e.name, func(t *testing.T) {
 			var (
@@ -834,12 +834,12 @@ func TestIncreaseL1ValidatorBalanceTx(t *testing.T) {
 			)
 
 			utx, err := builder.NewIncreaseL1ValidatorBalanceTx(
-				validationID,
+				l1ValidationID,
 				balance,
 				common.WithMemo(e.memo),
 			)
 			require.NoError(err)
-			require.Equal(validationID, utx.ValidationID)
+			require.Equal(l1ValidationID, utx.ValidationID)
 			require.Equal(balance, utx.Balance)
 			require.Equal(types.JSONByteSlice(e.memo), utx.Memo)
 			requireFeeIsCorrect(
@@ -897,7 +897,7 @@ func TestAddAutoRenewedValidatorTx(t *testing.T) {
 		period                    = 7 * 24 * time.Hour
 	)
 	var (
-		utxos = makeUTXOs(
+		fundingUTXOs = makeUTXOs(
 			1*units.NanoAvax, // small UTXO
 			9*units.Avax,     // large UTXO
 		)
@@ -908,7 +908,7 @@ func TestAddAutoRenewedValidatorTx(t *testing.T) {
 		validatorAuthority     = &secp256k1fx.OutputOwners{Threshold: 1, Addrs: []ids.ShortID{ids.GenerateTestShortID()}}
 
 		chainUTXOs = utxotest.NewDeterministicChainUTXOs(t, map[ids.ID][]*avax.UTXO{
-			constants.PlatformChainID: utxos,
+			constants.PlatformChainID: fundingUTXOs,
 		})
 		backend   = wallet.NewBackend(chainUTXOs, nil)
 		txBuilder = builder.New(set.Of(testKeys[1].Address()), testContextPostEtna, backend)

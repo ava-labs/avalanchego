@@ -102,10 +102,10 @@ func (t *Tree) String() string {
 		prefix := prefixes[newSize]
 		prefixes = prefixes[:newSize]
 
-		node := nodes[newSize]
+		curr := nodes[newSize]
 		nodes = nodes[:newSize]
 
-		s, newNodes := node.Printable()
+		s, newNodes := curr.Printable()
 
 		sb.WriteString(prefix)
 		sb.WriteString(s)

@@ -136,17 +136,17 @@ type QCDeserializer struct {
 
 // DeserializeQuorumCertificate deserializes a quorum certificate from bytes.
 func (d *QCDeserializer) DeserializeQuorumCertificate(bytes []byte) (common.QuorumCertificate, error) {
-	var canotoQC canotoQC
-	if err := canotoQC.UnmarshalCanoto(bytes); err != nil {
+	var cQC canotoQC
+	if err := cQC.UnmarshalCanoto(bytes); err != nil {
 		return nil, fmt.Errorf("%w: %w", errFailedToParseQC, err)
 	}
 
-	sig, err := bls.SignatureFromBytes(canotoQC.Sig[:])
+	sig, err := bls.SignatureFromBytes(cQC.Sig[:])
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errFailedToParseSignature, err)
 	}
 
-	signers, err := d.signersFromBytes(canotoQC.Signers)
+	signers, err := d.signersFromBytes(cQC.Signers)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errInvalidBitSet, err)
 	}

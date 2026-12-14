@@ -246,11 +246,11 @@ func (c *genericCodec) size(
 				totalValueSize = valueSize
 			)
 			for iter.Next() {
-				valueSize, _, err := c.size(iter.Value(), typeStack)
+				size, _, err := c.size(iter.Value(), typeStack)
 				if err != nil {
 					return 0, false, err
 				}
-				totalValueSize += valueSize
+				totalValueSize += size
 				numElts++
 			}
 			return wrappers.IntLen + numElts*keySize + totalValueSize, false, nil
@@ -260,11 +260,11 @@ func (c *genericCodec) size(
 				totalKeySize = keySize
 			)
 			for iter.Next() {
-				keySize, _, err := c.size(iter.Key(), typeStack)
+				size, _, err := c.size(iter.Key(), typeStack)
 				if err != nil {
 					return 0, false, err
 				}
-				totalKeySize += keySize
+				totalKeySize += size
 				numElts++
 			}
 			return wrappers.IntLen + totalKeySize + numElts*valueSize, false, nil

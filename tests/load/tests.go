@@ -24,8 +24,6 @@ import (
 	"github.com/ava-labs/avalanchego/utils/sampler"
 )
 
-var maxFeeCap = big.NewInt(300000000000)
-
 // NewRandomTest creates a RandomWeightedTest containing a collection of EVM
 // load testing scenarios.
 //
@@ -386,6 +384,7 @@ func executeContractTx(
 	txFunc func(*bind.TransactOpts) (*types.Transaction, error),
 ) {
 	require := require.New(tc)
+	maxFeeCap := big.NewInt(300000000000)
 
 	txOpts, err := newTxOpts(wallet.privKey, wallet.chainID, maxFeeCap, wallet.nonce)
 	require.NoError(err)

@@ -281,9 +281,9 @@ func Test_View_Iterator_Random(t *testing.T) {
 	iter = view3.NewIteratorWithStartAndPrefix(start, prefix)
 	startPrefixUniqueKeys := []string{}
 	// Remove keys that don't have the prefix/are before the start.
-	for i := 0; i < len(uniqueKeys); i++ {
-		if bytes.HasPrefix([]byte(uniqueKeys[i]), prefix) && bytes.Compare([]byte(uniqueKeys[i]), start) >= 0 {
-			startPrefixUniqueKeys = append(startPrefixUniqueKeys, uniqueKeys[i])
+	for _, key := range uniqueKeys {
+		if bytes.HasPrefix([]byte(key), prefix) && bytes.Compare([]byte(key), start) >= 0 {
+			startPrefixUniqueKeys = append(startPrefixUniqueKeys, key)
 		}
 	}
 	require.NotEmpty(startPrefixUniqueKeys) // Sanity check to make sure we have some keys to test.

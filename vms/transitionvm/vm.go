@@ -323,7 +323,7 @@ func (vm *VM) initChain(ctx context.Context, chain Chain, chainCtx *snow.Context
 	chainCtx.Lock.Lock()
 	defer chainCtx.Lock.Unlock()
 
-	var requests requests
+	var reqs requests
 	err := chain.Initialize(
 		ctx,
 		chainCtx,
@@ -334,7 +334,7 @@ func (vm *VM) initChain(ctx context.Context, chain Chain, chainCtx *snow.Context
 		vm.fxs,
 		&sender{
 			AppSender: vm.appSender,
-			requests:  &requests,
+			requests:  &reqs,
 		},
 	)
 	if err != nil {
@@ -344,7 +344,7 @@ func (vm *VM) initChain(ctx context.Context, chain Chain, chainCtx *snow.Context
 	vm.current = &current{
 		chain:         chain,
 		chainCtx:      chainCtx,
-		requests:      &requests,
+		requests:      &reqs,
 		transitioning: make(chan struct{}),
 	}
 	return nil

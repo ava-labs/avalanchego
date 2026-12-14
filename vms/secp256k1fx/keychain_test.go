@@ -34,8 +34,8 @@ func TestKeychainGetUnknownAddr(t *testing.T) {
 	require := require.New(t)
 	kc := NewKeychain()
 
-	addr, _ := ids.ShortFromString(addrs[0])
-	_, exists := kc.Get(addr)
+	keyAddr, _ := ids.ShortFromString(addrs[0])
+	_, exists := kc.Get(keyAddr)
 	require.False(exists)
 }
 
@@ -50,8 +50,8 @@ func TestKeychainAdd(t *testing.T) {
 	require.NoError(err)
 	kc.Add(sk)
 
-	addr, _ := ids.ShortFromString(addrs[0])
-	rsk, exists := kc.Get(addr)
+	keyAddr, _ := ids.ShortFromString(addrs[0])
+	rsk, exists := kc.Get(keyAddr)
 	require.True(exists)
 	require.IsType(&secp256k1.PrivateKey{}, rsk)
 	rsksecp := rsk.(*secp256k1.PrivateKey)
@@ -59,7 +59,7 @@ func TestKeychainAdd(t *testing.T) {
 
 	addrs := kc.Addresses()
 	require.Equal(1, addrs.Len())
-	require.True(addrs.Contains(addr))
+	require.True(addrs.Contains(keyAddr))
 }
 
 func TestKeychainNew(t *testing.T) {
@@ -71,11 +71,11 @@ func TestKeychainNew(t *testing.T) {
 	sk, err := kc.New()
 	require.NoError(err)
 
-	addr := sk.PublicKey().Address()
+	keyAddr := sk.PublicKey().Address()
 
 	addrs := kc.Addresses()
 	require.Equal(1, addrs.Len())
-	require.True(addrs.Contains(addr))
+	require.True(addrs.Contains(keyAddr))
 }
 
 func TestKeychainMatch(t *testing.T) {

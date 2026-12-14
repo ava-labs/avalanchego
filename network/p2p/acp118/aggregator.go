@@ -150,29 +150,29 @@ func (s *SignatureAggregator) AggregateSignatures(
 			}
 
 			return msg, aggregatedStakeWeight, totalStakeWeight, nil
-		case result := <-results:
-			if result.Err != nil {
+		case res := <-results:
+			if res.Err != nil {
 				s.log.Debug(
 					"dropping response",
-					zap.Stringer("nodeID", result.NodeID),
-					zap.Error(result.Err),
+					zap.Stringer("nodeID", res.NodeID),
+					zap.Error(res.Err),
 				)
 				continue
 			}
 
 			// Validators may share public keys so drop any duplicate signatures
-			if signerBitSet.Contains(result.Validator.Index) {
+			if signerBitSet.Contains(res.Validator.Index) {
 				s.log.Debug(
 					"dropping duplicate signature",
-					zap.Stringer("nodeID", result.NodeID),
+					zap.Stringer("nodeID", res.NodeID),
 					zap.Error(err),
 				)
 				continue
 			}
 
-			signatures = append(signatures, result.Signature)
-			signerBitSet.Add(result.Validator.Index)
-			aggregatedStakeWeight.Add(aggregatedStakeWeight, new(big.Int).SetUint64(result.Validator.Weight))
+			signatures = append(signatures, res.Signature)
+			signerBitSet.Add(res.Validator.Index)
+			aggregatedStakeWeight.Add(aggregatedStakeWeight, new(big.Int).SetUint64(res.Validator.Weight))
 
 			if aggregatedStakeWeight.Cmp(minThreshold) != -1 {
 				msg, err := newWarpMessage(message, signerBitSet, signatures)

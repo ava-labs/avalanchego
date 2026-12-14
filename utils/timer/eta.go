@@ -68,13 +68,13 @@ func NewEtaTracker(maxSamples uint8, slowdownFactor float64) *EtaTracker {
 //
 // The first sample should be at 0% progress to establish a baseline
 func (t *EtaTracker) AddSample(completed uint64, target uint64, timestamp time.Time) (*time.Duration, float64) {
-	sample := sample{
+	newSample := sample{
 		completed: completed,
 		timestamp: timestamp,
 	}
 	// save the oldest sample; this will not be used if we don't have enough samples
 	maxSamples := len(t.samples)
-	t.samples[t.samplePosition] = sample
+	t.samples[t.samplePosition] = newSample
 	t.samplePosition = (t.samplePosition + 1) % uint8(maxSamples)
 	t.totalSamples++
 
@@ -86,11 +86,11 @@ func (t *EtaTracker) AddSample(completed uint64, target uint64, timestamp time.T
 	oldestSample := t.samples[t.samplePosition]
 
 	// Calculate the time and progress since the oldest sample
-	timeSinceOldest := sample.timestamp.Sub(oldestSample.timestamp)
-	progressSinceOldest := sample.completed - oldestSample.completed
+	timeSinceOldest := newSample.timestamp.Sub(oldestSample.timestamp)
+	progressSinceOldest := newSample.completed - oldestSample.completed
 
 	// Check if target is already completed or exceeded
-	if sample.completed >= target {
+	if newSample.completed >= target {
 		zeroDuration := time.Duration(0)
 		return &zeroDuration, 100
 	}
@@ -103,9 +103,9 @@ func (t *EtaTracker) AddSample(completed uint64, target uint64, timestamp time.T
 		return nil, 0.0
 	}
 
-	remainingWork := target - sample.completed
+	remainingWork := target - newSample.completed
 
-	actualPercentComplete := float64(sample.completed) / float64(target)
+	actualPercentComplete := float64(newSample.completed) / float64(target)
 	// scale to 0.00 to 100.00
 	roundedScaledPercentComplete := math.Round(actualPercentComplete*10000) / 100
 

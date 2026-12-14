@@ -154,17 +154,17 @@ func TestBloomSet_Concurrent(t *testing.T) {
 	for range 10 {
 		eg.Go(func() error {
 			for range 1000 {
-				tx := tx(ids.GenerateTestID())
-				if err := bs.Add(tx); err != nil {
+				newTx := tx(ids.GenerateTestID())
+				if err := bs.Add(newTx); err != nil {
 					return err
 				}
 
 				bf, salt := bs.BloomFilter()
-				if !bloom.Contains(bf, tx[:], salt[:]) {
-					return fmt.Errorf("expected to find %s in bloom filter", tx)
+				if !bloom.Contains(bf, newTx[:], salt[:]) {
+					return fmt.Errorf("expected to find %s in bloom filter", newTx)
 				}
 
-				s.Remove(tx)
+				s.Remove(newTx)
 			}
 			return nil
 		})

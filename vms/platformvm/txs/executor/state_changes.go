@@ -195,13 +195,13 @@ func advanceTimeTo(
 
 		// Buffer state changes so that we can perform validator updates before delegator updates to respect state's
 		// expected order of operations.
-		promotion := promotion{pending: stakerToRemove, current: &stakerToAdd}
+		newPromotion := promotion{pending: stakerToRemove, current: &stakerToAdd}
 
 		switch {
 		case stakerToRemove.Priority.IsPendingValidator():
-			validatorPromotions = append(validatorPromotions, promotion)
+			validatorPromotions = append(validatorPromotions, newPromotion)
 		case stakerToRemove.Priority.IsPendingDelegator():
-			delegatorPromotions = append(delegatorPromotions, promotion)
+			delegatorPromotions = append(delegatorPromotions, newPromotion)
 		default:
 			return nil, false, fmt.Errorf("expected staker priority got %d", stakerToRemove.Priority)
 		}

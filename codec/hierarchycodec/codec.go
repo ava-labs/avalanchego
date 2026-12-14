@@ -105,13 +105,13 @@ func (c *hierarchyCodec) PackPrefix(p *wrappers.Packer, valueType reflect.Type) 
 	c.lock.RLock()
 	defer c.lock.RUnlock()
 
-	typeID, ok := c.registeredTypes.GetKey(valueType) // Get the type ID of the value being marshaled
+	tID, ok := c.registeredTypes.GetKey(valueType) // Get the type ID of the value being marshaled
 	if !ok {
 		return fmt.Errorf("can't marshal unregistered type %q", valueType)
 	}
 	// Pack type ID so we know what to unmarshal this into
-	p.PackShort(typeID.groupID)
-	p.PackShort(typeID.typeID)
+	p.PackShort(tID.groupID)
+	p.PackShort(tID.typeID)
 	return p.Err
 }
 

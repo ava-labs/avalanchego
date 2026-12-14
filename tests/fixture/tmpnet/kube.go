@@ -404,9 +404,9 @@ func applyManifest(
 	decoder := yaml.NewDecodingSerializer(unstructured.UnstructuredJSONScheme)
 	documents := strings.Split(string(manifest), "\n---\n")
 
-	for _, doc := range documents {
-		doc := strings.TrimSpace(doc)
-		if strings.TrimSpace(doc) == "" || strings.HasPrefix(doc, "#") {
+	for _, rawDoc := range documents {
+		doc := strings.TrimSpace(rawDoc)
+		if doc == "" || strings.HasPrefix(doc, "#") {
 			continue
 		}
 

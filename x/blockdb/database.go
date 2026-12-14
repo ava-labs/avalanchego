@@ -456,12 +456,12 @@ func (db *Database) Get(height BlockHeight) (BlockData, error) {
 		return nil, database.ErrClosed
 	}
 
-	indexEntry, err := db.readBlockIndex(height)
+	entry, err := db.readBlockIndex(height)
 	if err != nil {
 		return nil, err
 	}
 
-	totalReadSize, err := safemath.Add(uint64(sizeOfBlockEntryHeader), uint64(indexEntry.Size))
+	totalReadSize, err := safemath.Add(uint64(sizeOfBlockEntryHeader), uint64(entry.Size))
 	if err != nil {
 		return nil, fmt.Errorf("failed to compute total read size: %w", err)
 	}
@@ -470,7 +470,7 @@ func (db *Database) Get(height BlockHeight) (BlockData, error) {
 	// loop to retry fetching the data file if it got closed between get and read.
 	// If not closed, we read the block header and data.
 	for {
-		dataFile, localOffset, fileIndex, err := db.getDataFileAndOffset(indexEntry.Offset)
+		dataFile, localOffset, fileIndex, err := db.getDataFileAndOffset(entry.Offset)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get data file and offset: %w", err)
 		}
@@ -482,7 +482,7 @@ func (db *Database) Get(height BlockHeight) (BlockData, error) {
 			db.log.Error("Failed to read block: failed to read block data from file",
 				zap.Uint64("height", height),
 				zap.Uint64("localOffset", localOffset),
-				zap.Uint32("blockSize", indexEntry.Size),
+				zap.Uint32("blockSize", entry.Size),
 				zap.Error(err),
 			)
 			return nil, fmt.Errorf("failed to read block header and data: %w", err)
@@ -645,12 +645,12 @@ func (db *Database) readIndexEntry(height BlockHeight) (indexEntry, error) {
 }
 
 func (db *Database) writeIndexEntryAt(indexFileOffset, dataFileBlockOffset uint64, blockDataLen uint32) error {
-	indexEntry := indexEntry{
+	entry := indexEntry{
 		Offset: dataFileBlockOffset,
 		Size:   blockDataLen,
 	}
 
-	entryBytes, err := indexEntry.MarshalBinary()
+	entryBytes, err := entry.MarshalBinary()
 	if err != nil {
 		return fmt.Errorf("failed to serialize index entry: %w", err)
 	}

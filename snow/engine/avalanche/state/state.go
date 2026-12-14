@@ -108,9 +108,9 @@ func (s *state) Edge(id ids.ID) []ids.ID {
 		frontierSize := p.UnpackInt()
 		frontier := make([]ids.ID, frontierSize)
 		for i := 0; i < int(frontierSize) && !p.Errored(); i++ {
-			id, err := ids.ToID(p.UnpackFixedBytes(ids.IDLen))
+			frontierID, err := ids.ToID(p.UnpackFixedBytes(ids.IDLen))
 			p.Add(err)
-			frontier[i] = id
+			frontier[i] = frontierID
 		}
 
 		if p.Offset == len(b) && !p.Errored() {

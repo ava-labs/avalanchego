@@ -787,9 +787,9 @@ func TestIntegration(t *testing.T) {
 		// If the tx-inclusion logic were broken then this would include the
 		// transactions again, resulting in a FATAL in the execution loop due to
 		// non-increasing nonce.
-		b := sut.runConsensusLoopOnPreference(t, b)
-		assert.Emptyf(t, b.Transactions(), "%T.Transactions()", b)
-		require.NoErrorf(t, b.WaitUntilExecuted(ctx), "%T.WaitUntilExecuted()", b)
+		next := sut.runConsensusLoopOnPreference(t, b)
+		assert.Emptyf(t, next.Transactions(), "%T.Transactions()", next)
+		require.NoErrorf(t, next.WaitUntilExecuted(ctx), "%T.WaitUntilExecuted()", next)
 	})
 
 	t.Run("post_execution_state", func(t *testing.T) {

@@ -107,8 +107,8 @@ func (s *SUT) testRPC(ctx context.Context, t *testing.T, tcs ...rpcTest) {
 				t.Errorf("CallContext(...) %s", diff)
 				t.FailNow()
 			}
-			opts := append(opts, tc.extraCmpOpts...)
-			if diff := cmp.Diff(tc.want, got.Elem().Interface(), opts...); diff != "" {
+			testOpts := slices.Concat(opts, tc.extraCmpOpts)
+			if diff := cmp.Diff(tc.want, got.Elem().Interface(), testOpts...); diff != "" {
 				t.Errorf("Unmarshalled %T diff (-want +got):\n%s", got.Elem().Interface(), diff)
 			}
 		}

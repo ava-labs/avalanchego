@@ -17,7 +17,7 @@ const (
 )
 
 var (
-	headKey = []byte{0x01}
+	headKeyIndex = []byte{0x01}
 
 	_ LinkedDB          = (*linkedDB)(nil)
 	_ database.Iterator = (*iterator)(nil)
@@ -85,8 +85,8 @@ func (ldb *linkedDB) Get(key []byte) ([]byte, error) {
 	ldb.lock.RLock()
 	defer ldb.lock.RUnlock()
 
-	node, err := ldb.getNode(key)
-	return node.Value, err
+	n, err := ldb.getNode(key)
+	return n.Value, err
 }
 
 func (ldb *linkedDB) Put(key, value []byte) error {
@@ -266,7 +266,7 @@ func (ldb *linkedDB) getHeadKey() ([]byte, error) {
 		}
 		return nil, database.ErrNotFound
 	}
-	headKey, err := ldb.db.Get(headKey)
+	headKey, err := ldb.db.Get(headKeyIndex)
 	if err == nil {
 		ldb.headKeyIsSynced = true
 		ldb.headKeyExists = true
@@ -285,13 +285,13 @@ func (ldb *linkedDB) putHeadKey(key []byte) error {
 	ldb.headKeyIsUpdated = true
 	ldb.updatedHeadKeyExists = true
 	ldb.updatedHeadKey = key
-	return ldb.batch.Put(headKey, key)
+	return ldb.batch.Put(headKeyIndex, key)
 }
 
 func (ldb *linkedDB) deleteHeadKey() error {
 	ldb.headKeyIsUpdated = true
 	ldb.updatedHeadKeyExists = false
-	return ldb.batch.Delete(headKey)
+	return ldb.batch.Delete(headKeyIndex)
 }
 
 func (ldb *linkedDB) getNode(key []byte) (node, error) {
