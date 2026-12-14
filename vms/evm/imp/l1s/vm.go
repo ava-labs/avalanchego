@@ -135,7 +135,7 @@ func (vm *VM) Initialize(
 	}
 
 	hooks := hookadaptor.Convert(newHooks(snowCtx, genesis.Config, vm.now, userConfig.DesiredDelayExponent()))
-	syncConfig := userConfig.stateSyncConfig(snowCtx.NetworkID)
+	syncConfig := userConfig.StateSyncConfig(snowCtx.NetworkID)
 	vm.Handler, err = statesync.New(syncConfig, ethDB, snowCtx, vm.Network, hooks)
 	if err != nil {
 		return fmt.Errorf("creating statesync handler: %w", err)

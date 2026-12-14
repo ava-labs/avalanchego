@@ -8,19 +8,15 @@ import (
 
 	"github.com/arr4n/shed/testerr"
 	"github.com/ava-labs/libevm/common"
-	"github.com/ava-labs/libevm/core/rawdb"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/libevm/options"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/snow"
-	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/logging/loggingtest"
 	"github.com/ava-labs/avalanchego/vms/components/gas"
-	"github.com/ava-labs/avalanchego/vms/evm/firewood"
-	"github.com/ava-labs/avalanchego/vms/evm/saedb"
 )
 
 func TestParseConfig(t *testing.T) {
@@ -59,23 +55,6 @@ func TestParseConfig(t *testing.T) {
 			want: with(func(c *config) { c.GasTarget = new(gas.Gas(1000)) }),
 		},
 
-		// State & trie
-		{
-			name:      "state/hash_commit_interval_production_network",
-			json:      `{"commit-interval":256}`,
-			networkID: constants.MainnetID,
-			wantErr:   testerr.Is(errProductionCommitInterval),
-		},
-		{
-			name:      "state/production_firewood",
-			json:      `{"state-scheme":"firewood","commit-interval":256}`,
-			networkID: constants.MainnetID,
-			want: with(func(c *config) {
-				c.StateScheme = firewood.Scheme
-				c.CommitInterval = 256
-			}),
-		},
-
 		// All active fields
 		{
 			name: "all_active_fields",
@@ -100,56 +79,6 @@ func TestParseConfig(t *testing.T) {
 			}
 			require.Equal(t, test.want, got, "parseConfig(...)")
 			require.Equal(t, test.wantWarnings, log.Records, "parseConfig(...) logs")
-		})
-	}
-}
-
-func TestConfigStateSyncInterval(t *testing.T) {
-	tests := []struct {
-		name           string
-		networkID      uint32
-		scheme         string
-		commitInterval uint64
-		want           uint64 // summary interval
-	}{
-		{
-			name:           "custom_network",
-			networkID:      constants.UnitTestID,
-			scheme:         rawdb.HashScheme,
-			commitInterval: 256,
-			want:           256,
-		},
-		{
-			name:           "mainnet",
-			networkID:      constants.MainnetID,
-			scheme:         rawdb.HashScheme,
-			commitInterval: 256,
-			want:           saedb.DefaultCommitInterval,
-		},
-		{
-			name:           "fuji",
-			networkID:      constants.FujiID,
-			scheme:         rawdb.HashScheme,
-			commitInterval: 256,
-			want:           saedb.DefaultCommitInterval,
-		},
-		{
-			name:           "mainnet_firewood",
-			networkID:      constants.MainnetID,
-			scheme:         firewood.Scheme,
-			commitInterval: 1,
-			want:           saedb.DefaultCommitInterval,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := defaultConfig()
-			c.StateScheme = tt.scheme
-			c.CommitInterval = tt.commitInterval
-
-			got := c.stateSyncConfig(tt.networkID)
-			require.Equal(t, tt.want, got.SummaryInterval, "%T.stateSyncConfig(%d).SummaryInterval", c, tt.networkID)
-			require.Equal(t, tt.commitInterval, got.DBConfig.CommitInterval, "%T.stateSyncConfig(%d).DBConfig.CommitInterval", c, tt.networkID)
 		})
 	}
 }

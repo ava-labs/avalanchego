@@ -173,7 +173,7 @@ func (vm *VM) Initialize(
 		return fmt.Errorf("registering firewood metrics: %w", err)
 	}
 	vm.Handler, err = statesync.New(
-		userConfig.stateSyncConfig(snowCtx.NetworkID),
+		userConfig.StateSyncConfig(snowCtx.NetworkID),
 		ethDB,
 		snowCtx,
 		vm.Network,
