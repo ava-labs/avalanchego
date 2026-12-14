@@ -29,7 +29,14 @@ import (
 
 const (
 	minReconnectDelay = 100 * time.Millisecond
+	// maxReconnectDelay bounds the time between attempts to connect, so the
+	// stream opens within it once the builder is reachable.
 	maxReconnectDelay = 5 * time.Second
+	// connectJitter randomizes the delay between attempts to connect by up
+	// to this fraction, either way, so it is at most maxConnectBackoff
+	// lengthened by connectJitter.
+	connectJitter     = 0.2
+	maxConnectBackoff = maxReconnectDelay * 5 / 6 // maxReconnectDelay / (1 + connectJitter)
 	// sendBuffer is the number of messages that can wait to be sent to the
 	// builder. Messages are dropped when it is full.
 	sendBuffer = 16
@@ -88,8 +95,8 @@ func New(target string, log logging.Logger) (*Client, error) {
 			Backoff: backoff.Config{
 				BaseDelay:  minReconnectDelay,
 				Multiplier: backoff.DefaultConfig.Multiplier,
-				Jitter:     backoff.DefaultConfig.Jitter,
-				MaxDelay:   maxReconnectDelay,
+				Jitter:     connectJitter,
+				MaxDelay:   maxConnectBackoff,
 			},
 			MinConnectTimeout: time.Second,
 		}),
@@ -248,7 +255,10 @@ func (c *Client) stream(ctx context.Context, builder pb.BlockBuilderClient) (boo
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	stream, err := builder.Build(ctx)
+	// Without WaitForReady, the call fails at once while the connection is
+	// down, and the stream would only open on a retry after the connection
+	// is back, adding the retry's backoff to the connection's.
+	stream, err := builder.Build(ctx, grpc.WaitForReady(true))
 	if err != nil {
 		return false, err
 	}
