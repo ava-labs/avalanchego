@@ -288,6 +288,17 @@ type walCreator struct {
 	wals []*testutil.TestWAL
 }
 
+// newWalCreator returns a walCreator that also tracks [existing] wals.
+func newWalCreator(t *testing.T, existing ...wal.DeletableWAL) *walCreator {
+	w := &walCreator{t: t}
+	for _, e := range existing {
+		if tw, ok := e.(*testutil.TestWAL); ok {
+			w.wals = append(w.wals, tw)
+		}
+	}
+	return w
+}
+
 func (w *walCreator) createWAL() (wal.DeletableWAL, error) {
 	tw := testutil.NewTestWAL(w.t)
 	w.lock.Lock()
@@ -516,12 +527,10 @@ type pendingBlockSignal struct {
 	lock    sync.Mutex
 	pending bool
 	seq     uint64
-	// ch is closed and replaced on every addPendingBlock, waking waiters so they re-check the request.
-	ch chan struct{}
 }
 
 func newPendingBlockSignal() *pendingBlockSignal {
-	return &pendingBlockSignal{ch: make(chan struct{})}
+	return &pendingBlockSignal{}
 }
 
 // addPendingBlock asks the network to build a block carrying an inner block at sequence [seq].
@@ -531,19 +540,17 @@ func (s *pendingBlockSignal) addPendingBlock(seq uint64) {
 
 	s.pending = true
 	s.seq = seq
-	close(s.ch)
-	s.ch = make(chan struct{})
 }
 
-// pendingBlockPollInterval bounds how long a waiter takes to notice a change of its node's chain,
-// as notarizing or committing a block does not wake it.
+// pendingBlockPollInterval is how often a waiter re-checks the request against its node's chain,
+// as neither a new request nor notarizing or committing a block wakes it.
 const pendingBlockPollInterval = 10 * time.Millisecond
 
 // wait returns true once a block is requested at a sequence [ready] accepts, or false if ctx is cancelled first.
 func (s *pendingBlockSignal) wait(ctx context.Context, ready func(seq uint64) bool) bool {
 	for {
 		s.lock.Lock()
-		pending, seq, ch := s.pending, s.seq, s.ch
+		pending, seq := s.pending, s.seq
 		s.lock.Unlock()
 
 		if pending && ready(seq) {
@@ -551,7 +558,6 @@ func (s *pendingBlockSignal) wait(ctx context.Context, ready func(seq uint64) bo
 		}
 
 		select {
-		case <-ch:
 		case <-time.After(pendingBlockPollInterval):
 		case <-ctx.Done():
 			return false
@@ -583,7 +589,7 @@ func newBlockBuilderVM(storage *testStorage, wals *walCreator, pending *pendingB
 // newTestBlockBuilderVM returns a blockBuilderVM for tests that run outside a network,
 // with its own WAL creator and a pending block signal that no one else fires.
 func newTestBlockBuilderVM(t *testing.T, storage *testStorage) *blockBuilderVM {
-	return newBlockBuilderVM(storage, &walCreator{t: t}, newPendingBlockSignal(), paramConfig)
+	return newBlockBuilderVM(storage, newWalCreator(t), newPendingBlockSignal(), paramConfig)
 }
 
 // errNothingToBuild is returned by BuildBlock when no block is requested at the sequence its node builds,
@@ -802,13 +808,7 @@ func (n *network) addNodeWithConfig(id common.NodeID, cfg nodeConfig) *node {
 
 	comm := newInstanceComm(n, id)
 
-	wc := &walCreator{t: n.t}
-	// track the WALs handed to the instance directly, e.g. on restart, as the block builder reads them
-	for _, w := range cfg.wals {
-		if tw, ok := w.(*testutil.TestWAL); ok {
-			wc.wals = append(wc.wals, tw)
-		}
-	}
+	wc := newWalCreator(n.t, cfg.wals...)
 	var lastNonSimplex common.VMBlock = genesisBlock
 	if cfg.lastNonSimplexBlock != nil {
 		lastNonSimplex = cfg.lastNonSimplexBlock
