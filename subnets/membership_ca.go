@@ -21,10 +21,10 @@ import (
 )
 
 const (
-	// maxMembershipChainLen bounds the work a peer's chain can cause: path
-	// building checks a signature against every candidate parent the chain
-	// offers. Real chains are two or three certificates.
-	maxMembershipChainLen = 8
+	// Count the leaf and all peer-sent CAs, including decoys. Even with
+	// filtering, each can cost a signature check per matching issuer.
+	// A member normally sends just the leaf and its issuing CA.
+	maxMembershipChainLen = 5
 
 	certificatePEMType = "CERTIFICATE"
 	crlPEMType         = "X509 CRL"
@@ -61,7 +61,9 @@ func newIssuerSerial(rawIssuer []byte, serial *big.Int) issuerSerial {
 // against to be a member of the subnet that declares it, whether or not it
 // validates that subnet. Several roots stage a root rotation.
 type MembershipCA struct {
-	roots *x509.CertPool
+	// Keep the certificates for the top-down walk. CertPool doesn't expose them.
+	roots     *x509.CertPool
+	rootCerts []*x509.Certificate
 
 	// revoked holds the certificates the lists revoke; crls keeps the lists
 	// for the startup log. Both are set by [ParseMembershipCAWithCRL] only.
@@ -87,7 +89,7 @@ func ParseMembershipCA(pemBytes []byte) (*MembershipCA, error) {
 	// parse, which would drop a root.
 	var (
 		roots = x509.NewCertPool()
-		certs int
+		certs []*x509.Certificate
 	)
 	for block, rest := pem.Decode(pemBytes); block != nil; block, rest = pem.Decode(rest) {
 		if block.Type != certificatePEMType {
@@ -98,12 +100,12 @@ func ParseMembershipCA(pemBytes []byte) (*MembershipCA, error) {
 			return nil, fmt.Errorf("%w: %w", errMalformedMembershipCA, err)
 		}
 		roots.AddCert(cert)
-		certs++
+		certs = append(certs, cert)
 	}
-	if certs == 0 {
+	if len(certs) == 0 {
 		return nil, errNoMembershipCACertificates
 	}
-	return &MembershipCA{roots: roots}, nil
+	return &MembershipCA{roots: roots, rootCerts: certs}, nil
 }
 
 // ParseMembershipCAWithCRL is [ParseMembershipCA], also refusing every chain
@@ -231,22 +233,41 @@ func (c *MembershipCA) verifiedChains(chain []*x509.Certificate) ([][]*x509.Cert
 	opts := x509.VerifyOptions{
 		Roots: c.roots,
 		// Membership is not a hostname or role claim, so any EKU is acceptable.
-		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
-	}
-	if len(chain) > 1 {
-		opts.Intermediates = x509.NewCertPool()
-		for _, cert := range chain[1:] {
-			opts.Intermediates.AddCert(cert)
-		}
+		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+		Intermediates: c.intermediates(chain[1:]),
 	}
 
 	return chain[0].Verify(opts)
 }
 
-// isAllowedCAKey accepts the staking keys, ECDSA P-256 and well-formed
-// RSA-2048/4096, and ECDSA P-384, which CAs commonly hold. The peer picks the
-// keys path building checks signatures against, so a costlier key would
-// multiply the cost of every check.
+// intermediates walks down from the roots so that Verify, which walks up
+// from the leaf, never checks signatures with keys vouched for only by the
+// peer. Verify still enforces the constraints on the full path.
+func (c *MembershipCA) intermediates(certs []*x509.Certificate) *x509.CertPool {
+	pool := x509.NewCertPool()
+	parents := slices.Clone(c.rootCerts)
+	for i := 0; i < len(parents); i++ {
+		for _, cert := range certs {
+			if !cert.IsCA || !bytes.Equal(cert.RawIssuer, parents[i].RawSubject) {
+				continue
+			}
+			// Another encoding of a vouched certificate adds no path.
+			if slices.ContainsFunc(parents, func(p *x509.Certificate) bool {
+				return bytes.Equal(p.RawTBSCertificate, cert.RawTBSCertificate)
+			}) {
+				continue
+			}
+			if cert.CheckSignatureFrom(parents[i]) == nil {
+				pool.AddCert(cert)
+				parents = append(parents, cert)
+			}
+		}
+	}
+	return pool
+}
+
+// isAllowedCAKey bounds the cost of checking signatures with a peer-sent
+// CA key. In addition to the staking keys, allow P-384, common among CAs.
 func isAllowedCAKey(cert *x509.Certificate) bool {
 	switch key := cert.PublicKey.(type) {
 	case *ecdsa.PublicKey:
