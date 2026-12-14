@@ -33,9 +33,9 @@ type ParameterConfig struct {
 
 // PlatformChain is an interface that abstracts the interaction with the P-chain.
 type PlatformChain interface {
-	GetValidatorSet(uint64) (metadata.NodeBLSMappings, error)
+	GetValidatorSet(uint64) (metadata.NodePKMappings, error)
 	// GenesisValidatorSet returns the first ever validator set for this network.
-	GenesisValidatorSet() metadata.NodeBLSMappings
+	GenesisValidatorSet() metadata.NodePKMappings
 	// GetMinimumHeight returns the minimum height of the block still in the proposal window.
 	GetMinimumHeight() uint64
 	// GetCurrentHeight returns the current height of the P-chain.

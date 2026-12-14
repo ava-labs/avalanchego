@@ -168,7 +168,7 @@ func TestCachedStorageLateVerifyDoesNotShadowIndexed(t *testing.T) {
 func TestCachedStoragePopulatedByWal(t *testing.T) {
 	// Four equal-weight validators; only the first runs, so no quorum forms
 	// and the restored block stays unfinalized.
-	validatorSet := make(metadata.NodeBLSMappings, 4)
+	validatorSet := make(metadata.NodePKMappings, 4)
 	for i := range validatorSet {
 		validatorSet[i] = newNodeMapping(i + 1)
 	}
@@ -217,7 +217,7 @@ func TestCachedStoragePopulatedBySelfBuiltBlock(t *testing.T) {
 		Logger:                   testutil.MakeLogger(t, 1),
 		GetBlock:                 cs.RetrieveBlock,
 		LastNonSimplexInnerBlock: genesisBlock,
-		GenesisValidatorSet:      metadata.NodeBLSMappings{newNodeMapping(1)},
+		GenesisValidatorSet:      metadata.NodePKMappings{newNodeMapping(1)},
 		AuxiliaryInfoApp:         &NoopAuxiliaryInfoApp{},
 	})
 	require.NoError(t, err)

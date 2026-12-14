@@ -963,14 +963,38 @@ func TestVerifyWhenBootstrapping(t *testing.T) {
 	}
 }
 
-func TestEmptyChainConfig(t *testing.T) {
-	_, sut := newSUT(t, 1, options.Func[sutConfig](func(c *sutConfig) {
-		c.genesis.Config = &params.ChainConfig{
-			ChainID: big.NewInt(42),
-		}
-	}))
-	for range 5 {
-		sut.runConsensusLoop(t)
+// TestCustomGenesis ensures that a chain can build, verify, and accept blocks
+// from valid custom genesis configurations.
+func TestCustomGenesis(t *testing.T) {
+	tests := []struct {
+		name   string
+		modify func(*core.Genesis)
+	}{
+		{
+			name: "empty_chain_config",
+			modify: func(g *core.Genesis) {
+				g.Config = &params.ChainConfig{
+					ChainID: big.NewInt(42),
+				}
+			},
+		},
+		{
+			// A zero timestamp is common for existing genesis files.
+			name: "zero_timestamp",
+			modify: func(g *core.Genesis) {
+				g.Timestamp = 0
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, sut := newSUT(t, 1, options.Func[sutConfig](func(c *sutConfig) {
+				tt.modify(&c.genesis)
+			}))
+			for range 5 {
+				sut.runConsensusLoop(t)
+			}
+		})
 	}
 }
 
@@ -1269,7 +1293,7 @@ func TestSettledGasTime(t *testing.T) {
 		if i == 0 {
 			continue // genesis block has no [hook.SettledBy] struct.
 		}
-		settledHeight := sut.hooks.SettledBy(b.Header()).Height
+		settledHeight := hook.SettledHeight(sut.hooks, b.Header())
 		settledBlock := bs[settledHeight]
 
 		want := settledBlock.ExecutedByGasTime()
