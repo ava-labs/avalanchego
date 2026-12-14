@@ -28,10 +28,10 @@ var errBlockByteBudget = errors.New("block byte budget exceeded")
 //
 // A proposal can only choose which valid transactions a block starts with, and
 // their order. Proposed transactions are subject to the same worst-case
-// validation as those from the mempool, so an ExternalBuilder can not cause the
+// validation as those from the mempool, so an ExternalBuilder cannot cause the
 // node to build an invalid block. Proposals are all-or-nothing: if any proposed
-// transaction can not be included, or the proposal is not returned in time,
-// the node builds the block from its mempool alone.
+// transaction cannot be included, or the proposal is not returned in time, the
+// node builds the block from its mempool alone.
 //
 // Only blocks built by this node consult the ExternalBuilder. Verification of
 // blocks, including those built by this node, is unaffected.
@@ -134,7 +134,7 @@ func (p *preparer) Close() error {
 // to state, which MUST have started the block with header hdr. It returns them
 // and their total size in bytes.
 //
-// If any of them can not be included, none are: state is left unchanged and
+// If any of them cannot be included, none are: state is left unchanged and
 // nil is returned.
 func (b *blockBuilderG[_]) proposedTxs(
 	ctx context.Context,
