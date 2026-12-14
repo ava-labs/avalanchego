@@ -177,7 +177,7 @@ func TestBlockGetters(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			block := types.NewBlock(WithHeaderExtra(&types.Header{}, &HeaderExtra{}), nil, nil, nil, trie.NewStackTrie(nil))
+			block := WithBlockExtra(NewBlock(&types.Header{}, nil, nil, nil), test.blockExtra)
 			block = WithBlockExtra(block, test.blockExtra)
 
 			require.Equal(t, test.wantExtData, BlockExtData(block), "BlockExtData()")
