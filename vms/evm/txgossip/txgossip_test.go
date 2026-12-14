@@ -315,6 +315,7 @@ func TestExecutorIntegration(t *testing.T) {
 			last = ltx
 		}
 		require.Lenf(t, txs, numTxs, "%T.TransactionsByPriority()", s.Set)
+		require.Equalf(t, numTxs, s.Len(), "%T.Len()", s.Set)
 
 		b := s.chain.NewBlock(t, txs)
 		require.NoErrorf(t, s.exec.Enqueue(ctx, b), "%T.Enqueue()", s.exec)
@@ -323,6 +324,7 @@ func TestExecutorIntegration(t *testing.T) {
 		synctest.Wait()
 
 		require.Truef(t, b.Executed(), "%T.Executed()", b)
+		require.Lenf(t, b.Receipts(), numTxs, "%T.Receipts()", b)
 		for i, r := range b.Receipts() {
 			assert.Equalf(t, types.ReceiptStatusSuccessful, r.Status, "%T[%d].Status", r, i)
 		}
