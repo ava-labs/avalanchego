@@ -141,14 +141,16 @@ func (b *blockBuilderG[_]) prepare(parent *blocks.Block) error {
 	if b.external == nil {
 		return nil
 	}
-	hdr, _, _, log, err := b.startBlock(parent, b.hooks)
+	start, err := b.startBlock(parent, b.hooks)
 	if err != nil {
-		log.Debug("Not preparing external builder yet",
+		b.log.Debug("Not preparing external builder yet",
+			zap.Uint64("parent_height", parent.Height()),
+			zap.Stringer("parent_hash", parent.Hash()),
 			zap.Error(err),
 		)
 		return err
 	}
-	b.external.Prepare(hdr)
+	b.external.Prepare(start.hdr)
 	return nil
 }
 
@@ -160,23 +162,30 @@ var (
 	errZeroSettledMarker     = errors.New("all-zero settlement marker indistinguishable from a synchronous block")
 )
 
-// startBlock builds the header of a new block on parent and the worst-case
-// state at the start of the block, with the header's worst-case fields set.
-// The returned logger, which is never nil, describes the block.
+// startedBlock is a new block before any transactions are included.
+type startedBlock struct {
+	// hdr has its worst-case fields set.
+	hdr         *types.Header
+	lastSettled *blocks.Block
+	// state is the worst-case state at the start of the block.
+	state *worstcase.State
+	// log describes the block.
+	log logging.Logger
+}
+
+// startBlock starts a new block on parent.
 func (b *blockBuilderG[T]) startBlock(
 	parent *blocks.Block,
 	builder hook.BlockBuilder[T],
-) (_ *types.Header, lastSettled *blocks.Block, _ *worstcase.State, _ logging.Logger, _ error) {
+) (*startedBlock, error) {
+	hdr, err := builder.BuildHeader(parent.Header())
+	if err != nil {
+		return nil, err
+	}
+
 	log := b.log.With(
 		zap.Uint64("parent_height", parent.Height()),
 		zap.Stringer("parent_hash", parent.Hash()),
-	)
-	hdr, err := builder.BuildHeader(parent.Header())
-	if err != nil {
-		return nil, nil, nil, log, err
-	}
-
-	log = log.With(
 		zap.Uint64("block_time", hdr.Time),
 	)
 	if hdr.Root != (common.Hash{}) || hdr.GasLimit != 0 || hdr.BaseFee != nil || hdr.GasUsed != 0 {
@@ -188,9 +197,9 @@ func (b *blockBuilderG[T]) startBlock(
 		)
 	}
 
-	lastSettled, err = lastToSettle(b.hooks, hdr, parent, b.now(), log)
+	lastSettled, err := lastToSettle(b.hooks, hdr, parent, b.now(), log)
 	if err != nil {
-		return nil, nil, nil, log, err
+		return nil, err
 	}
 
 	log = log.With(
@@ -204,7 +213,7 @@ func (b *blockBuilderG[T]) startBlock(
 		log.Warn("Worst-case state not able to be created",
 			zap.Error(err),
 		)
-		return nil, nil, nil, log, err
+		return nil, err
 	}
 
 	unsettled := blocks.Range(lastSettled, parent)
@@ -217,7 +226,7 @@ func (b *blockBuilderG[T]) startBlock(
 			blockLog.Warn("Could not start historical worst-case calculation",
 				zap.Error(err),
 			)
-			return nil, nil, nil, log, fmt.Errorf("starting worst-case state for block %d: %v", block.Height(), err)
+			return nil, fmt.Errorf("starting worst-case state for block %d: %v", block.Height(), err)
 		}
 		for i, tx := range block.Transactions() {
 			if err := state.ApplyTx(tx); err != nil {
@@ -226,7 +235,7 @@ func (b *blockBuilderG[T]) startBlock(
 					zap.Stringer("tx_hash", tx.Hash()),
 					zap.Error(err),
 				)
-				return nil, nil, nil, log, fmt.Errorf("applying tx %#x in block %d to worst-case state: %v", tx.Hash(), block.Height(), err)
+				return nil, fmt.Errorf("applying tx %#x in block %d to worst-case state: %v", tx.Hash(), block.Height(), err)
 			}
 		}
 		ops, err := b.hooks.EndOfBlockOps(block.EthBlock())
@@ -234,7 +243,7 @@ func (b *blockBuilderG[T]) startBlock(
 			blockLog.Warn("Could not extract ops during historical worst-case calculation",
 				zap.Error(err),
 			)
-			return nil, nil, nil, log, fmt.Errorf("extracting ops of block %d to worst-case state: %v", block.Height(), err)
+			return nil, fmt.Errorf("extracting ops of block %d to worst-case state: %v", block.Height(), err)
 		}
 		for i, op := range ops {
 			if err := state.Apply(op); err != nil {
@@ -243,14 +252,14 @@ func (b *blockBuilderG[T]) startBlock(
 					zap.Stringer("op_id", op.ID),
 					zap.Error(err),
 				)
-				return nil, nil, nil, log, fmt.Errorf("applying op at end of block %d to worst-case state: %v", block.Height(), err)
+				return nil, fmt.Errorf("applying op at end of block %d to worst-case state: %v", block.Height(), err)
 			}
 		}
 		if _, err := state.FinishBlock(); err != nil {
 			blockLog.Warn("Could not finish historical worst-case calculation",
 				zap.Error(err),
 			)
-			return nil, nil, nil, log, fmt.Errorf("finishing worst-case state for block %d: %v", block.Height(), err)
+			return nil, fmt.Errorf("finishing worst-case state for block %d: %v", block.Height(), err)
 		}
 	}
 
@@ -265,12 +274,17 @@ func (b *blockBuilderG[T]) startBlock(
 		logTo("Could not start worst-case block calculation",
 			zap.Error(err),
 		)
-		return nil, nil, nil, log, fmt.Errorf("starting worst-case state for new block: %w", err)
+		return nil, fmt.Errorf("starting worst-case state for new block: %w", err)
 	}
 
 	hdr.GasLimit = state.GasLimit()
 	hdr.BaseFee = state.BaseFee().ToBig()
-	return hdr, lastSettled, state, log, nil
+	return &startedBlock{
+		hdr:         hdr,
+		lastSettled: lastSettled,
+		state:       state,
+		log:         log,
+	}, nil
 }
 
 // buildWithTxs implements the block-building logic shared by [blockBuilder.build]
@@ -290,10 +304,11 @@ func (b *blockBuilderG[T]) buildWithTxs(
 	builder hook.BlockBuilder[T],
 	blockByteBudget uint64,
 ) (*blocks.Block, error) {
-	hdr, lastSettled, state, log, err := b.startBlock(parent, builder)
+	start, err := b.startBlock(parent, builder)
 	if err != nil {
 		return nil, err
 	}
+	hdr, lastSettled, state, log := start.hdr, start.lastSettled, start.state, start.log
 
 	// Proposed transactions, if any, lead the block.
 	included, includedBytes := b.proposedTxs(ctx, external, hdr, state, blockByteBudget, log)
