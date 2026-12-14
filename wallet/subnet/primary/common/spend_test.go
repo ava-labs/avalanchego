@@ -19,6 +19,7 @@ func TestMatchOwners(t *testing.T) {
 		addr0 = ids.GenerateTestShortID()
 		addr1 = ids.GenerateTestShortID()
 		addr2 = ids.GenerateTestShortID()
+		addr3 = ids.GenerateTestShortID()
 	)
 
 	tests := []struct {
@@ -36,6 +37,16 @@ func TestMatchOwners(t *testing.T) {
 				Addrs:     []ids.ShortID{addr0, addr1, addr2},
 			},
 			addrs:    set.Of(addr0, addr2),
+			wantSigs: []uint32{0, 2},
+			wantOK:   true,
+		},
+		{
+			name: "more_matches_than_threshold",
+			owners: &secp256k1fx.OutputOwners{
+				Threshold: 2,
+				Addrs:     []ids.ShortID{addr0, addr1, addr2, addr3},
+			},
+			addrs:    set.Of(addr0, addr2, addr3),
 			wantSigs: []uint32{0, 2},
 			wantOK:   true,
 		},
