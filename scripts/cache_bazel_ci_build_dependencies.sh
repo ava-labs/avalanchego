@@ -21,11 +21,21 @@ source "${REPO_ROOT}/scripts/bazel_ci_dependency_list.sh"
 read -r -a startup_options <<<"${BAZEL_STARTUP_OPTIONS:-}"
 bazel_cmd=("${BAZEL:-bazelisk}" ${startup_options[@]+"${startup_options[@]}"})
 
+case "${1:-ci}" in
+  ci) dependency_targets=bazel_ci_dependency_targets ;;
+  image) dependency_targets=bazel_image_dependency_targets ;;
+  *) echo "Usage: $0 [ci|image]" >&2; exit 1 ;;
+esac
+
 while IFS= read -r target_set; do
   [[ -n "${target_set}" ]] || continue
   read -r -a target_args <<<"${target_set}"
   "${bazel_cmd[@]}" fetch "${target_args[@]}"
-done < <(bazel_ci_dependency_targets)
+done < <("${dependency_targets}")
+
+if [[ "${1:-ci}" == image ]]; then
+  exit 0
+fi
 
 # bazel-check-metadata also runs `bazel mod deps`. It has no target patterns,
 # but it must load every repository in the module graph with repository and

@@ -36,7 +36,7 @@ RUN --mount=type=secret,id=bazelrc,target=/workspace/.bazelrc.local,required=tru
     --mount=type=cache,id=${BAZEL_CACHE_NAMESPACE}-modules-${TARGETARCH},target=${BAZEL_GO_MOD_CACHE},sharing=locked \
     BAZEL=bazel \
     BAZEL_STARTUP_OPTIONS="--batch --output_base=/tmp/bazel-prepare-output" \
-    bash scripts/cache_bazel_ci_build_dependencies.sh && \
+    bash scripts/cache_bazel_ci_build_dependencies.sh image && \
     mkdir -p /prepared/repository /prepared/modules && \
     cp -a "${BAZEL_REPOSITORY_CACHE}/." /prepared/repository/ && \
     cp -a "${BAZEL_GO_MOD_CACHE}/." /prepared/modules/

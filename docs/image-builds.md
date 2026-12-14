@@ -74,10 +74,10 @@ changing the checkout's configuration. For the file's general behavior, see
 Outside CI, the Linux builder prepares dependencies with network access. Bazel
 repository rules fetch toolchains for the platform they run on, so preparation
 on a non-Linux host would fetch the wrong toolchains. CI instead supplies the
-caches prepared by `setup-bazel` on the Linux runner. Both paths use the same
-[CI dependency list](./bazel.md#checked-in-bazel-dependency-list) and supply
-read-only caches to compilation. The shared list fetches more dependencies than
-the image needs, but avoids maintaining a separate list.
+caches prepared by `setup-bazel` on the Linux runner. Local preparation fetches
+only the targets in `scripts/bazel_image_dependency_list.sh`; the broader
+[CI dependency list](./bazel.md#checked-in-bazel-dependency-list) includes those
+targets. Both paths supply read-only caches to compilation.
 
 Local preparation uses a fresh Bazel output tree so existing repositories and
 registry metadata cannot hide missing cache inputs. BuildKit retains dependency

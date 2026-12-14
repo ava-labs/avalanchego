@@ -325,9 +325,9 @@ jobs:
           diagnostic-groups: docker
       - id: install-nix
         uses: ./.github/actions/install-nix
-      # TODO(marun) Extend testing of robustness beyond deploying a suitable test environment
-      - name: Deploy kind with chaos mesh
-        run: ./scripts/run_task.sh test-robustness
+      - uses: ./.github/actions/setup-bazel
+      - name: Test topology on kind with Chaos Mesh
+        run: ./scripts/run_task.sh test-topology-kube-kind
       - name: Log Docker disk diagnostics
         if: ${{ failure() && steps.install-nix.outcome == 'success' }}
         run: ./scripts/run_task.sh log-ci-disk-state-docker
