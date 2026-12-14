@@ -228,7 +228,7 @@ func TestNewBlock(t *testing.T) {
 				},
 			),
 			extdata:         []byte{2},
-			wantExtDataHash: types.RLPHash([]byte{2}),
+			wantExtDataHash: common.HexToHash("0xf2ee15ea639b73fa3db9b34a245bdfa015c260c598b211bf05a1ecc4b3e3b4f2"),
 		},
 		{
 			name: "filled",
