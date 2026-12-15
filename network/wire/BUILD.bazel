@@ -6,14 +6,11 @@ go_library(
     srcs = [
         "message.canoto.go",
         "message.go",
-        "simplex.canoto.go",
-        "simplex.go",
-        "simplex_metadata.canoto.go",
-        "simplex_metadata.go",
     ],
     importpath = "github.com/ava-labs/avalanchego/network/wire",
     visibility = ["//visibility:public"],
     deps = [
+        "//graft/simplex/wire",
         "//ids",
         "//utils/constants",
         "//utils/crypto/bls",
@@ -23,10 +20,7 @@ go_library(
 
 go_test(
     name = "wire_test",
-    srcs = [
-        "roundtrip_test.go",
-        "simplex_metadata_test.go",
-    ],
+    srcs = ["roundtrip_test.go"],
     embed = [":wire"],
     deps = [
         "//proto/pb/p2p",

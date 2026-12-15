@@ -1,11 +1,21 @@
 // Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
+// Package wire defines the Simplex messages that are sent between nodes, and the
+// block metadata that Simplex signs and persists, as canoto structs.
+//
+// The p2p envelope in network/wire carries [Simplex] as one of its messages, so
+// this package follows the rules documented there. In particular, the encoding
+// must match the Simplex messages in proto/p2p/p2p.proto for as long as nodes
+// still speak protobuf, so field and reserved numbers must match it.
 package wire
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
-//go:generate go tool canoto $GOFILE
+//go:generate go run github.com/StephenButtolph/canoto/canoto $GOFILE
 
 // Simplex carries a Simplex consensus message for a chain, and at most one of
 // its message fields is set.
@@ -173,4 +183,13 @@ type QuorumRound struct {
 	Finalization      *QuorumCertificate `canoto:"pointer,4" json:",omitempty"`
 
 	canotoData canotoData_QuorumRound
+}
+
+func jsonString(m any) string {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return fmt.Sprintf("<unprintable %T: %v>", m, err)
+	}
+
+	return string(b)
 }

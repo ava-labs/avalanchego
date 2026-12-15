@@ -12,7 +12,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
 	wal "github.com/ava-labs/avalanchego/graft/simplex/wal"
-	"github.com/ava-labs/avalanchego/network/wire"
+	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 )
 

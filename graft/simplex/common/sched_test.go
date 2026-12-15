@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ava-labs/avalanchego/network/wire"
+	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 )
 

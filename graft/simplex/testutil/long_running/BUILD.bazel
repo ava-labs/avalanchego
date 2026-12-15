@@ -13,7 +13,7 @@ go_library(
         "//graft/simplex/common",
         "//graft/simplex/simplex",
         "//graft/simplex/testutil",
-        "//network/wire",
+        "//graft/simplex/wire",
         "@com_github_stretchr_testify//require",
     ],
 )

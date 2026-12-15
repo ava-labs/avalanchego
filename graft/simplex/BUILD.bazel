@@ -23,7 +23,7 @@ go_library(
         "//graft/simplex/nonvalidator",
         "//graft/simplex/simplex",
         "//graft/simplex/wal",
-        "//network/wire",
+        "//graft/simplex/wire",
         "@org_uber_go_zap//:zap",
     ],
 )
@@ -48,8 +48,8 @@ graft_go_test(
         "//graft/simplex/testutil",
         "//graft/simplex/testutil/ids",
         "//graft/simplex/wal",
+        "//graft/simplex/wire",
         "//ids",
-        "//network/wire",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_goleak//:goleak",
