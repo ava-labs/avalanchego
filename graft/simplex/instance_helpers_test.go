@@ -157,9 +157,12 @@ func (pc *testPlatformChain) GetCurrentHeight() uint64 {
 	return pc.currentHeight()
 }
 
-// WaitForProgress blocks until the context is cancelled or the P-chain height
-// has increased past pChainHeight.
+// WaitForProgress blocks until the context is cancelled, the P-chain height
+// has increased past [pChainHeight], or [testutil.DefaultTimeout] elapses.
 func (pc *testPlatformChain) WaitForProgress(ctx context.Context, pChainHeight uint64) error {
+	ctx, cancel := context.WithTimeout(ctx, testutil.DefaultTimeout)
+	defer cancel()
+
 	for {
 		pc.lock.Lock()
 		if pc.height > pChainHeight {
@@ -323,6 +326,7 @@ func (w *walCreator) containsNotarization(round uint64) bool {
 
 // highestQuorumSeq returns the highest sequence of a block notarized or finalized in any WAL
 // this creator handed out, or 0 if there is none.
+// It runs off the test goroutine, so it panics rather than fail the test on a corrupted WAL.
 func (w *walCreator) highestQuorumSeq() uint64 {
 	w.lock.Lock()
 	wals := append([]*testutil.TestWAL(nil), w.wals...)
@@ -331,16 +335,22 @@ func (w *walCreator) highestQuorumSeq() uint64 {
 	var highest uint64
 	for _, tw := range wals {
 		records, err := tw.ReadAll()
-		require.NoError(w.t, err)
+		if err != nil {
+			panic(fmt.Errorf("reading WAL: %w", err))
+		}
 		for _, record := range records {
 			switch binary.BigEndian.Uint16(record[:2]) {
 			case common.NotarizationRecordType:
 				_, vote, err := common.ParseNotarizationRecord(record)
-				require.NoError(w.t, err)
+				if err != nil {
+					panic(fmt.Errorf("parsing notarization record: %w", err))
+				}
 				highest = max(highest, vote.Seq)
 			case common.FinalizationRecordType:
 				finalization, err := common.FinalizationFromRecord(record, &testCryptoOps{})
-				require.NoError(w.t, err)
+				if err != nil {
+					panic(fmt.Errorf("parsing finalization record: %w", err))
+				}
 				highest = max(highest, finalization.Finalization.Seq)
 			}
 		}
@@ -857,8 +867,7 @@ func (n *network) addNodeWithConfig(id common.NodeID, cfg nodeConfig) *node {
 		for _, node := range n.nodes {
 			require.NotEqual(n.t, node.id, id)
 		}
-		// The first simplex block (the zero block) is built automatically on top of the ledger
-		// the network starts from, so the first block we ask for comes after it.
+		// The first node initializes the network's sequence.
 		if len(n.nodes) == 0 {
 			n.seq = storage.NumBlocks() + 1
 		}
