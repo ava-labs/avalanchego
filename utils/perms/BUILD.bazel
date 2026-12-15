@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "chmod.go",
         "create.go",
+        "open.go",
         "perms.go",
         "write_file.go",
     ],
