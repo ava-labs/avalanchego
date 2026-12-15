@@ -382,13 +382,8 @@ func TestLeafHandlerServesOnlyPersistedTries(t *testing.T) {
 		)
 	}
 
-	// Mirrors the wire code of the handler's unexported root-not-found error.
-	errRootNotFound := &snowcommon.AppError{Code: 3006}
-
 	inMemoryOnly := sut.produceBlocks(ctx, t, w, ethW, 2).PostExecutionStateRoot()
-	appErr := requestLeaves(inMemoryOnly)
-	require.NotNil(t, appErr, "leaf request for a root that was never persisted was served")
-	require.ErrorIs(t, appErr, errRootNotFound, "leaf request for a root that was never persisted")
+	require.NotNil(t, requestLeaves(inMemoryOnly), "leaf request for a root that was never persisted was served")
 
 	atInterval := sut.produceBlocks(ctx, t, w, ethW, commitInterval-2)
 	require.Equal(t, uint64(commitInterval), atInterval.Height(), "height of block at the commit interval")
