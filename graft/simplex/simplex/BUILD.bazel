@@ -15,7 +15,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//graft/simplex/common",
-        "//network/wire",
+        "//graft/simplex/wire",
         "//utils/constants",
         "@org_uber_go_zap//:zap",
     ],
@@ -47,8 +47,8 @@ graft_go_test(
         "//graft/simplex/testutil/ids",
         "//graft/simplex/testutil/long_running",
         "//graft/simplex/testutil/random_network",
+        "//graft/simplex/wire",
         "//ids",
-        "//network/wire",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_goleak//:goleak",
         "@org_uber_go_zap//:zap",

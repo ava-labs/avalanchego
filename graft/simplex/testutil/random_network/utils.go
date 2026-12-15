@@ -4,7 +4,7 @@
 package random_network
 
 import (
-	"github.com/ava-labs/avalanchego/network/wire"
+	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 )
 
 func NewProtocolMetadata(round, seq uint64, prev wire.Digest) wire.ProtocolMetadata {

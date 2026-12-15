@@ -9,7 +9,7 @@ import (
 	"slices"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/network/wire"
+	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"go.uber.org/zap"
 )
 

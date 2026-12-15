@@ -31,6 +31,8 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
+
+	simplexwire "github.com/ava-labs/avalanchego/graft/simplex/wire"
 )
 
 //go:generate go tool canoto --format-oneof-type={struct}Type --format-oneof-unset={struct}TypeUnset --format-oneof-field={struct}Type{field} $GOFILE
@@ -105,7 +107,7 @@ type Message struct {
 	AppError    *AppError    `canoto:"pointer,34,Message" json:",omitempty"`
 
 	// Simplex messages.
-	Simplex *Simplex `canoto:"pointer,36,Message" json:",omitempty"`
+	Simplex *simplexwire.Simplex `canoto:"pointer,36,Message" json:",omitempty"`
 
 	// Do not use field numbers 1 and 37, because p2p.proto reserves them.
 	canotoData canotoData_Message

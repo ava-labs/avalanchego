@@ -5,7 +5,7 @@ package simplex
 
 import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/network/wire"
+	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 )
