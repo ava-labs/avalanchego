@@ -56,10 +56,9 @@ func (w *Wallet) SendTx(
 	}
 
 	defer func() {
+		// Unsubscribe returns only after the subscription stops sending on
+		// headers, so closing headers is safe.
 		sub.Unsubscribe()
-
-		// wait for err chan to close before safely closing headers
-		<-sub.Err()
 		close(headers)
 	}()
 
