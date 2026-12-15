@@ -259,7 +259,7 @@ func TestGarbageCollectedWALAppendOutOfOrder(t *testing.T) {
 
 	// A small maxWALSize forces the stream across several WAL segments so ReadAll must stitch every segment back together.
 	creator, newWALCount := countingCreator(t)
-	walSize := 512
+	const walSize = 512
 	gcw, err := wal.NewGarbageCollectedWAL(nil, creator, &common.WALReader{}, walSize)
 	require.NoError(t, err)
 
