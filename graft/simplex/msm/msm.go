@@ -190,8 +190,6 @@ type Config struct {
 	GetValidatorSet ValidatorSetRetriever
 	// GetBlock retrieves a previously built or finalized block.
 	GetBlock BlockRetriever
-	// SignatureAggregatorCreator creates a new SignatureAggregator for aggregating validator signatures for epoch transitions.
-	SignatureAggregatorCreator common.SignatureAggregatorCreator
 	// SignatureVerifier verifies signatures from validators, such as their approvals for epoch transitions.
 	SignatureVerifier common.SignatureVerifier
 	// PChainProgressListener listens for changes in the P-chain height to trigger block building or epoch transitions.
@@ -1182,9 +1180,8 @@ func (sm *StateMachine) verifyCollectingApprovalsBlock(ctx context.Context, pare
 		return err
 	}
 
-	sigAggr := sm.SignatureAggregatorCreator(validators.Nodes())
 	approvals := set.BitsFromBytes(newApprovals.NodeIDs)
-	canSeal := sigAggr.IsQuorum(validators.SelectSubset(approvals))
+	canSeal := common.NewQuorumChecker(validators.Nodes()).IsQuorum(validators.SelectSubset(approvals))
 
 	if canSeal {
 		newSimplexEpochInfo, err = sm.computeSimplexEpochInfoForSealingBlock(newSimplexEpochInfo, parentEpoch)
@@ -1301,8 +1298,6 @@ func computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock *StateMachin
 
 func (sm *StateMachine) computeNewApprovals(parentBlock *StateMachineBlock, validators NodePKMappings, auxInfoDigest common.Digest) (*approvals, error) {
 	prevBlockNextPChainReferenceHeight := parentBlock.Metadata.SimplexEpochInfo.NextPChainReferenceHeight
-	sigAggr := sm.SignatureAggregatorCreator(validators.Nodes())
-
 	// We retrieve approvals that validators have sent us for the next epoch.
 	// These approvals are signed by validators of the next epoch.
 	// The store is nil until a transitioning block is indexed, which may happen after we build on it.
@@ -1334,7 +1329,7 @@ func (sm *StateMachine) computeNewApprovals(parentBlock *StateMachineBlock, vali
 	nextPChainHeight := prevBlockNextPChainReferenceHeight
 	prevNextEpochApprovals := parentBlock.Metadata.SimplexEpochInfo.NextEpochApprovals
 
-	newApprovals, err := computeNewApprovals(prevNextEpochApprovals, approvalsFromPeers, nextPChainHeight, auxInfoDigest, sigAggr, validators, sm.Logger)
+	newApprovals, err := computeNewApprovals(prevNextEpochApprovals, approvalsFromPeers, nextPChainHeight, auxInfoDigest, validators, sm.Logger)
 	if err != nil {
 		return nil, err
 	}
@@ -1714,7 +1709,6 @@ func computeNewApprovals(
 	approvalsFromPeers ValidatorSetApprovals,
 	pChainHeight uint64,
 	auxInfoDigest common.Digest,
-	sigAggr common.SignatureAggregator,
 	validators NodePKMappings,
 	logger common.Logger,
 ) (*approvals, error) {
@@ -1741,7 +1735,7 @@ func computeNewApprovals(
 
 	// we check if we have enough approvals to seal the epoch by computing the relative approval ratio,
 	// which is the ratio of the total weight of approving nodes divided by the total weight of all validators.
-	canSeal := sigAggr.IsQuorum(validators.SelectSubset(allApprovingNodes))
+	canSeal := common.NewQuorumChecker(validators.Nodes()).IsQuorum(validators.SelectSubset(allApprovingNodes))
 
 	return &approvals{
 		canSeal:    canSeal,

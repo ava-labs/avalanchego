@@ -20,13 +20,13 @@ func NewEmptyNotarizationRecord(emptyNotarization *EmptyNotarization) []byte {
 	return NewQuorumRecord(emptyNotarization.QC.Bytes(), emptyNotarization.Vote.Bytes(), EmptyNotarizationRecordType)
 }
 
-func EmptyNotarizationFromRecord(record []byte, qd QCDeserializer, nodes NodeIDs) (EmptyNotarization, error) {
+func EmptyNotarizationFromRecord(record []byte, qd QCDeserializer) (EmptyNotarization, error) {
 	qcBytes, emptyVote, err := ParseEmptyNotarizationRecord(record)
 	if err != nil {
 		return EmptyNotarization{}, err
 	}
 
-	qc, err := qd.DeserializeQuorumCertificate(qcBytes, nodes)
+	qc, err := qd.DeserializeQuorumCertificate(qcBytes)
 	if err != nil {
 		return EmptyNotarization{}, err
 	}
@@ -37,8 +37,9 @@ func EmptyNotarizationFromRecord(record []byte, qd QCDeserializer, nodes NodeIDs
 	}, nil
 }
 
-// NewNotarization builds a Notarization for a block described by [blockHeader] from [votesForCurrentRound].
-func NewNotarization(logger Logger, signatureAggregator SignatureAggregator, votesForCurrentRound map[NodeID]*Vote, blockHeader BlockHeader) (Notarization, error) {
+// NewNotarization builds a Notarization for a block described by [blockHeader] from [votesForCurrentRound],
+// which are cast by members of the validator set [nodes].
+func NewNotarization(logger Logger, signatureAggregator SignatureAggregator, nodes Nodes, votesForCurrentRound map[NodeID]*Vote, blockHeader BlockHeader) (Notarization, error) {
 	voteCount := len(votesForCurrentRound)
 	signatures := make([]Signature, 0, voteCount)
 	logger.Info("Collected Quorum of votes", zap.Uint64("round", blockHeader.Round), zap.Int("votes", voteCount))
@@ -68,7 +69,7 @@ func NewNotarization(logger Logger, signatureAggregator SignatureAggregator, vot
 	var notarization Notarization
 	var err error
 	notarization.Vote = *toBeSignedVote
-	notarization.QC, err = signatureAggregator.Aggregate(signatures)
+	notarization.QC, err = signatureAggregator.Aggregate(nodes, signatures)
 	if err != nil {
 		return Notarization{}, fmt.Errorf("could not aggregate signatures for notarization: %w", err)
 	}
@@ -76,8 +77,8 @@ func NewNotarization(logger Logger, signatureAggregator SignatureAggregator, vot
 	return notarization, nil
 }
 
-// NewFinalization builds a Finalization from [finalizeVotes].
-func NewFinalization(signatureAggregator SignatureAggregator, finalizeVotes []*FinalizeVote) (Finalization, error) {
+// NewFinalization builds a Finalization from [finalizeVotes], which are cast by members of the validator set [nodes].
+func NewFinalization(signatureAggregator SignatureAggregator, nodes Nodes, finalizeVotes []*FinalizeVote) (Finalization, error) {
 	voteCount := len(finalizeVotes)
 	if voteCount == 0 {
 		return Finalization{}, ErrorNoVotes
@@ -98,7 +99,7 @@ func NewFinalization(signatureAggregator SignatureAggregator, finalizeVotes []*F
 	var finalization Finalization
 	var err error
 	finalization.Finalization = finalizeVotes[0].Finalization
-	finalization.QC, err = signatureAggregator.Aggregate(signatures)
+	finalization.QC, err = signatureAggregator.Aggregate(nodes, signatures)
 	if err != nil {
 		return Finalization{}, fmt.Errorf("could not aggregate signatures for finalization: %w", err)
 	}

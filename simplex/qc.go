@@ -6,7 +6,6 @@ package simplex
 //go:generate go tool canoto $GOFILE
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"sync"
@@ -20,55 +19,72 @@ var (
 	_ common.QuorumCertificate = (*QC)(nil)
 	_ common.QCDeserializer    = (*QCDeserializer)(nil)
 
-	errFailedToParseQC       = errors.New("failed to parse quorum certificate")
-	errUnexpectedSigners     = errors.New("unexpected number/weight of signers in quorum certificate")
-	errInvalidPK             = errors.New("failed parsing public key")
-	errInvalidSignature      = errors.New("failed parsing signature")
-	errInvalidBitSet         = errors.New("bitset is invalid")
-	errFailedToFilterSigners = errors.New("failed to filter signers")
+	errFailedToParseQC      = errors.New("failed to parse quorum certificate")
+	errUnexpectedSigners    = errors.New("unexpected number/weight of signers in quorum certificate")
+	errInvalidPK            = errors.New("failed parsing public key")
+	errInvalidSignature     = errors.New("failed parsing signature")
+	errSignersNotIncreasing = errors.New("signers of quorum certificate are not in strictly increasing order")
 )
 
 // QC represents a quorum certificate in the Simplex consensus protocol.
+//
+// A QC lists its signers explicitly, so it can be parsed without knowing the validator set it was created by.
+// The validator set is only needed to verify it.
 type QC struct {
 	chainID   ids.ID
 	networkID uint32
 
-	signerMask set.Bits
+	// signers and signatures are parallel: signatures[i] was produced by signers[i].
 	signers    common.NodeIDs
+	signatures []EncodedSignature
 
 	serializedQC []byte
 }
 
-// CanotoQC is the Canoto representation of a quorum certificate
+// canotoQC is the Canoto representation of a quorum certificate.
 type canotoQC struct {
-	Signatures []EncodedSignature `canoto:"repeated value,1"`
-	Signers    []byte             `canoto:"bytes,2"`
+	// Signatures are sorted by their signers in strictly increasing order,
+	// which makes the encoding canonical and rules out duplicate signers.
+	Signatures []canotoQCSignature `canoto:"repeated value,1"`
 
 	canotoData canotoData_canotoQC
 }
 
+// canotoQCSignature is a signature in a quorum certificate, along with the node that produced it.
+type canotoQCSignature struct {
+	SignerShortID ids.ShortID      `canoto:"fixed bytes,1"`
+	SignerLongID  [32]byte         `canoto:"fixed bytes,2"`
+	Signature     EncodedSignature `canoto:"value,3"`
+
+	canotoData canotoData_canotoQCSignature
+}
+
+// newQC creates a quorum certificate from [signers] and their [signatures].
+// The signers must be in strictly increasing order.
 func newQC(
 	networkID uint32,
 	chainID ids.ID,
 	signers common.NodeIDs,
-	signerMask set.Bits,
-	sigs []EncodedSignature,
+	signatures []EncodedSignature,
 ) *QC {
-	qc := &QC{
-		networkID:  networkID,
-		chainID:    chainID,
-		signers:    signers,
-		signerMask: signerMask,
-	}
-
 	serializedQC := canotoQC{
-		Signatures: sigs,
-		Signers:    signerMask.Bytes(),
+		Signatures: make([]canotoQCSignature, len(signers)),
+	}
+	for i, signer := range signers {
+		serializedQC.Signatures[i] = canotoQCSignature{
+			SignerShortID: signer.ShortID,
+			SignerLongID:  signer.LongID,
+			Signature:     signatures[i],
+		}
 	}
 
-	qc.serializedQC = serializedQC.MarshalCanoto()
-
-	return qc
+	return &QC{
+		networkID:    networkID,
+		chainID:      chainID,
+		signers:      signers,
+		signatures:   signatures,
+		serializedQC: serializedQC.MarshalCanoto(),
+	}
 }
 
 // Signers returns the list of signers for the quorum certificate.
@@ -86,30 +102,17 @@ func (qc *QC) Size() int {
 	return len(qc.serializedQC)
 }
 
-// Verify checks if the quorum certificate is valid by verifying the aggregated signature against the signers' public keys.
+// Verify checks that the signers of the quorum certificate are members of [nodes] that form a quorum,
+// and that each of their signatures over [msg] is valid.
 func (qc *QC) Verify(msg []byte, nodes common.Nodes) error {
-	signers, err := nodesFromBitmask(qc.signerMask, nodes.NodeIDs())
-	if err != nil {
-		return fmt.Errorf("%w: %w", errInvalidBitSet, err)
-	}
-
-	var serializedQC canotoQC
-	if err := serializedQC.UnmarshalCanoto(qc.serializedQC); err != nil {
-		return fmt.Errorf("%w: %w", errFailedToParseQC, err)
-	}
-
-	nodesByNodeID, err := verifySignersFormQuorum(signers, nodes)
+	nodesByNodeID, err := verifySignersFormQuorum(qc.signers, nodes)
 	if err != nil {
 		return err
 	}
 
-	if len(serializedQC.Signatures) != len(signers) {
-		return fmt.Errorf("%w: expected %d signatures but got %d", errUnexpectedSigners, len(signers), len(serializedQC.Signatures))
-	}
-
 	message2Verify := encodeMessageToSign(msg, qc.chainID, qc.networkID)
 
-	verificationTasks, err := allocateVerificationTasks(signers, serializedQC.Signatures, nodesByNodeID)
+	verificationTasks, err := allocateVerificationTasks(qc.signers, qc.signatures, nodesByNodeID)
 	if err != nil {
 		return err
 	}
@@ -144,21 +147,19 @@ func runVerificationTasks(verificationTasks []func([]byte) error, message2Verify
 // verifySignersFormQuorum ensures that the signers are in the membership set and that their total weight
 // meets the quorum threshold. It returns the nodes indexed by their node IDs.
 func verifySignersFormQuorum(signers common.NodeIDs, nodes common.Nodes) (map[common.NodeID]common.Node, error) {
-	totalWeight := sumWeights(nodes)
-	quorumWeight := common.Quorum(totalWeight)
-
 	nodesByNodeID := nodesByNodeID(nodes)
 
-	// Ensure that the signers are in the membership set and calculate their total weight.
-	weightOfSigners, err := computeWeightOfSigners(signers, nodesByNodeID)
-	if err != nil {
-		return nil, err
+	// Ensure that the signers are in the membership set.
+	for _, signer := range signers {
+		if _, exists := nodesByNodeID[signer]; !exists {
+			return nil, fmt.Errorf("%w: %s", errSignerNotFound, signer)
+		}
 	}
 
-	stakeOrNodes := stakeOrNodes(nodes, totalWeight)
-
-	if weightOfSigners < quorumWeight {
-		return nil, fmt.Errorf("%w: expected signatures from %d %s but got %d out of %d", errUnexpectedSigners, quorumWeight, stakeOrNodes, weightOfSigners, totalWeight)
+	quorum := common.NewQuorumChecker(nodes)
+	if !quorum.IsQuorum(signers) {
+		return nil, fmt.Errorf("%w: signers carry weight %d out of %d, which is not a quorum",
+			errUnexpectedSigners, quorum.WeightOf(signers), quorum.TotalWeight())
 	}
 
 	return nodesByNodeID, nil
@@ -201,27 +202,6 @@ func allocateVerificationTasks(
 	return verificationTasks, nil
 }
 
-func computeWeightOfSigners(signers common.NodeIDs, nodesByNodeID map[common.NodeID]common.Node) (uint64, error) {
-	var weightOfSigners uint64
-	for _, signer := range signers {
-		node, exists := nodesByNodeID[signer]
-		if !exists {
-			return 0, fmt.Errorf("%w: %s", errSignerNotFound, signer)
-		}
-		weightOfSigners += node.Weight
-	}
-	return weightOfSigners, nil
-}
-
-func stakeOrNodes(nodes common.Nodes, totalWeight uint64) string {
-	stakeOrNodes := "nodes"
-
-	if uint64(len(nodes)) < totalWeight {
-		stakeOrNodes = "stake"
-	}
-	return stakeOrNodes
-}
-
 func nodesByNodeID(nodes common.Nodes) map[common.NodeID]common.Node {
 	nodesByNodeID := make(map[common.NodeID]common.Node, len(nodes))
 	for _, node := range nodes {
@@ -233,90 +213,31 @@ func nodesByNodeID(nodes common.Nodes) map[common.NodeID]common.Node {
 type QCDeserializer struct {
 	networkID uint32
 	chainID   ids.ID
-	// nodes is the sorted validator set that deserialize *temporarily* decodes signer bitmasks against.
-	// It is used by the paths that have no epoch of their own (p2p inbound and storage).
-	// This will be removed later.
-	nodes common.NodeIDs
-}
-
-// deserialize deserializes a quorum certificate against the deserializer's own validator set.
-func (d *QCDeserializer) deserialize(qcBytes []byte) (common.QuorumCertificate, error) {
-	return d.DeserializeQuorumCertificate(qcBytes, d.nodes)
 }
 
 // DeserializeQuorumCertificate deserializes a quorum certificate from bytes.
-func (d *QCDeserializer) DeserializeQuorumCertificate(qcBytes []byte, nodes common.NodeIDs) (common.QuorumCertificate, error) {
+// It does not verify the quorum certificate: see [QC.Verify].
+func (d *QCDeserializer) DeserializeQuorumCertificate(qcBytes []byte) (common.QuorumCertificate, error) {
 	var canotoQC canotoQC
 	if err := canotoQC.UnmarshalCanoto(qcBytes); err != nil {
 		return nil, fmt.Errorf("%w: %w", errFailedToParseQC, err)
 	}
 
-	signerIndices := set.BitsFromBytes(canotoQC.Signers)
-
-	// Check the encoding of the bitmask is canonical.
-	if !bytes.Equal(signerIndices.Bytes(), canotoQC.Signers) {
-		return nil, errInvalidBitSet
-	}
-
-	signers, err := nodesFromBitmask(signerIndices, nodes)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errFailedToFilterSigners, err)
-	}
-
-	return newQC(d.networkID, d.chainID, signers, signerIndices, canotoQC.Signatures), nil
-}
-
-// nodesFromBitmask returns the nodeIDs in nodeIDs whose
-// bit is set to 1 in indices.
-//
-// Returns an error if indices references an unknown node.
-func nodesFromBitmask(
-	bitmask set.Bits,
-	nodeIDs common.NodeIDs,
-) (common.NodeIDs, error) {
-	// Verify that all alleged signers exist
-	if bitmask.BitLen() > len(nodeIDs) {
-		return nil, fmt.Errorf(
-			"%w: highest signer index (%d) >= number of validators (%d)",
-			errNodeNotFound,
-			bitmask.BitLen()-1, // -1 to convert from length to index
-			len(nodeIDs),
-		)
-	}
-
-	result := make(common.NodeIDs, 0, len(nodeIDs))
-	for i, nodeID := range nodeIDs {
-		if !bitmask.Contains(i) {
-			continue
+	signers := make(common.NodeIDs, len(canotoQC.Signatures))
+	signatures := make([]EncodedSignature, len(canotoQC.Signatures))
+	for i, signature := range canotoQC.Signatures {
+		signers[i] = common.NodeID{
+			ShortID: signature.SignerShortID,
+			LongID:  signature.SignerLongID,
 		}
+		signatures[i] = signature.Signature
 
-		result = append(result, nodeID)
+		if i > 0 && signers[i-1].Compare(signers[i]) >= 0 {
+			return nil, fmt.Errorf("%w: %s is not after %s", errSignersNotIncreasing, signers[i], signers[i-1])
+		}
 	}
-	return result, nil
-}
 
-func sumWeights(nodes []common.Node) uint64 {
-	var sum uint64
-	for _, node := range nodes {
-		sum += node.Weight
-	}
-	return sum
-}
-
-func nodeIDsToWeights(nodes []common.Node) map[common.NodeID]uint64 {
-	res := make(map[common.NodeID]uint64, len(nodes))
-	for _, node := range nodes {
-		res[node.Id] = node.Weight
-	}
-	return res
-}
-
-func nodeIDsToIndex(nodes []common.Node) map[common.NodeID]int {
-	res := make(map[common.NodeID]int, len(nodes))
-	for i, node := range nodes {
-		res[node.Id] = i
-	}
-	return res
+	return newQC(d.networkID, d.chainID, signers, signatures), nil
 }
 
 // deduplicateSignatures returns the signatures with at most one signature per signer,

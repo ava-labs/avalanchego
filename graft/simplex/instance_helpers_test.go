@@ -219,11 +219,11 @@ func (c *testCryptoOps) VerifySignature(message []byte, signature common.Signatu
 	return nil
 }
 
-func (c *testCryptoOps) CreateSignatureAggregator(nodes []common.Node) common.SignatureAggregator {
-	return &testutil.TestSignatureAggregator{N: len(nodes)}
+func (*testCryptoOps) Aggregate(nodes common.Nodes, signatures []common.Signature) (common.QuorumCertificate, error) {
+	return (&testutil.TestSignatureAggregator{}).Aggregate(nodes, signatures)
 }
 
-func (c *testCryptoOps) DeserializeQuorumCertificate(bytes []byte, _ common.NodeIDs) (common.QuorumCertificate, error) {
+func (c *testCryptoOps) DeserializeQuorumCertificate(bytes []byte) (common.QuorumCertificate, error) {
 	qc, err := testutil.DeserializeTestQC(bytes)
 	if err != nil {
 		return nil, err

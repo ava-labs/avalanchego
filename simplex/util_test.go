@@ -136,8 +136,8 @@ func newTestBlock(config newBlockConfig) *Block {
 	return block
 }
 
-// testValidators returns the validator set of the config, sorted the way the epoch sorts it,
-// so that signer bitmask indices line up with the aggregator and the deserializer.
+// testValidators returns the validator set of the config, sorted by node ID the way the epoch sorts it,
+// which is also the order in which a quorum certificate lists its signers.
 func testValidators(config *Config) common.Nodes {
 	nodes := make(common.Nodes, 0, len(config.Params.InitialValidators))
 	for _, vd := range config.Params.InitialValidators {
@@ -151,15 +151,14 @@ func testValidators(config *Config) common.Nodes {
 	return nodes
 }
 
-func newTestSignatureAggregator(config *Config) *SignatureAggregator {
-	return newSignatureAggregator(config.Ctx.NetworkID, config.Ctx.ChainID, testValidators(config))
+func newTestSignatureAggregator(config *Config) *signatureAggregator {
+	return newSignatureAggregator(config.Ctx.NetworkID, config.Ctx.ChainID)
 }
 
 func newTestQCDeserializer(config *Config) *QCDeserializer {
 	return &QCDeserializer{
 		networkID: config.Ctx.NetworkID,
 		chainID:   config.Ctx.ChainID,
-		nodes:     testValidators(config).NodeIDs(),
 	}
 }
 
@@ -321,7 +320,7 @@ func newTestFinalization(t *testing.T, configs []*Config, bh common.BlockHeader)
 
 	sigAgg := newTestSignatureAggregator(configs[0])
 
-	finalization, err := common.NewFinalization(sigAgg, finalizedVotes)
+	finalization, err := common.NewFinalization(sigAgg, testValidators(configs[0]), finalizedVotes)
 	require.NoError(t, err)
 	return finalization
 }

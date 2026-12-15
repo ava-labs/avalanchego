@@ -324,7 +324,7 @@ func quorumCertificateFromP2P(qcBytes []byte, qcDeserializer *QCDeserializer) (c
 		return nil, errNilField
 	}
 
-	simplexQC, err := qcDeserializer.deserialize(qcBytes)
+	simplexQC, err := qcDeserializer.DeserializeQuorumCertificate(qcBytes)
 	if err != nil {
 		return nil, err
 	}

@@ -24,27 +24,15 @@ func TestPoS(t *testing.T) {
 
 	nodes := ShortIDs(4)
 
-	posSigAggregatorCreator := func(_ []common.Node) common.SignatureAggregator {
-		return &testutil.TestSignatureAggregator{
-			IsQuorumFunc: func(signatures []common.NodeID) bool {
-				var totalWeight uint64
-				for _, signer := range signatures {
-					totalWeight += weights[int(signer.ShortID[0])]
-				}
-				return totalWeight > 6
-			},
-			AboveByzantineThresholdFunc: func(signatures []common.NodeID) bool {
-				var totalWeight uint64
-				for _, signer := range signatures {
-					totalWeight += weights[int(signer.ShortID[0])]
-				}
-				return totalWeight > 3
-			},
-		}
-	}
-	testConf := &testutil.TestNodeConfig{SigAggregatorCreator: posSigAggregatorCreator, ReplicationEnabled: true}
+	testConf := &testutil.TestNodeConfig{ReplicationEnabled: true}
 
 	net := testutil.NewControlledNetwork(t, nodes)
+	nodeWeights := make(map[common.NodeID]uint64, len(nodes))
+	for _, node := range nodes {
+		nodeWeights[node] = weights[int(node.ShortID[0])]
+	}
+	// The total weight is 10, so a quorum needs a weight of 7, and exceeding the Byzantine threshold needs a weight of 4.
+	net.SetNodeWeights(nodeWeights)
 	testutil.NewControlledSimplexNode(t, nodes[0], net, testConf)
 	testutil.NewControlledSimplexNode(t, nodes[1], net, testConf)
 	testutil.NewControlledSimplexNode(t, nodes[2], net, testConf)

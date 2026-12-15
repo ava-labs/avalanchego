@@ -816,7 +816,7 @@ func buildQCWithBytes(t testing.TB, configs []*Config, msg []byte) []byte {
 
 	agg := newTestSignatureAggregator(configs[0])
 
-	qc, err := agg.Aggregate(sigs)
+	qc, err := agg.Aggregate(testValidators(configs[0]), sigs)
 	require.NoError(t, err)
 	return qc.Bytes()
 }

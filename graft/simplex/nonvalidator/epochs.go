@@ -21,13 +21,13 @@ type epochMetadata struct {
 	nodes                common.Nodes
 	eligibleSigners      map[common.NodeID][]byte
 	epoch                uint64
-	signatureAggregator  common.SignatureAggregator
+	quorum               *common.QuorumChecker
 	prevSealingBlockHash common.Digest
 }
 
 type epochs map[uint64]*epochMetadata
 
-func newEpochMetadata(epoch uint64, sealingMetadata *common.SealingBlockInfo, sigCreator common.SignatureAggregatorCreator) *epochMetadata {
+func newEpochMetadata(epoch uint64, sealingMetadata *common.SealingBlockInfo) *epochMetadata {
 	if sealingMetadata == nil {
 		return nil
 	}
@@ -46,14 +46,14 @@ func newEpochMetadata(epoch uint64, sealingMetadata *common.SealingBlockInfo, si
 		nodes:                nodes,
 		eligibleSigners:      lookup,
 		epoch:                epoch,
-		signatureAggregator:  sigCreator(nodes),
+		quorum:               common.NewQuorumChecker(nodes),
 		prevSealingBlockHash: sealingMetadata.PrevSealingBlockHash,
 	}
 }
 
 // newEpochs creates a mapping of epoch numbers -> epoch metadata. The epoch metadata is used for verifying
 // blocks and finalizations, and should only contain epochMetadata that we have validated.
-func newEpochs(storage common.Storage, sigAggCreator common.SignatureAggregatorCreator) (epochs, error) {
+func newEpochs(storage common.Storage) (epochs, error) {
 	lastBlockHeight := storage.NumBlocks()
 	if lastBlockHeight == 0 {
 		return nil, errNoGenesis
@@ -84,7 +84,7 @@ func newEpochs(storage common.Storage, sigAggCreator common.SignatureAggregatorC
 		sealingBlock = lastBlock
 	}
 
-	lastAcceptedEpoch := newEpochMetadata(sealingBlock.BlockHeader().Seq, sealingBlock.SealingBlockInfo(), sigAggCreator)
+	lastAcceptedEpoch := newEpochMetadata(sealingBlock.BlockHeader().Seq, sealingBlock.SealingBlockInfo())
 	epochs[lastAcceptedEpoch.epoch] = lastAcceptedEpoch
 	return epochs, nil
 }
@@ -152,9 +152,6 @@ type epochDigestCounter struct {
 
 	// latestValidatorSetRetriever is used to calculate the threshold of votes needed to validate an epoch
 	latestValidatorSetRetriever LatestValidatorSetRetriever
-
-	// signatureAggregatorCreator is used to create a signature aggregator to determine if we have a threshold of votes for an epoch
-	signatureAggregatorCreator common.SignatureAggregatorCreator
 }
 
 type sealingBlockResponse struct {
@@ -162,12 +159,11 @@ type sealingBlockResponse struct {
 	digest common.Digest
 }
 
-func newEpochReplicator(logger common.Logger, validatorSetRetriever LatestValidatorSetRetriever, sac common.SignatureAggregatorCreator) *epochDigestCounter {
+func newEpochReplicator(logger common.Logger, validatorSetRetriever LatestValidatorSetRetriever) *epochDigestCounter {
 	return &epochDigestCounter{
 		sealingBlockResponses:       make(map[common.NodeID]sealingBlockResponse),
 		logger:                      logger,
 		latestValidatorSetRetriever: validatorSetRetriever,
-		signatureAggregatorCreator:  sac,
 	}
 }
 
@@ -203,8 +199,6 @@ func (e *epochDigestCounter) maybeObserveThresholdResponses(sealingBlockInfo *co
 		nodesByID[node.Id] = node
 	}
 
-	signatureAggregator := e.signatureAggregatorCreator(validators)
-
 	for from, other := range e.sealingBlockResponses {
 		if other != response {
 			continue
@@ -219,7 +213,7 @@ func (e *epochDigestCounter) maybeObserveThresholdResponses(sealingBlockInfo *co
 		nodes = append(nodes, node.Id)
 	}
 
-	if signatureAggregator.AboveByzantineThreshold(nodes) {
+	if common.NewQuorumChecker(validators).AboveByzantineThreshold(nodes) {
 		e.logger.Info("We received enough messages to validate a higher epoch",
 			zap.Stringer("EpochInfo", sealingBlockInfo),
 			zap.Stringer("nodes", nodes),

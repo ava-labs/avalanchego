@@ -186,7 +186,7 @@ func (i *Instance) startValidator(validators common.Nodes) error {
 	}
 
 	// set the future epoch listener
-	i.futureEpochMessageListener = nonvalidator.NewFutureEpochListener(i.Config.Logger, i.Config.Sender, epoch.Epoch, i.latestValidatorSet, epochConfig.SignatureAggregatorCreator, i.onHigherSealingBlock)
+	i.futureEpochMessageListener = nonvalidator.NewFutureEpochListener(i.Config.Logger, i.Config.Sender, epoch.Epoch, i.latestValidatorSet, i.onHigherSealingBlock)
 	return nil
 }
 
@@ -245,7 +245,6 @@ func (i *Instance) createNonValidatorConfig(epochsReplicated bool) (nonvalidator
 		Comm:                       comm,
 		Logger:                     i.Config.Logger,
 		StartTime:                  time.Now(),
-		SignatureAggregatorCreator: i.Config.CryptoOps.CreateSignatureAggregator,
 		MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 		TransitionToValidator:      i.notifyEpochChange,
 		EpochsReplicated:           epochsReplicated,
@@ -578,7 +577,6 @@ func (i *Instance) createEpochConfig(validators common.Nodes) (*epochConfig, err
 		Signer:                          i.Config.CryptoOps,
 		GenesisValidatorSet:             i.Config.PlatformChain.GenesisValidatorSet(),
 		LastNonSimplexBlockPChainHeight: i.Config.PlatformChain.LastNonSimplexBlockPChainHeight(),
-		SignatureAggregatorCreator:      i.Config.CryptoOps.CreateSignatureAggregator,
 		BlockBuilder:                    i.Config.VM,
 		LastNonSimplexInnerBlock:        i.Config.LastNonSimplexInnerBlock,
 		GetPChainHeightForProposing:     i.Config.PlatformChain.GetMinimumHeight,
@@ -647,7 +645,7 @@ func (i *Instance) createEpochConfig(validators common.Nodes) (*epochConfig, err
 		RandomSource:               source, // Seed the random source from crypto/rand
 		WAL:                        i.wal,
 		Logger:                     i.Config.Logger,
-		SignatureAggregatorCreator: i.Config.CryptoOps.CreateSignatureAggregator,
+		SignatureAggregator:        i.Config.CryptoOps,
 		QCDeserializer:             i.Config.CryptoOps,
 		Signer:                     i.Config.CryptoOps,
 		Verifier:                   i.Config.CryptoOps,

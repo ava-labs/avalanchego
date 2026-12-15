@@ -442,7 +442,7 @@ func TestReplicationRequestSeqsAndRoundsTruncated(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, wal.Append(br))
 
-		notarization, err := testutil.NewNotarization(conf.Logger, &testutil.TestSignatureAggregator{N: len(nodes)}, data.VerifiedBlock, nodes[:quorom])
+		notarization, err := testutil.NewNotarization(conf.Logger, &testutil.TestSignatureAggregator{}, data.VerifiedBlock, nodes[:quorom])
 		require.NoError(t, err)
 		require.NoError(t, wal.Append(common.NewQuorumRecord(notarization.QC.Bytes(), notarization.Vote.Bytes(), common.NotarizationRecordType)))
 
@@ -641,7 +641,7 @@ func TestReplicationRequestSizeLimitedBothLatest(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, wal.Append(br))
 	notarization, err := testutil.NewNotarization(conf.Logger,
-		&testutil.TestSignatureAggregator{N: len(nodes)},
+		&testutil.TestSignatureAggregator{},
 		notarizedBlock, nodes[:common.Quorum(len(nodes))])
 	require.NoError(t, err)
 	require.NoError(t, wal.Append(common.NewQuorumRecord(notarization.QC.Bytes(),

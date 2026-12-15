@@ -26,6 +26,8 @@ func NewEmptyNotarization(nodes []common.NodeID, round uint64) *common.EmptyNota
 	}
 }
 
+// NewNotarization creates a notarization of [block] signed by [ids].
+// No validator set is passed to [signatureAggregator], so it must not need one, as is the case for TestSignatureAggregator.
 func NewNotarization(logger common.Logger, signatureAggregator common.SignatureAggregator, block common.VerifiedBlock, ids []common.NodeID) (common.Notarization, error) {
 	votesForCurrentRound := make(map[common.NodeID]*common.Vote)
 	for _, id := range ids {
@@ -37,7 +39,7 @@ func NewNotarization(logger common.Logger, signatureAggregator common.SignatureA
 		votesForCurrentRound[id] = vote
 	}
 
-	notarization, err := common.NewNotarization(logger, signatureAggregator, votesForCurrentRound, block.BlockHeader())
+	notarization, err := common.NewNotarization(logger, signatureAggregator, nil, votesForCurrentRound, block.BlockHeader())
 	return notarization, err
 }
 
@@ -51,14 +53,15 @@ func NewNotarizationRecord(logger common.Logger, signatureAggregator common.Sign
 	return record, nil
 }
 
-// creates a new finalization
+// NewFinalizationRecord creates a finalization of [block] signed by [ids], along with its record.
+// No validator set is passed to [signatureAggregator], so it must not need one, as is the case for TestSignatureAggregator.
 func NewFinalizationRecord(t *testing.T, signatureAggregator common.SignatureAggregator, block common.VerifiedBlock, ids []common.NodeID) (common.Finalization, []byte) {
 	finalizations := make([]*common.FinalizeVote, len(ids))
 	for i, id := range ids {
 		finalizations[i] = NewTestFinalizeVote(t, block, id)
 	}
 
-	finalization, err := common.NewFinalization(signatureAggregator, finalizations)
+	finalization, err := common.NewFinalization(signatureAggregator, nil, finalizations)
 	require.NoError(t, err)
 
 	record := common.NewQuorumRecord(finalization.QC.Bytes(), finalization.Finalization.Bytes(), common.FinalizationRecordType)

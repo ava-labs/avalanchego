@@ -33,6 +33,17 @@ func NewBasicInMemoryNetwork(t *testing.T, nodes common.NodeIDs) *BasicInMemoryN
 	}
 }
 
+// SetNodeWeights overrides the weights of the nodes in the network.
+// Nodes missing from [weights] keep their weight.
+// It must be called before any instance is added to the network.
+func (n *BasicInMemoryNetwork) SetNodeWeights(weights map[common.NodeID]uint64) {
+	for i := range n.nodeWeights {
+		if weight, ok := weights[n.nodeWeights[i].Id]; ok {
+			n.nodeWeights[i].Weight = weight
+		}
+	}
+}
+
 type TestNetworkCommunication interface {
 	common.Communication
 	SetFilter(filter MessageFilter)

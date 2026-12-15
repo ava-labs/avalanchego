@@ -143,42 +143,6 @@ func (sv *signatureVerifier) VerifySignature(message []byte, signature common.Si
 	return nil
 }
 
-type signatureAggregator struct {
-	weightByNodeID map[common.NodeID]uint64
-	totalWeight    uint64
-}
-
-func (sv *signatureAggregator) Aggregate([]common.Signature) (common.QuorumCertificate, error) {
-	panic("unused in tests")
-}
-
-func (sv *signatureAggregator) IsQuorum(signers []common.NodeID) bool {
-	var sum uint64
-	for _, signer := range signers {
-		sum += sv.weightByNodeID[signer]
-	}
-	return sum*3 > sv.totalWeight*2
-}
-
-func (sv *signatureAggregator) AboveByzantineThreshold(signers []common.NodeID) bool {
-	var sum uint64
-	for _, signer := range signers {
-		sum += sv.weightByNodeID[signer]
-	}
-	return sum >= (sv.totalWeight/3)+1
-}
-
-func newSignatureAggregatorCreator() common.SignatureAggregatorCreator {
-	return func(weights []common.Node) common.SignatureAggregator {
-		s := &signatureAggregator{weightByNodeID: make(map[common.NodeID]uint64, len(weights))}
-		for _, nw := range weights {
-			s.weightByNodeID[nw.Id] = nw.Weight
-			s.totalWeight += nw.Weight
-		}
-		return s
-	}
-}
-
 type noOpPChainListener struct{}
 
 func (n *noOpPChainListener) WaitForProgress(ctx context.Context, _ uint64) error {
@@ -359,7 +323,6 @@ func newStateMachineWithLogger(tb testing.TB, logger common.Logger) (*StateMachi
 		GetBlock:                        testConfig.blockStore.getBlock,
 		MaxBlockBuildingWaitTime:        time.Second,
 		SignatureVerifier:               &testConfig.signatureVerifier,
-		SignatureAggregatorCreator:      newSignatureAggregatorCreator(),
 		BlockBuilder:                    &testConfig.blockBuilder,
 		GetPChainHeightForProposing: func() uint64 {
 			return 100
@@ -401,21 +364,6 @@ func newStateMachineWithLogger(tb testing.TB, logger common.Logger) (*StateMachi
 	require.NoError(tb, err)
 
 	return sm, &testConfig
-}
-
-// concatAggregator concatenates signatures for easy verification in tests.
-type concatAggregator struct{}
-
-func (concatAggregator) Aggregate([]common.Signature) (common.QuorumCertificate, error) {
-	panic("unused in tests")
-}
-
-func (concatAggregator) IsQuorum([]common.NodeID) bool {
-	return false
-}
-
-func (concatAggregator) AboveByzantineThreshold([]common.NodeID) bool {
-	return false
 }
 
 type noopTestAuxInfoApp struct {

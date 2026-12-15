@@ -6,7 +6,6 @@ package simplex
 //go:generate go tool canoto $GOFILE
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,7 +13,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
-	"github.com/ava-labs/avalanchego/utils/set"
 )
 
 var (
@@ -27,7 +25,7 @@ var (
 var (
 	_ common.Signer              = (*Signer)(nil)
 	_ common.SignatureVerifier   = (*Verifier)(nil)
-	_ common.SignatureAggregator = (*SignatureAggregator)(nil)
+	_ common.SignatureAggregator = (*signatureAggregator)(nil)
 )
 
 type KeyType uint8
@@ -170,129 +168,66 @@ func verifyBLSSignature(message []byte, encodedPK EncodedPublicKey, encodedSig E
 	return nil
 }
 
-// SignatureAggregator aggregates signatures into a quorum certificate.
-type SignatureAggregator struct {
-	networkID        uint32
-	chainID          ids.ID
-	nodes            []common.Node
-	nodeIDsToWeights map[common.NodeID]uint64
-	nodeIDToIndex    map[common.NodeID]int
-	quorumWeight     uint64
-	totalWeight      uint64
+// signatureAggregator aggregates signatures into a quorum certificate.
+// It only packages signatures: whether the signers form a quorum is decided by the caller.
+type signatureAggregator struct {
+	networkID uint32
+	chainID   ids.ID
 }
 
-func newSignatureAggregator(networkID uint32, chainID ids.ID, nodes []common.Node) *SignatureAggregator {
-	totalWeight := sumWeights(nodes)
-	quorumWeight := common.Quorum(totalWeight)
-	return &SignatureAggregator{
-		networkID:        networkID,
-		chainID:          chainID,
-		nodes:            nodes,
-		quorumWeight:     quorumWeight,
-		totalWeight:      totalWeight,
-		nodeIDsToWeights: nodeIDsToWeights(nodes),
-		nodeIDToIndex:    nodeIDsToIndex(nodes),
+func newSignatureAggregator(networkID uint32, chainID ids.ID) *signatureAggregator {
+	return &signatureAggregator{
+		networkID: networkID,
+		chainID:   chainID,
 	}
 }
 
-// Aggregate aggregates the provided signatures into a quorum certificate.
-// It requires signatures from at least a quorum of validator nodes to succeed.
-// If any signature is from a signer not in the membership set, it returns an error.
-func (a *SignatureAggregator) Aggregate(signatures []common.Signature) (common.QuorumCertificate, error) {
-	// Drop duplicate signatures from the same signer, so no signer is counted twice.
+// Aggregate aggregates [signatures] from members of [nodes] into a quorum certificate.
+// Duplicate signatures from the same signer are dropped,
+// and an error is returned if any signer is not in [nodes].
+//
+// Neither the signatures nor the quorum are verified: the caller is expected to have checked both.
+func (a *signatureAggregator) Aggregate(nodes common.Nodes, signatures []common.Signature) (common.QuorumCertificate, error) {
+	// Drop duplicate signatures from the same signer, so no signer is included twice.
 	signatures = deduplicateSignatures(signatures)
-	if err := a.ensureSignersInMembershipSet(signersFromSignatures(signatures)); err != nil {
+	if err := ensureSignersInMembershipSet(signersFromSignatures(signatures), nodes); err != nil {
 		return nil, err
 	}
-	signatures = a.sortSignaturesByNodeIndex(signatures)
-	signers := signersFromSignatures(signatures)
 
-	// Ensure that the signatures are from a quorum of signers.
-	weightOfNodesThatSigned := a.weightOfNodes(signers)
-	if weightOfNodesThatSigned < a.quorumWeight {
-		return nil, fmt.Errorf("%w: expected signatures from %d %s but got %d out of %d",
-			errUnexpectedSigners, a.quorumWeight, stakeOrNodes(a.nodes, a.quorumWeight), weightOfNodesThatSigned, a.totalWeight)
-	}
+	// A quorum certificate lists its signers in strictly increasing order.
+	signatures = slices.Clone(signatures)
+	slices.SortFunc(signatures, func(x, y common.Signature) int {
+		return x.Signer.Compare(y.Signer)
+	})
 
-	sigs, signerMask, err := a.encodeSignatures(signatures)
+	sigs, err := encodeSignatures(signatures)
 	if err != nil {
 		return nil, err
 	}
 
-	return newQC(a.networkID, a.chainID, signers, signerMask, sigs), nil
+	return newQC(a.networkID, a.chainID, signersFromSignatures(signatures), sigs), nil
 }
 
-// ensureSignersInMembershipSet returns an error if any of the given signers is not in the membership set.
-func (a *SignatureAggregator) ensureSignersInMembershipSet(signers []common.NodeID) error {
+// ensureSignersInMembershipSet returns an error if any of the given signers is not in [nodes].
+func ensureSignersInMembershipSet(signers []common.NodeID, nodes common.Nodes) error {
+	members := nodesByNodeID(nodes)
 	for _, signer := range signers {
-		if _, exists := a.nodeIDToIndex[signer]; !exists {
+		if _, exists := members[signer]; !exists {
 			return fmt.Errorf("%w: %s", errSignerNotFound, signer)
 		}
 	}
 	return nil
 }
 
-// sortSignaturesByNodeIndex returns a copy of the given signatures sorted by the index of their signers in the membership set.
-// All signers must be in the membership set.
-func (a *SignatureAggregator) sortSignaturesByNodeIndex(signatures []common.Signature) []common.Signature {
-	sorted := slices.Clone(signatures)
-	slices.SortStableFunc(sorted, func(x, y common.Signature) int {
-		return cmp.Compare(a.nodeIDToIndex[x.Signer], a.nodeIDToIndex[y.Signer])
-	})
-	return sorted
-}
-
-// encodeSignatures returns parsed signatures along with a bitmask of the signers' indices.
-func (a *SignatureAggregator) encodeSignatures(signatures []common.Signature) ([]EncodedSignature, set.Bits, error) {
+// encodeSignatures parses the given signatures.
+func encodeSignatures(signatures []common.Signature) ([]EncodedSignature, error) {
 	sigs := make([]EncodedSignature, 0, len(signatures))
-	signerMask := set.NewBits()
-
 	for _, signature := range signatures {
-		signer := signature.Signer
-
-		index := a.nodeIDToIndex[signer]
-
 		var encodedSignature EncodedSignature
 		if err := encodedSignature.UnmarshalCanoto(signature.Value); err != nil {
-			return nil, set.Bits{}, fmt.Errorf("%w: %w", errFailedToParseSignature, err)
+			return nil, fmt.Errorf("%w: %w", errFailedToParseSignature, err)
 		}
-
-		signerMask.Add(index)
 		sigs = append(sigs, encodedSignature)
 	}
-
-	return sigs, signerMask, nil
-}
-
-func (a *SignatureAggregator) AboveByzantineThreshold(nodes []common.NodeID) bool {
-	return 2*a.weightOfNodes(deduplicateNodeIDs(nodes)) > a.totalWeight
-}
-
-// IsQuorum checks if the provided nodes are a quorum of the membership set.
-func (a *SignatureAggregator) IsQuorum(nodes []common.NodeID) bool {
-	// First thing, de-duplicate the nodes, since we don't want to double count any signers.
-	uniqueNodes := deduplicateNodeIDs(nodes)
-	weightOfSignerParties := a.weightOfNodes(uniqueNodes)
-	return weightOfSignerParties >= a.quorumWeight
-}
-
-func deduplicateNodeIDs(nodes []common.NodeID) []common.NodeID {
-	res := make([]common.NodeID, 0, len(nodes))
-	uniqueNodes := set.NewSet[common.NodeID](len(nodes))
-	for _, node := range nodes {
-		if uniqueNodes.Contains(node) {
-			continue
-		}
-		uniqueNodes.Add(node)
-		res = append(res, node)
-	}
-	return res
-}
-
-func (a *SignatureAggregator) weightOfNodes(nodes []common.NodeID) uint64 {
-	var weight uint64
-	for _, signer := range nodes {
-		weight += a.nodeIDsToWeights[signer]
-	}
-	return weight
+	return sigs, nil
 }

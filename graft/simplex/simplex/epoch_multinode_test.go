@@ -418,7 +418,7 @@ func TestSimplexMultiNodeBlacklistExpires(t *testing.T) {
 	genesis, ok := testutil.NewTestBlockBuilder().BuildBlock(context.Background(), common.ProtocolMetadata{},
 		common.NewBlacklist(maxBlacklistedRounds))
 	require.True(t, ok)
-	genesisFinalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{N: len(nodes)}, genesis, nodes)
+	genesisFinalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{}, genesis, nodes)
 
 	testEpochConfig := &testutil.TestNodeConfig{
 		ReplicationEnabled:   true,

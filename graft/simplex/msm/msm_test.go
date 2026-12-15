@@ -1780,11 +1780,6 @@ func TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds(t *testing.T
 	// (the builder only collects approvals once the aux info history is ready).
 	sm.AuxiliaryInfoApp = &noopTestAuxInfoApp{}
 
-	// Use concatAggregator so that a single approval is never a quorum.
-	sm.SignatureAggregatorCreator = func(_ []common.Node) common.SignatureAggregator {
-		return concatAggregator{}
-	}
-
 	// Place MyNodeID at index 0 of a 3-node validator set so quorum is not
 	// reachable from a single approval (canSeal stays false on both rounds).
 	validators := NodePKMappings{
