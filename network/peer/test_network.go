@@ -5,6 +5,7 @@ package peer
 
 import (
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/bloom"
 	"github.com/ava-labs/avalanchego/utils/ips"
 	"github.com/ava-labs/avalanchego/utils/set"
@@ -27,7 +28,7 @@ func (testNetwork) Track([]*ips.ClaimedIPPort) error {
 func (testNetwork) Disconnected(ids.NodeID) {}
 
 func (testNetwork) KnownPeers() ([]byte, []byte) {
-	return bloom.EmptyFilter.Marshal(), nil
+	return bloom.EmptyFilter.Marshal(), make([]byte, wire.SaltLen)
 }
 
 func (testNetwork) Peers(

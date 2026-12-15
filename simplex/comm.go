@@ -9,9 +9,9 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/networking/sender"
 	"github.com/ava-labs/avalanchego/subnets"
@@ -125,7 +125,7 @@ func (c *Comm) simplexMessageToOutboundMessage(msg *simplexcommon.Message) (*mes
 	return c.msgBuilder.SimplexMessage(simplexMsg)
 }
 
-func simplexMessageToP2P(chainID ids.ID, msg *simplexcommon.Message) (*p2p.Simplex, error) {
+func simplexMessageToP2P(chainID ids.ID, msg *simplexcommon.Message) (*wire.Simplex, error) {
 	switch {
 	case msg.VerifiedBlockMessage != nil:
 		return newBlockProposal(chainID, msg.VerifiedBlockMessage)

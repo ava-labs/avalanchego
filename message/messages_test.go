@@ -9,14 +9,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/StephenButtolph/canoto"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
+	simplexwire "github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/staking"
 	"github.com/ava-labs/avalanchego/utils/compression"
+	"github.com/ava-labs/avalanchego/utils/constants"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 )
 
 func TestMessage(t *testing.T) {
@@ -46,18 +49,17 @@ func TestMessage(t *testing.T) {
 	tests := []struct {
 		desc             string
 		op               Op
-		msg              *p2p.Message
+		msg              *wire.Message
 		compressionType  compression.Type
 		bypassThrottling bool
 		bytesSaved       bool // if true, outbound message saved bytes must be non-zero
+		wantErr          error
 	}{
 		{
 			desc: "ping message with no compression no uptime",
 			op:   PingOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_Ping{
-					Ping: &p2p.Ping{},
-				},
+			msg: &wire.Message{
+				Ping: &wire.Ping{},
 			},
 			compressionType:  compression.TypeNone,
 			bypassThrottling: true,
@@ -66,10 +68,8 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "pong message with no compression",
 			op:   PongOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_Pong{
-					Pong: &p2p.Pong{},
-				},
+			msg: &wire.Message{
+				Pong: &wire.Pong{},
 			},
 			compressionType:  compression.TypeNone,
 			bypassThrottling: true,
@@ -78,11 +78,9 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "ping message with no compression and uptime",
 			op:   PingOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_Ping{
-					Ping: &p2p.Ping{
-						Uptime: 100,
-					},
+			msg: &wire.Message{
+				Ping: &wire.Ping{
+					Uptime: 100,
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -92,18 +90,16 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "Handshake message with no compression",
 			op:   HandshakeOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_Handshake{
-					Handshake: &p2p.Handshake{
-						NetworkId:      uint32(1337),
-						MyTime:         uint64(nowUnix),
-						IpAddr:         []byte(net.IPv6zero),
-						IpPort:         9651,
-						IpSigningTime:  uint64(nowUnix),
-						IpNodeIdSig:    []byte{'y', 'e', 'e', 't'},
-						TrackedSubnets: [][]byte{testID[:]},
-						IpBlsSig:       []byte{'y', 'e', 'e', 't', '2'},
-					},
+			msg: &wire.Message{
+				Handshake: &wire.Handshake{
+					NetworkID:      uint32(1337),
+					MyTime:         uint64(nowUnix),
+					IPAddr:         []byte(net.IPv6zero),
+					IPPort:         9651,
+					IPSigningTime:  uint64(nowUnix),
+					IPNodeIDSig:    []byte{'y', 'e', 'e', 't'},
+					TrackedSubnets: []ids.ID{testID},
+					IPBLSSig:       [bls.SignatureLen]byte{'y', 'e', 'e', 't', '2'},
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -113,13 +109,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "get_peer_list message with no compression",
 			op:   GetPeerListOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_GetPeerList{
-					GetPeerList: &p2p.GetPeerList{
-						KnownPeers: &p2p.BloomFilter{
-							Filter: make([]byte, 2048),
-							Salt:   make([]byte, 32),
-						},
+			msg: &wire.Message{
+				GetPeerList: &wire.GetPeerList{
+					KnownPeers: wire.BloomFilter{
+						Filter: make([]byte, 2048),
+						Salt:   [wire.SaltLen]byte{1},
 					},
 				},
 			},
@@ -130,13 +124,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "get_peer_list message with zstd compression",
 			op:   GetPeerListOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_GetPeerList{
-					GetPeerList: &p2p.GetPeerList{
-						KnownPeers: &p2p.BloomFilter{
-							Filter: make([]byte, 2048),
-							Salt:   make([]byte, 32),
-						},
+			msg: &wire.Message{
+				GetPeerList: &wire.GetPeerList{
+					KnownPeers: wire.BloomFilter{
+						Filter: make([]byte, 2048),
+						Salt:   [wire.SaltLen]byte{1},
 					},
 				},
 			},
@@ -147,17 +139,15 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "peer_list message with no compression",
 			op:   PeerListOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_PeerList_{
-					PeerList_: &p2p.PeerList{
-						ClaimedIpPorts: []*p2p.ClaimedIpPort{
-							{
-								X509Certificate: testTLSCert.Certificate[0],
-								IpAddr:          []byte(net.IPv4zero),
-								IpPort:          10,
-								Timestamp:       1,
-								Signature:       []byte{0},
-							},
+			msg: &wire.Message{
+				PeerList: &wire.PeerList{
+					ClaimedIPPorts: []wire.ClaimedIPPort{
+						{
+							X509Certificate: testTLSCert.Certificate[0],
+							IPAddr:          []byte(net.IPv4zero),
+							IPPort:          10,
+							Timestamp:       1,
+							Signature:       []byte{0},
 						},
 					},
 				},
@@ -169,17 +159,15 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "peer_list message with zstd compression",
 			op:   PeerListOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_PeerList_{
-					PeerList_: &p2p.PeerList{
-						ClaimedIpPorts: []*p2p.ClaimedIpPort{
-							{
-								X509Certificate: testTLSCert.Certificate[0],
-								IpAddr:          []byte(net.IPv6zero),
-								IpPort:          9651,
-								Timestamp:       uint64(nowUnix),
-								Signature:       compressibleContainers[0],
-							},
+			msg: &wire.Message{
+				PeerList: &wire.PeerList{
+					ClaimedIPPorts: []wire.ClaimedIPPort{
+						{
+							X509Certificate: testTLSCert.Certificate[0],
+							IPAddr:          []byte(net.IPv6zero),
+							IPPort:          9651,
+							Timestamp:       uint64(nowUnix),
+							Signature:       compressibleContainers[0],
 						},
 					},
 				},
@@ -191,13 +179,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "get_state_summary_frontier message with no compression",
 			op:   GetStateSummaryFrontierOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_GetStateSummaryFrontier{
-					GetStateSummaryFrontier: &p2p.GetStateSummaryFrontier{
-						ChainId:   testID[:],
-						RequestId: 1,
-						Deadline:  1,
-					},
+			msg: &wire.Message{
+				GetStateSummaryFrontier: &wire.GetStateSummaryFrontier{
+					ChainID:   testID[:],
+					RequestID: 1,
+					Deadline:  1,
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -207,13 +193,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "state_summary_frontier message with no compression",
 			op:   StateSummaryFrontierOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_StateSummaryFrontier_{
-					StateSummaryFrontier_: &p2p.StateSummaryFrontier{
-						ChainId:   testID[:],
-						RequestId: 1,
-						Summary:   []byte{0},
-					},
+			msg: &wire.Message{
+				StateSummaryFrontier: &wire.StateSummaryFrontier{
+					ChainID:   testID[:],
+					RequestID: 1,
+					Summary:   []byte{0},
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -223,13 +207,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "state_summary_frontier message with zstd compression",
 			op:   StateSummaryFrontierOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_StateSummaryFrontier_{
-					StateSummaryFrontier_: &p2p.StateSummaryFrontier{
-						ChainId:   testID[:],
-						RequestId: 1,
-						Summary:   compressibleContainers[0],
-					},
+			msg: &wire.Message{
+				StateSummaryFrontier: &wire.StateSummaryFrontier{
+					ChainID:   testID[:],
+					RequestID: 1,
+					Summary:   compressibleContainers[0],
 				},
 			},
 			compressionType:  compression.TypeZstd,
@@ -239,14 +221,12 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "get_accepted_state_summary message with no compression",
 			op:   GetAcceptedStateSummaryOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_GetAcceptedStateSummary{
-					GetAcceptedStateSummary: &p2p.GetAcceptedStateSummary{
-						ChainId:   testID[:],
-						RequestId: 1,
-						Deadline:  1,
-						Heights:   []uint64{0},
-					},
+			msg: &wire.Message{
+				GetAcceptedStateSummary: &wire.GetAcceptedStateSummary{
+					ChainID:   testID[:],
+					RequestID: 1,
+					Deadline:  1,
+					Heights:   []uint64{0},
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -256,14 +236,12 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "get_accepted_state_summary message with zstd compression",
 			op:   GetAcceptedStateSummaryOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_GetAcceptedStateSummary{
-					GetAcceptedStateSummary: &p2p.GetAcceptedStateSummary{
-						ChainId:   testID[:],
-						RequestId: 1,
-						Deadline:  1,
-						Heights:   []uint64{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-					},
+			msg: &wire.Message{
+				GetAcceptedStateSummary: &wire.GetAcceptedStateSummary{
+					ChainID:   testID[:],
+					RequestID: 1,
+					Deadline:  1,
+					Heights:   []uint64{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 				},
 			},
 			compressionType:  compression.TypeZstd,
@@ -273,13 +251,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "accepted_state_summary message with no compression",
 			op:   AcceptedStateSummaryOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_AcceptedStateSummary_{
-					AcceptedStateSummary_: &p2p.AcceptedStateSummary{
-						ChainId:    testID[:],
-						RequestId:  1,
-						SummaryIds: [][]byte{testID[:], testID[:]},
-					},
+			msg: &wire.Message{
+				AcceptedStateSummary: &wire.AcceptedStateSummary{
+					ChainID:    testID[:],
+					RequestID:  1,
+					SummaryIDs: []ids.ID{testID, testID},
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -289,13 +265,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "accepted_state_summary message with zstd compression",
 			op:   AcceptedStateSummaryOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_AcceptedStateSummary_{
-					AcceptedStateSummary_: &p2p.AcceptedStateSummary{
-						ChainId:    testID[:],
-						RequestId:  1,
-						SummaryIds: [][]byte{testID[:], testID[:], testID[:], testID[:], testID[:], testID[:], testID[:], testID[:], testID[:]},
-					},
+			msg: &wire.Message{
+				AcceptedStateSummary: &wire.AcceptedStateSummary{
+					ChainID:    testID[:],
+					RequestID:  1,
+					SummaryIDs: []ids.ID{testID, testID, testID, testID, testID, testID, testID, testID, testID},
 				},
 			},
 			compressionType:  compression.TypeZstd,
@@ -305,13 +279,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "get_accepted_frontier message with no compression",
 			op:   GetAcceptedFrontierOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_GetAcceptedFrontier{
-					GetAcceptedFrontier: &p2p.GetAcceptedFrontier{
-						ChainId:   testID[:],
-						RequestId: 1,
-						Deadline:  1,
-					},
+			msg: &wire.Message{
+				GetAcceptedFrontier: &wire.GetAcceptedFrontier{
+					ChainID:   testID[:],
+					RequestID: 1,
+					Deadline:  1,
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -321,13 +293,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "accepted_frontier message with no compression",
 			op:   AcceptedFrontierOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_AcceptedFrontier_{
-					AcceptedFrontier_: &p2p.AcceptedFrontier{
-						ChainId:     testID[:],
-						RequestId:   1,
-						ContainerId: testID[:],
-					},
+			msg: &wire.Message{
+				AcceptedFrontier: &wire.AcceptedFrontier{
+					ChainID:     testID[:],
+					RequestID:   1,
+					ContainerID: testID,
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -337,14 +307,12 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "get_accepted message with no compression",
 			op:   GetAcceptedOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_GetAccepted{
-					GetAccepted: &p2p.GetAccepted{
-						ChainId:      testID[:],
-						RequestId:    1,
-						Deadline:     1,
-						ContainerIds: [][]byte{testID[:], testID[:]},
-					},
+			msg: &wire.Message{
+				GetAccepted: &wire.GetAccepted{
+					ChainID:      testID[:],
+					RequestID:    1,
+					Deadline:     1,
+					ContainerIDs: []ids.ID{testID, testID},
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -354,13 +322,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "accepted message with no compression",
 			op:   AcceptedOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_Accepted_{
-					Accepted_: &p2p.Accepted{
-						ChainId:      testID[:],
-						RequestId:    1,
-						ContainerIds: [][]byte{testID[:], testID[:]},
-					},
+			msg: &wire.Message{
+				Accepted: &wire.Accepted{
+					ChainID:      testID[:],
+					RequestID:    1,
+					ContainerIDs: []ids.ID{testID, testID},
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -370,15 +336,13 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "get_ancestors message with no compression",
 			op:   GetAncestorsOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_GetAncestors{
-					GetAncestors: &p2p.GetAncestors{
-						ChainId:     testID[:],
-						RequestId:   1,
-						Deadline:    1,
-						ContainerId: testID[:],
-						EngineType:  p2p.EngineType_ENGINE_TYPE_DAG,
-					},
+			msg: &wire.Message{
+				GetAncestors: &wire.GetAncestors{
+					ChainID:     testID[:],
+					RequestID:   1,
+					Deadline:    1,
+					ContainerID: testID,
+					EngineType:  wire.EngineTypeDAG,
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -388,13 +352,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "ancestors message with no compression",
 			op:   AncestorsOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_Ancestors_{
-					Ancestors_: &p2p.Ancestors{
-						ChainId:    testID[:],
-						RequestId:  12345,
-						Containers: compressibleContainers,
-					},
+			msg: &wire.Message{
+				Ancestors: &wire.Ancestors{
+					ChainID:    testID[:],
+					RequestID:  12345,
+					Containers: compressibleContainers,
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -404,13 +366,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "ancestors message with zstd compression",
 			op:   AncestorsOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_Ancestors_{
-					Ancestors_: &p2p.Ancestors{
-						ChainId:    testID[:],
-						RequestId:  12345,
-						Containers: compressibleContainers,
-					},
+			msg: &wire.Message{
+				Ancestors: &wire.Ancestors{
+					ChainID:    testID[:],
+					RequestID:  12345,
+					Containers: compressibleContainers,
 				},
 			},
 			compressionType:  compression.TypeZstd,
@@ -420,14 +380,12 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "get message with no compression",
 			op:   GetOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_Get{
-					Get: &p2p.Get{
-						ChainId:     testID[:],
-						RequestId:   1,
-						Deadline:    1,
-						ContainerId: testID[:],
-					},
+			msg: &wire.Message{
+				Get: &wire.Get{
+					ChainID:     testID[:],
+					RequestID:   1,
+					Deadline:    1,
+					ContainerID: testID,
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -437,13 +395,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "put message with no compression",
 			op:   PutOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_Put{
-					Put: &p2p.Put{
-						ChainId:   testID[:],
-						RequestId: 1,
-						Container: []byte{0},
-					},
+			msg: &wire.Message{
+				Put: &wire.Put{
+					ChainID:   testID[:],
+					RequestID: 1,
+					Container: []byte{0},
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -453,13 +409,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "put message with zstd compression",
 			op:   PutOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_Put{
-					Put: &p2p.Put{
-						ChainId:   testID[:],
-						RequestId: 1,
-						Container: compressibleContainers[0],
-					},
+			msg: &wire.Message{
+				Put: &wire.Put{
+					ChainID:   testID[:],
+					RequestID: 1,
+					Container: compressibleContainers[0],
 				},
 			},
 			compressionType:  compression.TypeZstd,
@@ -469,14 +423,12 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "push_query message with no compression",
 			op:   PushQueryOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_PushQuery{
-					PushQuery: &p2p.PushQuery{
-						ChainId:   testID[:],
-						RequestId: 1,
-						Deadline:  1,
-						Container: []byte{0},
-					},
+			msg: &wire.Message{
+				PushQuery: &wire.PushQuery{
+					ChainID:   testID[:],
+					RequestID: 1,
+					Deadline:  1,
+					Container: []byte{0},
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -486,14 +438,12 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "push_query message with zstd compression",
 			op:   PushQueryOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_PushQuery{
-					PushQuery: &p2p.PushQuery{
-						ChainId:   testID[:],
-						RequestId: 1,
-						Deadline:  1,
-						Container: compressibleContainers[0],
-					},
+			msg: &wire.Message{
+				PushQuery: &wire.PushQuery{
+					ChainID:   testID[:],
+					RequestID: 1,
+					Deadline:  1,
+					Container: compressibleContainers[0],
 				},
 			},
 			compressionType:  compression.TypeZstd,
@@ -503,14 +453,12 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "pull_query message with no compression",
 			op:   PullQueryOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_PullQuery{
-					PullQuery: &p2p.PullQuery{
-						ChainId:     testID[:],
-						RequestId:   1,
-						Deadline:    1,
-						ContainerId: testID[:],
-					},
+			msg: &wire.Message{
+				PullQuery: &wire.PullQuery{
+					ChainID:     testID[:],
+					RequestID:   1,
+					Deadline:    1,
+					ContainerID: testID,
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -520,13 +468,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "chits message with no compression",
 			op:   ChitsOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_Chits{
-					Chits: &p2p.Chits{
-						ChainId:     testID[:],
-						RequestId:   1,
-						PreferredId: testID[:],
-					},
+			msg: &wire.Message{
+				Chits: &wire.Chits{
+					ChainID:     testID[:],
+					RequestID:   1,
+					PreferredID: testID,
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -536,14 +482,12 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "app_request message with no compression",
 			op:   AppRequestOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_AppRequest{
-					AppRequest: &p2p.AppRequest{
-						ChainId:   testID[:],
-						RequestId: 1,
-						Deadline:  1,
-						AppBytes:  compressibleContainers[0],
-					},
+			msg: &wire.Message{
+				AppRequest: &wire.AppRequest{
+					ChainID:   testID[:],
+					RequestID: 1,
+					Deadline:  1,
+					AppBytes:  compressibleContainers[0],
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -553,14 +497,12 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "app_request message with zstd compression",
 			op:   AppRequestOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_AppRequest{
-					AppRequest: &p2p.AppRequest{
-						ChainId:   testID[:],
-						RequestId: 1,
-						Deadline:  1,
-						AppBytes:  compressibleContainers[0],
-					},
+			msg: &wire.Message{
+				AppRequest: &wire.AppRequest{
+					ChainID:   testID[:],
+					RequestID: 1,
+					Deadline:  1,
+					AppBytes:  compressibleContainers[0],
 				},
 			},
 			compressionType:  compression.TypeZstd,
@@ -570,13 +512,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "app_response message with no compression",
 			op:   AppResponseOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_AppResponse{
-					AppResponse: &p2p.AppResponse{
-						ChainId:   testID[:],
-						RequestId: 1,
-						AppBytes:  compressibleContainers[0],
-					},
+			msg: &wire.Message{
+				AppResponse: &wire.AppResponse{
+					ChainID:   testID[:],
+					RequestID: 1,
+					AppBytes:  compressibleContainers[0],
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -586,13 +526,11 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "app_response message with zstd compression",
 			op:   AppResponseOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_AppResponse{
-					AppResponse: &p2p.AppResponse{
-						ChainId:   testID[:],
-						RequestId: 1,
-						AppBytes:  compressibleContainers[0],
-					},
+			msg: &wire.Message{
+				AppResponse: &wire.AppResponse{
+					ChainID:   testID[:],
+					RequestID: 1,
+					AppBytes:  compressibleContainers[0],
 				},
 			},
 			compressionType:  compression.TypeZstd,
@@ -602,12 +540,10 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "app_gossip message with no compression",
 			op:   AppGossipOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_AppGossip{
-					AppGossip: &p2p.AppGossip{
-						ChainId:  testID[:],
-						AppBytes: compressibleContainers[0],
-					},
+			msg: &wire.Message{
+				AppGossip: &wire.AppGossip{
+					ChainID:  testID[:],
+					AppBytes: compressibleContainers[0],
 				},
 			},
 			compressionType:  compression.TypeNone,
@@ -617,12 +553,10 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "app_gossip message with zstd compression",
 			op:   AppGossipOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_AppGossip{
-					AppGossip: &p2p.AppGossip{
-						ChainId:  testID[:],
-						AppBytes: compressibleContainers[0],
-					},
+			msg: &wire.Message{
+				AppGossip: &wire.AppGossip{
+					ChainID:  testID[:],
+					AppBytes: compressibleContainers[0],
 				},
 			},
 			compressionType:  compression.TypeZstd,
@@ -632,16 +566,12 @@ func TestMessage(t *testing.T) {
 		{
 			desc: "simplex message with no compression",
 			op:   SimplexOp,
-			msg: &p2p.Message{
-				Message: &p2p.Message_Simplex{
-					Simplex: &p2p.Simplex{
-						ChainId: testID[:],
-						Message: &p2p.Simplex_ReplicationRequest{
-							ReplicationRequest: &p2p.ReplicationRequest{
-								Seqs:        []uint64{1, 2, 3},
-								LatestRound: 1,
-							},
-						},
+			msg: &wire.Message{
+				Simplex: &simplexwire.Simplex{
+					ChainID: testID[:],
+					ReplicationRequest: &simplexwire.ReplicationRequest{
+						Seqs:        []uint64{1, 2, 3},
+						LatestRound: 1,
 					},
 				},
 			},
@@ -649,25 +579,41 @@ func TestMessage(t *testing.T) {
 			bypassThrottling: true,
 			bytesSaved:       false,
 		},
+		{
+			desc:    "two_message_types",
+			msg:     &wire.Message{Ping: &wire.Ping{}, Pong: &wire.Pong{}},
+			wantErr: errInvalidMessage,
+		},
+		{
+			desc: "two_nested_simplex_types",
+			msg: &wire.Message{
+				Simplex: &simplexwire.Simplex{
+					Vote:         &simplexwire.Vote{},
+					Finalization: &simplexwire.QuorumCertificate{},
+				},
+			},
+			wantErr: errInvalidMessage,
+		},
 	}
 
 	for _, tv := range tests {
 		t.Run(tv.desc, func(t *testing.T) {
-			require := require.New(t)
-
 			encodedMsg, err := mb.createOutbound(tv.msg, tv.compressionType, tv.bypassThrottling)
-			require.NoError(err)
+			require.ErrorIs(t, err, tv.wantErr)
+			if tv.wantErr != nil {
+				return
+			}
 
-			require.Equal(tv.bypassThrottling, encodedMsg.BypassThrottling)
-			require.Equal(tv.op, encodedMsg.Op)
+			require.Equal(t, tv.bypassThrottling, encodedMsg.BypassThrottling)
+			require.Equal(t, tv.op, encodedMsg.Op)
 
 			if bytesSaved := encodedMsg.BytesSavedCompression; tv.bytesSaved {
-				require.Positive(bytesSaved)
+				require.Positive(t, bytesSaved)
 			}
 
 			parsedMsg, err := mb.parseInbound(encodedMsg.Bytes, ids.EmptyNodeID, func() {})
-			require.NoError(err)
-			require.Equal(tv.op, parsedMsg.Op)
+			require.NoError(t, err)
+			require.Equal(t, tv.op, parsedMsg.Op)
 		})
 	}
 }
@@ -685,18 +631,15 @@ func TestInboundMessageToString(t *testing.T) {
 	require.NoError(err)
 
 	// msg that will become the tested InboundMessage
-	msg := &p2p.Message{
-		Message: &p2p.Message_Pong{
-			Pong: &p2p.Pong{},
-		},
+	msg := &wire.Message{
+		Pong: &wire.Pong{},
 	}
-	msgBytes, err := proto.Marshal(msg)
-	require.NoError(err)
+	msgBytes := msg.MarshalCanoto()
 
 	inboundMsg, err := mb.parseInbound(msgBytes, ids.EmptyNodeID, func() {})
 	require.NoError(err)
 
-	require.Equal("NodeID-111111111111111111116DBWJs Op: pong Message: ", inboundMsg.String())
+	require.Equal("NodeID-111111111111111111116DBWJs Op: pong Message: {}", inboundMsg.String())
 
 	internalMsg := InternalGetStateSummaryFrontierFailed(ids.EmptyNodeID, ids.Empty, 1)
 	require.Equal("NodeID-111111111111111111116DBWJs Op: get_state_summary_frontier_failed Message: ChainID: 11111111111111111111111111111111LpoYY RequestID: 1", internalMsg.String())
@@ -713,9 +656,8 @@ func TestEmptyInboundMessage(t *testing.T) {
 	)
 	require.NoError(err)
 
-	msg := &p2p.Message{}
-	msgBytes, err := proto.Marshal(msg)
-	require.NoError(err)
+	msg := &wire.Message{}
+	msgBytes := msg.MarshalCanoto()
 
 	_, err = mb.parseInbound(msgBytes, ids.EmptyNodeID, func() {})
 	require.ErrorIs(err, errUnknownMessageType)
@@ -732,18 +674,98 @@ func TestNilInboundMessage(t *testing.T) {
 	)
 	require.NoError(err)
 
-	msg := &p2p.Message{
-		Message: &p2p.Message_Ping{
-			Ping: nil,
-		},
+	msg := &wire.Message{
+		Ping: &wire.Ping{},
 	}
-	msgBytes, err := proto.Marshal(msg)
-	require.NoError(err)
+	msgBytes := msg.MarshalCanoto()
 
 	parsedMsg, err := mb.parseInbound(msgBytes, ids.EmptyNodeID, func() {})
 	require.NoError(err)
 
-	require.IsType(&p2p.Ping{}, parsedMsg.Message)
-	pingMsg := parsedMsg.Message.(*p2p.Ping)
+	require.IsType(&wire.Ping{}, parsedMsg.Message)
+	pingMsg := parsedMsg.Message.(*wire.Ping)
 	require.NotNil(pingMsg)
+}
+
+// A message that is small on the wire can allocate a lot when decoded, so Parse
+// must reject it.
+func TestParseMemoryLimit(t *testing.T) {
+	// Each entry takes two bytes on the wire and a Go struct in memory.
+	emptyPeerList := func(n int) []byte {
+		msg := &wire.Message{
+			PeerList: &wire.PeerList{ClaimedIPPorts: make([]wire.ClaimedIPPort, n)},
+		}
+
+		return msg.MarshalCanoto()
+	}
+
+	tests := []struct {
+		name    string
+		bytes   func(*testing.T) []byte
+		wantErr error
+	}{
+		{
+			name: "full_peer_list",
+			bytes: func(t *testing.T) []byte {
+				certBytes, keyBytes, err := staking.NewCertAndKeyBytes()
+				require.NoError(t, err)
+				cert, err := staking.LoadTLSCertFromBytes(keyBytes, certBytes)
+				require.NoError(t, err)
+
+				txID := ids.GenerateTestID()
+				ip := &wire.ClaimedIPPort{
+					X509Certificate: cert.Certificate[0],
+					IPAddr:          []byte(net.IPv6zero),
+					IPPort:          9651,
+					Timestamp:       uint64(time.Now().Unix()),
+					Signature:       make([]byte, 65),
+					TxID:            txID[:],
+				}
+				// These records total about 2 MB, just under the maximum message size.
+				ips := make([]wire.ClaimedIPPort, 5_000)
+				for i := range ips {
+					ips[i] = *ip
+				}
+				msg := &wire.Message{PeerList: &wire.PeerList{ClaimedIPPorts: ips}}
+
+				return msg.MarshalCanoto()
+			},
+		},
+		{
+			name: "empty_peer_list",
+			bytes: func(*testing.T) []byte {
+				return emptyPeerList(100_000)
+			},
+			wantErr: canoto.ErrMemoryLimitExceeded,
+		},
+		{
+			name: "compressed_empty_peer_list",
+			bytes: func(t *testing.T) []byte {
+				raw := emptyPeerList(100_000)
+				require.Less(t, len(raw), constants.DefaultMaxMessageSize/2)
+
+				zstd, err := compression.NewZstdCompressor(constants.DefaultMaxMessageSize)
+				require.NoError(t, err)
+				compressed, err := zstd.Compress(raw)
+				require.NoError(t, err)
+				msg := &wire.Message{CompressedZstd: compressed}
+
+				return msg.MarshalCanoto()
+			},
+			wantErr: canoto.ErrMemoryLimitExceeded,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := tt.bytes(t)
+			require.LessOrEqual(t, len(b), constants.DefaultMaxMessageSize)
+
+			mc, err := NewCreator(prometheus.NewRegistry(), compression.TypeNone, 5*time.Second)
+			require.NoError(t, err)
+
+			_, err = mc.Parse(b, ids.EmptyNodeID, func() {})
+			require.ErrorIs(t, err, tt.wantErr)
+		})
+	}
 }

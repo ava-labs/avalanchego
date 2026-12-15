@@ -1,14 +1,13 @@
 // Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
-//nolint:staticcheck // proto generates interfaces that fail linting
 package message
 
 import (
 	"fmt"
 
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/timer/mockable"
 	"github.com/ava-labs/avalanchego/version"
 )
@@ -63,11 +62,11 @@ func (m *GetStateSummaryFrontierFailed) String() string {
 	)
 }
 
-func (m *GetStateSummaryFrontierFailed) GetChainId() []byte {
+func (m *GetStateSummaryFrontierFailed) GetChainID() []byte {
 	return m.ChainID[:]
 }
 
-func (m *GetStateSummaryFrontierFailed) GetRequestId() uint32 {
+func (m *GetStateSummaryFrontierFailed) GetRequestID() uint32 {
 	return m.RequestID
 }
 
@@ -99,11 +98,11 @@ func (m *GetAcceptedStateSummaryFailed) String() string {
 	)
 }
 
-func (m *GetAcceptedStateSummaryFailed) GetChainId() []byte {
+func (m *GetAcceptedStateSummaryFailed) GetChainID() []byte {
 	return m.ChainID[:]
 }
 
-func (m *GetAcceptedStateSummaryFailed) GetRequestId() uint32 {
+func (m *GetAcceptedStateSummaryFailed) GetRequestID() uint32 {
 	return m.RequestID
 }
 
@@ -135,11 +134,11 @@ func (m *GetAcceptedFrontierFailed) String() string {
 	)
 }
 
-func (m *GetAcceptedFrontierFailed) GetChainId() []byte {
+func (m *GetAcceptedFrontierFailed) GetChainID() []byte {
 	return m.ChainID[:]
 }
 
-func (m *GetAcceptedFrontierFailed) GetRequestId() uint32 {
+func (m *GetAcceptedFrontierFailed) GetRequestID() uint32 {
 	return m.RequestID
 }
 
@@ -171,11 +170,11 @@ func (m *GetAcceptedFailed) String() string {
 	)
 }
 
-func (m *GetAcceptedFailed) GetChainId() []byte {
+func (m *GetAcceptedFailed) GetChainID() []byte {
 	return m.ChainID[:]
 }
 
-func (m *GetAcceptedFailed) GetRequestId() uint32 {
+func (m *GetAcceptedFailed) GetRequestID() uint32 {
 	return m.RequestID
 }
 
@@ -196,9 +195,9 @@ func InternalGetAcceptedFailed(
 }
 
 type GetAncestorsFailed struct {
-	ChainID    ids.ID         `json:"chain_id,omitempty"`
-	RequestID  uint32         `json:"request_id,omitempty"`
-	EngineType p2p.EngineType `json:"engine_type,omitempty"`
+	ChainID    ids.ID          `json:"chain_id,omitempty"`
+	RequestID  uint32          `json:"request_id,omitempty"`
+	EngineType wire.EngineType `json:"engine_type,omitempty"`
 }
 
 func (m *GetAncestorsFailed) String() string {
@@ -208,15 +207,15 @@ func (m *GetAncestorsFailed) String() string {
 	)
 }
 
-func (m *GetAncestorsFailed) GetChainId() []byte {
+func (m *GetAncestorsFailed) GetChainID() []byte {
 	return m.ChainID[:]
 }
 
-func (m *GetAncestorsFailed) GetRequestId() uint32 {
+func (m *GetAncestorsFailed) GetRequestID() uint32 {
 	return m.RequestID
 }
 
-func (m *GetAncestorsFailed) GetEngineType() p2p.EngineType {
+func (m *GetAncestorsFailed) GetEngineType() wire.EngineType {
 	return m.EngineType
 }
 
@@ -224,7 +223,7 @@ func InternalGetAncestorsFailed(
 	nodeID ids.NodeID,
 	chainID ids.ID,
 	requestID uint32,
-	engineType p2p.EngineType,
+	engineType wire.EngineType,
 ) *InboundMessage {
 	return &InboundMessage{
 		NodeID: nodeID,
@@ -250,11 +249,11 @@ func (m *GetFailed) String() string {
 	)
 }
 
-func (m *GetFailed) GetChainId() []byte {
+func (m *GetFailed) GetChainID() []byte {
 	return m.ChainID[:]
 }
 
-func (m *GetFailed) GetRequestId() uint32 {
+func (m *GetFailed) GetRequestID() uint32 {
 	return m.RequestID
 }
 
@@ -286,11 +285,11 @@ func (m *QueryFailed) String() string {
 	)
 }
 
-func (m *QueryFailed) GetChainId() []byte {
+func (m *QueryFailed) GetChainID() []byte {
 	return m.ChainID[:]
 }
 
-func (m *QueryFailed) GetRequestId() uint32 {
+func (m *QueryFailed) GetRequestID() uint32 {
 	return m.RequestID
 }
 

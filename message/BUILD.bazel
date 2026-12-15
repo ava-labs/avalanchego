@@ -15,16 +15,17 @@ go_library(
     importpath = "github.com/ava-labs/avalanchego/message",
     visibility = ["//visibility:public"],
     deps = [
+        "//graft/simplex/wire",
         "//ids",
-        "//proto/pb/p2p",
+        "//network/wire",
         "//utils/compression",
         "//utils/constants",
+        "//utils/crypto/bls",
         "//utils/ips",
         "//utils/set",
         "//utils/timer/mockable",
         "//version",
         "@com_github_prometheus_client_golang//prometheus",
-        "@org_golang_google_protobuf//proto",
     ],
 )
 
@@ -39,13 +40,16 @@ go_test(
     ],
     embed = [":message"],
     deps = [
+        "//graft/simplex/wire",
         "//ids",
-        "//proto/pb/p2p",
+        "//network/wire",
         "//staking",
         "//utils/compression",
+        "//utils/constants",
+        "//utils/crypto/bls",
         "//utils/timer/mockable",
         "@com_github_prometheus_client_golang//prometheus",
+        "@com_github_stephenbuttolph_canoto//:canoto",
         "@com_github_stretchr_testify//require",
-        "@org_golang_google_protobuf//proto",
     ],
 )
