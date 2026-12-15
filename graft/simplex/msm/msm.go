@@ -194,7 +194,7 @@ type Config struct {
 	GetValidatorSet ValidatorSetRetriever
 	// GetBlock retrieves a previously built or finalized block.
 	GetBlock BlockRetriever
-	// SignatureAggregatorCreator creates a new SignatureAggregator for aggregating validator signatures for epoch transitions.
+	// SignatureAggregatorCreator creates a new SignatureAggregator for aggregating validator approvals for epoch transitions.
 	SignatureAggregatorCreator common.SignatureAggregatorCreator
 	// KeyAggregator aggregates public keys from validators.
 	KeyAggregator KeyAggregator
@@ -1188,9 +1188,8 @@ func (sm *StateMachine) verifyCollectingApprovalsBlock(ctx context.Context, pare
 		return err
 	}
 
-	sigAggr := sm.SignatureAggregatorCreator(validators.Nodes())
 	approvals := set.BitsFromBytes(newApprovals.NodeIDs)
-	canSeal := sigAggr.IsQuorum(validators.SelectSubset(approvals))
+	canSeal := common.NewQuorumChecker(validators.Nodes()).IsQuorum(validators.SelectSubset(approvals))
 
 	if canSeal {
 		newSimplexEpochInfo, err = sm.computeSimplexEpochInfoForSealingBlock(newSimplexEpochInfo, parentEpoch)
@@ -1742,7 +1741,7 @@ func computeNewApprovals(
 
 	// we check if we have enough approvals to seal the epoch by computing the relative approval ratio,
 	// which is the ratio of the total weight of approving nodes divided by the total weight of all validators.
-	canSeal := sigAggr.IsQuorum(validators.SelectSubset(newApprovingNodes))
+	canSeal := common.NewQuorumChecker(validators.Nodes()).IsQuorum(validators.SelectSubset(newApprovingNodes))
 
 	return &approvals{
 		canSeal:   canSeal,

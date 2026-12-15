@@ -206,38 +206,11 @@ func (a *SignatureAggregator) Aggregate(signatures []common.Signature) (common.Q
 	}, nil
 }
 
-// AboveByzantineThreshold is not implemented yet.
-func (*SignatureAggregator) AboveByzantineThreshold([]common.NodeID) bool {
-	// TODO(yacovm): https://github.com/ava-labs/avalanchego/issues/6335
-	return false
-}
-
 // AppendSignatures appends signatures to an existing signature.
 // If the existing signature is empty, it just aggregates the given signatures.
 func (*SignatureAggregator) AppendSignatures(common.SignatureBytes, ...common.SignatureBytes) (common.SignatureBytes, error) {
 	// TODO(yacovm): https://github.com/ava-labs/avalanchego/issues/6335
 	return nil, nil
-}
-
-// IsQuorum checks if the provided nodes are a quorum of the membership set.
-// For now, this is calculated using one node = one vote, but in the future we can adjust
-// this calculation to cross reference validator weights if we want to support PoS.
-func (a *SignatureAggregator) IsQuorum(nodes []common.NodeID) bool {
-	uniqueNodes := set.NewSet[ids.NodeID](len(nodes))
-	for _, node := range nodes {
-		nodeID, err := node.ToAvalancheID()
-		if err != nil {
-			return false
-		}
-		if _, exists := a.verifier.nodeID2PK[nodeID]; !exists {
-			return false
-		}
-		uniqueNodes.Add(nodeID)
-	}
-
-	quorumSize := common.Quorum(len(a.verifier.nodeID2PK))
-
-	return len(uniqueNodes) >= quorumSize
 }
 
 func (d *QCDeserializer) signersFromBytes(signerBytes []byte) ([]ids.NodeID, error) {

@@ -36,7 +36,7 @@ type messageInfo struct {
 
 // testChain is a helper that book-keeps the current chain-tip, alongside any
 // blocks and finalizations indexed on the chain. It allows easy creation of block and sealing blocks.
-// It also manages validator sets, and the SignatureAggregatorCreator required by non-validators to verify finalizations.
+// It also manages validator sets, and the SignatureAggregatorCreator required to create finalizations.
 type testChain struct {
 	*testutil.InMemStorage
 	t *testing.T
@@ -167,65 +167,8 @@ func (tc *testChain) appendFirstSimplexAfterGenesis(validatorSet common.Nodes) *
 	return block
 }
 
-func (tc *testChain) signatureAggregatorCreator(nodes []common.Node) common.SignatureAggregator {
-	return countSignatureAggregatorCreator(nodes)
-}
-
-// countSignatureAggregatorCreator creates a SignatureAggregator that counts the signers belonging to nodes,
-// and requires a quorum of them for IsQuorum, and F+1 of them to exceed the Byzantine threshold.
-func countSignatureAggregatorCreator(nodes []common.Node) common.SignatureAggregator {
-	// countMembers counts the signers that belong to nodes.
-	countMembers := func(signatures []common.NodeID) int {
-		count := 0
-		nodeSet := make(map[string]struct{})
-		for _, node := range nodes {
-			nodeSet[node.Id.String()] = struct{}{}
-		}
-
-		for _, sig := range signatures {
-			if _, ok := nodeSet[sig.String()]; ok {
-				count++
-			}
-		}
-
-		return count
-	}
-	return &testutil.TestSignatureAggregator{
-		IsQuorumFunc: func(signatures []common.NodeID) bool {
-			return countMembers(signatures) >= common.Quorum(len(nodes))
-		},
-		AboveByzantineThresholdFunc: func(signatures []common.NodeID) bool {
-			return countMembers(signatures) >= common.F(len(nodes))+1
-		},
-		N: len(nodes),
-	}
-}
-
-// weightedSignatureAggregatorCreator creates a SignatureAggregator whose quorum is more than two thirds of the stake,
-// and whose Byzantine threshold is exceeded by more than a third of the stake.
-func weightedSignatureAggregatorCreator(nodes []common.Node) common.SignatureAggregator {
-	weights := make(map[common.NodeID]uint64, len(nodes))
-	var totalWeight uint64
-	for _, node := range nodes {
-		weights[node.Id] = node.Weight
-		totalWeight += node.Weight
-	}
-	signersWeight := func(signers []common.NodeID) uint64 {
-		var weight uint64
-		for _, signer := range signers {
-			weight += weights[signer]
-		}
-		return weight
-	}
-	return &testutil.TestSignatureAggregator{
-		N: len(nodes),
-		IsQuorumFunc: func(signers []common.NodeID) bool {
-			return signersWeight(signers)*3 > totalWeight*2
-		},
-		AboveByzantineThresholdFunc: func(signers []common.NodeID) bool {
-			return signersWeight(signers)*3 > totalWeight
-		},
-	}
+func (tc *testChain) signatureAggregatorCreator([]common.Node) common.SignatureAggregator {
+	return &testutil.TestSignatureAggregator{}
 }
 
 // indexEpochs indexes sealing blocks at epochs, and normal blocks in between

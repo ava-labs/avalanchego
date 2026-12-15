@@ -228,7 +228,7 @@ func (c *testCryptoOps) VerifySignature(message []byte, signature common.Signatu
 }
 
 func (c *testCryptoOps) CreateSignatureAggregator(nodes []common.Node) common.SignatureAggregator {
-	return &testutil.TestSignatureAggregator{N: len(nodes)}
+	return &testutil.TestSignatureAggregator{}
 }
 
 func (c *testCryptoOps) DeserializeQuorumCertificate(bytes []byte) (common.QuorumCertificate, error) {

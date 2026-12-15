@@ -150,10 +150,7 @@ func (sv *signatureVerifier) VerifySignature(message []byte, signature common.Si
 	return nil
 }
 
-type signatureAggregator struct {
-	weightByNodeID map[common.NodeID]uint64
-	totalWeight    uint64
-}
+type signatureAggregator struct{}
 
 type aggregatedSignature struct {
 	Signatures [][]byte
@@ -181,30 +178,9 @@ func (sv *signatureAggregator) AppendSignatures(existing common.SignatureBytes, 
 	return asn1.Marshal(aggregatedSignature{Signatures: all})
 }
 
-func (sv *signatureAggregator) IsQuorum(signers []common.NodeID) bool {
-	var sum uint64
-	for _, signer := range signers {
-		sum += sv.weightByNodeID[signer]
-	}
-	return sum*3 > sv.totalWeight*2
-}
-
-func (sv *signatureAggregator) AboveByzantineThreshold(signers []common.NodeID) bool {
-	var sum uint64
-	for _, signer := range signers {
-		sum += sv.weightByNodeID[signer]
-	}
-	return sum >= (sv.totalWeight/3)+1
-}
-
 func newSignatureAggregatorCreator() common.SignatureAggregatorCreator {
-	return func(weights []common.Node) common.SignatureAggregator {
-		s := &signatureAggregator{weightByNodeID: make(map[common.NodeID]uint64, len(weights))}
-		for _, nw := range weights {
-			s.weightByNodeID[nw.Id] = nw.Weight
-			s.totalWeight += nw.Weight
-		}
-		return s
+	return func([]common.Node) common.SignatureAggregator {
+		return &signatureAggregator{}
 	}
 }
 
@@ -459,14 +435,6 @@ func (concatAggregator) AppendSignatures(existing common.SignatureBytes, sigs ..
 	return append(result, existing...), nil
 }
 
-func (concatAggregator) IsQuorum([]common.NodeID) bool {
-	return false
-}
-
-func (concatAggregator) AboveByzantineThreshold([]common.NodeID) bool {
-	return false
-}
-
 type failingAggregator struct{}
 
 func (failingAggregator) Aggregate([]common.Signature) (common.QuorumCertificate, error) {
@@ -477,14 +445,6 @@ var errTestAggregationFailed = errors.New("aggregation failed")
 
 func (failingAggregator) AppendSignatures(common.SignatureBytes, ...common.SignatureBytes) (common.SignatureBytes, error) {
 	return nil, errTestAggregationFailed
-}
-
-func (failingAggregator) IsQuorum([]common.NodeID) bool {
-	return false
-}
-
-func (failingAggregator) AboveByzantineThreshold([]common.NodeID) bool {
-	return false
 }
 
 type noopTestAuxInfoApp struct {

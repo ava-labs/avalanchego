@@ -38,8 +38,8 @@ func DefaultTestNodeEpochConfig(t *testing.T, nodeID common.NodeID, comm common.
 		Verifier:             &TestVerifier{},
 		Storage:              storage,
 		BlockBuilder:         bb,
-		SignatureAggregatorCreator: func(weights []common.Node) common.SignatureAggregator {
-			return &TestSignatureAggregator{N: len(weights)}
+		SignatureAggregatorCreator: func([]common.Node) common.SignatureAggregator {
+			return &TestSignatureAggregator{}
 		},
 		BlockDeserializer: &BlockDeserializer{},
 		QCDeserializer:    &testQCDeserializer{t: t},
@@ -126,11 +126,10 @@ func (t *testQCDeserializer) DeserializeQuorumCertificate(bytes []byte) (common.
 	return qc, nil
 }
 
+// TestSignatureAggregator aggregates signatures by concatenating them.
+// It does not decide quorums: those are decided by common.QuorumChecker.
 type TestSignatureAggregator struct {
-	Err                         error
-	N                           int
-	IsQuorumFunc                func(signatures []common.NodeID) bool
-	AboveByzantineThresholdFunc func(signatures []common.NodeID) bool
+	Err error
 }
 
 func (t *TestSignatureAggregator) AppendSignatures(existing common.SignatureBytes, sigs ...common.SignatureBytes) (common.SignatureBytes, error) {
@@ -146,28 +145,6 @@ func (t *TestSignatureAggregator) AppendSignatures(existing common.SignatureByte
 
 func (t *TestSignatureAggregator) Aggregate(signatures []common.Signature) (common.QuorumCertificate, error) {
 	return TestQC(signatures), t.Err
-}
-
-func (t *TestSignatureAggregator) IsQuorum(signers []common.NodeID) bool {
-	if t.IsQuorumFunc != nil {
-		return t.IsQuorumFunc(signers)
-	}
-	if t.N == 0 {
-		panic("uninitialized TestSignatureAggregator")
-	}
-
-	return len(signers) >= common.Quorum(t.N)
-}
-
-func (t *TestSignatureAggregator) AboveByzantineThreshold(signers []common.NodeID) bool {
-	if t.AboveByzantineThresholdFunc != nil {
-		return t.AboveByzantineThresholdFunc(signers)
-	}
-	if t.N == 0 {
-		panic("uninitialized TestSignatureAggregator")
-	}
-
-	return len(signers) >= common.F(t.N)+1
 }
 
 // wireNodeID is the serializable form of a [common.NodeID].

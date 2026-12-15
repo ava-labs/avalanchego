@@ -444,7 +444,6 @@ func TestHandleMessages(t *testing.T) {
 					Storage:                    tc,
 					Comm:                       testutil.NewNoopComm(tc.nodes().NodeIDs()),
 					Logger:                     testutil.MakeLogger(t, 1),
-					SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 					MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 					ID:                         testNodes[0].Id,
 					EpochsReplicated:           true,
@@ -494,7 +493,6 @@ func TestNonValidatorDropsTelockQuorumRound(t *testing.T) {
 				Storage:                    tc,
 				Comm:                       testutil.NewNoopComm(tc.nodes().NodeIDs()),
 				Logger:                     testutil.MakeLogger(t, 1),
-				SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 				MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 				ID:                         testNodes[0].Id,
 				EpochsReplicated:           true,
@@ -528,7 +526,6 @@ func TestNonValidator_StopsGracefully(t *testing.T) {
 			Storage:                    tc,
 			Comm:                       testutil.NewNoopComm(tc.nodes().NodeIDs()),
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         testNodes[0].Id,
 			EpochsReplicated:           true,
@@ -562,7 +559,6 @@ func TestHandleMessages_DuplicateBlock(t *testing.T) {
 			Storage:                    tc,
 			Comm:                       testutil.NewNoopComm(tc.nodes().NodeIDs()),
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         testNodes[0].Id,
 			EpochsReplicated:           true,
@@ -709,7 +705,6 @@ func TestNonValidator_CallsTransition(t *testing.T) {
 					Storage:                    tc,
 					Comm:                       testutil.NewNoopComm(tc.nodes().NodeIDs()),
 					Logger:                     testutil.MakeLogger(t, 1),
-					SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 					MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 					ID:                         newValidatorID,
 					TransitionToValidator: func(epoch uint64, validators common.Nodes) {
@@ -761,7 +756,6 @@ func TestNonValidator_RequestHighestEpochOnStart(t *testing.T) {
 			Storage:                    nvStorage,
 			Comm:                       comm,
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         myNodeID,
 		},
@@ -879,7 +873,6 @@ func TestNonValidator_EpochReplication(t *testing.T) {
 					Storage:                    nvStorage,
 					Comm:                       nonValidatorComm,
 					Logger:                     testutil.MakeLogger(t, 1),
-					SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 					MaxSequenceWindow:          tt.maxSequenceWindow,
 					ID:                         myNodeID,
 					StartTime:                  time.Now(),
@@ -922,7 +915,6 @@ func TestNonValidator_ReplicationRequests(t *testing.T) {
 			Storage:                    nvStorage,
 			Comm:                       nonValidatorComm,
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          maxSeqWindow,
 			ID:                         myNodeID,
 			StartTime:                  startTime,
@@ -1003,7 +995,6 @@ func TestNonValidator_VerifiesFinalizationDuringReplication(t *testing.T) {
 			Storage:                    storage,
 			Comm:                       testutil.NewNoopComm(epoch4Nodes.NodeIDs()),
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          5, // significantly lower the max round window
 			ID:                         testNodes.NodeIDs()[0],
 			StartTime:                  startTime,
@@ -1082,10 +1073,6 @@ func TestNonValidator_VerifiesFinalizationDuringReplication(t *testing.T) {
 
 func TestNonValidatorRejectsQuorumRoundFromNonValidator(t *testing.T) {
 	validators := testNodes
-	sigAggCreator := func(nodes []common.Node) common.SignatureAggregator {
-		return &testutil.TestSignatureAggregator{N: len(nodes)}
-	}
-
 	// The attacker-controlled validator set the attacker wants us to adopt.
 	// It is completely disjoint from the real validator set, so a block
 	// finalized by it must never be committed by a correct non-validator.
@@ -1100,7 +1087,7 @@ func TestNonValidatorRejectsQuorumRoundFromNonValidator(t *testing.T) {
 			ValidatorSet:         set,
 			PrevSealingBlockHash: genesis.Digest,
 		})
-		fin, _ := testutil.NewFinalizationRecord(t, sigAggCreator(set), block, set.NodeIDs())
+		fin, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{}, block, set.NodeIDs())
 		return common.QuorumRound{Block: block, Finalization: &fin}
 	}
 
@@ -1142,7 +1129,6 @@ func TestNonValidatorRejectsQuorumRoundFromNonValidator(t *testing.T) {
 					Storage:                    storage,
 					Comm:                       testutil.NewNoopComm(validators.NodeIDs()),
 					Logger:                     testutil.MakeLogger(t, 1),
-					SignatureAggregatorCreator: sigAggCreator,
 					MaxSequenceWindow:          10,
 					ID:                         validators.NodeIDs()[0],
 					StartTime:                  time.Now(),
@@ -1192,7 +1178,6 @@ func TestNonValidator_EpochReplicationGatesMessages(t *testing.T) {
 			Storage:                    tc,
 			Comm:                       testutil.NewNoopComm(testNodes.NodeIDs()),
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         ShortID(100),
 		},
@@ -1271,7 +1256,6 @@ func TestNonValidator_EpochReplicationWalksHashChain(t *testing.T) {
 			Storage:                    tc.CloneUntil(3),
 			Comm:                       &routerComm{nodes: tc.nodes(), t: t, ID: myNodeID, messageQueue: msgQueue},
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         myNodeID,
 			StartTime:                  time.Now(),
@@ -1310,7 +1294,6 @@ func TestNonValidator_EpochReplicationIgnoresSealingBlockOffChain(t *testing.T) 
 			Storage:                    tc.CloneUntil(3),
 			Comm:                       &routerComm{nodes: tc.nodes(), t: t, ID: myNodeID, messageQueue: msgQueue},
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         myNodeID,
 			StartTime:                  time.Now(),
@@ -1349,7 +1332,6 @@ func TestNonValidator_EpochReplicationRetriesSealingBlock(t *testing.T) {
 			Storage:                    tc.CloneUntil(3),
 			Comm:                       &routerComm{nodes: tc.nodes(), t: t, ID: myNodeID, messageQueue: msgQueue},
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         myNodeID,
 			StartTime:                  time.Now(),
@@ -1383,7 +1365,6 @@ func TestNonValidator_EpochReplicationRequestsSealingBlock(t *testing.T) {
 			Storage:                    tc.CloneUntil(3),
 			Comm:                       &routerComm{nodes: testNodes, t: t, ID: myNodeID, messageQueue: msgQueue},
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         myNodeID,
 		},
@@ -1433,7 +1414,6 @@ func TestNonValidator_EpochReplicationLatestKnownEpoch(t *testing.T) {
 			Storage:                    tc,
 			Comm:                       testutil.NewNoopComm(testNodes.NodeIDs()),
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         ShortID(100),
 		},
@@ -1485,7 +1465,6 @@ func TestNonValidator_EpochThenSequenceReplication(t *testing.T) {
 			Storage:                    storage,
 			Comm:                       &routerComm{nodes: tc.nodes(), t: t, ID: myNodeID, messageQueue: msgQueue},
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         myNodeID,
 			StartTime:                  time.Now(),
@@ -1542,14 +1521,11 @@ func TestNilBlockPanicMissingBlock(t *testing.T) {
 	storage := testutil.NewInMemStorage()
 	require.NoError(t, storage.Index(context.Background(), genesis, common.Finalization{}))
 
-	tc := newSeededChain(t, testNodes, 2)
-
 	nv, err := NewNonValidator(
 		Config{
 			Storage:                    storage,
 			Comm:                       testutil.NewNoopComm(testNodes.NodeIDs()),
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          5,
 			ID:                         testNodes.NodeIDs()[0],
 			StartTime:                  startTime,
@@ -1598,7 +1574,6 @@ func TestNonValidatorAcceptsProposalFromUnsortedValidatorSet(t *testing.T) {
 			Storage:                    tc,
 			Comm:                       testutil.NewNoopComm(sortedNodes.NodeIDs()),
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         ShortID(100),
 			EpochsReplicated:           true,
@@ -1638,7 +1613,6 @@ func TestNonValidatorRejectsQuorumRoundWithMismatchedHeader(t *testing.T) {
 			Storage:                    storage,
 			Comm:                       testutil.NewNoopComm(testNodes.NodeIDs()),
 			Logger:                     logger,
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			EpochsReplicated:           true,
 			MaxSequenceWindow:          10,
 			ID:                         ShortID(16),
@@ -1693,7 +1667,6 @@ func TestNonValidatorDropsQuorumRoundPastSequenceWindow(t *testing.T) {
 			Storage:                    storage,
 			Comm:                       testutil.NewNoopComm(testNodes.NodeIDs()),
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          maxSequenceWindow,
 			ID:                         ShortID(16),
 			StartTime:                  time.Now(),
@@ -1751,7 +1724,6 @@ func TestNonValidatorIgnoresReplayedQuorumRoundWhileVerifying(t *testing.T) {
 			Storage:                    storage,
 			Comm:                       testutil.NewNoopComm(testNodes.NodeIDs()),
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          5,
 			ID:                         ShortID(16),
 			StartTime:                  time.Now(),
@@ -1788,7 +1760,6 @@ func TestNonValidatorServesReplicationRequest(t *testing.T) {
 			Storage:                    tc,
 			Comm:                       &routerComm{t: t, nodes: testNodes, ID: nvID, messageQueue: msgQueue},
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         nvID,
 		},
@@ -1838,7 +1809,6 @@ func TestNonValidatorRoutesReplicationRequestsToValidators(t *testing.T) {
 			Storage:                    tc.CloneUntil(2),
 			Comm:                       &routerComm{nodes: tc.nodes(), t: t, ID: myNodeID, messageQueue: msgQueue},
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: tc.signatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         myNodeID,
 			StartTime:                  time.Now(),
@@ -1923,7 +1893,6 @@ func TestNonValidatorRejectsEpochForgedByLowStakeValidators(t *testing.T) {
 			Storage:                    storage,
 			Comm:                       &routerComm{nodes: validators, t: t, ID: nvID, messageQueue: &messageQueue{}},
 			Logger:                     testutil.MakeLogger(t, 1),
-			SignatureAggregatorCreator: weightedSignatureAggregatorCreator,
 			MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
 			ID:                         nvID,
 			StartTime:                  time.Now(),
@@ -1944,7 +1913,7 @@ func TestNonValidatorRejectsEpochForgedByLowStakeValidators(t *testing.T) {
 	rr := func(block common.Block) *common.Message {
 		vb, err := block.Verify(t.Context())
 		require.NoError(t, err)
-		finalization, _ := testutil.NewFinalizationRecord(t, weightedSignatureAggregatorCreator(attackers), vb, attackers.NodeIDs())
+		finalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{}, vb, attackers.NodeIDs())
 		return replicationResponse(common.QuorumRound{Block: block, Finalization: &finalization})
 	}
 

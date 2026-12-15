@@ -16,6 +16,7 @@ go_library(
         "msg.canoto.go",
         "msg.go",
         "notarization.go",
+        "quorum.go",
         "random.go",
         "sched.go",
         "timeout_handler.go",
@@ -25,6 +26,7 @@ go_library(
     deps = [
         "//ids",
         "@com_github_stephenbuttolph_canoto//:canoto",
+        "@org_golang_x_exp//constraints",
         "@org_uber_go_zap//:zap",
     ],
 )
@@ -41,6 +43,7 @@ graft_go_test(
         "metadata_test.go",
         "msg_test.go",
         "notarization_test.go",
+        "quorum_test.go",
         "sched_test.go",
         "timeout_handler_test.go",
     ],

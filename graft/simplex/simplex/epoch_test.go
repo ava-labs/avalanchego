@@ -829,7 +829,7 @@ func TestReplicationRerequestsRoundWhenVerificationQueueIsFull(t *testing.T) {
 	allowVerification := sync.OnceFunc(func() { close(blockVerification) })
 	t.Cleanup(allowVerification)
 	block.VerificationDelay = blockVerification
-	notarization, err := testutil.NewNotarization(conf.Logger, &testutil.TestSignatureAggregator{N: len(nodes)}, block, nodes)
+	notarization, err := testutil.NewNotarization(conf.Logger, &testutil.TestSignatureAggregator{}, block, nodes)
 	require.NoError(t, err)
 	notarizedRound := &Message{ReplicationResponse: &ReplicationResponse{
 		Data: []QuorumRound{{Block: block, Notarization: &notarization}},
@@ -1064,7 +1064,7 @@ func TestEpochResizesBlacklistOnEpochChange(t *testing.T) {
 		PrevSealingBlockHash: epoch0Block.Digest,
 	}
 
-	sigAggregator := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggregator := &testutil.TestSignatureAggregator{}
 	epoch0Finalization, _ := testutil.NewFinalizationRecord(t, sigAggregator, epoch0Block, nodes)
 	sealingFinalization, _ := testutil.NewFinalizationRecord(t, sigAggregator, sealingBlock, nodes)
 
@@ -3595,7 +3595,7 @@ func TestFutureProposalDispatchedOnceAfterReentrantCommit(t *testing.T) {
 // TestReplicationStatePrunesCommittedSequences tests we prune old sequences from replication state.
 func TestReplicationStatePrunesCommittedSequences(t *testing.T) {
 	nodes := ShortIDs(4)
-	sigAggr := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggr := &testutil.TestSignatureAggregator{}
 	rng, err := NewRandomSource()
 	require.NoError(t, err)
 
@@ -3780,7 +3780,7 @@ func TestEpochFollowerIgnoresStaleBlacklistOnEpochChange(t *testing.T) {
 		PrevSealingBlockHash: epoch0Block.Digest,
 	}
 
-	sigAggregator := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggregator := &testutil.TestSignatureAggregator{}
 	epoch0Finalization, _ := testutil.NewFinalizationRecord(t, sigAggregator, epoch0Block, nodes)
 	sealingFinalization, _ := testutil.NewFinalizationRecord(t, sigAggregator, sealingBlock, nodes)
 
@@ -3847,7 +3847,7 @@ func TestEpochLeaderRecordsTimeoutDespiteStaleBlacklistOnEpochChange(t *testing.
 		PrevSealingBlockHash: epoch0Block.Digest,
 	}
 
-	sigAggregator := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggregator := &testutil.TestSignatureAggregator{}
 	epoch0Finalization, _ := testutil.NewFinalizationRecord(t, sigAggregator, epoch0Block, nodes)
 	sealingFinalization, _ := testutil.NewFinalizationRecord(t, sigAggregator, sealingBlock, nodes)
 
@@ -4374,7 +4374,7 @@ func TestRestoreFromWALSkipsOlderEpochRecords(t *testing.T) {
 	ctx := context.Background()
 	nodes := ShortIDs(4)
 	quorum := Quorum(len(nodes))
-	sigAggr := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggr := &testutil.TestSignatureAggregator{}
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), testutil.NewTestBlockBuilder())
 
 	// Each verified block drains one token, so only the current epoch's block should drain one.
@@ -4475,7 +4475,7 @@ func TestEpochRejectsTelockReplicatedWithEmptyNotarization(t *testing.T) {
 		PrevSealingBlockHash: epoch0Block.Digest,
 	}
 
-	sigAggr := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggr := &testutil.TestSignatureAggregator{}
 	epoch0Finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, epoch0Block, nodes)
 	sealingFinalization, _ := testutil.NewFinalizationRecord(t, sigAggr, sealingBlock, nodes)
 

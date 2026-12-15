@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"golang.org/x/exp/constraints"
 )
 
 type Logger interface {
@@ -176,14 +177,6 @@ type SignatureAggregator interface {
 	// AppendSignatures appends signatures to an existing signature.
 	// If the existing signature is empty, it just aggregates the given signatures.
 	AppendSignatures(SignatureBytes, ...SignatureBytes) (SignatureBytes, error)
-
-	// IsQuorum returns true if the given signers constitute a quorum.
-	// In the case of PoA, this means at least a quorum of the nodes are given.
-	// In the case of PoS, this means at least two thirds of the st.
-	IsQuorum([]NodeID) bool
-
-	// AboveByzantineThreshold returns true if the given signers constitute a set that includes at least one non Byzantine node.
-	AboveByzantineThreshold([]NodeID) bool
 }
 
 // Nodes is a list of Node elements.
@@ -267,14 +260,14 @@ func SortNodes(nodes Nodes) {
 	})
 }
 
-func Quorum(n int) int {
+func Quorum[N constraints.Integer](n N) N {
 	f := (n - 1) / 3
 	// Obtained from the equation:
 	// Quorum * 2 = N + F + 1
 	return (n+f)/2 + 1
 }
 
-func F(n int) int {
+func F[N constraints.Integer](n N) N {
 	return (n - 1) / 3
 }
 
