@@ -81,6 +81,7 @@ go_test(
         "rpc_gasprice_test.go",
         "rpc_receipts_test.go",
         "rpc_stateful_test.go",
+        "rpc_subscription_test.go",
         "rpc_test.go",
         "tx_test.go",
         "vm_test.go",

@@ -148,11 +148,13 @@ func New(chain Chain, config Config) (*Provider, error) {
 		),
 	}
 
-	filter := filters.NewFilterAPI(
-		filters.NewFilterSystem(filterBackend{back}, filters.Config{}),
-		false, /*isLightClient*/
+	const isLightClient = false
+	filterSys := filters.NewFilterSystem(filterBackend{back}, filters.Config{})
+	filter := filters.NewFilterAPI(filterSys, isLightClient)
+	srv, err := back.server(
+		filter,
+		filters.NewEventSystem(filterSys, isLightClient),
 	)
-	srv, err := back.server(filter)
 	if err != nil {
 		filters.CloseAPI(filter)
 		return nil, errors.Join(err, back.close())
