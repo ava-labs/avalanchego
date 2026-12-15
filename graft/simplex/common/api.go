@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ava-labs/avalanchego/network/wire"
 	"go.uber.org/zap"
 )
 
@@ -55,7 +56,7 @@ type BlockBuilder interface {
 	// returns an empty block and true, if the context was cancelled with ErrShouldBuildEmptyBlock
 	// returns nil, false otherwise.
 	// The returned boolean indicates whether the block is nil or not.
-	BuildBlock(ctx context.Context, metadata ProtocolMetadata, blacklist Blacklist) (VerifiedBlock, bool)
+	BuildBlock(ctx context.Context, metadata wire.ProtocolMetadata, blacklist Blacklist) (VerifiedBlock, bool)
 
 	// WaitForPendingBlock returns when either the given context is cancelled,
 	// or when the application signals that a block should be built.
@@ -105,7 +106,7 @@ type WriteAheadLog interface {
 
 type Block interface {
 	// BlockHeader encodes a succinct and collision-free representation of a block.
-	BlockHeader() BlockHeader
+	BlockHeader() wire.BlockHeader
 
 	Blacklist() Blacklist
 
@@ -122,7 +123,7 @@ type SealingBlockInfo struct {
 	// ValidatorSet of the new epoch
 	ValidatorSet Nodes
 	// PrevSealingBlockHash is the hash of the previous sealing block
-	PrevSealingBlockHash Digest
+	PrevSealingBlockHash wire.Digest
 }
 
 func (s *SealingBlockInfo) String() string {
@@ -131,7 +132,7 @@ func (s *SealingBlockInfo) String() string {
 
 type VerifiedBlock interface {
 	// BlockHeader encodes a succinct and collision-free representation of a block.
-	BlockHeader() BlockHeader
+	BlockHeader() wire.BlockHeader
 
 	Blacklist() Blacklist
 

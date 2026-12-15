@@ -12,6 +12,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
 	wal "github.com/ava-labs/avalanchego/graft/simplex/wal"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -224,7 +225,7 @@ func TestGarbageCollectedWALGarbageCollectsRotatedWALs(t *testing.T) {
 
 func TestGarbageCollectedWALAppendOutOfOrder(t *testing.T) {
 	walRecordBlock := func(round uint64) *testutil.TestBlock {
-		return testutil.NewTestBlock(common.ProtocolMetadata{Round: round, Seq: round}, common.Blacklist{})
+		return testutil.NewTestBlock(wire.ProtocolMetadata{Round: round, Seq: round}, common.Blacklist{})
 	}
 	nodes := ShortIDs(4)
 	sigAggr := &testutil.TestSignatureAggregator{N: len(nodes)}

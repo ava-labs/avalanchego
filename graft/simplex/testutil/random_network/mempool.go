@@ -12,10 +12,11 @@ import (
 	"sync"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"go.uber.org/zap"
 )
 
-var emptyDigest = common.Digest{}
+var emptyDigest = wire.Digest{}
 
 var (
 	errAlreadyAccepted         = errors.New("tx already accepted")
@@ -35,10 +36,10 @@ type Mempool struct {
 	unacceptedTxs map[txID]*TX
 
 	// blocks that have been verified but not accepted
-	verifiedButNotAcceptedBlocks map[common.Digest]*Block
+	verifiedButNotAcceptedBlocks map[wire.Digest]*Block
 
 	// all the blocks that have been accepted
-	acceptedBlocks map[common.Digest]*Block
+	acceptedBlocks map[wire.Digest]*Block
 
 	// fast lookup of accepted txs
 	acceptedTXs map[txID]struct{}
@@ -47,9 +48,9 @@ type Mempool struct {
 func NewMempool(l common.Logger, config *FuzzConfig) *Mempool {
 	return &Mempool{
 		unacceptedTxs:                make(map[txID]*TX),
-		verifiedButNotAcceptedBlocks: make(map[common.Digest]*Block),
+		verifiedButNotAcceptedBlocks: make(map[wire.Digest]*Block),
 		acceptedTXs:                  make(map[txID]struct{}),
-		acceptedBlocks:               make(map[common.Digest]*Block),
+		acceptedBlocks:               make(map[wire.Digest]*Block),
 		lock:                         &sync.Mutex{},
 		txsReady:                     make(chan struct{}, 1),
 		logger:                       l,
@@ -160,7 +161,7 @@ func (m *Mempool) isParentAcceptedOrVerified(block *Block) bool {
 }
 
 // verifyTx verifies a single transaction against the mempool state and the block's chain.
-func (m *Mempool) verifyTx(ctx context.Context, tx *TX, blockParent common.Digest) error {
+func (m *Mempool) verifyTx(ctx context.Context, tx *TX, blockParent wire.Digest) error {
 	if _, exists := m.acceptedTXs[tx.ID]; exists {
 		return fmt.Errorf("%w: %s", errAlreadyAccepted, tx.ID)
 	}
@@ -176,7 +177,7 @@ func (m *Mempool) verifyTx(ctx context.Context, tx *TX, blockParent common.Diges
 }
 
 // recursively check if the tx has already been included in any ancestor block to prevent double spends
-func (m *Mempool) isTxInChain(txID txID, parentDigest common.Digest) bool {
+func (m *Mempool) isTxInChain(txID txID, parentDigest wire.Digest) bool {
 	block, exists := m.verifiedButNotAcceptedBlocks[parentDigest]
 	if !exists {
 		return false
@@ -241,7 +242,7 @@ func (m *Mempool) moveTxsToUnaccepted(block *Block) {
 	}
 }
 
-func (m *Mempool) BuildBlock(ctx context.Context, md common.ProtocolMetadata, bl common.Blacklist) (common.VerifiedBlock, bool) {
+func (m *Mempool) BuildBlock(ctx context.Context, md wire.ProtocolMetadata, bl common.Blacklist) (common.VerifiedBlock, bool) {
 	m.waitForPendingTxs(ctx)
 
 	// Pack the block once we have pending txs
@@ -267,7 +268,7 @@ func (m *Mempool) BuildBlock(ctx context.Context, md common.ProtocolMetadata, bl
 	return block, true
 }
 
-func (m *Mempool) packBlock(ctx context.Context, maxTxs int, parentDigest common.Digest) []*TX {
+func (m *Mempool) packBlock(ctx context.Context, maxTxs int, parentDigest wire.Digest) []*TX {
 	m.lock.Lock()
 	defer m.lock.Unlock()
 
@@ -324,5 +325,5 @@ func (m *Mempool) Clear() {
 		}
 	}
 
-	m.verifiedButNotAcceptedBlocks = make(map[common.Digest]*Block)
+	m.verifiedButNotAcceptedBlocks = make(map[wire.Digest]*Block)
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zapcore"
 
@@ -902,9 +903,9 @@ func createBlocks(t *testing.T, nodes []common.NodeID, seqCount uint64) []common
 	bb := testutil.NewTestBlockBuilder()
 	ctx := context.Background()
 	data := make([]common.VerifiedFinalizedBlock, 0, seqCount)
-	var prev common.Digest
+	var prev wire.Digest
 	for i := uint64(0); i < seqCount; i++ {
-		protocolMetadata := common.ProtocolMetadata{
+		protocolMetadata := wire.ProtocolMetadata{
 			Seq:   i,
 			Round: i,
 			Prev:  prev,
@@ -1593,7 +1594,7 @@ func TestReplicationStartsRoundFromFinalization(t *testing.T) {
 	require.Equal(t, uint64(len(blocks)), storage.NumBlocks())
 	require.Equal(t, uint64(len(blocks)), e.Metadata().Round)
 
-	emptyBlockMd := common.EmptyVoteMetadata{
+	emptyBlockMd := wire.EmptyVoteMetadata{
 		Round: uint64(len(blocks)),
 	}
 
@@ -1712,7 +1713,7 @@ func TestReplicationStartsRoundFromFinalizationWithBlock(t *testing.T) {
 	require.Equal(t, uint64(len(blocks)), storage.NumBlocks())
 	require.Equal(t, uint64(len(blocks)), e.Metadata().Round)
 
-	emptyBlockMd := common.EmptyVoteMetadata{
+	emptyBlockMd := wire.EmptyVoteMetadata{
 		Round: uint64(len(blocks)),
 	}
 

@@ -15,6 +15,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -415,7 +416,7 @@ func TestSimplexMultiNodeBlacklistExpires(t *testing.T) {
 	// The chain starts from GenesisMaxBlacklistedRounds, and only moves towards the local configuration
 	// by a single orbit per block, so the nodes start from a finalized block of round 0 whose blacklist
 	// already has the configured max blacklisted orbits.
-	genesis, ok := testutil.NewTestBlockBuilder().BuildBlock(context.Background(), common.ProtocolMetadata{},
+	genesis, ok := testutil.NewTestBlockBuilder().BuildBlock(context.Background(), wire.ProtocolMetadata{},
 		common.NewBlacklist(maxBlacklistedRounds))
 	require.True(t, ok)
 	genesisFinalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{N: len(nodes)}, genesis, nodes)

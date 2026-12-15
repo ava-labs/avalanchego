@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
@@ -654,12 +655,12 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 // -----------------------------------------------------------------------------
 
 var (
-	blockMetadata = &simplexcommon.ProtocolMetadata{
+	blockMetadata = &wire.ProtocolMetadata{
 		Version: 1,
 		Epoch:   2,
 		Round:   3,
 		Seq:     4,
-		Prev:    simplexcommon.Digest{0x1, 0x2, 0x3, 0x4},
+		Prev:    wire.Digest{0x1, 0x2, 0x3, 0x4},
 	}
 
 	canotoBlock = &canotoSimplexBlock{

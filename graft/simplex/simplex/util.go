@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"go.uber.org/zap"
 )
 
@@ -118,13 +119,13 @@ func SetRound(block common.VerifiedBlock, notarization *common.Notarization, fin
 
 type OneTimeVerifier struct {
 	lock    sync.Mutex
-	digests map[common.Digest]verifiedResult
+	digests map[wire.Digest]verifiedResult
 	logger  common.Logger
 }
 
 func NewOneTimeVerifier(logger common.Logger) *OneTimeVerifier {
 	return &OneTimeVerifier{
-		digests: make(map[common.Digest]verifiedResult),
+		digests: make(map[wire.Digest]verifiedResult),
 		logger:  logger,
 	}
 }

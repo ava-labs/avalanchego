@@ -18,6 +18,7 @@ go_library(
     deps = [
         "//graft/simplex/common",
         "//ids",
+        "//network/wire",
         "//utils/set",
         "@com_github_stephenbuttolph_canoto//:canoto",
         "@org_uber_go_zap//:zap",
@@ -45,6 +46,7 @@ graft_go_test(
         "//graft/simplex/testutil",
         "//graft/simplex/testutil/ids",
         "//ids",
+        "//network/wire",
         "//utils/set",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_goleak//:goleak",

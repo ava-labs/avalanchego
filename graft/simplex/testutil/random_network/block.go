@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/network/wire"
 )
 
 var _ common.Block = (*Block)(nil)
@@ -21,14 +22,14 @@ type Block struct {
 	txs []*TX
 
 	// protocol metadata
-	metadata common.ProtocolMetadata
-	digest   common.Digest
+	metadata wire.ProtocolMetadata
+	digest   wire.Digest
 
 	// mempool access
 	mempool *Mempool
 }
 
-func NewBlock(metadata common.ProtocolMetadata, blacklist common.Blacklist, mempool *Mempool, txs []*TX) *Block {
+func NewBlock(metadata wire.ProtocolMetadata, blacklist common.Blacklist, mempool *Mempool, txs []*TX) *Block {
 	b := &Block{
 		mempool:   mempool,
 		txs:       txs,
@@ -48,8 +49,8 @@ func (b *Block) Blacklist() common.Blacklist {
 	return b.blacklist
 }
 
-func (b *Block) BlockHeader() common.BlockHeader {
-	return common.BlockHeader{
+func (b *Block) BlockHeader() wire.BlockHeader {
+	return wire.BlockHeader{
 		ProtocolMetadata: b.metadata,
 		Digest:           b.digest,
 	}
@@ -117,7 +118,7 @@ func (bd *BlockDeserializer) DeserializeBlock(ctx context.Context, buff []byte) 
 		return nil, err
 	}
 
-	md, err := common.ProtocolMetadataFromBytes(encodedBlock.ProtocolMetadata)
+	md, err := wire.ProtocolMetadataFromBytes(encodedBlock.ProtocolMetadata)
 	if err != nil {
 		return nil, err
 	}

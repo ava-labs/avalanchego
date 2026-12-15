@@ -1,12 +1,14 @@
-// Copyright (C) 2019-2025, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
-package common
+package wire
 
 import (
 	"bytes"
 	"fmt"
 )
+
+//go:generate go tool canoto $GOFILE
 
 const (
 	metadataDigestLen = 32
@@ -49,7 +51,7 @@ type BlockHeader struct {
 type Digest [metadataDigestLen]byte
 
 func (d Digest) String() string {
-	return fmt.Sprintf("%x...", (d)[:digestFormatSize])
+	return fmt.Sprintf("%x...", d[:digestFormatSize])
 }
 
 func (bh *BlockHeader) String() string {
@@ -70,6 +72,7 @@ func (bh *BlockHeader) Bytes() []byte {
 	}
 	return clone.MarshalCanoto()
 }
+
 func (bh *BlockHeader) Size() int {
 	clone := BlockHeader{
 		ProtocolMetadata: bh.Clone(),

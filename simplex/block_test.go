@@ -14,6 +14,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/enginetest"
@@ -29,7 +30,7 @@ func TestBlockSerialization(t *testing.T) {
 
 	b := &Block{
 		vmBlock: testBlock,
-		metadata: common.ProtocolMetadata{
+		metadata: wire.ProtocolMetadata{
 			Version: 1,
 			Epoch:   1,
 			Round:   1,
@@ -270,6 +271,6 @@ func TestIndexBlockDigestNotFound(t *testing.T) {
 	genesis := newTestBlock(newBlockConfig{})
 
 	unknownDigest := ids.GenerateTestID()
-	err := genesis.blockTracker.indexBlock(ctx, common.Digest(unknownDigest))
+	err := genesis.blockTracker.indexBlock(ctx, wire.Digest(unknownDigest))
 	require.ErrorIs(t, err, errDigestNotFound)
 }

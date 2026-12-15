@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"testing"
 
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -61,8 +62,8 @@ func TestQuorumRecordFromBytes(t *testing.T) {
 }
 
 func TestBlockRecord(t *testing.T) {
-	bh := BlockHeader{
-		ProtocolMetadata: ProtocolMetadata{
+	bh := wire.BlockHeader{
+		ProtocolMetadata: wire.ProtocolMetadata{
 			Version: 1,
 			Round:   666,
 			Seq:     3,
@@ -95,8 +96,8 @@ func FuzzBlockRecord(f *testing.F) {
 	f.Fuzz(func(t *testing.T, version uint8, round, seq, epoch uint64, prevPreimage, digestPreimage []byte, payload []byte) {
 		prev := sha256.Sum256(prevPreimage)
 		digest := sha256.Sum256(digestPreimage)
-		bh := BlockHeader{
-			ProtocolMetadata: ProtocolMetadata{
+		bh := wire.BlockHeader{
+			ProtocolMetadata: wire.ProtocolMetadata{
 				Version: version,
 				Round:   round,
 				Seq:     seq,
@@ -132,8 +133,8 @@ func TestNotarizationRecord(t *testing.T) {
 	require.NoError(t, err)
 
 	vote := ToBeSignedVote{
-		BlockHeader{
-			ProtocolMetadata: ProtocolMetadata{
+		wire.BlockHeader{
+			ProtocolMetadata: wire.ProtocolMetadata{
 				Version: 1,
 				Round:   666,
 				Seq:     3,
@@ -165,8 +166,8 @@ func FuzzNotarizationRecord(f *testing.F) {
 		digest := sha256.Sum256(digestPreimage)
 
 		vote := ToBeSignedVote{
-			BlockHeader{
-				ProtocolMetadata: ProtocolMetadata{
+			wire.BlockHeader{
+				ProtocolMetadata: wire.ProtocolMetadata{
 					Version: version,
 					Round:   round,
 					Seq:     seq,
@@ -192,7 +193,7 @@ func FuzzNotarizationRecord(f *testing.F) {
 
 func TestEmptyVote(t *testing.T) {
 	record := NewEmptyVoteRecord(ToBeSignedEmptyVote{
-		EmptyVoteMetadata{
+		wire.EmptyVoteMetadata{
 			Round: 666,
 			Epoch: 4,
 		},
@@ -210,7 +211,7 @@ func TestEmptyVote(t *testing.T) {
 func FuzzEmptyVoteRecordRoundAndEpoch(f *testing.F) {
 	f.Fuzz(func(t *testing.T, round, epoch uint64) {
 		record := NewEmptyVoteRecord(ToBeSignedEmptyVote{
-			EmptyVoteMetadata{Round: round, Epoch: epoch},
+			wire.EmptyVoteMetadata{Round: round, Epoch: epoch},
 		})
 
 		extractedRound, extractedEpoch, err := walRecordRoundAndEpoch(record)
@@ -222,7 +223,7 @@ func FuzzEmptyVoteRecordRoundAndEpoch(f *testing.F) {
 
 func FuzzEmptyNotarizationRecordRoundAndEpoch(f *testing.F) {
 	f.Fuzz(func(t *testing.T, round, epoch uint64, qc []byte) {
-		vote := ToBeSignedEmptyVote{EmptyVoteMetadata: EmptyVoteMetadata{Round: round, Epoch: epoch}}
+		vote := ToBeSignedEmptyVote{EmptyVoteMetadata: wire.EmptyVoteMetadata{Round: round, Epoch: epoch}}
 		record := NewQuorumRecord(qc, vote.Bytes(), EmptyNotarizationRecordType)
 
 		extractedRound, extractedEpoch, err := walRecordRoundAndEpoch(record)
@@ -235,15 +236,15 @@ func FuzzEmptyNotarizationRecordRoundAndEpoch(f *testing.F) {
 func TestWALRecordRoundAndEpoch(t *testing.T) {
 	// Every record carries a distinct round and epoch, so that a field read from the wrong place is caught.
 	emptyVoteRecord := NewEmptyVoteRecord(ToBeSignedEmptyVote{
-		EmptyVoteMetadata{
+		wire.EmptyVoteMetadata{
 			Round: 669,
 			Epoch: 5,
 		},
 	})
 
 	vote := ToBeSignedVote{
-		BlockHeader{
-			ProtocolMetadata: ProtocolMetadata{
+		wire.BlockHeader{
+			ProtocolMetadata: wire.ProtocolMetadata{
 				Version: 1,
 				Round:   666,
 				Seq:     3,
@@ -253,15 +254,15 @@ func TestWALRecordRoundAndEpoch(t *testing.T) {
 	}
 
 	en := &EmptyNotarization{
-		Vote: ToBeSignedEmptyVote{EmptyVoteMetadata: EmptyVoteMetadata{
+		Vote: ToBeSignedEmptyVote{EmptyVoteMetadata: wire.EmptyVoteMetadata{
 			Round: 667,
 			Epoch: 7,
 		}},
 	}
 	emptyNotarizationRecord := NewQuorumRecord([]byte{1, 2, 3}, en.Vote.Bytes(), EmptyNotarizationRecordType)
 	notarizationRecord := NewQuorumRecord([]byte{1, 2, 3}, vote.Bytes(), NotarizationRecordType)
-	blockRecord, err := BlockRecord(BlockHeader{
-		ProtocolMetadata: ProtocolMetadata{
+	blockRecord, err := BlockRecord(wire.BlockHeader{
+		ProtocolMetadata: wire.ProtocolMetadata{
 			Version: 1,
 			Round:   668,
 			Seq:     3,
@@ -271,8 +272,8 @@ func TestWALRecordRoundAndEpoch(t *testing.T) {
 	require.NoError(t, err)
 
 	finalization := ToBeSignedFinalization{
-		BlockHeader{
-			ProtocolMetadata: ProtocolMetadata{
+		wire.BlockHeader{
+			ProtocolMetadata: wire.ProtocolMetadata{
 				Version: 1,
 				Round:   670,
 				Seq:     3,
@@ -360,12 +361,12 @@ func TestWALRecordRoundAndEpoch(t *testing.T) {
 // and the rest are kept in order.
 func TestRecordsFromEpoch(t *testing.T) {
 	recordsOfEpoch := func(epoch uint64) [][]byte {
-		md := ProtocolMetadata{Version: 1, Round: 6, Seq: 3, Epoch: epoch}
-		blockRecord, err := BlockRecord(BlockHeader{ProtocolMetadata: md}, []byte{1, 2, 3})
+		md := wire.ProtocolMetadata{Version: 1, Round: 6, Seq: 3, Epoch: epoch}
+		blockRecord, err := BlockRecord(wire.BlockHeader{ProtocolMetadata: md}, []byte{1, 2, 3})
 		require.NoError(t, err)
-		emptyVote := ToBeSignedEmptyVote{EmptyVoteMetadata: EmptyVoteMetadata{Round: 7, Epoch: epoch}}
-		vote := ToBeSignedVote{BlockHeader{ProtocolMetadata: md}}
-		finalization := ToBeSignedFinalization{BlockHeader{ProtocolMetadata: md}}
+		emptyVote := ToBeSignedEmptyVote{EmptyVoteMetadata: wire.EmptyVoteMetadata{Round: 7, Epoch: epoch}}
+		vote := ToBeSignedVote{wire.BlockHeader{ProtocolMetadata: md}}
+		finalization := ToBeSignedFinalization{wire.BlockHeader{ProtocolMetadata: md}}
 		return [][]byte{
 			blockRecord,
 			NewQuorumRecord([]byte{1, 2, 3}, vote.Bytes(), NotarizationRecordType),

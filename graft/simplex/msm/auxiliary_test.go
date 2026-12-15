@@ -6,6 +6,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 
 	"github.com/stretchr/testify/require"
 )
@@ -38,14 +39,14 @@ func TestAuxiliaryInfoBatchEqual(t *testing.T) {
 		{
 			name: "equal with data",
 			a: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{
+				data: []wire.AuxiliaryInfo{
 					{Version: 1, Data: []byte{1, 2, 3}},
 					{Version: 2, Data: []byte{4, 5}},
 				},
 				PrevAuxInfoSeq: 7,
 			},
 			b: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{
+				data: []wire.AuxiliaryInfo{
 					{Version: 1, Data: []byte{1, 2, 3}},
 					{Version: 2, Data: []byte{4, 5}},
 				},
@@ -57,18 +58,18 @@ func TestAuxiliaryInfoBatchEqual(t *testing.T) {
 			name: "nil data vs empty data",
 			a:    &AuxiliaryInfoBatch{},
 			b: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{},
+				data: []wire.AuxiliaryInfo{},
 			},
 			expected: true,
 		},
 		{
 			name: "different PrevAuxInfoSeq",
 			a: &AuxiliaryInfoBatch{
-				data:           []common.AuxiliaryInfo{{Version: 1, Data: []byte{1}}},
+				data:           []wire.AuxiliaryInfo{{Version: 1, Data: []byte{1}}},
 				PrevAuxInfoSeq: 1,
 			},
 			b: &AuxiliaryInfoBatch{
-				data:           []common.AuxiliaryInfo{{Version: 1, Data: []byte{1}}},
+				data:           []wire.AuxiliaryInfo{{Version: 1, Data: []byte{1}}},
 				PrevAuxInfoSeq: 2,
 			},
 			expected: false,
@@ -76,10 +77,10 @@ func TestAuxiliaryInfoBatchEqual(t *testing.T) {
 		{
 			name: "different number of entries",
 			a: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{{Version: 1, Data: []byte{1}}},
+				data: []wire.AuxiliaryInfo{{Version: 1, Data: []byte{1}}},
 			},
 			b: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{
+				data: []wire.AuxiliaryInfo{
 					{Version: 1, Data: []byte{1}},
 					{Version: 1, Data: []byte{2}},
 				},
@@ -89,33 +90,33 @@ func TestAuxiliaryInfoBatchEqual(t *testing.T) {
 		{
 			name: "different entry version",
 			a: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{{Version: 1, Data: []byte{1}}},
+				data: []wire.AuxiliaryInfo{{Version: 1, Data: []byte{1}}},
 			},
 			b: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{{Version: 2, Data: []byte{1}}},
+				data: []wire.AuxiliaryInfo{{Version: 2, Data: []byte{1}}},
 			},
 			expected: false,
 		},
 		{
 			name: "different entry data",
 			a: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{{Version: 1, Data: []byte{1}}},
+				data: []wire.AuxiliaryInfo{{Version: 1, Data: []byte{1}}},
 			},
 			b: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{{Version: 1, Data: []byte{2}}},
+				data: []wire.AuxiliaryInfo{{Version: 1, Data: []byte{2}}},
 			},
 			expected: false,
 		},
 		{
 			name: "same entries in different order",
 			a: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{
+				data: []wire.AuxiliaryInfo{
 					{Version: 1, Data: []byte{1}},
 					{Version: 2, Data: []byte{2}},
 				},
 			},
 			b: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{
+				data: []wire.AuxiliaryInfo{
 					{Version: 2, Data: []byte{2}},
 					{Version: 1, Data: []byte{1}},
 				},
@@ -143,7 +144,7 @@ func TestAuxiliaryInfoBatchIsZero(t *testing.T) {
 		},
 		{
 			name:     "empty data slice",
-			batch:    &AuxiliaryInfoBatch{data: []common.AuxiliaryInfo{}},
+			batch:    &AuxiliaryInfoBatch{data: []wire.AuxiliaryInfo{}},
 			expected: true,
 		},
 		{
@@ -153,7 +154,7 @@ func TestAuxiliaryInfoBatchIsZero(t *testing.T) {
 		},
 		{
 			name:     "non-empty data",
-			batch:    &AuxiliaryInfoBatch{data: []common.AuxiliaryInfo{{Version: 1, Data: []byte{1}}}},
+			batch:    &AuxiliaryInfoBatch{data: []wire.AuxiliaryInfo{{Version: 1, Data: []byte{1}}}},
 			expected: false,
 		},
 	} {
@@ -175,7 +176,7 @@ func batchBlock(batch *AuxiliaryInfoBatch) StateMachineBlock {
 // blockRetrieverFromMap returns a BlockRetriever backed by the given seq -> block mapping,
 // failing the test if a sequence outside the mapping is requested.
 func blockRetrieverFromMap(t *testing.T, blocks map[uint64]StateMachineBlock) BlockRetriever {
-	return func(seq uint64, _ common.Digest) (StateMachineBlock, *common.Finalization, error) {
+	return func(seq uint64, _ wire.Digest) (StateMachineBlock, *common.Finalization, error) {
 		block, ok := blocks[seq]
 		require.True(t, ok, "requested unexpected block at seq %d", seq)
 		return block, nil, nil
@@ -184,7 +185,7 @@ func blockRetrieverFromMap(t *testing.T, blocks map[uint64]StateMachineBlock) Bl
 
 func TestGetAuxiliaryHistory(t *testing.T) {
 	const (
-		defaultVersionID = common.VersionID(42)
+		defaultVersionID = wire.VersionID(42)
 		startSeq         = uint64(10)
 	)
 
@@ -215,7 +216,7 @@ func TestGetAuxiliaryHistory(t *testing.T) {
 		{
 			name: "single batch preserves entry order",
 			startBatch: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{
+				data: []wire.AuxiliaryInfo{
 					{Version: 1, Data: []byte("a")},
 					{Version: 2, Data: []byte("b")},
 				},
@@ -229,7 +230,7 @@ func TestGetAuxiliaryHistory(t *testing.T) {
 		{
 			name: "entries with empty data are skipped",
 			startBatch: &AuxiliaryInfoBatch{
-				data: []common.AuxiliaryInfo{
+				data: []wire.AuxiliaryInfo{
 					{Version: 1, Data: []byte("a")},
 					{Version: 2, Data: nil},
 					{Version: 3, Data: []byte("c")},
@@ -244,19 +245,19 @@ func TestGetAuxiliaryHistory(t *testing.T) {
 		{
 			name: "chain of batches ordered oldest to newest",
 			startBatch: &AuxiliaryInfoBatch{
-				data:           []common.AuxiliaryInfo{{Version: 3, Data: []byte("d")}},
+				data:           []wire.AuxiliaryInfo{{Version: 3, Data: []byte("d")}},
 				PrevAuxInfoSeq: 5,
 			},
 			prevBatches: map[uint64]*AuxiliaryInfoBatch{
 				5: {
-					data: []common.AuxiliaryInfo{
+					data: []wire.AuxiliaryInfo{
 						{Version: 2, Data: []byte("b")},
 						{Version: 2, Data: []byte("c")},
 					},
 					PrevAuxInfoSeq: 3,
 				},
 				3: {
-					data: []common.AuxiliaryInfo{{Version: 1, Data: []byte("a")}},
+					data: []wire.AuxiliaryInfo{{Version: 1, Data: []byte("a")}},
 				},
 			},
 			expected: AuxInfoHistory{
@@ -272,7 +273,7 @@ func TestGetAuxiliaryHistory(t *testing.T) {
 			},
 			prevBatches: map[uint64]*AuxiliaryInfoBatch{
 				4: {
-					data: []common.AuxiliaryInfo{{Version: 7, Data: []byte("a")}},
+					data: []wire.AuxiliaryInfo{{Version: 7, Data: []byte("a")}},
 				},
 			},
 			expected: AuxInfoHistory{
@@ -298,11 +299,11 @@ func TestGetAuxiliaryHistory(t *testing.T) {
 
 func TestGetAuxiliaryHistoryRetrievalError(t *testing.T) {
 	startBlock := batchBlock(&AuxiliaryInfoBatch{
-		data:           []common.AuxiliaryInfo{{Version: 1, Data: []byte("a")}},
+		data:           []wire.AuxiliaryInfo{{Version: 1, Data: []byte("a")}},
 		PrevAuxInfoSeq: 5,
 	})
 
-	getBlock := func(seq uint64, _ common.Digest) (StateMachineBlock, *common.Finalization, error) {
+	getBlock := func(seq uint64, _ wire.Digest) (StateMachineBlock, *common.Finalization, error) {
 		return StateMachineBlock{}, nil, fmt.Errorf("no block at seq %d", seq)
 	}
 
@@ -312,7 +313,7 @@ func TestGetAuxiliaryHistoryRetrievalError(t *testing.T) {
 
 type sentAuxInfo struct {
 	from common.NodeID
-	info common.AuxiliaryInfo
+	info wire.AuxiliaryInfo
 }
 
 func TestCollectAuxInfo(t *testing.T) {
@@ -329,7 +330,7 @@ func TestCollectAuxInfo(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		sends    []sentAuxInfo
-		expected []common.AuxiliaryInfo
+		expected []wire.AuxiliaryInfo
 	}{
 		{
 			name:     "empty store",
@@ -339,11 +340,11 @@ func TestCollectAuxInfo(t *testing.T) {
 		{
 			name: "legal entries returned sorted by node id",
 			sends: []sentAuxInfo{
-				{from: node3, info: common.AuxiliaryInfo{Version: 1, Data: []byte("d")}},
-				{from: node1, info: common.AuxiliaryInfo{Version: 1, Data: []byte("b")}},
-				{from: node2, info: common.AuxiliaryInfo{Version: 1, Data: []byte("c")}},
+				{from: node3, info: wire.AuxiliaryInfo{Version: 1, Data: []byte("d")}},
+				{from: node1, info: wire.AuxiliaryInfo{Version: 1, Data: []byte("b")}},
+				{from: node2, info: wire.AuxiliaryInfo{Version: 1, Data: []byte("c")}},
 			},
-			expected: []common.AuxiliaryInfo{
+			expected: []wire.AuxiliaryInfo{
 				{Version: 1, Data: []byte("b")},
 				{Version: 1, Data: []byte("c")},
 				{Version: 1, Data: []byte("d")},
@@ -352,36 +353,36 @@ func TestCollectAuxInfo(t *testing.T) {
 		{
 			name: "version mismatch filtered",
 			sends: []sentAuxInfo{
-				{from: node1, info: common.AuxiliaryInfo{Version: 2, Data: []byte("b")}},
+				{from: node1, info: wire.AuxiliaryInfo{Version: 2, Data: []byte("b")}},
 			},
 			expected: nil,
 		},
 		{
 			name: "inconsistent versions only keep entries matching the history version",
 			sends: []sentAuxInfo{
-				{from: node1, info: common.AuxiliaryInfo{Version: 2, Data: []byte("b")}},
-				{from: node2, info: common.AuxiliaryInfo{Version: 1, Data: []byte("c")}},
-				{from: node3, info: common.AuxiliaryInfo{Version: 3, Data: []byte("d")}},
+				{from: node1, info: wire.AuxiliaryInfo{Version: 2, Data: []byte("b")}},
+				{from: node2, info: wire.AuxiliaryInfo{Version: 1, Data: []byte("c")}},
+				{from: node3, info: wire.AuxiliaryInfo{Version: 3, Data: []byte("d")}},
 			},
-			expected: []common.AuxiliaryInfo{
+			expected: []wire.AuxiliaryInfo{
 				{Version: 1, Data: []byte("c")},
 			},
 		},
 		{
 			name: "entries already in history filtered",
 			sends: []sentAuxInfo{
-				{from: node1, info: common.AuxiliaryInfo{Version: 1, Data: []byte("a")}},
+				{from: node1, info: wire.AuxiliaryInfo{Version: 1, Data: []byte("a")}},
 			},
 			expected: nil,
 		},
 		{
 			name: "accepted entries extend the history for later entries",
 			sends: []sentAuxInfo{
-				{from: node1, info: common.AuxiliaryInfo{Version: 1, Data: []byte("b")}},
-				{from: node2, info: common.AuxiliaryInfo{Version: 1, Data: []byte("b")}},
-				{from: node3, info: common.AuxiliaryInfo{Version: 1, Data: []byte("c")}},
+				{from: node1, info: wire.AuxiliaryInfo{Version: 1, Data: []byte("b")}},
+				{from: node2, info: wire.AuxiliaryInfo{Version: 1, Data: []byte("b")}},
+				{from: node3, info: wire.AuxiliaryInfo{Version: 1, Data: []byte("c")}},
 			},
-			expected: []common.AuxiliaryInfo{
+			expected: []wire.AuxiliaryInfo{
 				{Version: 1, Data: []byte("b")},
 				{Version: 1, Data: []byte("c")},
 			},
@@ -389,10 +390,10 @@ func TestCollectAuxInfo(t *testing.T) {
 		{
 			name: "latest info from a node wins",
 			sends: []sentAuxInfo{
-				{from: node1, info: common.AuxiliaryInfo{Version: 1, Data: []byte("b")}},
-				{from: node1, info: common.AuxiliaryInfo{Version: 1, Data: []byte("c")}},
+				{from: node1, info: wire.AuxiliaryInfo{Version: 1, Data: []byte("b")}},
+				{from: node1, info: wire.AuxiliaryInfo{Version: 1, Data: []byte("c")}},
 			},
-			expected: []common.AuxiliaryInfo{
+			expected: []wire.AuxiliaryInfo{
 				{Version: 1, Data: []byte("c")},
 			},
 		},
@@ -410,7 +411,7 @@ func TestCollectAuxInfo(t *testing.T) {
 
 func TestCollectAuxInfoKeepsRejectedEntries(t *testing.T) {
 	store := newAuxInfoStore(&voteCountingAuxInfoApp{}, noopLogger{})
-	info := common.AuxiliaryInfo{Version: 1, Data: []byte("a")}
+	info := wire.AuxiliaryInfo{Version: 1, Data: []byte("a")}
 	store.HandleAuxiliaryMessage(info, ShortID(1))
 
 	// the entry duplicates the history, so it is rejected but kept in the store
@@ -421,5 +422,5 @@ func TestCollectAuxInfoKeepsRejectedEntries(t *testing.T) {
 	require.Empty(t, store.collectAuxInfo(history, nil))
 
 	// with a history that no longer contains the entry, it becomes legal
-	require.Equal(t, []common.AuxiliaryInfo{info}, store.collectAuxInfo(AuxInfoHistory{OldestVersionID: 1}, nil))
+	require.Equal(t, []wire.AuxiliaryInfo{info}, store.collectAuxInfo(AuxInfoHistory{OldestVersionID: 1}, nil))
 }

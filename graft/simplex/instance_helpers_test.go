@@ -18,6 +18,7 @@ import (
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	"github.com/ava-labs/avalanchego/graft/simplex/wal"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -264,7 +265,7 @@ func newTestStorageWithPreSimplexBlocks(t *testing.T, blocks ...*testInnerBlock)
 		block := &ParsedBlock{StateMachineBlock: metadata.StateMachineBlock{
 			InnerBlock: inner,
 			Metadata: metadata.StateMachineMetadata{
-				SimplexProtocolMetadata: common.ProtocolMetadata{Seq: inner.Height()},
+				SimplexProtocolMetadata: wire.ProtocolMetadata{Seq: inner.Height()},
 			},
 		}}
 		require.NoError(t, s.Index(context.Background(), block, common.Finalization{}))

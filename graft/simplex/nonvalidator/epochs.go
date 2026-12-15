@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"go.uber.org/zap"
 )
 
@@ -22,7 +23,7 @@ type epochMetadata struct {
 	eligibleSigners      map[common.NodeID][]byte
 	epoch                uint64
 	signatureAggregator  common.SignatureAggregator
-	prevSealingBlockHash common.Digest
+	prevSealingBlockHash wire.Digest
 }
 
 type epochs map[uint64]*epochMetadata
@@ -159,7 +160,7 @@ type epochDigestCounter struct {
 
 type sealingBlockResponse struct {
 	epoch  uint64
-	digest common.Digest
+	digest wire.Digest
 }
 
 func newEpochReplicator(logger common.Logger, validatorSetRetriever LatestValidatorSetRetriever, sac common.SignatureAggregatorCreator) *epochDigestCounter {
@@ -174,7 +175,7 @@ func newEpochReplicator(logger common.Logger, validatorSetRetriever LatestValida
 // maybeObserveThresholdResponses records a sealing block response for an unknown epoch
 // and returns true once a threshold of matching responses has been collected for
 // that epoch. Nil sealingBlockInfo values are ignored and return false.
-func (e *epochDigestCounter) maybeObserveThresholdResponses(sealingBlockInfo *common.SealingBlockInfo, bh common.BlockHeader, from common.NodeID) bool {
+func (e *epochDigestCounter) maybeObserveThresholdResponses(sealingBlockInfo *common.SealingBlockInfo, bh wire.BlockHeader, from common.NodeID) bool {
 	if sealingBlockInfo == nil {
 		return false
 	}

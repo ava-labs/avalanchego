@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/network/wire"
 )
 
 //go:generate go run github.com/StephenButtolph/canoto/canoto block.go
@@ -40,7 +41,7 @@ func (smb *StateMachineBlock) Clone() StateMachineBlock {
 }
 
 // Digest returns the SHA-256 hash of the combined inner block digest and metadata digest.
-func (smb *StateMachineBlock) Digest() common.Digest {
+func (smb *StateMachineBlock) Digest() wire.Digest {
 	var blockDigest [32]byte
 	if smb.InnerBlock != nil {
 		blockDigest = smb.InnerBlock.Digest()
@@ -80,7 +81,7 @@ func (bt BlockType) String() string {
 	}
 }
 
-var emptyHash common.Digest
+var emptyHash wire.Digest
 
 func (smb *StateMachineBlock) Type() BlockType {
 	sei := smb.Metadata.SimplexEpochInfo

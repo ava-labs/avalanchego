@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"testing"
 
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,7 +20,7 @@ func sizePrefixedRecord(recordType uint16, size uint32, tail ...byte) []byte {
 }
 
 func TestBlockRecordAllocationLimit(t *testing.T) {
-	bh := BlockHeader{ProtocolMetadata: ProtocolMetadata{Version: 1, Round: 7, Seq: 2, Epoch: 3}}
+	bh := wire.BlockHeader{ProtocolMetadata: wire.ProtocolMetadata{Version: 1, Round: 7, Seq: 2, Epoch: 3}}
 
 	// Happy path: a well-formed record round-trips.
 	rec, err := BlockRecord(bh, []byte{1, 2, 3})
@@ -38,7 +39,7 @@ func TestBlockRecordAllocationLimit(t *testing.T) {
 }
 
 func TestParseBlockRecordErrors(t *testing.T) {
-	bh := BlockHeader{ProtocolMetadata: ProtocolMetadata{Version: 1, Round: 7, Seq: 2, Epoch: 3}}
+	bh := wire.BlockHeader{ProtocolMetadata: wire.ProtocolMetadata{Version: 1, Round: 7, Seq: 2, Epoch: 3}}
 	valid, err := BlockRecord(bh, []byte{9, 9, 9})
 	require.NoError(t, err)
 	mdSize := int(binary.BigEndian.Uint32(valid[2:6]))
@@ -79,7 +80,7 @@ func TestParseBlockRecordErrors(t *testing.T) {
 }
 
 func TestBlockRecordRoundAndEpochErrors(t *testing.T) {
-	bh := BlockHeader{ProtocolMetadata: ProtocolMetadata{Version: 1, Round: 42, Seq: 2, Epoch: 3}}
+	bh := wire.BlockHeader{ProtocolMetadata: wire.ProtocolMetadata{Version: 1, Round: 42, Seq: 2, Epoch: 3}}
 	valid, err := BlockRecord(bh, []byte{9})
 	require.NoError(t, err)
 
@@ -111,7 +112,7 @@ func TestBlockRecordRoundAndEpochErrors(t *testing.T) {
 }
 
 func TestNotarizationQuorumRecordRoundAndEpochErrors(t *testing.T) {
-	vote := ToBeSignedVote{BlockHeader{ProtocolMetadata: ProtocolMetadata{Version: 1, Round: 99, Seq: 2, Epoch: 3}}}
+	vote := ToBeSignedVote{wire.BlockHeader{ProtocolMetadata: wire.ProtocolMetadata{Version: 1, Round: 99, Seq: 2, Epoch: 3}}}
 	valid := NewQuorumRecord([]byte{1, 2, 3}, vote.Bytes(), NotarizationRecordType)
 
 	for _, tc := range []struct {

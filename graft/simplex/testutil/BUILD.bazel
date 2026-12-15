@@ -23,6 +23,7 @@ go_library(
         "//graft/simplex/common",
         "//graft/simplex/simplex",
         "//graft/simplex/wal",
+        "//network/wire",
         "@com_github_stephenbuttolph_canoto//:canoto",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_zap//:zap",

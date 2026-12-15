@@ -9,6 +9,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/set"
 )
 
@@ -20,7 +21,7 @@ type StateMachineMetadata struct {
 	// SimplexEpochInfo is the metadata that the StateMachine uses for its own epoching.
 	SimplexEpochInfo SimplexEpochInfo `canoto:"value,1"`
 	// SimplexProtocolMetadata is the metadata that Simplex uses for its protocol, such as sequence and round number.
-	SimplexProtocolMetadata common.ProtocolMetadata `canoto:"value,2"`
+	SimplexProtocolMetadata wire.ProtocolMetadata `canoto:"value,2"`
 	// SimplexBlacklist is the metadata that Simplex uses to keep track of blacklisted nodes.
 	// Blacklisted nodes do not become leaders.
 	SimplexBlacklist common.Blacklist `canoto:"value,3"`
@@ -87,7 +88,7 @@ type SimplexEpochInfo struct {
 	// the hash of the sealing block of the previous epoch.
 	// This is used to be able to quickly fetch and verify the sealing blocks without having to retrieve the interleaving blocks,
 	// which allows to bootstrap the public keys of the validator set for each epoch before fully syncing the interleaving blocks.
-	PrevSealingBlockHash common.Digest `canoto:"fixed bytes,2"`
+	PrevSealingBlockHash wire.Digest `canoto:"fixed bytes,2"`
 	// NextPChainReferenceHeight is the P-Chain height that the StateMachine uses as a reference for the next epoch.
 	// When the NextPChainReferenceHeight is > 0, it means the StateMachine is on its way to transition to a new epoch
 	// in which the validator set will be based on the given P-chain height.
@@ -415,7 +416,7 @@ func (vsa ValidatorSetApprovals) UniqueByNodeID() ValidatorSetApprovals {
 // AuxiliaryInfoBatch is a batch of AuxiliaryInfos to be included in a block
 type AuxiliaryInfoBatch struct {
 	// data represents the to-be appended auxiliary information
-	data []common.AuxiliaryInfo `canoto:"repeated value,1"`
+	data []wire.AuxiliaryInfo `canoto:"repeated value,1"`
 	// PrevAuxInfoSeq is a sequence number that applications can use to find previous AuxiliaryInfo in the chain.
 	// It is zero if this is the first AuxiliaryInfoBatch for this epoch.
 	PrevAuxInfoSeq uint64 `canoto:"uint,2"`
@@ -432,7 +433,7 @@ func (ai *AuxiliaryInfoBatch) Clone() *AuxiliaryInfoBatch {
 		PrevAuxInfoSeq: ai.PrevAuxInfoSeq,
 	}
 	if ai.data != nil {
-		cloned.data = make([]common.AuxiliaryInfo, len(ai.data))
+		cloned.data = make([]wire.AuxiliaryInfo, len(ai.data))
 		for i := range ai.data {
 			cloned.data[i] = ai.data[i].Clone()
 		}

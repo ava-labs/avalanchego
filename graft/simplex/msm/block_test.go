@@ -6,13 +6,13 @@ package metadata
 import (
 	"testing"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 )
 
 func TestIdentifyBlockType(t *testing.T) {
 	bvd := &BlockValidationDescriptor{}
-	prevSealingBlockHash := common.Digest{1}
+	prevSealingBlockHash := wire.Digest{1}
 
 	for _, tc := range []struct {
 		name     string

@@ -15,6 +15,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"go.uber.org/zap"
 )
 
@@ -27,7 +28,7 @@ type finalizedSeq struct {
 
 func (f *finalizedSeq) String() string {
 	seq := uint64(0)
-	digest := common.Digest{}
+	digest := wire.Digest{}
 	for _, block := range f.proposerIDToBlock {
 		seq = block.BlockHeader().Seq
 	}
@@ -302,14 +303,14 @@ func (n *NonValidator) requestMissingSealingBlocks(seqs []uint64) {
 			// Any finalized seq gets a validator's latest, so votes for an epoch we already have still arrive.
 			n.Logger.Debug("Re-requesting the latest sealing block")
 			n.Comm.Broadcast(&common.Message{
-				ReplicationRequest: &common.ReplicationRequest{LatestFinalizedSeq: 1},
+				ReplicationRequest: &wire.ReplicationRequest{LatestFinalizedSeq: 1},
 			})
 			continue
 		}
 
 		n.Logger.Debug("Re-requesting sealing block", zap.Uint64("Seq", seq))
 		n.Comm.Broadcast(&common.Message{
-			ReplicationRequest: &common.ReplicationRequest{Seqs: []uint64{seq}},
+			ReplicationRequest: &wire.ReplicationRequest{Seqs: []uint64{seq}},
 		})
 	}
 }
@@ -376,8 +377,8 @@ func (n *NonValidator) isIndexed(seq uint64) bool {
 
 // newFinalizedBlockTask verifies and indexes the nextSeqToCommit.
 // This task should only get executed when `block` is next to be verified and indexed.
-func (n *NonValidator) newFinalizedBlockTask(block common.Block, finalization *common.Finalization) func() common.Digest {
-	return func() common.Digest {
+func (n *NonValidator) newFinalizedBlockTask(block common.Block, finalization *common.Finalization) func() wire.Digest {
+	return func() wire.Digest {
 		md := block.BlockHeader()
 		n.Logger.Debug("Block verification started", zap.Uint64("sequence", md.Seq))
 		start := time.Now()
@@ -590,7 +591,7 @@ func (n *NonValidator) scheduleNewFinalizedBlockTask(block common.Block, finaliz
 
 	finalizedBlockTask := n.newFinalizedBlockTask(n.oneTimeVerifier.Wrap(block), finalization)
 
-	var prev *common.Digest
+	var prev *wire.Digest
 	if bh.Seq > 0 && !n.isIndexed(bh.Seq-1) {
 		prev = &bh.Prev
 	}
@@ -615,7 +616,7 @@ func (n *NonValidator) handleReplicationResponse(resp *common.ReplicationRespons
 
 // handleReplicationRequest serves the requested sequences and our latest finalized sequence from storage.
 // Rounds are not served since we do not hold notarizations.
-func (n *NonValidator) handleReplicationRequest(req *common.ReplicationRequest, from common.NodeID) error {
+func (n *NonValidator) handleReplicationRequest(req *wire.ReplicationRequest, from common.NodeID) error {
 	n.Logger.Debug("Received replication request", zap.Stringer("from", from), zap.Uint64s("seqs", req.Seqs), zap.Uint64("latest seq", req.LatestFinalizedSeq))
 
 	seqs := slices.Clone(req.Seqs)
@@ -830,7 +831,7 @@ func (n *NonValidator) handleQrFromUnknownEpoch(qr *common.QuorumRound, from com
 
 func (n *NonValidator) broadcastLatestEpoch() {
 	highestEpoch, _ := n.epochs.highestEpoch()
-	request := &common.ReplicationRequest{
+	request := &wire.ReplicationRequest{
 		LatestFinalizedSeq: highestEpoch,
 	}
 
@@ -844,9 +845,9 @@ func (n *NonValidator) broadcastLatestEpoch() {
 	})
 }
 
-// sendRequest sends a common.ReplicationRequest for a given sequence to a node.
+// sendRequest sends a wire.ReplicationRequest for a given sequence to a node.
 func (n *NonValidator) sendRequest(seq uint64, to common.NodeID) {
-	request := common.ReplicationRequest{
+	request := wire.ReplicationRequest{
 		Seqs: []uint64{seq},
 	}
 

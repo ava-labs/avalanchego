@@ -12,6 +12,7 @@ import (
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -29,9 +30,9 @@ func TestParseBlockSizeMatchesBytes(t *testing.T) {
 	pb := &ParsedBlock{
 		StateMachineBlock: metadata.StateMachineBlock{
 			Metadata: metadata.StateMachineMetadata{
-				SimplexProtocolMetadata: common.ProtocolMetadata{
+				SimplexProtocolMetadata: wire.ProtocolMetadata{
 					Version: 1,
-					Prev:    common.Digest{},
+					Prev:    wire.Digest{},
 					Round:   1,
 					Epoch:   4,
 					Seq:     2,
@@ -54,9 +55,9 @@ func TestParseBlockSizeMatchesBytes(t *testing.T) {
 	pb2 := &ParsedBlock{
 		StateMachineBlock: metadata.StateMachineBlock{
 			Metadata: metadata.StateMachineMetadata{
-				SimplexProtocolMetadata: common.ProtocolMetadata{
+				SimplexProtocolMetadata: wire.ProtocolMetadata{
 					Version: 1,
-					Prev:    common.Digest{},
+					Prev:    wire.Digest{},
 					Round:   1,
 					Epoch:   4,
 					Seq:     2,
@@ -83,9 +84,9 @@ func TestParseBlockSizeMatchesBytes(t *testing.T) {
 	pb3 := &ParsedBlock{
 		StateMachineBlock: metadata.StateMachineBlock{
 			Metadata: metadata.StateMachineMetadata{
-				SimplexProtocolMetadata: common.ProtocolMetadata{
+				SimplexProtocolMetadata: wire.ProtocolMetadata{
 					Version: 1,
-					Prev:    common.Digest{},
+					Prev:    wire.Digest{},
 					Round:   1,
 					Epoch:   4,
 					Seq:     2,

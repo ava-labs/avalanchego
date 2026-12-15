@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/ava-labs/avalanchego/network/wire"
 )
 
 const (
@@ -137,7 +138,7 @@ func NotarizationFromRecord(record []byte, qd QCDeserializer) (Notarization, err
 	}, nil
 }
 
-func BlockRecord(bh BlockHeader, blockData []byte) ([]byte, error) {
+func BlockRecord(bh wire.BlockHeader, blockData []byte) ([]byte, error) {
 	mdBytes := bh.Bytes()
 	mdSize := len(mdBytes)
 	buffSize := mdSize + len(blockData) + 2 + 4
@@ -165,44 +166,44 @@ func BlockFromRecord(ctx context.Context, blockDeserializer BlockDeserializer, r
 	return blockDeserializer.DeserializeBlock(ctx, payload)
 }
 
-func ParseBlockRecord(buff []byte) (BlockHeader, []byte, error) {
+func ParseBlockRecord(buff []byte) (wire.BlockHeader, []byte, error) {
 	initialSize := len(buff)
 
 	if len(buff) < 2 {
-		return BlockHeader{}, nil, fmt.Errorf("buffer too small, expected at least 2 bytes for record type")
+		return wire.BlockHeader{}, nil, fmt.Errorf("buffer too small, expected at least 2 bytes for record type")
 	}
 	recordType := binary.BigEndian.Uint16(buff)
 	if recordType != BlockRecordType {
-		return BlockHeader{}, nil, fmt.Errorf("expected record type %d, got %d", BlockRecordType, recordType)
+		return wire.BlockHeader{}, nil, fmt.Errorf("expected record type %d, got %d", BlockRecordType, recordType)
 	}
 
 	buff = buff[2:]
 
 	if len(buff) < 4 {
-		return BlockHeader{}, nil, fmt.Errorf("buffer too small, expected at least 4 bytes for metadata size")
+		return wire.BlockHeader{}, nil, fmt.Errorf("buffer too small, expected at least 4 bytes for metadata size")
 	}
 
 	mdSize := binary.BigEndian.Uint32(buff[0:4]) // Read metadata size
 	if mdSize > maxAllocationSize {              // Arbitrary limit to prevent excessive memory allocation
-		return BlockHeader{}, nil, fmt.Errorf("metadata size too large: %d bytes", mdSize)
+		return wire.BlockHeader{}, nil, fmt.Errorf("metadata size too large: %d bytes", mdSize)
 	}
 
 	buff = buff[4:] // Move past the metadata size field
 
 	if len(buff) < int(mdSize) {
-		return BlockHeader{}, nil, fmt.Errorf("buffer too small, expected %d bytes for block metadata but got %d", 6+mdSize, initialSize)
+		return wire.BlockHeader{}, nil, fmt.Errorf("buffer too small, expected %d bytes for block metadata but got %d", 6+mdSize, initialSize)
 	}
 
-	var blockHeader BlockHeader
+	var blockHeader wire.BlockHeader
 	if err := blockHeader.FromBytes(buff[:mdSize]); err != nil {
-		return BlockHeader{}, nil, fmt.Errorf("failed to deserialize block metadata: %w", err)
+		return wire.BlockHeader{}, nil, fmt.Errorf("failed to deserialize block metadata: %w", err)
 	}
 
 	// The rest of the buffer is the block data
 	buff = buff[mdSize:]
 
 	if len(buff) == 0 {
-		return BlockHeader{}, nil, fmt.Errorf("buffer too small, expected block data but gone none")
+		return wire.BlockHeader{}, nil, fmt.Errorf("buffer too small, expected block data but gone none")
 	}
 
 	return blockHeader, buff, nil
@@ -257,7 +258,7 @@ func ParseEmptyVoteRecord(rawEmptyVote []byte) (ToBeSignedEmptyVote, error) {
 }
 
 // blockRecordHeader extracts the block header of a block record without deserializing the block itself.
-func blockRecordHeader(record []byte) (BlockHeader, error) {
+func blockRecordHeader(record []byte) (wire.BlockHeader, error) {
 	initialSize := len(record)
 
 	var pos int
@@ -267,24 +268,24 @@ func blockRecordHeader(record []byte) (BlockHeader, error) {
 	pos += 4
 
 	if len(record) < pos {
-		return BlockHeader{}, fmt.Errorf("record too short to extract metadata size, expected at least %d bytes, got %d", pos, initialSize)
+		return wire.BlockHeader{}, fmt.Errorf("record too short to extract metadata size, expected at least %d bytes, got %d", pos, initialSize)
 	}
 
 	metadataSize := binary.BigEndian.Uint32(record[2:6])
 
 	if metadataSize > maxAllocationSize {
-		return BlockHeader{}, fmt.Errorf("metadata size too large: %d bytes", metadataSize)
+		return wire.BlockHeader{}, fmt.Errorf("metadata size too large: %d bytes", metadataSize)
 	}
 
 	record = record[6:] // Move the slice to start after the metadata size field
 
 	if len(record) < int(metadataSize) {
-		return BlockHeader{}, fmt.Errorf("record too short to extract round, expected at least %d bytes, got %d", 6+int(metadataSize), initialSize)
+		return wire.BlockHeader{}, fmt.Errorf("record too short to extract round, expected at least %d bytes, got %d", 6+int(metadataSize), initialSize)
 	}
 
-	var blockHeader BlockHeader
+	var blockHeader wire.BlockHeader
 	if err := blockHeader.FromBytes(record[0:metadataSize]); err != nil {
-		return BlockHeader{}, fmt.Errorf("failed to deserialize block metadata: %w", err)
+		return wire.BlockHeader{}, fmt.Errorf("failed to deserialize block metadata: %w", err)
 	}
 
 	return blockHeader, nil
