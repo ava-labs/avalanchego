@@ -73,6 +73,7 @@ go_test(
     name = "sae_test",
     srcs = [
         "always_test.go",
+        "blocks_test.go",
         "health_test.go",
         "http_test.go",
         "networked_test.go",

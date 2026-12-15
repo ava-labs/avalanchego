@@ -5,7 +5,6 @@ package cchain
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/ava-labs/avalanchego/cache/lru"
 	"github.com/ava-labs/avalanchego/ids"
@@ -24,21 +23,7 @@ type warpBackend struct {
 }
 
 func (w *warpBackend) IsAccepted(ctx context.Context, blkID ids.ID) error {
-	b, err := w.vm.GetBlock(ctx, blkID)
-	if err != nil {
-		return fmt.Errorf("getting block: %w", err)
-	}
-	// Processing, non-canonical, blocks can be returned from GetBlock, so we
-	// MUST verify that the block is canonical for its height.
-	height := b.Height()
-	acceptedID, err := w.vm.GetBlockIDAtHeight(ctx, height)
-	if err != nil {
-		return fmt.Errorf("getting block ID at height %d: %w", height, err)
-	}
-	if acceptedID != blkID {
-		return fmt.Errorf("conflicting block %s was accepted at height %d", acceptedID, height)
-	}
-	return nil
+	return w.vm.IsAcceptedBlock(ctx, blkID)
 }
 
 func registerWarpHandler(
