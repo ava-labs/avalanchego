@@ -25,7 +25,7 @@ go_library(
         "//ids",
         "//message",
         "//network/throttling",
-        "//proto/pb/p2p",
+        "//network/wire",
         "//snow/networking/router",
         "//snow/networking/tracker",
         "//snow/uptime",

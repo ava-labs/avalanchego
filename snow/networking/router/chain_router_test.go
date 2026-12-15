@@ -16,6 +16,7 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/engine/enginetest"
@@ -39,12 +40,12 @@ import (
 	"github.com/ava-labs/avalanchego/utils/timer/mockable"
 	"github.com/ava-labs/avalanchego/version"
 
-	p2ppb "github.com/ava-labs/avalanchego/proto/pb/p2p"
+	simplexwire "github.com/ava-labs/avalanchego/graft/simplex/wire"
 	commontracker "github.com/ava-labs/avalanchego/snow/engine/common/tracker"
 )
 
 const (
-	engineType         = p2ppb.EngineType_ENGINE_TYPE_DAG
+	engineType         = wire.EngineTypeDAG
 	testThreadPoolSize = 2
 	defaultTestTimeout = 500 * time.Millisecond
 )
@@ -448,7 +449,7 @@ func TestShutdownTimesOut(t *testing.T) {
 		chainID := ids.Empty
 		msg := handler.Message{
 			InboundMessage: message.InboundPullQuery(chainID, 1, time.Hour, ids.GenerateTestID(), 0, nodeID),
-			EngineType:     p2ppb.EngineType_ENGINE_TYPE_UNSPECIFIED,
+			EngineType:     wire.EngineTypeUnspecified,
 		}
 		h.Push(t.Context(), msg)
 
@@ -613,7 +614,7 @@ func TestRouterTimeout(t *testing.T) {
 		return nil
 	}
 	ctx.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		Type:  wire.EngineTypeChain,
 		State: snow.Bootstrapping, // assumed bootstrapping is ongoing
 	})
 
@@ -651,7 +652,7 @@ func TestRouterTimeout(t *testing.T) {
 				ctx.ChainID,
 				requestID,
 			),
-			p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+			wire.EngineTypeChain,
 		)
 	}
 
@@ -669,7 +670,7 @@ func TestRouterTimeout(t *testing.T) {
 				ctx.ChainID,
 				requestID,
 			),
-			p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+			wire.EngineTypeChain,
 		)
 	}
 
@@ -687,7 +688,7 @@ func TestRouterTimeout(t *testing.T) {
 				ctx.ChainID,
 				requestID,
 			),
-			p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+			wire.EngineTypeChain,
 		)
 	}
 
@@ -705,7 +706,7 @@ func TestRouterTimeout(t *testing.T) {
 				ctx.ChainID,
 				requestID,
 			),
-			p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+			wire.EngineTypeChain,
 		)
 	}
 
@@ -722,9 +723,9 @@ func TestRouterTimeout(t *testing.T) {
 				nodeID,
 				ctx.ChainID,
 				requestID,
-				p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				wire.EngineTypeChain,
 			),
-			p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+			wire.EngineTypeChain,
 		)
 	}
 
@@ -742,7 +743,7 @@ func TestRouterTimeout(t *testing.T) {
 				ctx.ChainID,
 				requestID,
 			),
-			p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+			wire.EngineTypeChain,
 		)
 	}
 
@@ -760,7 +761,7 @@ func TestRouterTimeout(t *testing.T) {
 				ctx.ChainID,
 				requestID,
 			),
-			p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+			wire.EngineTypeChain,
 		)
 	}
 
@@ -780,7 +781,7 @@ func TestRouterTimeout(t *testing.T) {
 				common.ErrTimeout.Code,
 				common.ErrTimeout.Message,
 			),
-			p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+			wire.EngineTypeChain,
 		)
 	}
 
@@ -865,7 +866,7 @@ func TestRouterHonorsRequestedEngine(t *testing.T) {
 				ctx.ChainID,
 				requestID,
 			),
-			p2ppb.EngineType_ENGINE_TYPE_UNSPECIFIED,
+			wire.EngineTypeUnspecified,
 		)
 		msg := message.InboundStateSummaryFrontier(
 			ctx.ChainID,
@@ -875,7 +876,7 @@ func TestRouterHonorsRequestedEngine(t *testing.T) {
 		)
 
 		h.EXPECT().Push(gomock.Any(), gomock.Any()).Do(func(_ context.Context, msg handler.Message) {
-			require.Equal(p2ppb.EngineType_ENGINE_TYPE_UNSPECIFIED, msg.EngineType)
+			require.Equal(wire.EngineTypeUnspecified, msg.EngineType)
 		})
 		chainRouter.HandleInbound(t.Context(), msg)
 	}
@@ -920,7 +921,7 @@ func TestRouterHonorsRequestedEngine(t *testing.T) {
 		)
 
 		h.EXPECT().Push(gomock.Any(), gomock.Any()).Do(func(_ context.Context, msg handler.Message) {
-			require.Equal(p2ppb.EngineType_ENGINE_TYPE_UNSPECIFIED, msg.EngineType)
+			require.Equal(wire.EngineTypeUnspecified, msg.EngineType)
 		})
 		chainRouter.HandleInbound(t.Context(), msg)
 	}
@@ -1104,7 +1105,7 @@ func TestValidatorOnlyMessageDrops(t *testing.T) {
 		return nil
 	}
 	ctx.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		Type:  wire.EngineTypeChain,
 		State: snow.Bootstrapping, // assumed bootstrapping is ongoing
 	})
 
@@ -1501,9 +1502,9 @@ func TestBenchedPeerEarlyFailureThenTimeoutOrResponse(t *testing.T) {
 			response: &message.InboundMessage{
 				NodeID: nodeID,
 				Op:     message.AncestorsOp,
-				Message: &p2ppb.Ancestors{
-					ChainId:    chainID[:],
-					RequestId:  requestID,
+				Message: &wire.Ancestors{
+					ChainID:    chainID[:],
+					RequestID:  requestID,
 					Containers: [][]byte{[]byte("a")},
 				},
 				Expiration: mockable.MaxTime,
@@ -1522,9 +1523,9 @@ func TestBenchedPeerEarlyFailureThenTimeoutOrResponse(t *testing.T) {
 			response: &message.InboundMessage{
 				NodeID: nodeID,
 				Op:     message.PutOp,
-				Message: &p2ppb.Put{
-					ChainId:   chainID[:],
-					RequestId: requestID,
+				Message: &wire.Put{
+					ChainID:   chainID[:],
+					RequestID: requestID,
 					Container: []byte("container"),
 				},
 				Expiration: mockable.MaxTime,
@@ -1753,7 +1754,7 @@ func newChainRouterTest(t *testing.T) (*ChainRouter, *enginetest.Engine) {
 		},
 	})
 	ctx.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		Type:  wire.EngineTypeChain,
 		State: snow.NormalOp, // assumed bootstrapping is done
 	})
 
@@ -1796,14 +1797,12 @@ func TestHandleSimplexMessage(t *testing.T) {
 	chainRouter.log = log
 	testID := ids.GenerateTestID()
 
-	msg := &p2ppb.Simplex{
-		Message: &p2ppb.Simplex_ReplicationRequest{
-			ReplicationRequest: &p2ppb.ReplicationRequest{
-				Seqs:        []uint64{1, 2, 3},
-				LatestRound: 1,
-			},
+	msg := &simplexwire.Simplex{
+		ReplicationRequest: &simplexwire.ReplicationRequest{
+			Seqs:        []uint64{1, 2, 3},
+			LatestRound: 1,
 		},
-		ChainId: testID[:],
+		ChainID: testID[:],
 	}
 
 	inboundMsg := message.InboundSimplexMessage(ids.NodeID{}, msg)

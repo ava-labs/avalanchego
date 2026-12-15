@@ -4,7 +4,7 @@
 package handler
 
 import (
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 )
@@ -43,11 +43,11 @@ type EngineManager struct {
 
 // Get returns the engine corresponding to the provided type if possible.
 // If an engine type is not specified, the initial engine type is returned.
-func (e *EngineManager) Get(engineType p2p.EngineType) *Engine {
+func (e *EngineManager) Get(engineType wire.EngineType) *Engine {
 	switch engineType {
-	case p2p.EngineType_ENGINE_TYPE_DAG:
+	case wire.EngineTypeDAG:
 		return e.DAG
-	case p2p.EngineType_ENGINE_TYPE_CHAIN:
+	case wire.EngineTypeChain:
 		return e.Chain
 	default:
 		return nil

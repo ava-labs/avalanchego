@@ -4,13 +4,17 @@
 package message
 
 import (
+	"fmt"
 	"net/netip"
 	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/compression"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/ips"
+
+	simplexwire "github.com/ava-labs/avalanchego/graft/simplex/wire"
 )
 
 var _ OutboundMsgBuilder = (*outMsgBuilder)(nil)
@@ -111,7 +115,7 @@ type OutboundMsgBuilder interface {
 		requestID uint32,
 		deadline time.Duration,
 		containerID ids.ID,
-		engineType p2p.EngineType,
+		engineType wire.EngineType,
 	) (*OutboundMessage, error)
 
 	Ancestors(
@@ -184,7 +188,7 @@ type OutboundMsgBuilder interface {
 	) (*OutboundMessage, error)
 
 	SimplexMessage(
-		msg *p2p.Simplex,
+		msg *simplexwire.Simplex,
 	) (*OutboundMessage, error)
 }
 
@@ -207,11 +211,9 @@ func (b *outMsgBuilder) Ping(
 	primaryUptime uint32,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_Ping{
-				Ping: &p2p.Ping{
-					Uptime: primaryUptime,
-				},
+		&wire.Message{
+			Ping: &wire.Ping{
+				Uptime: primaryUptime,
 			},
 		},
 		compression.TypeNone,
@@ -221,10 +223,8 @@ func (b *outMsgBuilder) Ping(
 
 func (b *outMsgBuilder) Pong() (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_Pong{
-				Pong: &p2p.Pong{},
-			},
+		&wire.Message{
+			Pong: &wire.Pong{},
 		},
 		compression.TypeNone,
 		false,
@@ -250,35 +250,37 @@ func (b *outMsgBuilder) Handshake(
 	knownPeersSalt []byte,
 	requestAllSubnetIPs bool,
 ) (*OutboundMessage, error) {
-	subnetIDBytes := make([][]byte, len(trackedSubnets))
-	encodeIDs(trackedSubnets, subnetIDBytes)
+	if len(ipBLSSig) != bls.SignatureLen {
+		return nil, fmt.Errorf("%w: BLS signature is %d bytes, not %d", errInvalidMessage, len(ipBLSSig), bls.SignatureLen)
+	}
+
+	knownPeers, err := bloomFilter(knownPeersFilter, knownPeersSalt)
+	if err != nil {
+		return nil, err
+	}
+
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_Handshake{
-				Handshake: &p2p.Handshake{
-					NetworkId:      networkID,
-					MyTime:         myTime,
-					IpAddr:         ip.Addr().AsSlice(),
-					IpPort:         uint32(ip.Port()),
-					UpgradeTime:    upgradeTime,
-					IpSigningTime:  ipSigningTime,
-					IpNodeIdSig:    ipNodeIDSig,
-					TrackedSubnets: subnetIDBytes,
-					Client: &p2p.Client{
-						Name:  client,
-						Major: major,
-						Minor: minor,
-						Patch: patch,
-					},
-					SupportedAcps: supportedACPs,
-					ObjectedAcps:  objectedACPs,
-					KnownPeers: &p2p.BloomFilter{
-						Filter: knownPeersFilter,
-						Salt:   knownPeersSalt,
-					},
-					IpBlsSig:   ipBLSSig,
-					AllSubnets: requestAllSubnetIPs,
+		&wire.Message{
+			Handshake: &wire.Handshake{
+				NetworkID:      networkID,
+				MyTime:         myTime,
+				IPAddr:         ip.Addr().AsSlice(),
+				IPPort:         uint32(ip.Port()),
+				UpgradeTime:    upgradeTime,
+				IPSigningTime:  ipSigningTime,
+				IPNodeIDSig:    ipNodeIDSig,
+				TrackedSubnets: trackedSubnets,
+				Client: wire.Client{
+					Name:  client,
+					Major: major,
+					Minor: minor,
+					Patch: patch,
 				},
+				SupportedACPs: supportedACPs,
+				ObjectedACPs:  objectedACPs,
+				KnownPeers:    knownPeers,
+				IPBLSSig:      [bls.SignatureLen]byte(ipBLSSig),
+				AllSubnets:    requestAllSubnetIPs,
 			},
 		},
 		compression.TypeNone,
@@ -291,16 +293,16 @@ func (b *outMsgBuilder) GetPeerList(
 	knownPeersSalt []byte,
 	requestAllSubnetIPs bool,
 ) (*OutboundMessage, error) {
+	knownPeers, err := bloomFilter(knownPeersFilter, knownPeersSalt)
+	if err != nil {
+		return nil, err
+	}
+
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_GetPeerList{
-				GetPeerList: &p2p.GetPeerList{
-					KnownPeers: &p2p.BloomFilter{
-						Filter: knownPeersFilter,
-						Salt:   knownPeersSalt,
-					},
-					AllSubnets: requestAllSubnetIPs,
-				},
+		&wire.Message{
+			GetPeerList: &wire.GetPeerList{
+				KnownPeers: knownPeers,
+				AllSubnets: requestAllSubnetIPs,
 			},
 		},
 		b.compressionType,
@@ -308,24 +310,35 @@ func (b *outMsgBuilder) GetPeerList(
 	)
 }
 
+// bloomFilter returns filter and salt as a [wire.BloomFilter]. The salt must
+// have [wire.SaltLen] bytes.
+func bloomFilter(filter, salt []byte) (wire.BloomFilter, error) {
+	if len(salt) != wire.SaltLen {
+		return wire.BloomFilter{}, fmt.Errorf("%w: bloom salt is %d bytes, not %d", errInvalidMessage, len(salt), wire.SaltLen)
+	}
+
+	return wire.BloomFilter{
+		Filter: filter,
+		Salt:   [wire.SaltLen]byte(salt),
+	}, nil
+}
+
 func (b *outMsgBuilder) PeerList(peers []*ips.ClaimedIPPort, bypassThrottling bool) (*OutboundMessage, error) {
-	claimIPPorts := make([]*p2p.ClaimedIpPort, len(peers))
+	claimIPPorts := make([]wire.ClaimedIPPort, len(peers))
 	for i, p := range peers {
-		claimIPPorts[i] = &p2p.ClaimedIpPort{
+		claimIPPorts[i] = wire.ClaimedIPPort{
 			X509Certificate: p.Cert.Raw,
-			IpAddr:          p.AddrPort.Addr().AsSlice(),
-			IpPort:          uint32(p.AddrPort.Port()),
+			IPAddr:          p.AddrPort.Addr().AsSlice(),
+			IPPort:          uint32(p.AddrPort.Port()),
 			Timestamp:       p.Timestamp,
 			Signature:       p.Signature,
-			TxId:            ids.Empty[:],
+			TxID:            ids.Empty[:],
 		}
 	}
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_PeerList_{
-				PeerList_: &p2p.PeerList{
-					ClaimedIpPorts: claimIPPorts,
-				},
+		&wire.Message{
+			PeerList: &wire.PeerList{
+				ClaimedIPPorts: claimIPPorts,
 			},
 		},
 		b.compressionType,
@@ -339,13 +352,11 @@ func (b *outMsgBuilder) GetStateSummaryFrontier(
 	deadline time.Duration,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_GetStateSummaryFrontier{
-				GetStateSummaryFrontier: &p2p.GetStateSummaryFrontier{
-					ChainId:   chainID[:],
-					RequestId: requestID,
-					Deadline:  uint64(deadline),
-				},
+		&wire.Message{
+			GetStateSummaryFrontier: &wire.GetStateSummaryFrontier{
+				ChainID:   chainID[:],
+				RequestID: requestID,
+				Deadline:  uint64(deadline),
 			},
 		},
 		compression.TypeNone,
@@ -359,13 +370,11 @@ func (b *outMsgBuilder) StateSummaryFrontier(
 	summary []byte,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_StateSummaryFrontier_{
-				StateSummaryFrontier_: &p2p.StateSummaryFrontier{
-					ChainId:   chainID[:],
-					RequestId: requestID,
-					Summary:   summary,
-				},
+		&wire.Message{
+			StateSummaryFrontier: &wire.StateSummaryFrontier{
+				ChainID:   chainID[:],
+				RequestID: requestID,
+				Summary:   summary,
 			},
 		},
 		b.compressionType,
@@ -380,14 +389,12 @@ func (b *outMsgBuilder) GetAcceptedStateSummary(
 	heights []uint64,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_GetAcceptedStateSummary{
-				GetAcceptedStateSummary: &p2p.GetAcceptedStateSummary{
-					ChainId:   chainID[:],
-					RequestId: requestID,
-					Deadline:  uint64(deadline),
-					Heights:   heights,
-				},
+		&wire.Message{
+			GetAcceptedStateSummary: &wire.GetAcceptedStateSummary{
+				ChainID:   chainID[:],
+				RequestID: requestID,
+				Deadline:  uint64(deadline),
+				Heights:   heights,
 			},
 		},
 		b.compressionType,
@@ -400,16 +407,12 @@ func (b *outMsgBuilder) AcceptedStateSummary(
 	requestID uint32,
 	summaryIDs []ids.ID,
 ) (*OutboundMessage, error) {
-	summaryIDBytes := make([][]byte, len(summaryIDs))
-	encodeIDs(summaryIDs, summaryIDBytes)
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_AcceptedStateSummary_{
-				AcceptedStateSummary_: &p2p.AcceptedStateSummary{
-					ChainId:    chainID[:],
-					RequestId:  requestID,
-					SummaryIds: summaryIDBytes,
-				},
+		&wire.Message{
+			AcceptedStateSummary: &wire.AcceptedStateSummary{
+				ChainID:    chainID[:],
+				RequestID:  requestID,
+				SummaryIDs: summaryIDs,
 			},
 		},
 		b.compressionType,
@@ -423,13 +426,11 @@ func (b *outMsgBuilder) GetAcceptedFrontier(
 	deadline time.Duration,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_GetAcceptedFrontier{
-				GetAcceptedFrontier: &p2p.GetAcceptedFrontier{
-					ChainId:   chainID[:],
-					RequestId: requestID,
-					Deadline:  uint64(deadline),
-				},
+		&wire.Message{
+			GetAcceptedFrontier: &wire.GetAcceptedFrontier{
+				ChainID:   chainID[:],
+				RequestID: requestID,
+				Deadline:  uint64(deadline),
 			},
 		},
 		compression.TypeNone,
@@ -443,13 +444,11 @@ func (b *outMsgBuilder) AcceptedFrontier(
 	containerID ids.ID,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_AcceptedFrontier_{
-				AcceptedFrontier_: &p2p.AcceptedFrontier{
-					ChainId:     chainID[:],
-					RequestId:   requestID,
-					ContainerId: containerID[:],
-				},
+		&wire.Message{
+			AcceptedFrontier: &wire.AcceptedFrontier{
+				ChainID:     chainID[:],
+				RequestID:   requestID,
+				ContainerID: containerID,
 			},
 		},
 		compression.TypeNone,
@@ -463,17 +462,13 @@ func (b *outMsgBuilder) GetAccepted(
 	deadline time.Duration,
 	containerIDs []ids.ID,
 ) (*OutboundMessage, error) {
-	containerIDBytes := make([][]byte, len(containerIDs))
-	encodeIDs(containerIDs, containerIDBytes)
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_GetAccepted{
-				GetAccepted: &p2p.GetAccepted{
-					ChainId:      chainID[:],
-					RequestId:    requestID,
-					Deadline:     uint64(deadline),
-					ContainerIds: containerIDBytes,
-				},
+		&wire.Message{
+			GetAccepted: &wire.GetAccepted{
+				ChainID:      chainID[:],
+				RequestID:    requestID,
+				Deadline:     uint64(deadline),
+				ContainerIDs: containerIDs,
 			},
 		},
 		compression.TypeNone,
@@ -486,16 +481,12 @@ func (b *outMsgBuilder) Accepted(
 	requestID uint32,
 	containerIDs []ids.ID,
 ) (*OutboundMessage, error) {
-	containerIDBytes := make([][]byte, len(containerIDs))
-	encodeIDs(containerIDs, containerIDBytes)
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_Accepted_{
-				Accepted_: &p2p.Accepted{
-					ChainId:      chainID[:],
-					RequestId:    requestID,
-					ContainerIds: containerIDBytes,
-				},
+		&wire.Message{
+			Accepted: &wire.Accepted{
+				ChainID:      chainID[:],
+				RequestID:    requestID,
+				ContainerIDs: containerIDs,
 			},
 		},
 		compression.TypeNone,
@@ -508,18 +499,16 @@ func (b *outMsgBuilder) GetAncestors(
 	requestID uint32,
 	deadline time.Duration,
 	containerID ids.ID,
-	engineType p2p.EngineType,
+	engineType wire.EngineType,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_GetAncestors{
-				GetAncestors: &p2p.GetAncestors{
-					ChainId:     chainID[:],
-					RequestId:   requestID,
-					Deadline:    uint64(deadline),
-					ContainerId: containerID[:],
-					EngineType:  engineType,
-				},
+		&wire.Message{
+			GetAncestors: &wire.GetAncestors{
+				ChainID:     chainID[:],
+				RequestID:   requestID,
+				Deadline:    uint64(deadline),
+				ContainerID: containerID,
+				EngineType:  engineType,
 			},
 		},
 		compression.TypeNone,
@@ -533,13 +522,11 @@ func (b *outMsgBuilder) Ancestors(
 	containers [][]byte,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_Ancestors_{
-				Ancestors_: &p2p.Ancestors{
-					ChainId:    chainID[:],
-					RequestId:  requestID,
-					Containers: containers,
-				},
+		&wire.Message{
+			Ancestors: &wire.Ancestors{
+				ChainID:    chainID[:],
+				RequestID:  requestID,
+				Containers: containers,
 			},
 		},
 		b.compressionType,
@@ -554,14 +541,12 @@ func (b *outMsgBuilder) Get(
 	containerID ids.ID,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_Get{
-				Get: &p2p.Get{
-					ChainId:     chainID[:],
-					RequestId:   requestID,
-					Deadline:    uint64(deadline),
-					ContainerId: containerID[:],
-				},
+		&wire.Message{
+			Get: &wire.Get{
+				ChainID:     chainID[:],
+				RequestID:   requestID,
+				Deadline:    uint64(deadline),
+				ContainerID: containerID,
 			},
 		},
 		compression.TypeNone,
@@ -575,13 +560,11 @@ func (b *outMsgBuilder) Put(
 	container []byte,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_Put{
-				Put: &p2p.Put{
-					ChainId:   chainID[:],
-					RequestId: requestID,
-					Container: container,
-				},
+		&wire.Message{
+			Put: &wire.Put{
+				ChainID:   chainID[:],
+				RequestID: requestID,
+				Container: container,
 			},
 		},
 		b.compressionType,
@@ -597,15 +580,13 @@ func (b *outMsgBuilder) PushQuery(
 	requestedHeight uint64,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_PushQuery{
-				PushQuery: &p2p.PushQuery{
-					ChainId:         chainID[:],
-					RequestId:       requestID,
-					Deadline:        uint64(deadline),
-					Container:       container,
-					RequestedHeight: requestedHeight,
-				},
+		&wire.Message{
+			PushQuery: &wire.PushQuery{
+				ChainID:         chainID[:],
+				RequestID:       requestID,
+				Deadline:        uint64(deadline),
+				Container:       container,
+				RequestedHeight: requestedHeight,
 			},
 		},
 		b.compressionType,
@@ -621,15 +602,13 @@ func (b *outMsgBuilder) PullQuery(
 	requestedHeight uint64,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_PullQuery{
-				PullQuery: &p2p.PullQuery{
-					ChainId:         chainID[:],
-					RequestId:       requestID,
-					Deadline:        uint64(deadline),
-					ContainerId:     containerID[:],
-					RequestedHeight: requestedHeight,
-				},
+		&wire.Message{
+			PullQuery: &wire.PullQuery{
+				ChainID:         chainID[:],
+				RequestID:       requestID,
+				Deadline:        uint64(deadline),
+				ContainerID:     containerID,
+				RequestedHeight: requestedHeight,
 			},
 		},
 		compression.TypeNone,
@@ -646,16 +625,14 @@ func (b *outMsgBuilder) Chits(
 	acceptedHeight uint64,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_Chits{
-				Chits: &p2p.Chits{
-					ChainId:             chainID[:],
-					RequestId:           requestID,
-					PreferredId:         preferredID[:],
-					PreferredIdAtHeight: preferredIDAtHeight[:],
-					AcceptedId:          acceptedID[:],
-					AcceptedHeight:      acceptedHeight,
-				},
+		&wire.Message{
+			Chits: &wire.Chits{
+				ChainID:             chainID[:],
+				RequestID:           requestID,
+				PreferredID:         preferredID,
+				PreferredIDAtHeight: preferredIDAtHeight,
+				AcceptedID:          acceptedID,
+				AcceptedHeight:      acceptedHeight,
 			},
 		},
 		compression.TypeNone,
@@ -670,14 +647,12 @@ func (b *outMsgBuilder) AppRequest(
 	msg []byte,
 ) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_AppRequest{
-				AppRequest: &p2p.AppRequest{
-					ChainId:   chainID[:],
-					RequestId: requestID,
-					Deadline:  uint64(deadline),
-					AppBytes:  msg,
-				},
+		&wire.Message{
+			AppRequest: &wire.AppRequest{
+				ChainID:   chainID[:],
+				RequestID: requestID,
+				Deadline:  uint64(deadline),
+				AppBytes:  msg,
 			},
 		},
 		b.compressionType,
@@ -687,13 +662,11 @@ func (b *outMsgBuilder) AppRequest(
 
 func (b *outMsgBuilder) AppResponse(chainID ids.ID, requestID uint32, msg []byte) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_AppResponse{
-				AppResponse: &p2p.AppResponse{
-					ChainId:   chainID[:],
-					RequestId: requestID,
-					AppBytes:  msg,
-				},
+		&wire.Message{
+			AppResponse: &wire.AppResponse{
+				ChainID:   chainID[:],
+				RequestID: requestID,
+				AppBytes:  msg,
 			},
 		},
 		b.compressionType,
@@ -703,14 +676,12 @@ func (b *outMsgBuilder) AppResponse(chainID ids.ID, requestID uint32, msg []byte
 
 func (b *outMsgBuilder) AppError(chainID ids.ID, requestID uint32, errorCode int32, errorMessage string) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_AppError{
-				AppError: &p2p.AppError{
-					ChainId:      chainID[:],
-					RequestId:    requestID,
-					ErrorCode:    errorCode,
-					ErrorMessage: errorMessage,
-				},
+		&wire.Message{
+			AppError: &wire.AppError{
+				ChainID:      chainID[:],
+				RequestID:    requestID,
+				ErrorCode:    errorCode,
+				ErrorMessage: errorMessage,
 			},
 		},
 		b.compressionType,
@@ -720,12 +691,10 @@ func (b *outMsgBuilder) AppError(chainID ids.ID, requestID uint32, errorCode int
 
 func (b *outMsgBuilder) AppGossip(chainID ids.ID, msg []byte) (*OutboundMessage, error) {
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_AppGossip{
-				AppGossip: &p2p.AppGossip{
-					ChainId:  chainID[:],
-					AppBytes: msg,
-				},
+		&wire.Message{
+			AppGossip: &wire.AppGossip{
+				ChainID:  chainID[:],
+				AppBytes: msg,
 			},
 		},
 		b.compressionType,
@@ -733,12 +702,16 @@ func (b *outMsgBuilder) AppGossip(chainID ids.ID, msg []byte) (*OutboundMessage,
 	)
 }
 
-func (b *outMsgBuilder) SimplexMessage(msg *p2p.Simplex) (*OutboundMessage, error) {
+func (b *outMsgBuilder) SimplexMessage(msg *simplexwire.Simplex) (*OutboundMessage, error) {
+	// Canoto drops a nil field. Protobuf sent a nil message as an empty one,
+	// and Simplex relies on that for a replication response at genesis.
+	if msg == nil {
+		msg = &simplexwire.Simplex{}
+	}
+
 	return b.builder.createOutbound(
-		&p2p.Message{
-			Message: &p2p.Message_Simplex{
-				Simplex: msg,
-			},
+		&wire.Message{
+			Simplex: msg,
 		},
 		b.compressionType,
 		false,

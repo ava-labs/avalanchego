@@ -6,15 +6,13 @@ package simplex
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
+	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
@@ -58,8 +56,8 @@ func TestSimplexMessageRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	chainID := ids.GenerateTestID()
-	for _, msg := range allSimplexMessages(buildQCBytes(t, configs)) {
-		t.Run(fmt.Sprintf("%T", msg.GetMessage()), func(t *testing.T) {
+	for name, msg := range allSimplexMessages(buildQCBytes(t, configs)) {
+		t.Run(name, func(t *testing.T) {
 			decoded, err := engine.p2pToSimplexMessage(t.Context(), msg)
 			require.NoError(t, err)
 
@@ -68,9 +66,9 @@ func TestSimplexMessageRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 
 			// The chain ID isn't part of the simplex message, so encode uses its own.
-			expected := proto.Clone(msg).(*p2p.Simplex)
-			expected.ChainId = chainID[:]
-			require.True(t, proto.Equal(expected, encoded), "expected %v, got %v", expected, encoded)
+			require.Equal(t, chainID[:], encoded.ChainID)
+			encoded.ChainID = msg.ChainID
+			require.Equal(t, msg, encoded)
 		})
 	}
 }
@@ -127,21 +125,22 @@ func toVerifiedBlock(t *testing.T, block simplexcommon.Block) simplexcommon.Veri
 	return verifiedBlock
 }
 
-// allSimplexMessages returns a message of every simplex message type.
-func allSimplexMessages(qcBytes []byte) []*p2p.Simplex {
-	return []*p2p.Simplex{
-		simplexBlockProposal,
-		simplexVote,
-		simplexEmptyVote,
-		simplexFinalizeVote,
-		NewNotarizationMessage(qcBytes),
-		NewEmptyNotarizationMessage(qcBytes),
-		NewFinalizationMessage(qcBytes),
-		simplexReplicationRequest,
-		NewReplicationResponseMessage(qcBytes),
-		simplexBlockDigestRequest,
-		simplexAuxiliaryInfo,
-		simplexEpochTransitionApproval,
+// allSimplexMessages returns a message of every simplex message type, keyed by
+// the name of its [wire.Simplex] field.
+func allSimplexMessages(qcBytes []byte) map[string]*wire.Simplex {
+	return map[string]*wire.Simplex{
+		"BlockProposal":           simplexBlockProposal,
+		"Vote":                    simplexVote,
+		"EmptyVote":               simplexEmptyVote,
+		"FinalizeVote":            simplexFinalizeVote,
+		"Notarization":            NewNotarizationMessage(qcBytes),
+		"EmptyNotarization":       NewEmptyNotarizationMessage(qcBytes),
+		"Finalization":            NewFinalizationMessage(qcBytes),
+		"ReplicationRequest":      simplexReplicationRequest,
+		"ReplicationResponse":     NewReplicationResponseMessage(qcBytes),
+		"BlockDigestRequest":      simplexBlockDigestRequest,
+		"AuxiliaryInfo":           simplexAuxiliaryInfo,
+		"EpochTransitionApproval": simplexEpochTransitionApproval,
 	}
 }
 
@@ -267,7 +266,7 @@ func TestEngineInterfaceNoOps(t *testing.T) {
 	require.NoError(t, engine.Notify(ctx, common.PendingTxs))
 
 	// common.SimplexHandler
-	require.NoError(t, engine.Simplex(ctx, nodeID, &p2p.Simplex{}))
+	require.NoError(t, engine.Simplex(ctx, nodeID, &wire.Simplex{}))
 }
 
 func TestGetTickInterval(t *testing.T) {
@@ -298,92 +297,25 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		msg         *p2p.Simplex
+		msg         *wire.Simplex
 		expectedErr error
 	}{
 		// --- BlockProposal ---
 		{
 			name: "BlockProposal missing block",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_BlockProposal{
-					BlockProposal: &p2p.BlockProposal{},
-				},
-			},
-			expectedErr: errNilField,
-		},
-		{
-			name: "BlockProposal missing vote",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_BlockProposal{
-					BlockProposal: &p2p.BlockProposal{
-						Block: blockBytes,
-					},
-				},
-			},
-			expectedErr: errNilField,
-		},
-		// --- Vote ---
-		{
-			name: "Vote with nil header",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_Vote{
-					Vote: &p2p.Vote{},
-				},
-			},
-			expectedErr: errNilField,
-		},
-		// --- EmptyVote ---
-		{
-			name: "EmptyVote with nil metadata",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_EmptyVote{
-					EmptyVote: &p2p.EmptyVote{},
-				},
-			},
-			expectedErr: errNilField,
-		},
-		{
-			name: "EmptyVote with nil signature",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_EmptyVote{
-					EmptyVote: &p2p.EmptyVote{
-						Metadata: &p2p.EmptyVoteMetadata{
-							Epoch: 1, Round: 1,
-						},
-					},
-				},
-			},
-			expectedErr: errNilField,
-		},
-		// --- FinalizeVote ---
-		{
-			name: "FinalizeVote missing header + sig",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_FinalizeVote{
-					FinalizeVote: &p2p.Vote{},
-				},
+			msg: &wire.Simplex{
+				BlockProposal: &wire.BlockProposal{},
 			},
 			expectedErr: errNilField,
 		},
 		// --- Notarization ---
 		{
-			name: "Notarization with nil BlockHeader",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_Notarization{
-					Notarization: &p2p.QuorumCertificate{},
-				},
-			},
-			expectedErr: errNilField,
-		},
-		{
 			name: "Notarization with nil QC",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_Notarization{
-					Notarization: &p2p.QuorumCertificate{
-						BlockHeader: &p2p.BlockHeader{
-							Metadata: p2pProtocolMetadata,
-							Digest:   digest[:],
-						},
+			msg: &wire.Simplex{
+				Notarization: &wire.QuorumCertificate{
+					BlockHeader: wire.BlockHeader{
+						ProtocolMetadata: p2pProtocolMetadata,
+						Digest:           digest,
 					},
 				},
 			},
@@ -391,22 +323,11 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 		},
 		// --- EmptyNotarization ---
 		{
-			name: "EmptyNotarization with nil metadata",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_EmptyNotarization{
-					EmptyNotarization: &p2p.EmptyNotarization{},
-				},
-			},
-			expectedErr: errNilField,
-		},
-		{
 			name: "EmptyNotarization with nil QC",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_EmptyNotarization{
-					EmptyNotarization: &p2p.EmptyNotarization{
-						Metadata: &p2p.EmptyVoteMetadata{
-							Epoch: 1, Round: 1,
-						},
+			msg: &wire.Simplex{
+				EmptyNotarization: &wire.EmptyNotarization{
+					Metadata: wire.EmptyVoteMetadata{
+						Epoch: 1, Round: 1,
 					},
 				},
 			},
@@ -414,23 +335,12 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 		},
 		// --- Finalization ---
 		{
-			name: "Finalization with nil BlockHeader",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_Finalization{
-					Finalization: &p2p.QuorumCertificate{},
-				},
-			},
-			expectedErr: errNilField,
-		},
-		{
 			name: "Finalization with nil QC",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_Finalization{
-					Finalization: &p2p.QuorumCertificate{
-						BlockHeader: &p2p.BlockHeader{
-							Metadata: p2pProtocolMetadata,
-							Digest:   digest[:],
-						},
+			msg: &wire.Simplex{
+				Finalization: &wire.QuorumCertificate{
+					BlockHeader: wire.BlockHeader{
+						ProtocolMetadata: p2pProtocolMetadata,
+						Digest:           digest,
 					},
 				},
 			},
@@ -439,52 +349,30 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 		// --- ReplicationRequest ---
 		{
 			name: "ReplicationRequest missing seqs/round (allowed)",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_ReplicationRequest{
-					ReplicationRequest: &p2p.ReplicationRequest{},
-				},
+			msg: &wire.Simplex{
+				ReplicationRequest: &wire.ReplicationRequest{},
 			},
 			expectedErr: nil,
 		},
 		// --- ReplicationResponse ---
 		{
 			name: "ReplicationResponse with nil latest_round and nil latest_seq (allowed)",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_ReplicationResponse{
-					ReplicationResponse: &p2p.ReplicationResponse{},
-				},
+			msg: &wire.Simplex{
+				ReplicationResponse: &wire.ReplicationResponse{},
 			},
 			expectedErr: nil,
 		},
-		// --- Edge case: invalid digest ---
-		{
-			name: "Vote with invalid digest length",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_Vote{
-					Vote: &p2p.Vote{
-						BlockHeader: &p2p.BlockHeader{
-							Metadata: &p2p.ProtocolMetadata{},
-						},
-						Signature: &p2p.Signature{
-							Signer: []byte{1, 2, 3}, Value: []byte{4},
-						},
-					},
-				},
-			},
-			expectedErr: errInvalidDigestLength,
-		},
+		// --- Vote ---
 		{
 			name: "Vote with invalid signer",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_Vote{
-					Vote: &p2p.Vote{
-						BlockHeader: &p2p.BlockHeader{
-							Metadata: p2pProtocolMetadata,
-							Digest:   digest[:],
-						},
-						Signature: &p2p.Signature{
-							Signer: []byte{1, 2, 3}, Value: []byte{4},
-						},
+			msg: &wire.Simplex{
+				Vote: &wire.Vote{
+					BlockHeader: wire.BlockHeader{
+						ProtocolMetadata: p2pProtocolMetadata,
+						Digest:           digest,
+					},
+					Signature: wire.Signature{
+						Signer: []byte{1, 2, 3}, Value: []byte{4},
 					},
 				},
 			},
@@ -492,24 +380,11 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 		},
 		// --- ReplicationResponse fields ---
 		{
-			name: "ReplicationResponse with nil data entry",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_ReplicationResponse{
-					ReplicationResponse: &p2p.ReplicationResponse{
-						Data: []*p2p.QuorumRound{nil},
-					},
-				},
-			},
-			expectedErr: errNilField,
-		},
-		{
 			name: "ReplicationResponse with malformed latest_round",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_ReplicationResponse{
-					ReplicationResponse: &p2p.ReplicationResponse{
-						LatestRound: &p2p.QuorumRound{
-							Notarization: &p2p.QuorumCertificate{},
-						},
+			msg: &wire.Simplex{
+				ReplicationResponse: &wire.ReplicationResponse{
+					LatestRound: &wire.QuorumRound{
+						Notarization: &wire.QuorumCertificate{},
 					},
 				},
 			},
@@ -517,123 +392,59 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 		},
 		{
 			name: "ReplicationResponse with malformed latest_seq",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_ReplicationResponse{
-					ReplicationResponse: &p2p.ReplicationResponse{
-						LatestSeq: &p2p.QuorumRound{
-							Finalization: &p2p.QuorumCertificate{},
-						},
+			msg: &wire.Simplex{
+				ReplicationResponse: &wire.ReplicationResponse{
+					LatestSeq: &wire.QuorumRound{
+						Finalization: &wire.QuorumCertificate{},
 					},
 				},
 			},
 			expectedErr: errNilField,
 		},
-		{
-			name: "ReplicationResponse with latest_seq invalid digest",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_ReplicationResponse{
-					ReplicationResponse: &p2p.ReplicationResponse{
-						LatestSeq: &p2p.QuorumRound{
-							Finalization: &p2p.QuorumCertificate{
-								BlockHeader: &p2p.BlockHeader{
-									Metadata: p2pProtocolMetadata,
-									Digest:   []byte{1, 2, 3},
-								},
-							},
-						},
-					},
-				},
-			},
-			expectedErr: errInvalidDigestLength,
-		},
-		// --- BlockDigestRequest ---
-		{
-			name: "BlockDigestRequest with missing digest",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_BlockDigestRequest{
-					BlockDigestRequest: &p2p.BlockDigestRequest{Seq: 1},
-				},
-			},
-			expectedErr: errInvalidDigestLength,
-		},
-		{
-			name: "BlockDigestRequest with invalid digest length(too short)",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_BlockDigestRequest{
-					BlockDigestRequest: &p2p.BlockDigestRequest{
-						Seq:    1,
-						Digest: digest[:31],
-					},
-				},
-			},
-			expectedErr: errInvalidDigestLength,
-		},
-		{
-			name: "BlockDigestRequest with invalid digest length(too long)",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_BlockDigestRequest{
-					BlockDigestRequest: &p2p.BlockDigestRequest{
-						Seq:    1,
-						Digest: append(digest[:], byte(1), byte(2)),
-					},
-				},
-			},
-			expectedErr: errInvalidDigestLength,
-		},
 		// --- AuxiliaryInfo ---
 		{
 			name: "AuxiliaryInfo with no data (allowed)",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_AuxiliaryInfo{
-					AuxiliaryInfo: &p2p.AuxiliaryInfo{},
-				},
+			msg: &wire.Simplex{
+				AuxiliaryInfo: &wire.AuxiliaryInfo{},
 			},
 			expectedErr: nil,
 		},
 		// --- EpochTransitionApproval ---
 		{
 			name: "EpochTransitionApproval with missing node ID",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_EpochTransitionApproval{
-					EpochTransitionApproval: &p2p.ValidatorSetApproval{
-						AuxInfoDigest: digest[:],
-					},
+			msg: &wire.Simplex{
+				EpochTransitionApproval: &wire.ValidatorSetApproval{
+					AuxInfoDigest: digest[:],
 				},
 			},
 			expectedErr: errInvalidSigner,
 		},
 		{
 			name: "EpochTransitionApproval with invalid node ID",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_EpochTransitionApproval{
-					EpochTransitionApproval: &p2p.ValidatorSetApproval{
-						NodeId:        []byte{1, 2, 3},
-						AuxInfoDigest: digest[:],
-					},
+			msg: &wire.Simplex{
+				EpochTransitionApproval: &wire.ValidatorSetApproval{
+					NodeID:        []byte{1, 2, 3},
+					AuxInfoDigest: digest[:],
 				},
 			},
 			expectedErr: errInvalidSigner,
 		},
 		{
 			name: "EpochTransitionApproval with invalid aux info digest",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_EpochTransitionApproval{
-					EpochTransitionApproval: &p2p.ValidatorSetApproval{
-						NodeId:        signer,
-						AuxInfoDigest: []byte{1, 2, 3},
-					},
+			msg: &wire.Simplex{
+				EpochTransitionApproval: &wire.ValidatorSetApproval{
+					NodeID:        signer,
+					AuxInfoDigest: []byte{1, 2, 3},
 				},
 			},
 			expectedErr: errInvalidDigestLength,
 		},
 		{
 			name: "EpochTransitionApproval with no signature (allowed)",
-			msg: &p2p.Simplex{
-				Message: &p2p.Simplex_EpochTransitionApproval{
-					EpochTransitionApproval: &p2p.ValidatorSetApproval{
-						NodeId:        signer,
-						AuxInfoDigest: digest[:],
-					},
+			msg: &wire.Simplex{
+				EpochTransitionApproval: &wire.ValidatorSetApproval{
+					NodeID:        signer,
+					AuxInfoDigest: digest[:],
 				},
 			},
 			expectedErr: nil,
@@ -668,7 +479,7 @@ var (
 	}
 
 	blockBytes = canotoBlock.MarshalCanoto()
-	digest     = computeDigest(blockBytes)
+	digest     = wire.Digest(computeDigest(blockBytes))
 	nodeID     = ids.GenerateTestNodeID()
 	signer     = nodeID[:]
 )
@@ -678,119 +489,103 @@ var (
 // -----------------------------------------------------------------------------
 
 var (
-	p2pProtocolMetadata = &p2p.ProtocolMetadata{
+	p2pProtocolMetadata = wire.ProtocolMetadata{
 		Version: 1,
 		Epoch:   42,
 		Round:   7,
 		Seq:     100,
-		Prev:    digest[:],
+		Prev:    digest,
 	}
 	// BlockProposal
-	simplexBlockProposal = &p2p.Simplex{
-		ChainId: []byte("chain-1"),
-		Message: &p2p.Simplex_BlockProposal{
-			BlockProposal: &p2p.BlockProposal{
-				Block: blockBytes,
-				Vote: &p2p.Vote{
-					BlockHeader: &p2p.BlockHeader{
-						Metadata: p2pProtocolMetadata,
-						Digest:   digest[:],
-					},
-					Signature: &p2p.Signature{Signer: signer, Value: []byte("signature")},
+	simplexBlockProposal = &wire.Simplex{
+		ChainID: []byte("chain-1"),
+		BlockProposal: &wire.BlockProposal{
+			Block: blockBytes,
+			Vote: wire.Vote{
+				BlockHeader: wire.BlockHeader{
+					ProtocolMetadata: p2pProtocolMetadata,
+					Digest:           digest,
 				},
+				Signature: wire.Signature{Signer: signer, Value: []byte("signature")},
 			},
 		},
 	}
 
 	// Vote
-	simplexVote = &p2p.Simplex{
-		ChainId: []byte("chain-1"),
-		Message: &p2p.Simplex_Vote{
-			Vote: &p2p.Vote{
-				BlockHeader: &p2p.BlockHeader{
-					Metadata: &p2p.ProtocolMetadata{
-						Version: 1, Epoch: 1, Round: 1, Seq: 1, Prev: digest[:],
-					},
-					Digest: digest[:],
+	simplexVote = &wire.Simplex{
+		ChainID: []byte("chain-1"),
+		Vote: &wire.Vote{
+			BlockHeader: wire.BlockHeader{
+				ProtocolMetadata: wire.ProtocolMetadata{
+					Version: 1, Epoch: 1, Round: 1, Seq: 1, Prev: digest,
 				},
-				Signature: &p2p.Signature{Signer: signer, Value: []byte("vote-sig")},
+				Digest: digest,
 			},
+			Signature: wire.Signature{Signer: signer, Value: []byte("vote-sig")},
 		},
 	}
 
 	// EmptyVote
-	simplexEmptyVote = &p2p.Simplex{
-		ChainId: []byte("chain-1"),
-		Message: &p2p.Simplex_EmptyVote{
-			EmptyVote: &p2p.EmptyVote{
-				Metadata:  &p2p.EmptyVoteMetadata{Epoch: 1, Round: 1},
-				Signature: &p2p.Signature{Signer: signer, Value: []byte("emptyvote-sig")},
-			},
+	simplexEmptyVote = &wire.Simplex{
+		ChainID: []byte("chain-1"),
+		EmptyVote: &wire.EmptyVote{
+			Metadata:  wire.EmptyVoteMetadata{Epoch: 1, Round: 1},
+			Signature: wire.Signature{Signer: signer, Value: []byte("emptyvote-sig")},
 		},
 	}
 
 	// FinalizeVote
-	simplexFinalizeVote = &p2p.Simplex{
-		ChainId: []byte("chain-1"),
-		Message: &p2p.Simplex_FinalizeVote{
-			FinalizeVote: &p2p.Vote{
-				BlockHeader: &p2p.BlockHeader{
-					Metadata: &p2p.ProtocolMetadata{
-						Version: 1, Epoch: 2, Round: 5, Seq: 50, Prev: digest[:],
-					},
-					Digest: digest[:],
+	simplexFinalizeVote = &wire.Simplex{
+		ChainID: []byte("chain-1"),
+		FinalizeVote: &wire.Vote{
+			BlockHeader: wire.BlockHeader{
+				ProtocolMetadata: wire.ProtocolMetadata{
+					Version: 1, Epoch: 2, Round: 5, Seq: 50, Prev: digest,
 				},
-				Signature: &p2p.Signature{Signer: signer, Value: []byte("finalize-sig")},
+				Digest: digest,
 			},
+			Signature: wire.Signature{Signer: signer, Value: []byte("finalize-sig")},
 		},
 	}
 
 	// ReplicationRequest
-	simplexReplicationRequest = &p2p.Simplex{
-		ChainId: []byte("chain-1"),
-		Message: &p2p.Simplex_ReplicationRequest{
-			ReplicationRequest: &p2p.ReplicationRequest{
-				Seqs:               []uint64{1, 2, 3},
-				LatestRound:        42,
-				Rounds:             []uint64{4, 5},
-				LatestFinalizedSeq: 3,
-			},
+	simplexReplicationRequest = &wire.Simplex{
+		ChainID: []byte("chain-1"),
+		ReplicationRequest: &wire.ReplicationRequest{
+			Seqs:               []uint64{1, 2, 3},
+			LatestRound:        42,
+			Rounds:             []uint64{4, 5},
+			LatestFinalizedSeq: 3,
 		},
 	}
 
 	// BlockDigestRequest
-	simplexBlockDigestRequest = &p2p.Simplex{
-		ChainId: []byte("chain-1"),
-		Message: &p2p.Simplex_BlockDigestRequest{
-			BlockDigestRequest: &p2p.BlockDigestRequest{
-				Seq:    1,
-				Digest: digest[:],
-			},
+	simplexBlockDigestRequest = &wire.Simplex{
+		ChainID: []byte("chain-1"),
+		BlockDigestRequest: &wire.BlockDigestRequest{
+			Seq:    1,
+			Digest: digest,
 		},
 	}
 
 	// AuxiliaryInfo
-	simplexAuxiliaryInfo = &p2p.Simplex{
-		ChainId: []byte("chain-1"),
-		Message: &p2p.Simplex_AuxiliaryInfo{
-			AuxiliaryInfo: &p2p.AuxiliaryInfo{
-				Epoch:   1,
-				Version: 1,
-				Data:    []byte("aux-info"),
-			},
+	simplexAuxiliaryInfo = &wire.Simplex{
+		ChainID: []byte("chain-1"),
+		AuxiliaryInfo: &wire.AuxiliaryInfo{
+			Epoch:   1,
+			Version: 1,
+			Data:    []byte("aux-info"),
 		},
 	}
 
 	// EpochTransitionApproval
-	simplexEpochTransitionApproval = &p2p.Simplex{
-		ChainId: []byte("chain-1"),
-		Message: &p2p.Simplex_EpochTransitionApproval{
-			EpochTransitionApproval: &p2p.ValidatorSetApproval{
-				NodeId:        signer,
-				AuxInfoDigest: digest[:],
-				PChainHeight:  1,
-				Signature:     []byte("approval-sig"),
-			},
+	simplexEpochTransitionApproval = &wire.Simplex{
+		ChainID: []byte("chain-1"),
+		EpochTransitionApproval: &wire.ValidatorSetApproval{
+			NodeID:        signer,
+			AuxInfoDigest: digest[:],
+			PChainHeight:  1,
+			Signature:     []byte("approval-sig"),
 		},
 	}
 )
@@ -832,99 +627,91 @@ func buildQCBytes(t testing.TB, configs []*Config) []byte {
 // QC-Dependent Message Constructors
 // -----------------------------------------------------------------------------
 
-func NewNotarizationMessage(qcBytes []byte) *p2p.Simplex {
-	return &p2p.Simplex{
-		ChainId: []byte("chain-1"),
-		Message: &p2p.Simplex_Notarization{
-			Notarization: &p2p.QuorumCertificate{
-				BlockHeader: &p2p.BlockHeader{
-					Metadata: &p2p.ProtocolMetadata{
-						Version: 1, Epoch: 3, Round: 8, Seq: 75, Prev: digest[:],
-					},
-					Digest: digest[:],
+func NewNotarizationMessage(qcBytes []byte) *wire.Simplex {
+	return &wire.Simplex{
+		ChainID: []byte("chain-1"),
+		Notarization: &wire.QuorumCertificate{
+			BlockHeader: wire.BlockHeader{
+				ProtocolMetadata: wire.ProtocolMetadata{
+					Version: 1, Epoch: 3, Round: 8, Seq: 75, Prev: digest,
 				},
-				QuorumCertificate: qcBytes,
+				Digest: digest,
 			},
+			QuorumCertificate: qcBytes,
 		},
 	}
 }
 
-func NewEmptyNotarizationMessage(qcBytes []byte) *p2p.Simplex {
-	return &p2p.Simplex{
-		ChainId: []byte("chain-1"),
-		Message: &p2p.Simplex_EmptyNotarization{
-			EmptyNotarization: &p2p.EmptyNotarization{
-				Metadata:          &p2p.EmptyVoteMetadata{Epoch: 1, Round: 1},
-				QuorumCertificate: qcBytes,
-			},
+func NewEmptyNotarizationMessage(qcBytes []byte) *wire.Simplex {
+	return &wire.Simplex{
+		ChainID: []byte("chain-1"),
+		EmptyNotarization: &wire.EmptyNotarization{
+			Metadata:          wire.EmptyVoteMetadata{Epoch: 1, Round: 1},
+			QuorumCertificate: qcBytes,
 		},
 	}
 }
 
-func NewFinalizationMessage(qcBytes []byte) *p2p.Simplex {
-	return &p2p.Simplex{
-		ChainId: []byte("chain-1"),
-		Message: &p2p.Simplex_Finalization{
-			Finalization: &p2p.QuorumCertificate{
-				BlockHeader: &p2p.BlockHeader{
-					Metadata: &p2p.ProtocolMetadata{
-						Version: 1, Epoch: 5, Round: 11, Seq: 120, Prev: digest[:],
-					},
-					Digest: digest[:],
+func NewFinalizationMessage(qcBytes []byte) *wire.Simplex {
+	return &wire.Simplex{
+		ChainID: []byte("chain-1"),
+		Finalization: &wire.QuorumCertificate{
+			BlockHeader: wire.BlockHeader{
+				ProtocolMetadata: wire.ProtocolMetadata{
+					Version: 1, Epoch: 5, Round: 11, Seq: 120, Prev: digest,
 				},
-				QuorumCertificate: qcBytes,
+				Digest: digest,
 			},
+			QuorumCertificate: qcBytes,
 		},
 	}
 }
 
-func NewReplicationResponseMessage(qcBytes []byte) *p2p.Simplex {
-	return &p2p.Simplex{
-		ChainId: []byte("chain-1"),
-		Message: &p2p.Simplex_ReplicationResponse{
-			ReplicationResponse: &p2p.ReplicationResponse{
-				Data: []*p2p.QuorumRound{
-					{
-						Block: blockBytes,
-						Notarization: &p2p.QuorumCertificate{
-							BlockHeader: &p2p.BlockHeader{
-								Metadata: &p2p.ProtocolMetadata{
-									Version: 1, Epoch: 6, Round: 13, Seq: 150, Prev: digest[:],
-								},
-								Digest: digest[:],
+func NewReplicationResponseMessage(qcBytes []byte) *wire.Simplex {
+	return &wire.Simplex{
+		ChainID: []byte("chain-1"),
+		ReplicationResponse: &wire.ReplicationResponse{
+			Data: []wire.QuorumRound{
+				{
+					Block: blockBytes,
+					Notarization: &wire.QuorumCertificate{
+						BlockHeader: wire.BlockHeader{
+							ProtocolMetadata: wire.ProtocolMetadata{
+								Version: 1, Epoch: 6, Round: 13, Seq: 150, Prev: digest,
 							},
-							QuorumCertificate: qcBytes,
+							Digest: digest,
 						},
+						QuorumCertificate: qcBytes,
 					},
 				},
-				LatestRound: &p2p.QuorumRound{Block: blockBytes},
-				LatestSeq:   &p2p.QuorumRound{Block: blockBytes},
 			},
+			LatestRound: &wire.QuorumRound{Block: blockBytes},
+			LatestSeq:   &wire.QuorumRound{Block: blockBytes},
 		},
 	}
 }
 
 func FuzzSimplexVotes(f *testing.F) {
-	f.Fuzz(func(t *testing.T, blockDigest []byte, signer []byte, epoch, round, seq uint64, version uint32) {
+	f.Fuzz(func(t *testing.T, digestBytes []byte, signer []byte, epoch, round, seq uint64, version uint8) {
 		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
+		var blockDigest wire.Digest
+		copy(blockDigest[:], digestBytes)
 		engine, configs := setupEngineForFuzz(t)
 
-		msg := &p2p.Simplex{
-			Message: &p2p.Simplex_Vote{
-				Vote: &p2p.Vote{
-					BlockHeader: &p2p.BlockHeader{
-						Metadata: &p2p.ProtocolMetadata{
-							Version: version,
-							Epoch:   epoch,
-							Round:   round,
-							Seq:     seq,
-							Prev:    blockDigest,
-						},
-						Digest: blockDigest,
+		msg := &wire.Simplex{
+			Vote: &wire.Vote{
+				BlockHeader: wire.BlockHeader{
+					ProtocolMetadata: wire.ProtocolMetadata{
+						Version: version,
+						Epoch:   epoch,
+						Round:   round,
+						Seq:     seq,
+						Prev:    blockDigest,
 					},
-					Signature: &p2p.Signature{Signer: signer, Value: []byte("vote-sig")},
+					Digest: blockDigest,
 				},
+				Signature: wire.Signature{Signer: signer, Value: []byte("vote-sig")},
 			},
 		}
 
@@ -938,12 +725,10 @@ func FuzzSimplexEmptyVotes(f *testing.F) {
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
-		msg := &p2p.Simplex{
-			Message: &p2p.Simplex_EmptyVote{
-				EmptyVote: &p2p.EmptyVote{
-					Metadata:  &p2p.EmptyVoteMetadata{Epoch: epoch, Round: round},
-					Signature: &p2p.Signature{Signer: signer, Value: signerValue},
-				},
+		msg := &wire.Simplex{
+			EmptyVote: &wire.EmptyVote{
+				Metadata:  wire.EmptyVoteMetadata{Epoch: epoch, Round: round},
+				Signature: wire.Signature{Signer: signer, Value: signerValue},
 			},
 		}
 
@@ -952,26 +737,26 @@ func FuzzSimplexEmptyVotes(f *testing.F) {
 }
 
 func FuzzSimplexFinalizeVotes(f *testing.F) {
-	f.Fuzz(func(t *testing.T, signer []byte, signerValue []byte, blockDigest []byte, epoch, round, seq uint64, version uint32) {
+	f.Fuzz(func(t *testing.T, signer []byte, signerValue []byte, digestBytes []byte, epoch, round, seq uint64, version uint8) {
 		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
+		var blockDigest wire.Digest
+		copy(blockDigest[:], digestBytes)
 		engine, configs := setupEngineForFuzz(t)
 
-		msg := &p2p.Simplex{
-			Message: &p2p.Simplex_FinalizeVote{
-				FinalizeVote: &p2p.Vote{
-					BlockHeader: &p2p.BlockHeader{
-						Metadata: &p2p.ProtocolMetadata{
-							Version: version,
-							Epoch:   epoch,
-							Round:   round,
-							Seq:     seq,
-							Prev:    blockDigest,
-						},
-						Digest: blockDigest,
+		msg := &wire.Simplex{
+			FinalizeVote: &wire.Vote{
+				BlockHeader: wire.BlockHeader{
+					ProtocolMetadata: wire.ProtocolMetadata{
+						Version: version,
+						Epoch:   epoch,
+						Round:   round,
+						Seq:     seq,
+						Prev:    blockDigest,
 					},
-					Signature: &p2p.Signature{Signer: signer, Value: signerValue},
+					Digest: blockDigest,
 				},
+				Signature: wire.Signature{Signer: signer, Value: signerValue},
 			},
 		}
 
@@ -982,26 +767,26 @@ func FuzzSimplexFinalizeVotes(f *testing.F) {
 func FuzzSimplexNotarizations(f *testing.F) {
 	qc := buildQCWithBytes(f, newConfigsForQC(f), []byte("fuzz qc message"))
 
-	f.Fuzz(func(t *testing.T, blockDigest []byte, epoch, round, seq uint64, version uint32) {
+	f.Fuzz(func(t *testing.T, digestBytes []byte, epoch, round, seq uint64, version uint8) {
 		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
+		var blockDigest wire.Digest
+		copy(blockDigest[:], digestBytes)
 		engine, configs := setupEngineForFuzz(t)
 
-		msg := &p2p.Simplex{
-			Message: &p2p.Simplex_Notarization{
-				Notarization: &p2p.QuorumCertificate{
-					BlockHeader: &p2p.BlockHeader{
-						Metadata: &p2p.ProtocolMetadata{
-							Version: version,
-							Epoch:   epoch,
-							Round:   round,
-							Seq:     seq,
-							Prev:    blockDigest,
-						},
-						Digest: blockDigest,
+		msg := &wire.Simplex{
+			Notarization: &wire.QuorumCertificate{
+				BlockHeader: wire.BlockHeader{
+					ProtocolMetadata: wire.ProtocolMetadata{
+						Version: version,
+						Epoch:   epoch,
+						Round:   round,
+						Seq:     seq,
+						Prev:    blockDigest,
 					},
-					QuorumCertificate: qc,
+					Digest: blockDigest,
 				},
+				QuorumCertificate: qc,
 			},
 		}
 
@@ -1012,26 +797,26 @@ func FuzzSimplexNotarizations(f *testing.F) {
 func FuzzSimplexFinalizations(f *testing.F) {
 	qc := buildQCWithBytes(f, newConfigsForQC(f), []byte("fuzz qc message"))
 
-	f.Fuzz(func(t *testing.T, blockDigest []byte, epoch, round, seq uint64, version uint32) {
+	f.Fuzz(func(t *testing.T, digestBytes []byte, epoch, round, seq uint64, version uint8) {
 		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
+		var blockDigest wire.Digest
+		copy(blockDigest[:], digestBytes)
 		engine, configs := setupEngineForFuzz(t)
 
-		msg := &p2p.Simplex{
-			Message: &p2p.Simplex_Finalization{
-				Finalization: &p2p.QuorumCertificate{
-					BlockHeader: &p2p.BlockHeader{
-						Metadata: &p2p.ProtocolMetadata{
-							Version: version,
-							Epoch:   epoch,
-							Round:   round,
-							Seq:     seq,
-							Prev:    blockDigest,
-						},
-						Digest: blockDigest,
+		msg := &wire.Simplex{
+			Finalization: &wire.QuorumCertificate{
+				BlockHeader: wire.BlockHeader{
+					ProtocolMetadata: wire.ProtocolMetadata{
+						Version: version,
+						Epoch:   epoch,
+						Round:   round,
+						Seq:     seq,
+						Prev:    blockDigest,
 					},
-					QuorumCertificate: qc,
+					Digest: blockDigest,
 				},
+				QuorumCertificate: qc,
 			},
 		}
 
@@ -1045,14 +830,12 @@ func FuzzSimplexReplicationRequests(f *testing.F) {
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
-		msg := &p2p.Simplex{
-			Message: &p2p.Simplex_ReplicationRequest{
-				ReplicationRequest: &p2p.ReplicationRequest{
-					Seqs:               []uint64{seq1, seq2, seq3},
-					LatestRound:        latestRound,
-					Rounds:             []uint64{round1, round2},
-					LatestFinalizedSeq: latestFinalizedSeq,
-				},
+		msg := &wire.Simplex{
+			ReplicationRequest: &wire.ReplicationRequest{
+				Seqs:               []uint64{seq1, seq2, seq3},
+				LatestRound:        latestRound,
+				Rounds:             []uint64{round1, round2},
+				LatestFinalizedSeq: latestFinalizedSeq,
 			},
 		}
 
@@ -1063,13 +846,15 @@ func FuzzSimplexReplicationRequests(f *testing.F) {
 func FuzzSimplexReplicationResponses(f *testing.F) {
 	qc := buildQCWithBytes(f, newConfigsForQC(f), []byte("fuzz qc message"))
 
-	f.Fuzz(func(t *testing.T, blockDigest []byte, epoch, round, seq uint64, version uint32) {
+	f.Fuzz(func(t *testing.T, digestBytes []byte, epoch, round, seq uint64, version uint8) {
 		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
+		var blockDigest wire.Digest
+		copy(blockDigest[:], digestBytes)
 		engine, configs := setupEngineForFuzz(t)
 
-		blockHeader := &p2p.BlockHeader{
-			Metadata: &p2p.ProtocolMetadata{
+		blockHeader := wire.BlockHeader{
+			ProtocolMetadata: wire.ProtocolMetadata{
 				Version: version,
 				Epoch:   epoch,
 				Round:   round,
@@ -1078,25 +863,23 @@ func FuzzSimplexReplicationResponses(f *testing.F) {
 			},
 			Digest: blockDigest,
 		}
-		msg := &p2p.Simplex{
-			Message: &p2p.Simplex_ReplicationResponse{
-				ReplicationResponse: &p2p.ReplicationResponse{
-					Data: []*p2p.QuorumRound{
-						{
-							Block: blockBytes,
-							Notarization: &p2p.QuorumCertificate{
-								BlockHeader:       blockHeader,
-								QuorumCertificate: qc,
-							},
-						},
-					},
-					LatestRound: &p2p.QuorumRound{Block: blockBytes},
-					LatestSeq: &p2p.QuorumRound{
+		msg := &wire.Simplex{
+			ReplicationResponse: &wire.ReplicationResponse{
+				Data: []wire.QuorumRound{
+					{
 						Block: blockBytes,
-						Finalization: &p2p.QuorumCertificate{
+						Notarization: &wire.QuorumCertificate{
 							BlockHeader:       blockHeader,
 							QuorumCertificate: qc,
 						},
+					},
+				},
+				LatestRound: &wire.QuorumRound{Block: blockBytes},
+				LatestSeq: &wire.QuorumRound{
+					Block: blockBytes,
+					Finalization: &wire.QuorumCertificate{
+						BlockHeader:       blockHeader,
+						QuorumCertificate: qc,
 					},
 				},
 			},
@@ -1107,28 +890,28 @@ func FuzzSimplexReplicationResponses(f *testing.F) {
 }
 
 func FuzzSimplexBlockProposals(f *testing.F) {
-	f.Fuzz(func(t *testing.T, blockBytes []byte, blockDigest []byte, round, epoch, seq uint64, version uint32) {
+	f.Fuzz(func(t *testing.T, blockBytes []byte, digestBytes []byte, round, epoch, seq uint64, version uint8) {
 		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
+		var blockDigest wire.Digest
+		copy(blockDigest[:], digestBytes)
 		engine, configs := setupEngineForFuzz(t)
-		msg := &p2p.Simplex{
-			ChainId: []byte("chain-1"),
-			Message: &p2p.Simplex_BlockProposal{
-				BlockProposal: &p2p.BlockProposal{
-					Block: blockBytes,
-					Vote: &p2p.Vote{
-						BlockHeader: &p2p.BlockHeader{
-							Metadata: &p2p.ProtocolMetadata{
-								Version: version,
-								Epoch:   epoch,
-								Round:   round,
-								Seq:     seq,
-								Prev:    blockDigest,
-							},
-							Digest: blockDigest,
+		msg := &wire.Simplex{
+			ChainID: []byte("chain-1"),
+			BlockProposal: &wire.BlockProposal{
+				Block: blockBytes,
+				Vote: wire.Vote{
+					BlockHeader: wire.BlockHeader{
+						ProtocolMetadata: wire.ProtocolMetadata{
+							Version: version,
+							Epoch:   epoch,
+							Round:   round,
+							Seq:     seq,
+							Prev:    blockDigest,
 						},
-						Signature: &p2p.Signature{Signer: signer, Value: []byte("signature")},
+						Digest: blockDigest,
 					},
+					Signature: wire.Signature{Signer: signer, Value: []byte("signature")},
 				},
 			},
 		}
@@ -1144,12 +927,10 @@ func FuzzSimplexEmptyNotarizations(f *testing.F) {
 		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
-		msg := &p2p.Simplex{
-			Message: &p2p.Simplex_EmptyNotarization{
-				EmptyNotarization: &p2p.EmptyNotarization{
-					Metadata:          &p2p.EmptyVoteMetadata{Epoch: epoch, Round: round},
-					QuorumCertificate: qc,
-				},
+		msg := &wire.Simplex{
+			EmptyNotarization: &wire.EmptyNotarization{
+				Metadata:          wire.EmptyVoteMetadata{Epoch: epoch, Round: round},
+				QuorumCertificate: qc,
 			},
 		}
 
@@ -1158,17 +939,17 @@ func FuzzSimplexEmptyNotarizations(f *testing.F) {
 }
 
 func FuzzSimplexBlockDigestRequests(f *testing.F) {
-	f.Fuzz(func(t *testing.T, seq uint64, blockDigest []byte) {
+	f.Fuzz(func(t *testing.T, seq uint64, digestBytes []byte) {
 		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
-		msg := &p2p.Simplex{
-			Message: &p2p.Simplex_BlockDigestRequest{
-				BlockDigestRequest: &p2p.BlockDigestRequest{
-					Seq:    seq,
-					Digest: blockDigest,
-				},
+		var digest wire.Digest
+		copy(digest[:], digestBytes)
+		msg := &wire.Simplex{
+			BlockDigestRequest: &wire.BlockDigestRequest{
+				Seq:    seq,
+				Digest: digest,
 			},
 		}
 
@@ -1182,13 +963,11 @@ func FuzzSimplexAuxiliaryInfos(f *testing.F) {
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
-		msg := &p2p.Simplex{
-			Message: &p2p.Simplex_AuxiliaryInfo{
-				AuxiliaryInfo: &p2p.AuxiliaryInfo{
-					Epoch:   epoch,
-					Version: version,
-					Data:    data,
-				},
+		msg := &wire.Simplex{
+			AuxiliaryInfo: &wire.AuxiliaryInfo{
+				Epoch:   epoch,
+				Version: version,
+				Data:    data,
 			},
 		}
 
@@ -1202,14 +981,12 @@ func FuzzSimplexEpochTransitionApprovals(f *testing.F) {
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
-		msg := &p2p.Simplex{
-			Message: &p2p.Simplex_EpochTransitionApproval{
-				EpochTransitionApproval: &p2p.ValidatorSetApproval{
-					NodeId:        nodeID,
-					AuxInfoDigest: auxInfoDigest,
-					PChainHeight:  pChainHeight,
-					Signature:     signature,
-				},
+		msg := &wire.Simplex{
+			EpochTransitionApproval: &wire.ValidatorSetApproval{
+				NodeID:        nodeID,
+				AuxInfoDigest: auxInfoDigest,
+				PChainHeight:  pChainHeight,
+				Signature:     signature,
 			},
 		}
 
