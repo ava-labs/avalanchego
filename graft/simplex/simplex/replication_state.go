@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"go.uber.org/zap"
 )
 
 type seqAndDigest struct {
-	digest common.Digest
+	digest wire.Digest
 	seq    uint64
 }
 
@@ -282,7 +283,7 @@ func (r *ReplicationState) ResendRoundRequest(round uint64, signers []common.Nod
 
 // CreateDependencyTasks creates tasks to refetch the given parent digest and empty rounds. If there are no
 // dependencies, no tasks are created.
-func (r *ReplicationState) CreateDependencyTasks(parent *common.Digest, parentSeq uint64, emptyRounds []uint64) {
+func (r *ReplicationState) CreateDependencyTasks(parent *wire.Digest, parentSeq uint64, emptyRounds []uint64) {
 	if parent != nil {
 		r.digestTimeouts.AddTask(seqAndDigest{digest: *parent, seq: parentSeq})
 	}
@@ -294,7 +295,7 @@ func (r *ReplicationState) CreateDependencyTasks(parent *common.Digest, parentSe
 	}
 }
 
-func (r *ReplicationState) clearBlockDependencyTasks(digest common.Digest, seq uint64, finalizationPersisted bool) {
+func (r *ReplicationState) clearBlockDependencyTasks(digest wire.Digest, seq uint64, finalizationPersisted bool) {
 	if !r.enabled.Load() {
 		return
 	}
@@ -440,7 +441,7 @@ func (r *ReplicationState) requestDigests(missingBlocks []seqAndDigest) {
 		node := signedQuorum.signers[index]
 
 		r.logger.Debug("Replication State requesting missing block digest", zap.Uint64("seq", mb.seq), zap.Stringer("digest", &mb.digest))
-		blockRequest := &common.BlockDigestRequest{
+		blockRequest := &wire.BlockDigestRequest{
 			Seq:    mb.seq,
 			Digest: mb.digest,
 		}

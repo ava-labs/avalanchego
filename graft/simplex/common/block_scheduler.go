@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/ava-labs/avalanchego/network/wire"
 	"go.uber.org/zap"
 )
 
@@ -46,7 +47,7 @@ type TaskWithDependents struct {
 
 	blockSeq    uint64 // the seq of the block being verified
 	epoch       uint64 // the epoch of the block being verified
-	prevBlock   *Digest
+	prevBlock   *wire.Digest
 	emptyRounds map[uint64]struct{}
 }
 
@@ -71,7 +72,7 @@ func NewBlockVerificationScheduler(logger Logger, maxDeps uint64, scheduler Sche
 }
 
 // ExecuteBlockDependents removes the given digest from dependent tasks and schedules any whose dependencies are now resolved.
-func (bs *BlockDependencyManager) ExecuteBlockDependents(prev Digest) {
+func (bs *BlockDependencyManager) ExecuteBlockDependents(prev wire.Digest) {
 	bs.lock.Lock()
 	defer bs.lock.Unlock()
 
@@ -143,7 +144,7 @@ func (bs *BlockDependencyManager) IsSequenceScheduled(seq, epoch uint64) bool {
 	return ok
 }
 
-func (bs *BlockDependencyManager) ScheduleTaskWithDependencies(task Task, blockSeq uint64, epoch uint64, prev *Digest, emptyRounds []uint64) error {
+func (bs *BlockDependencyManager) ScheduleTaskWithDependencies(task Task, blockSeq uint64, epoch uint64, prev *wire.Digest, emptyRounds []uint64) error {
 	bs.lock.Lock()
 	defer bs.lock.Unlock()
 
@@ -153,7 +154,7 @@ func (bs *BlockDependencyManager) ScheduleTaskWithDependencies(task Task, blockS
 
 	key := seqEpoch{seq: blockSeq, epoch: epoch}
 
-	wrappedTask := func() Digest {
+	wrappedTask := func() wire.Digest {
 		id := task()
 		bs.lock.Lock()
 		delete(bs.scheduledSeqs, key)

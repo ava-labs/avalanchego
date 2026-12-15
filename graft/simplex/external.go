@@ -9,6 +9,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
+	"github.com/ava-labs/avalanchego/network/wire"
 )
 
 type ParsedBlock struct {
@@ -41,7 +42,7 @@ func (p *ParsedBlock) Bytes() []byte {
 	return rawBlock.MarshalCanoto()
 }
 
-func (p *ParsedBlock) BlockHeader() common.BlockHeader {
+func (p *ParsedBlock) BlockHeader() wire.BlockHeader {
 	md := p.Metadata.SimplexProtocolMetadata.Clone()
 	digest := p.Digest()
 
@@ -49,7 +50,7 @@ func (p *ParsedBlock) BlockHeader() common.BlockHeader {
 		digest = p.InnerBlock.Digest()
 	}
 
-	return common.BlockHeader{
+	return wire.BlockHeader{
 		ProtocolMetadata: md,
 		Digest:           digest,
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,8 +20,8 @@ func TestSimplexEpochInfoIsZero(t *testing.T) {
 }
 
 func TestSimplexEpochInfoEqual(t *testing.T) {
-	hash1 := common.Digest{1, 2, 3}
-	hash2 := common.Digest{4, 5, 6}
+	hash1 := wire.Digest{1, 2, 3}
+	hash2 := wire.Digest{4, 5, 6}
 
 	tests := []struct {
 		name     string

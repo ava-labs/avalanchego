@@ -21,6 +21,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zapcore"
@@ -81,7 +82,7 @@ func TestFinalizeSameSequence(t *testing.T) {
 		<-recordingComm.BroadcastMessages
 	}
 
-	md := ProtocolMetadata{
+	md := wire.ProtocolMetadata{
 		Round: 2,
 		Seq:   1, // set next seq to 1 not 2
 		Prev:  initialBlock.VerifiedBlock.BlockHeader().Digest,
@@ -222,7 +223,7 @@ func testFinalizeSameSequenceGap(t *testing.T, nodes []NodeID, numEmptyNotarizat
 		<-recordingComm.BroadcastMessages
 	}
 
-	md := ProtocolMetadata{
+	md := wire.ProtocolMetadata{
 		Round: 1 + numEmptyNotarizations + numNotarizations,
 		Seq:   seqToDoubleFinalize,
 		Prev:  finalizeVoteSeqs[seqToDoubleFinalize-1].Finalization.Digest,
@@ -472,7 +473,7 @@ func TestEquivocatedBlock(t *testing.T) {
 		// assertReplicated verifies the node persisted block B after replication.
 		assertReplicated func(t *testing.T, wal *testutil.TestWAL, storage *testutil.InMemStorage, blockB *testutil.TestBlock)
 		// replicationRequest is the request sent to the restarted node to fetch block B.
-		replicationRequest ReplicationRequest
+		replicationRequest wire.ReplicationRequest
 	}{
 		{
 			name: "Notarized",
@@ -502,7 +503,7 @@ func TestEquivocatedBlock(t *testing.T) {
 				require.Equal(t, NotarizationRecordType, wal.AssertNotarization(0))
 				require.Equal(t, uint64(0), storage.NumBlocks())
 			},
-			replicationRequest: ReplicationRequest{Rounds: []uint64{0}},
+			replicationRequest: wire.ReplicationRequest{Rounds: []uint64{0}},
 		},
 		{
 			name: "Finalized",
@@ -525,7 +526,7 @@ func TestEquivocatedBlock(t *testing.T) {
 				require.Equal(t, blockB, storage.WaitForBlockCommit(0))
 				require.Equal(t, uint64(1), storage.NumBlocks())
 			},
-			replicationRequest: ReplicationRequest{Seqs: []uint64{0}},
+			replicationRequest: wire.ReplicationRequest{Seqs: []uint64{0}},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -768,7 +769,7 @@ func TestEpochLeaderEquivocationDoesNotFloodBlockVerification(t *testing.T) {
 
 	// More distinct, valid proposals than the 500-slot queue can hold.
 	const floodSize = DefaultProcessingBlocks + 50
-	digests := make(map[Digest]struct{}, floodSize)
+	digests := make(map[wire.Digest]struct{}, floodSize)
 	for i := 0; i < floodSize; i++ {
 		// Distinct payload -> distinct digest, but identical, valid metadata.
 		block := testutil.NewTestBlock(md, emptyBlacklist)
@@ -1057,8 +1058,8 @@ func TestEpochResizesBlacklistOnEpochChange(t *testing.T) {
 	// The epoch number is the sequence of the last indexed sealing block, so both nodes
 	// below start in epoch 1 while their last indexed block belongs to epoch 0.
 	// Epoch 0 has a single validator with a weight of 5.
-	epoch0Block := testutil.NewTestBlock(ProtocolMetadata{Epoch: 0, Round: 0, Seq: 0}, NewBlacklist(DefaultMaxBlacklistedRounds))
-	sealingBlock := testutil.NewTestBlock(ProtocolMetadata{Epoch: 0, Round: 1, Seq: 1, Prev: epoch0Block.Digest}, NewBlacklist(DefaultMaxBlacklistedRounds))
+	epoch0Block := testutil.NewTestBlock(wire.ProtocolMetadata{Epoch: 0, Round: 0, Seq: 0}, NewBlacklist(DefaultMaxBlacklistedRounds))
+	sealingBlock := testutil.NewTestBlock(wire.ProtocolMetadata{Epoch: 0, Round: 1, Seq: 1, Prev: epoch0Block.Digest}, NewBlacklist(DefaultMaxBlacklistedRounds))
 	sealingBlock.SealingInfo = &SealingBlockInfo{
 		ValidatorSet:         validators,
 		PrevSealingBlockHash: epoch0Block.Digest,
@@ -1218,7 +1219,7 @@ func notarizeAndFinalizeRound(t *testing.T, e *Epoch, bb *testutil.TestBlockBuil
 	return advanceRound(t, e, bb, true, true, nil)
 }
 
-func notarizeAndFinalizeRoundWithMetadata(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, md *ProtocolMetadata) (VerifiedBlock, *Notarization) {
+func notarizeAndFinalizeRoundWithMetadata(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, md *wire.ProtocolMetadata) (VerifiedBlock, *Notarization) {
 	return advanceRound(t, e, bb, true, true, md)
 }
 
@@ -1249,7 +1250,7 @@ func testEpochInterleavingMessages(t *testing.T, seed int64) {
 	require.NoError(t, err)
 	t.Cleanup(e.Stop)
 
-	var protocolMetadata ProtocolMetadata
+	var protocolMetadata wire.ProtocolMetadata
 
 	callbacks := createCallbacks(t, rounds, protocolMetadata, nodes, e, bb)
 
@@ -1267,7 +1268,7 @@ func testEpochInterleavingMessages(t *testing.T, seed int64) {
 	}
 }
 
-func createCallbacks(t *testing.T, rounds int, protocolMetadata ProtocolMetadata, nodes []NodeID, e *Epoch, bb *testutil.TestBlockBuilder) []func() {
+func createCallbacks(t *testing.T, rounds int, protocolMetadata wire.ProtocolMetadata, nodes []NodeID, e *Epoch, bb *testutil.TestBlockBuilder) []func() {
 	blocks := make([]VerifiedBlock, 0, rounds)
 
 	callbacks := make([]func(), 0, rounds*4+len(blocks))
@@ -1495,7 +1496,7 @@ func TestEpochQCSignedByNonExistentNodes(t *testing.T) {
 
 		err = e.HandleMessage(&Message{
 			EmptyNotarization: &EmptyNotarization{
-				Vote: ToBeSignedEmptyVote{EmptyVoteMetadata: EmptyVoteMetadata{
+				Vote: ToBeSignedEmptyVote{EmptyVoteMetadata: wire.EmptyVoteMetadata{
 					Round: 0,
 					Epoch: 0,
 				}},
@@ -1515,7 +1516,7 @@ func TestEpochQCSignedByNonExistentNodes(t *testing.T) {
 
 		err = e.HandleMessage(&Message{
 			EmptyNotarization: &EmptyNotarization{
-				Vote: ToBeSignedEmptyVote{EmptyVoteMetadata: EmptyVoteMetadata{
+				Vote: ToBeSignedEmptyVote{EmptyVoteMetadata: wire.EmptyVoteMetadata{
 					Round: 0,
 					Epoch: 0,
 				}},
@@ -1693,7 +1694,7 @@ func TestEpochSendsBlockDigestRequest(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, EmptyNotarizationRecordType, emptyNote)
 
-	_, built := bb.BuildBlock(ctx, ProtocolMetadata{}, emptyBlacklist)
+	_, built := bb.BuildBlock(ctx, wire.ProtocolMetadata{}, emptyBlacklist)
 	require.True(t, built)
 	block := bb.GetBuiltBlock()
 
@@ -2184,7 +2185,7 @@ func TestEpochPruneRestoredForkFromWal(t *testing.T) {
 	t.Cleanup(e.Stop)
 
 	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
-	appendBlock := func(md ProtocolMetadata) VerifiedBlock {
+	appendBlock := func(md wire.ProtocolMetadata) VerifiedBlock {
 		_, built := bb.BuildBlock(ctx, md, emptyBlacklist)
 		require.True(t, built)
 		block := bb.GetBuiltBlock()
@@ -2200,7 +2201,7 @@ func TestEpochPruneRestoredForkFromWal(t *testing.T) {
 	md := e.Metadata()
 	block0 := appendBlock(md)
 
-	emptyVote := createEmptyVote(EmptyVoteMetadata{Round: 1, Epoch: md.Epoch}, e.ID).Vote
+	emptyVote := createEmptyVote(wire.EmptyVoteMetadata{Round: 1, Epoch: md.Epoch}, e.ID).Vote
 	require.NoError(t, wal.Append(NewEmptyVoteRecord(emptyVote)))
 
 	md.Round, md.Seq, md.Prev = 1, 1, block0.BlockHeader().Digest
@@ -2390,7 +2391,7 @@ func TestDoubleIncrementOnPersistNotarization(t *testing.T) {
 	require.Equal(t, uint64(1), e.Metadata().Round)
 
 	// create a notarization for round 0
-	md := ProtocolMetadata{
+	md := wire.ProtocolMetadata{
 		Epoch: 0,
 		Round: 0,
 		Seq:   0,
@@ -2588,7 +2589,7 @@ func TestBlockDeserializer(t *testing.T) {
 	var blockDeserializer testutil.BlockDeserializer
 
 	ctx := context.Background()
-	tb := testutil.NewTestBlock(ProtocolMetadata{Seq: 1, Round: 2, Epoch: 3}, emptyBlacklist)
+	tb := testutil.NewTestBlock(wire.ProtocolMetadata{Seq: 1, Round: 2, Epoch: 3}, emptyBlacklist)
 	tbBytes := tb.Bytes()
 	tb2, err := blockDeserializer.DeserializeBlock(ctx, tbBytes)
 	require.NoError(t, err)
@@ -2598,7 +2599,7 @@ func TestBlockDeserializer(t *testing.T) {
 // advanceRound progresses [e] to a new round. If [notarize] is set, the round will progress due to a notarization.
 // If [finalize] is set, the round will advance and the block will be indexed to storage.
 // If [injectedMD] is non-nil, it will be used as the metadata for the new block instead of generating one from the epoch.
-func advanceRound(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, notarize bool, finalize bool, injectedMD *ProtocolMetadata) (VerifiedBlock, *Notarization) {
+func advanceRound(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, notarize bool, finalize bool, injectedMD *wire.ProtocolMetadata) (VerifiedBlock, *Notarization) {
 	require.True(t, notarize || finalize, "must either notarize or finalize a round to advance")
 	nextSeqToCommit := e.Storage.NumBlocks()
 	nodes := e.Comm.Validators()
@@ -3040,7 +3041,7 @@ func TestNotarizedNotFinalizedTipStuckLeaderCausesEmptyNotarization(t *testing.T
 
 			// Its empty vote plus a quorum of others assembles an empty notarization.
 			for _, from := range []NodeID{nodes[1], nodes[2]} {
-				vote := ToBeSignedEmptyVote{EmptyVoteMetadata: EmptyVoteMetadata{Round: nextRound, Epoch: e.Epoch}}
+				vote := ToBeSignedEmptyVote{EmptyVoteMetadata: wire.EmptyVoteMetadata{Round: nextRound, Epoch: e.Epoch}}
 				sig, err := vote.Sign(&testutil.TestSigner{})
 				require.NoError(t, err)
 				ev := &EmptyVote{Vote: vote, Signature: Signature{Signer: from, Value: sig}}
@@ -3092,11 +3093,11 @@ func TestEpochRejectsReplicatedQuorumRoundWithMismatchedHeader(t *testing.T) {
 
 	mutations := []struct {
 		name   string
-		mutate func(*BlockHeader)
+		mutate func(*wire.BlockHeader)
 	}{
-		{name: "round", mutate: func(h *BlockHeader) { h.Round++ }},
-		{name: "seq", mutate: func(h *BlockHeader) { h.Seq++ }},
-		{name: "epoch", mutate: func(h *BlockHeader) { h.Epoch++ }},
+		{name: "round", mutate: func(h *wire.BlockHeader) { h.Round++ }},
+		{name: "seq", mutate: func(h *wire.BlockHeader) { h.Seq++ }},
+		{name: "epoch", mutate: func(h *wire.BlockHeader) { h.Epoch++ }},
 	}
 
 	for _, quorumType := range []string{"notarization", "finalization"} {
@@ -3110,7 +3111,7 @@ func TestEpochRejectsReplicatedQuorumRoundWithMismatchedHeader(t *testing.T) {
 				require.NoError(t, e.Start())
 				t.Cleanup(e.Stop)
 
-				block := testutil.NewTestBlock(ProtocolMetadata{Round: 0, Seq: 0}, blacklist)
+				block := testutil.NewTestBlock(wire.ProtocolMetadata{Round: 0, Seq: 0}, blacklist)
 				sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
 				notarization, err := testutil.NewNotarization(e.Logger, sigAggr, block, nodes)
 				require.NoError(t, err)
@@ -3200,7 +3201,7 @@ func TestEpochDropsConsensusMessagesFromOtherEpochs(t *testing.T) {
 			name: "empty vote message",
 			from: nodes[2],
 			build: func(t *testing.T, e *Epoch, epoch uint64) *Message {
-				vote := ToBeSignedEmptyVote{EmptyVoteMetadata: EmptyVoteMetadata{Round: e.Metadata().Round, Epoch: epoch}}
+				vote := ToBeSignedEmptyVote{EmptyVoteMetadata: wire.EmptyVoteMetadata{Round: e.Metadata().Round, Epoch: epoch}}
 				sig, err := vote.Sign(&testutil.TestSigner{})
 				require.NoError(t, err)
 				return &Message{EmptyVoteMessage: &EmptyVote{
@@ -3532,9 +3533,9 @@ func TestFutureProposalDispatchedOnceAfterReentrantCommit(t *testing.T) {
 
 	// Two blocks: block 0 (round 0, led by node 1) and block 1 (round 1, led by node 2).
 	blocks := make([]*testutil.TestBlock, 2)
-	var prev Digest
+	var prev wire.Digest
 	for i := uint64(0); i < 2; i++ {
-		blocks[i] = testutil.NewTestBlock(ProtocolMetadata{Round: i, Seq: i, Prev: prev}, blacklist)
+		blocks[i] = testutil.NewTestBlock(wire.ProtocolMetadata{Round: i, Seq: i, Prev: prev}, blacklist)
 		prev = blocks[i].BlockHeader().Digest
 	}
 	// Hold block 0 inside Verify so the finalization for it arrives while it is still being verified.
@@ -3603,7 +3604,7 @@ func TestReplicationStatePrunesCommittedSequences(t *testing.T) {
 	defer replicationState.Close()
 
 	for seq := uint64(1); seq <= 3; seq++ {
-		block := testutil.NewTestBlock(ProtocolMetadata{Seq: seq, Round: seq}, emptyBlacklist)
+		block := testutil.NewTestBlock(wire.ProtocolMetadata{Seq: seq, Round: seq}, emptyBlacklist)
 		finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block, nodes)
 		replicationState.StoreQuorumRound(&QuorumRound{Block: block, Finalization: &finalization})
 
@@ -3644,7 +3645,7 @@ func TestReplicationRequestsKeepHighestObservedRound(t *testing.T) {
 	comm.SentMessages = make(chan *Message, 1)
 
 	// a replayed notarization for round 500 must not lower the advertised round
-	block := testutil.NewTestBlock(ProtocolMetadata{Round: 500, Seq: 450}, emptyBlacklist)
+	block := testutil.NewTestBlock(wire.ProtocolMetadata{Round: 500, Seq: 450}, emptyBlacklist)
 	notarization, err := testutil.NewNotarization(conf.Logger, e.SignatureAggregatorCreator(conf.Comm.Validators()), block, nodes[1:])
 	require.NoError(t, err)
 	require.NoError(t, e.HandleMessage(&Message{Notarization: &notarization}, nodes[1]))
@@ -3773,8 +3774,8 @@ func TestEpochFollowerIgnoresStaleBlacklistOnEpochChange(t *testing.T) {
 	staleBlacklist = staleBlacklist.Next(NodeIDs(nodes).EqualWeightedNodes(), 3, DefaultMaxBlacklistedRounds, staleTimeout, nil)
 	require.True(t, staleBlacklist.IsNodeSuspected(2, uint64(len(nodes))))
 
-	epoch0Block := testutil.NewTestBlock(ProtocolMetadata{Epoch: 0, Round: 0, Seq: 0}, NewBlacklist(DefaultMaxBlacklistedRounds))
-	sealingBlock := testutil.NewTestBlock(ProtocolMetadata{Epoch: 0, Round: 1, Seq: 1, Prev: epoch0Block.Digest}, staleBlacklist)
+	epoch0Block := testutil.NewTestBlock(wire.ProtocolMetadata{Epoch: 0, Round: 0, Seq: 0}, NewBlacklist(DefaultMaxBlacklistedRounds))
+	sealingBlock := testutil.NewTestBlock(wire.ProtocolMetadata{Epoch: 0, Round: 1, Seq: 1, Prev: epoch0Block.Digest}, staleBlacklist)
 	sealingBlock.SealingInfo = &SealingBlockInfo{
 		ValidatorSet:         NodeIDs(nodes).EqualWeightedNodes(),
 		PrevSealingBlockHash: epoch0Block.Digest,
@@ -3840,8 +3841,8 @@ func TestEpochLeaderRecordsTimeoutDespiteStaleBlacklistOnEpochChange(t *testing.
 	staleBlacklist = staleBlacklist.Next(NodeIDs(nodes).EqualWeightedNodes(), 3, DefaultMaxBlacklistedRounds, staleTimeout, nil)
 	require.True(t, staleBlacklist.IsNodeSuspected(2, uint64(nodeCount)))
 
-	epoch0Block := testutil.NewTestBlock(ProtocolMetadata{Epoch: 0, Round: 0, Seq: 0}, NewBlacklist(DefaultMaxBlacklistedRounds))
-	sealingBlock := testutil.NewTestBlock(ProtocolMetadata{Epoch: 0, Round: 1, Seq: 1, Prev: epoch0Block.Digest}, staleBlacklist)
+	epoch0Block := testutil.NewTestBlock(wire.ProtocolMetadata{Epoch: 0, Round: 0, Seq: 0}, NewBlacklist(DefaultMaxBlacklistedRounds))
+	sealingBlock := testutil.NewTestBlock(wire.ProtocolMetadata{Epoch: 0, Round: 1, Seq: 1, Prev: epoch0Block.Digest}, staleBlacklist)
 	sealingBlock.SealingInfo = &SealingBlockInfo{
 		ValidatorSet:         NodeIDs(nodes).EqualWeightedNodes(),
 		PrevSealingBlockHash: epoch0Block.Digest,
@@ -4396,8 +4397,8 @@ func TestRestoreFromWALSkipsOlderEpochRecords(t *testing.T) {
 	sealingDigest := sealingBlock.BlockHeader().Digest
 
 	// maybe this stale block was a telock that got written to the wal
-	stale := testutil.NewTestBlock(ProtocolMetadata{Epoch: 0, Seq: 6, Round: 6, Prev: sealingDigest}, emptyBlacklist)
-	current := testutil.NewTestBlock(ProtocolMetadata{Epoch: 5, Seq: 6, Round: 6, Prev: sealingDigest}, emptyBlacklist)
+	stale := testutil.NewTestBlock(wire.ProtocolMetadata{Epoch: 0, Seq: 6, Round: 6, Prev: sealingDigest}, emptyBlacklist)
+	current := testutil.NewTestBlock(wire.ProtocolMetadata{Epoch: 5, Seq: 6, Round: 6, Prev: sealingDigest}, emptyBlacklist)
 	for _, block := range []*testutil.TestBlock{stale, current} {
 		blockRecord, err := BlockRecord(block.BlockHeader(), block.Bytes())
 		require.NoError(t, err)
@@ -4468,8 +4469,8 @@ func TestEpochRejectsTelockReplicatedWithEmptyNotarization(t *testing.T) {
 	blacklist := NewBlacklist(DefaultMaxBlacklistedRounds)
 
 	// The previous epoch ends with the sealing block at seq 1, so the node starts in epoch 1 at round 2.
-	epoch0Block := testutil.NewTestBlock(ProtocolMetadata{Epoch: 0, Round: 0, Seq: 0}, blacklist)
-	sealingBlock := testutil.NewTestBlock(ProtocolMetadata{Epoch: 0, Round: 1, Seq: 1, Prev: epoch0Block.Digest}, blacklist)
+	epoch0Block := testutil.NewTestBlock(wire.ProtocolMetadata{Epoch: 0, Round: 0, Seq: 0}, blacklist)
+	sealingBlock := testutil.NewTestBlock(wire.ProtocolMetadata{Epoch: 0, Round: 1, Seq: 1, Prev: epoch0Block.Digest}, blacklist)
 	sealingBlock.SealingInfo = &SealingBlockInfo{
 		ValidatorSet:         NodeIDs(nodes).EqualWeightedNodes(),
 		PrevSealingBlockHash: epoch0Block.Digest,
@@ -4496,7 +4497,7 @@ func TestEpochRejectsTelockReplicatedWithEmptyNotarization(t *testing.T) {
 	require.Equal(t, uint64(2), md.Seq)
 
 	// The first Telock of the previous epoch follows the sealing block, notarized in the previous epoch.
-	telock := testutil.NewTestBlock(ProtocolMetadata{Epoch: 0, Round: md.Round, Seq: md.Seq, Prev: sealingBlock.Digest}, blacklist)
+	telock := testutil.NewTestBlock(wire.ProtocolMetadata{Epoch: 0, Round: md.Round, Seq: md.Seq, Prev: sealingBlock.Digest}, blacklist)
 	telockNotarization, err := testutil.NewNotarization(e.Logger, sigAggr, telock, nodes[:quorum])
 	require.NoError(t, err)
 
@@ -4724,7 +4725,7 @@ func TestEpochFutureEmptyVotesAssembleOnRoundStart(t *testing.T) {
 	t.Cleanup(e.Stop)
 	require.NoError(t, e.Start())
 
-	md := EmptyVoteMetadata{Round: 1, Epoch: e.Metadata().Epoch}
+	md := wire.EmptyVoteMetadata{Round: 1, Epoch: e.Metadata().Epoch}
 	for _, node := range nodes[:Quorum(len(nodes))] {
 		require.NoError(t, e.HandleMessage(&Message{EmptyVoteMessage: createEmptyVote(md, node)}, node))
 	}
@@ -4772,7 +4773,7 @@ func TestProposalOnAncientParentIsRejected(t *testing.T) {
 
 	round := e.Metadata().Round
 	leader := LeaderForRound(nodes, round)
-	ancientProposal := testutil.NewTestBlock(ProtocolMetadata{
+	ancientProposal := testutil.NewTestBlock(wire.ProtocolMetadata{
 		Round: round,
 		Seq:   1,
 		Epoch: e.Epoch,
@@ -4899,7 +4900,7 @@ func TestNoSecondVoteAfterConflictingCertificate(t *testing.T) {
 }
 
 // waitForVote waits until the node broadcasts a vote for the block with the given digest.
-func waitForVote(t *testing.T, broadcast chan *Message, digest Digest) {
+func waitForVote(t *testing.T, broadcast chan *Message, digest wire.Digest) {
 	timeout := time.After(30 * time.Second)
 	for {
 		select {

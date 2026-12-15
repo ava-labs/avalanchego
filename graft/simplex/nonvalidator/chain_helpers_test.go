@@ -12,6 +12,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +23,7 @@ var testNodes = common.Nodes{
 	{Id: ShortID(4), Weight: 1},
 }
 
-var genesis = testutil.NewTestBlock(common.ProtocolMetadata{
+var genesis = testutil.NewTestBlock(wire.ProtocolMetadata{
 	Seq:   0,
 	Round: 0,
 	Epoch: 0,
@@ -45,8 +46,8 @@ type testChain struct {
 	// the next block uses seq + 1, epoch, prevDigest = digest, etc...
 	seq              uint64
 	epoch            uint64
-	digest           common.Digest
-	sealingBlockHash common.Digest
+	digest           wire.Digest
+	sealingBlockHash wire.Digest
 
 	validatorSets map[uint64]common.Nodes
 }

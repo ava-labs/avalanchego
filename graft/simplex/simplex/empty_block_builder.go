@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/network/wire"
 )
 
 // EmptyBlockBuilder is a BlockBuilder that builds an empty block if the given shouldBuildEmptyBlock function returns true.
@@ -20,7 +21,7 @@ type EmptyBlockBuilder struct {
 
 // BuildBlock builds a block using the underlying BlockBuilder.
 // If within the timeout, shouldBuildEmptyBlock returns true, it cancels the context with ErrShouldBuildEmptyBlock.
-func (ebb *EmptyBlockBuilder) BuildBlock(ctx context.Context, metadata common.ProtocolMetadata, blacklist common.Blacklist) (common.VerifiedBlock, bool) {
+func (ebb *EmptyBlockBuilder) BuildBlock(ctx context.Context, metadata wire.ProtocolMetadata, blacklist common.Blacklist) (common.VerifiedBlock, bool) {
 	ctx, outerCancel := context.WithCancelCause(ctx)
 	defer outerCancel(nil)
 

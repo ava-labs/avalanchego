@@ -11,6 +11,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/wal"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -247,7 +248,7 @@ func (tw *TestWAL) ContainsEmptyNotarization(round uint64) bool {
 
 type walRound struct {
 	round                   uint64
-	blockRecord             common.Digest
+	blockRecord             wire.Digest
 	notarizationRecord      bool
 	finalizationRecord      bool
 	emptyNotarizationRecord bool
@@ -273,7 +274,7 @@ func (tw *TestWAL) AssertHealthy(bd common.BlockDeserializer, qcd common.QCDeser
 			if _, exists := rounds[round]; !exists {
 				rounds[round] = &walRound{round: round}
 			}
-			require.True(tw.t, rounds[round].blockRecord == common.Digest{} || rounds[round].blockRecord == block.BlockHeader().Digest, "different block records for round %d", round)
+			require.True(tw.t, rounds[round].blockRecord == wire.Digest{} || rounds[round].blockRecord == block.BlockHeader().Digest, "different block records for round %d", round)
 			rounds[round].blockRecord = block.BlockHeader().Digest
 		case common.NotarizationRecordType:
 			_, vote, err := common.ParseNotarizationRecord(r)

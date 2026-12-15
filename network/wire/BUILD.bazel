@@ -1,0 +1,38 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+load("//.bazel:defs.bzl", "go_test")
+
+go_library(
+    name = "wire",
+    srcs = [
+        "message.canoto.go",
+        "message.go",
+        "simplex.canoto.go",
+        "simplex.go",
+        "simplex_metadata.canoto.go",
+        "simplex_metadata.go",
+    ],
+    importpath = "github.com/ava-labs/avalanchego/network/wire",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//ids",
+        "//utils/constants",
+        "//utils/crypto/bls",
+        "@com_github_stephenbuttolph_canoto//:canoto",
+    ],
+)
+
+go_test(
+    name = "wire_test",
+    srcs = [
+        "roundtrip_test.go",
+        "simplex_metadata_test.go",
+    ],
+    embed = [":wire"],
+    deps = [
+        "//proto/pb/p2p",
+        "@com_github_stephenbuttolph_canoto//:canoto",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//reflect/protoreflect",
+    ],
+)

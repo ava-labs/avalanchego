@@ -18,6 +18,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/wal"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block/blocktest"
@@ -99,7 +100,7 @@ func newTestBlock(config newBlockConfig) *Block {
 			vm:    config.prev.vmBlock.(*wrappedBlock).vm,
 		},
 		blockTracker: config.prev.blockTracker,
-		metadata: common.ProtocolMetadata{
+		metadata: wire.ProtocolMetadata{
 			Version: 1,
 			Epoch:   1,
 			Round:   config.round,
@@ -250,7 +251,7 @@ func generateTestNodes(t testing.TB, num uint64, opts ...testNodeConfigOption) [
 
 // newTestFinalization creates a new finalization over the BlockHeader, by collecting a
 // quorum of signatures from the provided configs.
-func newTestFinalization(t *testing.T, configs []*Config, bh common.BlockHeader) common.Finalization {
+func newTestFinalization(t *testing.T, configs []*Config, bh wire.BlockHeader) common.Finalization {
 	quorum := common.Quorum(len(configs))
 	finalizedVotes := make([]*common.FinalizeVote, 0, quorum)
 

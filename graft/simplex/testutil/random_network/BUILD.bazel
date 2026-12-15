@@ -21,6 +21,7 @@ go_library(
         "//graft/simplex/simplex",
         "//graft/simplex/testutil",
         "//ids",
+        "//network/wire",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_zap//:zap",
         "@org_uber_go_zap//zapcore",
@@ -39,6 +40,7 @@ graft_go_test(
         "//graft/simplex/common",
         "//graft/simplex/simplex",
         "//graft/simplex/testutil",
+        "//network/wire",
         "@com_github_stretchr_testify//require",
     ],
 )

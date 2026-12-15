@@ -9,6 +9,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,7 +34,7 @@ func TestReplicationRequestIndexedBlocks(t *testing.T) {
 	require.NoError(t, e.Start())
 	sequences := []uint64{0, 1, 2, 3}
 	req := &common.Message{
-		ReplicationRequest: &common.ReplicationRequest{
+		ReplicationRequest: &wire.ReplicationRequest{
 			Seqs:        sequences,
 			LatestRound: numBlocks,
 		},
@@ -55,7 +56,7 @@ func TestReplicationRequestIndexedBlocks(t *testing.T) {
 
 	// request out of scope
 	req = &common.Message{
-		ReplicationRequest: &common.ReplicationRequest{
+		ReplicationRequest: &wire.ReplicationRequest{
 			Seqs: []uint64{11, 12, 13},
 		},
 	}
@@ -99,7 +100,7 @@ func TestReplicationRequestNotarizations(t *testing.T) {
 		seqs = append(seqs, k)
 	}
 	req := &common.Message{
-		ReplicationRequest: &common.ReplicationRequest{
+		ReplicationRequest: &wire.ReplicationRequest{
 			Seqs:               seqs,
 			LatestRound:        1,
 			LatestFinalizedSeq: 0,
@@ -128,7 +129,7 @@ func TestReplicationRequestNotarizations(t *testing.T) {
 
 	// now ask for the notarizations as rounds
 	req = &common.Message{
-		ReplicationRequest: &common.ReplicationRequest{
+		ReplicationRequest: &wire.ReplicationRequest{
 			Rounds: seqs,
 		},
 	}
@@ -197,7 +198,7 @@ func TestReplicationRequestMixed(t *testing.T) {
 	}
 
 	req := &common.Message{
-		ReplicationRequest: &common.ReplicationRequest{
+		ReplicationRequest: &wire.ReplicationRequest{
 			Rounds:      roundsRequested,
 			LatestRound: 1,
 		},
@@ -253,7 +254,7 @@ func TestReplicationRequestTailingEmptyNotarizations(t *testing.T) {
 	}
 
 	req := &common.Message{
-		ReplicationRequest: &common.ReplicationRequest{
+		ReplicationRequest: &wire.ReplicationRequest{
 			Rounds:      roundsRequested,
 			LatestRound: 1,
 		},
@@ -289,7 +290,7 @@ func TestReplicationRequestUnknownSeqsAndRounds(t *testing.T) {
 	require.NoError(t, e.Start())
 
 	req := &common.Message{
-		ReplicationRequest: &common.ReplicationRequest{
+		ReplicationRequest: &wire.ReplicationRequest{
 			Rounds:      []uint64{100, 101, 102},
 			Seqs:        []uint64{200, 201, 202},
 			LatestRound: 1,
@@ -328,7 +329,7 @@ func TestNonValidatorReplicationRequestServed(t *testing.T) {
 
 	sequences := []uint64{0, 1, 2, 3}
 	req := &common.Message{
-		ReplicationRequest: &common.ReplicationRequest{
+		ReplicationRequest: &wire.ReplicationRequest{
 			Seqs:        sequences,
 			LatestRound: numBlocks,
 		},
@@ -482,7 +483,7 @@ func TestReplicationRequestSeqsAndRoundsTruncated(t *testing.T) {
 	require.NoError(t, e.Start())
 
 	require.NoError(t, e.HandleMessage(&common.Message{
-		ReplicationRequest: &common.ReplicationRequest{
+		ReplicationRequest: &wire.ReplicationRequest{
 			Seqs:   requestedSeqs,
 			Rounds: requestedRounds,
 		},
@@ -561,7 +562,7 @@ func TestReplicationRequestSizeLimited(t *testing.T) {
 		requested[i] = uint64(i)
 	}
 	require.NoError(t, e.HandleMessage(&common.Message{
-		ReplicationRequest: &common.ReplicationRequest{
+		ReplicationRequest: &wire.ReplicationRequest{
 			Seqs: requested,
 		},
 	}, nodes[1]))
@@ -608,7 +609,7 @@ func TestReplicationRequestSizeLimitedLatestFinalizedSeq(t *testing.T) {
 
 	// ask for data and the latest finalized seq: the latest finalized seq must arrive, the data must not
 	require.NoError(t, e.HandleMessage(&common.Message{
-		ReplicationRequest: &common.ReplicationRequest{
+		ReplicationRequest: &wire.ReplicationRequest{
 			Seqs:               []uint64{0, 1, 2},
 			LatestFinalizedSeq: 1,
 		},
@@ -659,7 +660,7 @@ func TestReplicationRequestSizeLimitedBothLatest(t *testing.T) {
 	require.NoError(t, e.Start())
 
 	require.NoError(t, e.HandleMessage(&common.Message{
-		ReplicationRequest: &common.ReplicationRequest{
+		ReplicationRequest: &wire.ReplicationRequest{
 			LatestRound:        1,
 			LatestFinalizedSeq: 1,
 		},

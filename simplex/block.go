@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/utils/hashing"
@@ -31,10 +32,10 @@ var (
 )
 
 type Block struct {
-	digest common.Digest
+	digest wire.Digest
 
 	// metadata contains protocol metadata for the block
-	metadata common.ProtocolMetadata
+	metadata wire.ProtocolMetadata
 
 	// the parsed block
 	vmBlock snowman.Block
@@ -44,7 +45,7 @@ type Block struct {
 	blacklist common.Blacklist
 }
 
-func newBlock(metadata common.ProtocolMetadata, blacklist common.Blacklist, vmBlock snowman.Block, blockTracker *blockTracker) *Block {
+func newBlock(metadata wire.ProtocolMetadata, blacklist common.Blacklist, vmBlock snowman.Block, blockTracker *blockTracker) *Block {
 	block := &Block{
 		metadata:     metadata,
 		vmBlock:      vmBlock,
@@ -66,8 +67,8 @@ type canotoSimplexBlock struct {
 }
 
 // BlockHeader returns the block header for the block.
-func (b *Block) BlockHeader() common.BlockHeader {
-	return common.BlockHeader{
+func (b *Block) BlockHeader() wire.BlockHeader {
+	return wire.BlockHeader{
 		ProtocolMetadata: b.metadata,
 		Digest:           b.digest,
 	}
@@ -133,7 +134,7 @@ func (b *Block) verifyParentMatchesPrevBlock() error {
 	return nil
 }
 
-func computeDigest(bytes []byte) common.Digest {
+func computeDigest(bytes []byte) wire.Digest {
 	return hashing.ComputeHash256Array(bytes)
 }
 
@@ -149,7 +150,7 @@ func (d *blockDeserializer) DeserializeBlock(ctx context.Context, bytes []byte) 
 		return nil, fmt.Errorf("failed to unmarshal block: %w", err)
 	}
 
-	md, err := common.ProtocolMetadataFromBytes(canotoBlock.Metadata)
+	md, err := wire.ProtocolMetadataFromBytes(canotoBlock.Metadata)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errFailedToParseMetadata, err)
 	}
@@ -173,7 +174,7 @@ type blockTracker struct {
 	lock sync.Mutex
 
 	// tracks the simplex digests to the blocks that have been verified
-	simplexDigestsToBlock map[common.Digest]*Block
+	simplexDigestsToBlock map[wire.Digest]*Block
 
 	// handles block acceptance and rejection of inner blocks
 	tree tree.Tree
@@ -184,7 +185,7 @@ type blockTracker struct {
 func newBlockTracker(vm block.ChainVM) *blockTracker {
 	return &blockTracker{
 		tree:                  tree.New(),
-		simplexDigestsToBlock: make(map[common.Digest]*Block),
+		simplexDigestsToBlock: make(map[wire.Digest]*Block),
 		vm:                    vm,
 	}
 }
@@ -195,7 +196,7 @@ func (bt *blockTracker) init(latestBlock *Block) {
 	bt.simplexDigestsToBlock[latestBlock.digest] = latestBlock
 }
 
-func (bt *blockTracker) getBlockByDigest(digest common.Digest) (*Block, bool) {
+func (bt *blockTracker) getBlockByDigest(digest wire.Digest) (*Block, bool) {
 	bt.lock.Lock()
 	defer bt.lock.Unlock()
 
@@ -230,7 +231,7 @@ func (bt *blockTracker) verifyAndTrackBlock(ctx context.Context, block *Block) e
 }
 
 // indexBlock calls accept on the block with the given digest, and reject on competing blocks.
-func (bt *blockTracker) indexBlock(ctx context.Context, digest common.Digest) error {
+func (bt *blockTracker) indexBlock(ctx context.Context, digest wire.Digest) error {
 	bt.lock.Lock()
 	defer bt.lock.Unlock()
 

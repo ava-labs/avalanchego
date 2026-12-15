@@ -13,12 +13,13 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 )
 
 // emptyAuxInfoDigest is the candidate digest approvals commit to when the auxiliary info
 // history is empty: LastHistoryDigest returns the zero digest in that case.
-var emptyAuxInfoDigest common.Digest
+var emptyAuxInfoDigest wire.Digest
 
 func TestFakeNodeEpochChangesDespiteEmptyMempool(t *testing.T) {
 	validatorSetRetriever := validatorSetRetriever{
@@ -283,7 +284,7 @@ func newFakeNode(t *testing.T) *fakeNode {
 	fn.sm.BlockBuilder = fn
 	fn.sm.PChainProgressListener = fn
 
-	fn.sm.GetBlock = func(seq uint64, digest common.Digest) (StateMachineBlock, *common.Finalization, error) {
+	fn.sm.GetBlock = func(seq uint64, digest wire.Digest) (StateMachineBlock, *common.Finalization, error) {
 		if seq == 0 {
 			return genesisBlock, nil, nil
 		}
@@ -429,7 +430,7 @@ func (fn *fakeNode) buildBlock() (common.VMBlock, *StateMachineBlock) {
 
 	fn.t.Logf("Building a block on top of %s parent with epoch %d", finalizedString, parentBlock.Metadata.SimplexProtocolMetadata.Epoch)
 
-	block, err := fn.sm.BuildBlock(context.Background(), common.ProtocolMetadata{
+	block, err := fn.sm.BuildBlock(context.Background(), wire.ProtocolMetadata{
 		Seq:   lastMD.Seq + 1,
 		Round: lastMD.Round + 1,
 		Epoch: fn.epoch,
@@ -440,15 +441,15 @@ func (fn *fakeNode) buildBlock() (common.VMBlock, *StateMachineBlock) {
 	return block.InnerBlock, block
 }
 
-func (fn *fakeNode) prepareMetadataAndPrevBlockDigest() (*common.ProtocolMetadata, common.Digest) {
-	var lastMD *common.ProtocolMetadata
+func (fn *fakeNode) prepareMetadataAndPrevBlockDigest() (*wire.ProtocolMetadata, wire.Digest) {
+	var lastMD *wire.ProtocolMetadata
 	lastBlockDigest := genesisBlock.Digest()
 	if len(fn.blocks) > 0 {
 		lastBlock := fn.blocks[len(fn.blocks)-1].block
 		lastBlockDigest = lastBlock.Digest()
 		lastMD = &lastBlock.Metadata.SimplexProtocolMetadata
 	} else {
-		lastMD = &common.ProtocolMetadata{
+		lastMD = &wire.ProtocolMetadata{
 			Prev:  lastBlockDigest,
 			Epoch: 1,
 		}
@@ -493,7 +494,7 @@ func (fn *fakeNode) getParentBlock() StateMachineBlock {
 	}
 }
 
-func (fn *fakeNode) getLastVMBlockDigest() common.Digest {
+func (fn *fakeNode) getLastVMBlockDigest() wire.Digest {
 	for i := len(fn.blocks) - 1; i >= 0; i-- {
 		if fn.blocks[i].block.InnerBlock != nil {
 			return fn.blocks[i].block.Digest()

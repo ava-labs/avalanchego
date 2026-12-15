@@ -8,6 +8,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 )
 
@@ -156,7 +157,7 @@ func newFinalization(
 
 func newReplicationRequest(
 	chainID ids.ID,
-	replicationRequest *common.ReplicationRequest,
+	replicationRequest *wire.ReplicationRequest,
 ) *p2p.Simplex {
 	return &p2p.Simplex{
 		ChainId: chainID[:],
@@ -211,7 +212,7 @@ func maybeQuorumRoundToP2P(qr *common.VerifiedQuorumRound) *p2p.QuorumRound {
 
 func newBlockDigestRequest(
 	chainID ids.ID,
-	blockDigestRequest *common.BlockDigestRequest,
+	blockDigestRequest *wire.BlockDigestRequest,
 ) *p2p.Simplex {
 	return &p2p.Simplex{
 		ChainId: chainID[:],
@@ -226,7 +227,7 @@ func newBlockDigestRequest(
 
 func newAuxiliaryInfo(
 	chainID ids.ID,
-	auxInfo *common.AuxiliaryInfo,
+	auxInfo *wire.AuxiliaryInfo,
 ) *p2p.Simplex {
 	return &p2p.Simplex{
 		ChainId: chainID[:],
@@ -262,14 +263,14 @@ func newEpochTransitionApproval(
 	}, nil
 }
 
-func blockHeaderToP2P(bh common.BlockHeader) *p2p.BlockHeader {
+func blockHeaderToP2P(bh wire.BlockHeader) *p2p.BlockHeader {
 	return &p2p.BlockHeader{
 		Metadata: protocolMetadataToP2P(bh.ProtocolMetadata),
 		Digest:   bh.Digest[:],
 	}
 }
 
-func protocolMetadataToP2P(md common.ProtocolMetadata) *p2p.ProtocolMetadata {
+func protocolMetadataToP2P(md wire.ProtocolMetadata) *p2p.ProtocolMetadata {
 	return &p2p.ProtocolMetadata{
 		Version: uint32(md.Version),
 		Epoch:   md.Epoch,
@@ -312,7 +313,7 @@ func quorumRoundToP2P(qr *common.VerifiedQuorumRound) *p2p.QuorumRound {
 	return p2pQR
 }
 
-func emptyVoteMetadataToP2P(ev common.EmptyVoteMetadata) *p2p.EmptyVoteMetadata {
+func emptyVoteMetadataToP2P(ev wire.EmptyVoteMetadata) *p2p.EmptyVoteMetadata {
 	return &p2p.EmptyVoteMetadata{
 		Epoch: ev.Epoch,
 		Round: ev.Round,

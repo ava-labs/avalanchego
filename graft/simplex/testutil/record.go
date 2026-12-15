@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,7 +21,7 @@ func NewEmptyNotarization(nodes []common.NodeID, round uint64) *common.EmptyNota
 
 	return &common.EmptyNotarization{
 		QC: qc,
-		Vote: common.ToBeSignedEmptyVote{EmptyVoteMetadata: common.EmptyVoteMetadata{
+		Vote: common.ToBeSignedEmptyVote{EmptyVoteMetadata: wire.EmptyVoteMetadata{
 			Round: round,
 		}},
 	}

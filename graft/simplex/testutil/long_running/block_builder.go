@@ -10,6 +10,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
+	"github.com/ava-labs/avalanchego/network/wire"
 )
 
 var _ common.BlockBuilder = (*LongRunningBlockBuilder)(nil)
@@ -39,7 +40,7 @@ func (b *LongRunningBlockBuilder) notifyChanged() {
 
 func (b *LongRunningBlockBuilder) BuildBlock(
 	ctx context.Context,
-	metadata common.ProtocolMetadata,
+	metadata wire.ProtocolMetadata,
 	blacklist common.Blacklist,
 ) (common.VerifiedBlock, bool) {
 	for {

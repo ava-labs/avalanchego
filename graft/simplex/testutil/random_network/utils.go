@@ -4,11 +4,11 @@
 package random_network
 
 import (
-	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/network/wire"
 )
 
-func NewProtocolMetadata(round, seq uint64, prev common.Digest) common.ProtocolMetadata {
-	return common.ProtocolMetadata{
+func NewProtocolMetadata(round, seq uint64, prev wire.Digest) wire.ProtocolMetadata {
+	return wire.ProtocolMetadata{
 		Round: round,
 		Seq:   seq,
 		Prev:  prev,

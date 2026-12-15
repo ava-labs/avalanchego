@@ -17,6 +17,7 @@ import (
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -24,7 +25,7 @@ import (
 
 var (
 	_               common.Storage = (*Storage)(nil)
-	genesisMetadata                = common.ProtocolMetadata{
+	genesisMetadata                = wire.ProtocolMetadata{
 		Version: 0,
 		Epoch:   0,
 		Round:   0,
@@ -50,7 +51,7 @@ type Storage struct {
 	genesisBlock *Block
 
 	// lastIndexed is the last indexed block digest.
-	lastIndexedDigest common.Digest
+	lastIndexedDigest wire.Digest
 
 	// deserializer is used to deserialize quorum certificates from bytes.
 	deserializer *QCDeserializer

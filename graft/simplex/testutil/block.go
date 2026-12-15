@@ -12,13 +12,14 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/network/wire"
 )
 
 type TestBlock struct {
 	Data              []byte
-	Metadata          common.ProtocolMetadata
+	Metadata          wire.ProtocolMetadata
 	blacklist         common.Blacklist
-	Digest            common.Digest
+	Digest            wire.Digest
 	OnVerify          func()
 	VerificationDelay chan struct{}
 	VerificationError error
@@ -26,7 +27,7 @@ type TestBlock struct {
 	SealingInfo *common.SealingBlockInfo
 }
 
-func NewTestBlock(metadata common.ProtocolMetadata, blacklist common.Blacklist) *TestBlock {
+func NewTestBlock(metadata wire.ProtocolMetadata, blacklist common.Blacklist) *TestBlock {
 	tb := TestBlock{
 		blacklist: blacklist,
 		Metadata:  metadata,
@@ -72,15 +73,15 @@ func (tb *TestBlock) ComputeDigest() {
 	tb.Digest = sha256.Sum256(bb.Bytes())
 }
 
-func (t *TestBlock) BlockHeader() common.BlockHeader {
-	return common.BlockHeader{
+func (t *TestBlock) BlockHeader() wire.BlockHeader {
+	return wire.BlockHeader{
 		ProtocolMetadata: t.Metadata,
 		Digest:           t.Digest,
 	}
 }
 
 func (t *TestBlock) Bytes() []byte {
-	bh := common.BlockHeader{
+	bh := wire.BlockHeader{
 		ProtocolMetadata: t.Metadata,
 	}
 
@@ -126,7 +127,7 @@ func (b *BlockDeserializer) DeserializeBlock(ctx context.Context, buff []byte) (
 		return nil, err
 	}
 
-	md, err := common.ProtocolMetadataFromBytes(encodedBlock.Metadata)
+	md, err := wire.ProtocolMetadataFromBytes(encodedBlock.Metadata)
 	if err != nil {
 		return nil, err
 	}

@@ -13,6 +13,7 @@ import (
 	. "github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zapcore"
@@ -284,9 +285,9 @@ func setupSealingBlockTest(t *testing.T, epochLeaderRound uint64, markSealing bo
 	}
 
 	blocks := make([]*testutil.TestBlock, sealingTestBlocks)
-	var prev Digest
+	var prev wire.Digest
 	for i := uint64(0); i < sealingTestBlocks; i++ {
-		md := ProtocolMetadata{Round: i, Seq: i, Prev: prev}
+		md := wire.ProtocolMetadata{Round: i, Seq: i, Prev: prev}
 		block := testutil.NewTestBlock(md, blacklist)
 		seq := i
 		block.OnVerify = func() {
