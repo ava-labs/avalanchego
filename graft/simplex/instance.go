@@ -73,8 +73,6 @@ type Instance struct {
 	epochOrNV                  timeAdvancer
 	epochChanges               chan epochChange
 	stopCh                     chan struct{}
-	ctx                        context.Context // cancelled when the instance is stopped
-	cancel                     context.CancelFunc
 	futureEpochMessageListener *nonvalidator.FutureEpochListener
 }
 
@@ -103,12 +101,9 @@ func NewInstance(config Config) *Instance {
 		config.ParameterConfig.WALGCInterval = DefaultWALGCInterval
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
 	return &Instance{
 		Config:             config,
 		stopCh:             make(chan struct{}),
-		ctx:                ctx,
-		cancel:             cancel,
 		epochChanges:       make(chan epochChange, 1),
 		cs:                 cs,
 		transitionListener: transitionListener,
@@ -128,7 +123,7 @@ func (i *Instance) Start(ctx context.Context) error {
 
 	context.AfterFunc(ctx, i.Stop)
 
-	if err := i.maybeReplicateEpochs(ctx); err != nil {
+	if err := i.maybeReplicateEpochs(); err != nil {
 		return err
 	}
 
@@ -138,9 +133,9 @@ func (i *Instance) Start(ctx context.Context) error {
 	return nil
 }
 
-func (i *Instance) maybeReplicateEpochs(ctx context.Context) error {
+func (i *Instance) maybeReplicateEpochs() error {
 	i.Config.Logger.Debug("Checking if latest persisted validator set is up to date")
-	latestValidatorSet, err := getLatestPlatformChainValidatorSet(ctx, i.Config.PlatformChain)
+	latestValidatorSet, err := getLatestPlatformChainValidatorSet(i.Config.PlatformChain)
 	if err != nil {
 		return err
 	}
@@ -259,7 +254,7 @@ func (i *Instance) createNonValidatorConfig(epochsReplicated bool) (nonvalidator
 }
 
 func (i *Instance) latestValidatorSet() common.Nodes {
-	validators, err := getLatestPlatformChainValidatorSet(i.ctx, i.Config.PlatformChain)
+	validators, err := getLatestPlatformChainValidatorSet(i.Config.PlatformChain)
 	if err != nil {
 		i.Config.Logger.Error("Failed to retrieve the latest P-chain validator set", zap.Error(err))
 		return nil
@@ -326,7 +321,6 @@ func (i *Instance) Stop() {
 		return
 	default:
 		close(i.stopCh)
-		i.cancel()
 	}
 
 	i.stopValidator()

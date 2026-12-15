@@ -39,10 +39,10 @@ func TestFakeNodeEpochChangesDespiteEmptyMempool(t *testing.T) {
 	node.sm.MyNodeID = common.NodeID{ShortID: myID}
 	node.sm.AuxiliaryInfoApp = &noopTestAuxInfoApp{}
 	node.sm.GetValidatorSet = validatorSetRetriever.getValidatorSet
-	node.sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) {
+	node.sm.GetPChainHeightForProposing = func() (uint64, error) {
 		return pChainHeight.Load(), nil
 	}
-	node.sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) {
+	node.sm.GetPChainHeightForVerifying = func() (uint64, error) {
 		return pChainHeight.Load(), nil
 	}
 	node.mempoolEmpty = true
@@ -94,10 +94,10 @@ func TestFakeNode(t *testing.T) {
 	node.sm.MyNodeID = common.NodeID{ShortID: myID}
 	node.sm.AuxiliaryInfoApp = &noopTestAuxInfoApp{}
 	node.sm.GetValidatorSet = validatorSetRetriever.getValidatorSet
-	node.sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) {
+	node.sm.GetPChainHeightForProposing = func() (uint64, error) {
 		return pChainHeight.Load(), nil
 	}
-	node.sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) {
+	node.sm.GetPChainHeightForVerifying = func() (uint64, error) {
 		return pChainHeight.Load(), nil
 	}
 
@@ -159,10 +159,10 @@ func TestFakeNodeEmptyMempool(t *testing.T) {
 	node.sm.AuxiliaryInfoApp = &noopTestAuxInfoApp{}
 	node.sm.MaxBlockBuildingWaitTime = 100 * time.Millisecond
 	node.sm.GetValidatorSet = validatorSetRetriever.getValidatorSet
-	node.sm.GetPChainHeightForProposing = func(context.Context) (uint64, error) {
+	node.sm.GetPChainHeightForProposing = func() (uint64, error) {
 		return pChainHeight, nil
 	}
-	node.sm.GetPChainHeightForVerifying = func(context.Context) (uint64, error) {
+	node.sm.GetPChainHeightForVerifying = func() (uint64, error) {
 		return pChainHeight, nil
 	}
 
@@ -253,7 +253,7 @@ func (fn *fakeNode) WaitForProgress(ctx context.Context, pChainHeight uint64) er
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(10 * time.Millisecond):
-			height, err := fn.sm.GetPChainHeightForProposing(ctx)
+			height, err := fn.sm.GetPChainHeightForProposing()
 			if err != nil {
 				return err
 			}

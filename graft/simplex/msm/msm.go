@@ -183,9 +183,9 @@ type Config struct {
 	// GetTime returns the current time.
 	GetTime func() time.Time
 	// GetPChainHeightForProposing returns the latest known P-chain height to be used when building a block.
-	GetPChainHeightForProposing func(context.Context) (uint64, error)
+	GetPChainHeightForProposing func() (uint64, error)
 	// GetPChainHeightForVerifying returns the latest known P-chain height to be used when verifying a block.
-	GetPChainHeightForVerifying func(context.Context) (uint64, error)
+	GetPChainHeightForVerifying func() (uint64, error)
 	// BlockBuilder builds new VM blocks.
 	BlockBuilder BlockBuilder
 	// Logger is used for logging state machine operations.
@@ -531,7 +531,7 @@ func (sm *StateMachine) verifyNonZeroBlock(ctx context.Context, block, prevBlock
 		return fmt.Errorf("failed to verify timestamp: %w", err)
 	}
 
-	currentPChainHeight, err := sm.GetPChainHeightForVerifying(ctx)
+	currentPChainHeight, err := sm.GetPChainHeightForVerifying()
 	if err != nil {
 		return fmt.Errorf("failed to get P-chain height for verifying: %w", err)
 	}
@@ -616,8 +616,7 @@ func (sm *StateMachine) buildBlockOrTransitionEpoch(ctx context.Context, parentB
 	decisionToBuildBlock, err := blockBuildingDecider.shouldBuildBlock(ctx)
 	if err != nil {
 		if errors.Is(context.Cause(ctx), common.ErrShouldBuildEmptyBlock) {
-			// ctx has been cancelled with ErrShouldBuildEmptyBlock, so query the P-chain without its cancellation.
-			pChainHeight, err := blockBuildingDecider.getPChainHeight(context.WithoutCancel(ctx))
+			pChainHeight, err := blockBuildingDecider.getPChainHeight()
 			if err != nil {
 				return nil, err
 			}
@@ -873,8 +872,8 @@ func (sm *StateMachine) createBlockBuildingDecider(currentValidatorSet NodePKMap
 		logger:                   sm.Logger,
 		maxBlockBuildingWaitTime: sm.MaxBlockBuildingWaitTime,
 		pChainListener:           sm.PChainProgressListener,
-		getPChainHeight: func(ctx context.Context) (uint64, error) {
-			h, err := sm.GetPChainHeightForProposing(ctx)
+		getPChainHeight: func() (uint64, error) {
+			h, err := sm.GetPChainHeightForProposing()
 			if err != nil {
 				return 0, fmt.Errorf("failed to get P-chain height for proposing: %w", err)
 			}

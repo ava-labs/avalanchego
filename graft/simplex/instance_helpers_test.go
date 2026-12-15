@@ -147,11 +147,11 @@ func (pc *testPlatformChain) GenesisValidatorSet() metadata.NodePKMappings {
 	return pc.validatorSetAtHeight[pc.genesisHeight]
 }
 
-func (pc *testPlatformChain) GetMinimumHeight(_ context.Context) (uint64, error) {
+func (pc *testPlatformChain) GetMinimumHeight() (uint64, error) {
 	return pc.currentHeight(), nil
 }
 
-func (pc *testPlatformChain) GetCurrentHeight(_ context.Context) (uint64, error) {
+func (pc *testPlatformChain) GetCurrentHeight() (uint64, error) {
 	return pc.currentHeight(), nil
 }
 

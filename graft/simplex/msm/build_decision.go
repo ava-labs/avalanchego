@@ -34,7 +34,7 @@ type blockBuildingDecider struct {
 	// hasValidatorSetChanged should return whether the validator set has changed since the
 	// P-chain height referenced by the last block in the chain and until the provided P-chain height.
 	hasValidatorSetChanged func(pChainHeight uint64) (bool, error)
-	getPChainHeight        func(context.Context) (uint64, error)
+	getPChainHeight        func() (uint64, error)
 }
 
 // shouldBuildBlock determines whether we should build a block at the current time,
@@ -46,7 +46,7 @@ func (bbd *blockBuildingDecider) shouldBuildBlock(
 	ctx context.Context,
 ) (blockBuildingDecision, error) {
 	for {
-		pChainHeight, err := bbd.getPChainHeight(ctx)
+		pChainHeight, err := bbd.getPChainHeight()
 		if err != nil {
 			return blockBuildingDecision{}, err
 		}
@@ -74,7 +74,7 @@ func (bbd *blockBuildingDecider) shouldBuildBlock(
 
 		// If the P-chain height changed, re-evaluate again whether we should transition to a new epoch,
 		// or continue waiting to build a block.
-		newPChainHeight, err := bbd.getPChainHeight(ctx)
+		newPChainHeight, err := bbd.getPChainHeight()
 		if err != nil {
 			return blockBuildingDecision{}, err
 		}
