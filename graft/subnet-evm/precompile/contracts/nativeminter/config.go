@@ -64,7 +64,7 @@ func (*Config) Key() string { return ConfigKey }
 // Equal returns true if [cfg] is a [*ContractNativeMinterConfig] and it has been configured identical to [c].
 func (c *Config) Equal(cfg precompileconfig.Config) bool {
 	// typecast before comparison
-	other, ok := (cfg).(*Config)
+	other, ok := cfg.(*Config)
 	if !ok {
 		return false
 	}
