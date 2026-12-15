@@ -28,6 +28,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/hook"
 	"github.com/ava-labs/avalanchego/vms/evm/saedb"
 
+	saeparams "github.com/ava-labs/avalanchego/vms/evm/params"
 	saetypes "github.com/ava-labs/avalanchego/vms/evm/types"
 )
 
@@ -141,12 +142,6 @@ func (e *Executor) queueError() error {
 	return nil
 }
 
-// slowExecutionThreshold is the longest that a block can remain enqueued but
-// not yet executed before [Executor.HealthCheck] reports it.
-const slowExecutionThreshold = 30 * time.Second
-
-var errSlowExecution = errors.New("slow execution")
-
 // HealthCheck returns any error resulting from queue processing. It MAY return
 // nil even if the [Executor] has been closed, as long as the shutdown was
 // graceful. This error could indicate a fatal execution error (e.g. invalid
@@ -162,6 +157,8 @@ func (e *Executor) HealthCheck() error {
 	return nil
 }
 
+var errSlowExecution = errors.New("slow execution")
+
 // slowExecution returns a non-nil error i.f.f. the oldest enqueued block was
 // enqueued more than [slowExecutionThreshold] before `now` and has not yet
 // finished executing.
@@ -171,11 +168,11 @@ func (e *Executor) slowExecution(now time.Time) *Unhealthy {
 		return nil
 	}
 	age := now.Sub(qb.enqueuedAt)
-	if age <= slowExecutionThreshold {
+	if age <= saeparams.MaxQueueWallTime {
 		return nil
 	}
 	return &Unhealthy{
-		err:   fmt.Errorf("%w: enqueued %s ago and not yet executed (threshold %s)", errSlowExecution, age, slowExecutionThreshold),
+		err:   fmt.Errorf("%w: enqueued %s ago and not yet executed (threshold %s)", errSlowExecution, age, saeparams.MaxQueueWallTime),
 		cause: qb.block,
 	}
 }

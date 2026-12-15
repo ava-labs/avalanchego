@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/arr4n/shed/testerr"
@@ -52,6 +53,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/saetest/escrow"
 
 	saehookstest "github.com/ava-labs/avalanchego/vms/evm/hook/hookstest"
+	saeparams "github.com/ava-labs/avalanchego/vms/evm/params"
 	libevmhookstest "github.com/ava-labs/libevm/libevm/hookstest"
 )
 
@@ -1416,36 +1418,41 @@ func TestExecuteReturnsStateDBError(t *testing.T) {
 // TestSlowExecutionHealthCheck verifies that a slow executor reports a non-nil
 // health, but does not prevent new blocks from being accepted.
 func TestSlowExecutionHealthCheck(t *testing.T) {
-	var (
-		started = make(chan struct{}, 1)
-		unblock = make(chan struct{})
-	)
-	hooks := defaultHooks()
-	hooks.StartExecutingBlockFn = func(params.Rules, *state.StateDB, *types.Header, *types.Block) error {
-		started <- struct{}{}
-		<-unblock
-		return nil
-	}
-	ctx, sut := newSUT(t, withHooks(hooks))
-	e, chain := sut.Executor, sut.chain
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			slowHeight    = 1
+			executionTime = 2 * saeparams.MaxQueueWallTime
+		)
+		hooks := defaultHooks()
+		hooks.StartExecutingBlockFn = func(_ params.Rules, _ *state.StateDB, _ *types.Header, b *types.Block) error {
+			if b.NumberU64() == slowHeight {
+				time.Sleep(executionTime)
+			}
+			return nil
+		}
+		ctx, sut := newSUT(t, withHooks(hooks))
+		e, chain := sut.Executor, sut.chain
 
-	slow := chain.NewBlock(t, nil)
-	require.NoError(t, e.Enqueue(ctx, slow), "Enqueue()")
-	<-started
+		slow := chain.NewBlock(t, nil)
+		require.Equal(t, uint64(slowHeight), slow.Height(), "Bad test setup; height of slow block")
+		require.NoError(t, e.Enqueue(ctx, slow), "Enqueue()")
 
-	require.NoError(t, e.HealthCheck(), "HealthCheck() while executing for less than the threshold")
+		time.Sleep(saeparams.MaxQueueWallTime)
+		require.NoError(t, e.HealthCheck(), "HealthCheck() while executing for exactly the threshold")
 
-	afterThreshold := time.Now().Add(slowExecutionThreshold + time.Second)
-	got := e.slowExecution(afterThreshold)
-	require.ErrorIs(t, got, errSlowExecution, "slowExecution() after the threshold")
-	require.Equal(t, slow.Hash(), got.Block().Hash(), "%T.Block().Hash()", got)
+		time.Sleep(time.Nanosecond)
+		err := e.HealthCheck()
+		require.ErrorIs(t, err, errSlowExecution, "HealthCheck() while executing for longer than the threshold")
+		var unhealthy *Unhealthy
+		require.ErrorAsf(t, err, &unhealthy, "HealthCheck() error type")
+		require.Equalf(t, slow.Hash(), unhealthy.Block().Hash(), "%T.Block().Hash()", unhealthy)
 
-	// Slow execution MUST NOT stop blocks from being accepted.
-	queued := chain.NewBlock(t, nil)
-	require.NoError(t, e.Enqueue(ctx, queued), "Enqueue() while execution is slow")
+		// Slow execution MUST NOT stop blocks from being accepted.
+		queued := chain.NewBlock(t, nil)
+		require.NoError(t, e.Enqueue(ctx, queued), "Enqueue() while execution is slow")
 
-	close(unblock)
-	require.NoErrorf(t, queued.WaitUntilExecuted(ctx), "%T.WaitUntilExecuted()", queued)
-	require.NoError(t, sut.Close(), "Close()")
-	require.Nil(t, e.slowExecution(afterThreshold), "slowExecution() after the queue is drained")
+		require.NoErrorf(t, queued.WaitUntilExecuted(ctx), "%T.WaitUntilExecuted()", queued)
+		require.NoError(t, e.HealthCheck(), "HealthCheck() long after the queue is drained")
+		require.NoError(t, sut.Close(), "Close()")
+	})
 }
