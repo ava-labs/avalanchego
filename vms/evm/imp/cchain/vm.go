@@ -35,7 +35,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/state"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/statesync"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/txpool"
-	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/warp"
+	"github.com/ava-labs/avalanchego/vms/evm/imp/warp"
 	"github.com/ava-labs/avalanchego/vms/evm/network"
 	"github.com/ava-labs/avalanchego/vms/evm/sae"
 	"github.com/ava-labs/avalanchego/vms/evm/types"
@@ -297,7 +297,7 @@ func (vm *VM) Initialize(
 				gossipWG.Wait()
 				return nil
 			})
-			if err := registerWarpHandler(vm.VM, vm.Network, warpStorage, snowCtx.WarpSigner); err != nil {
+			if err := warp.RegisterHandler(vm.Network, warp.NewVerifier(vm.VM, warpStorage), snowCtx.WarpSigner); err != nil {
 				return fmt.Errorf("registering warp signature handler: %w", err)
 			}
 		}
