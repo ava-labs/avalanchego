@@ -10,8 +10,8 @@
 //
 // The p2p envelope in network/wire carries [Simplex] as one of its messages, so
 // this package follows the rules documented there. In particular, the encoding
-// must match the Simplex messages in proto/p2p/p2p.proto for as long as nodes
-// still speak protobuf, so field and reserved numbers must match it.
+// is the same as the protobuf Simplex messages of earlier releases, so do not
+// change or reuse a field number in this package.
 package wire
 
 import (

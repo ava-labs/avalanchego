@@ -3,9 +3,10 @@
 
 // Package wire defines the p2p wire messages as canoto structs.
 //
-// The encoding matches proto/p2p/p2p.proto for valid messages, so the field and
-// reserved numbers in this package must match it. Canoto accepts only one
-// canonical encoding, so it rejects these encodings that protobuf-go accepts:
+// The encoding is the same as the protobuf p2p schema of earlier releases, so do
+// not change or reuse a field or reserved number in this package. Canoto accepts
+// only one canonical encoding, so it rejects these encodings that protobuf-go
+// accepts:
 //   - unknown fields
 //   - out-of-order or duplicate fields
 //   - explicit zero values
@@ -109,7 +110,7 @@ type Message struct {
 	// Simplex messages.
 	Simplex *simplexwire.Simplex `canoto:"pointer,36,Message" json:",omitempty"`
 
-	// Do not use field numbers 1 and 37, because p2p.proto reserves them.
+	// Do not use field numbers 1 and 37, because earlier releases reserve them.
 	canotoData canotoData_Message
 }
 
@@ -136,7 +137,7 @@ type Ping struct {
 	// Uptime is the percentage on the primary network, from 0 to 100.
 	Uptime uint32 `canoto:"uint,1" json:",omitempty"`
 
-	// Do not use field number 2, because p2p.proto reserves it.
+	// Do not use field number 2, because earlier releases reserve it.
 	canotoData canotoData_Ping
 }
 
@@ -149,7 +150,7 @@ func (p *Ping) String() string {
 
 // Pong responds to a [Ping].
 type Pong struct {
-	// Do not use field numbers 1 and 2, because p2p.proto reserves them.
+	// Do not use field numbers 1 and 2, because earlier releases reserve them.
 	canotoData canotoData_Pong
 }
 
@@ -390,7 +391,7 @@ type GetAcceptedFrontier struct {
 	// Deadline is the request timeout in nanoseconds.
 	Deadline uint64 `canoto:"uint,3" json:",omitempty"`
 
-	// Do not use field number 4, because p2p.proto reserves it.
+	// Do not use field number 4, because earlier releases reserve it.
 	canotoData canotoData_GetAcceptedFrontier
 }
 
@@ -450,7 +451,7 @@ type GetAccepted struct {
 	Deadline     uint64   `canoto:"uint,3"                 json:",omitempty"`
 	ContainerIDs []ids.ID `canoto:"repeated fixed bytes,4" json:",omitempty"`
 
-	// Do not use field number 5, because p2p.proto reserves it.
+	// Do not use field number 5, because earlier releases reserve it.
 	canotoData canotoData_GetAccepted
 }
 
@@ -512,7 +513,7 @@ const (
 	EngineTypeChain       EngineType = 2
 )
 
-// String returns the name of the p2p.proto enum value.
+// String returns the protobuf enum name that earlier releases use.
 func (e EngineType) String() string {
 	switch e {
 	case EngineTypeUnspecified:
@@ -599,7 +600,7 @@ type Get struct {
 	Deadline    uint64 `canoto:"uint,3"        json:",omitempty"`
 	ContainerID ids.ID `canoto:"fixed bytes,4" json:",omitzero"`
 
-	// Do not use field number 5, because p2p.proto reserves it.
+	// Do not use field number 5, because earlier releases reserve it.
 	canotoData canotoData_Get
 }
 
@@ -660,7 +661,7 @@ type PushQuery struct {
 	Container       []byte `canoto:"bytes,4" json:",omitempty"`
 	RequestedHeight uint64 `canoto:"uint,6"  json:",omitempty"`
 
-	// Do not use field number 5, because p2p.proto reserves it.
+	// Do not use field number 5, because earlier releases reserve it.
 	canotoData canotoData_PushQuery
 }
 
@@ -695,7 +696,7 @@ type PullQuery struct {
 	ContainerID     ids.ID `canoto:"fixed bytes,4" json:",omitzero"`
 	RequestedHeight uint64 `canoto:"uint,6"        json:",omitempty"`
 
-	// Do not use field number 5, because p2p.proto reserves it.
+	// Do not use field number 5, because earlier releases reserve it.
 	canotoData canotoData_PullQuery
 }
 
