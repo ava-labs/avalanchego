@@ -148,6 +148,8 @@ flowchart TD
 
 The results — which predicates failed, per transaction — are encoded into the block header, so nodes that process the block later read the recorded outcome instead of re-verifying signatures. Execution, including historical re-execution, only reads the recorded bits when a contract calls `getVerifiedWarpMessage`.
 
+`VerifyBlock` takes a per-VM [`Config`](./warp.go). `QuorumNumerator` is the stake-weight quorum out of 100; zero means the default of 67. `RequirePrimaryNetworkSigners` makes a message from a Primary Network chain other than the P-Chain need the Primary Network's validators instead of this chain's own subnet validators. The zero value is the C-Chain's.
+
 ### Easy to misunderstand
 
 - There are two unrelated "verify"s: `Verifier.Verify` decides whether this node should *sign* an outbound message; `VerifyBlock` checks the *multi-signature* on inbound messages. They share no code path.

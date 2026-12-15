@@ -6,18 +6,21 @@
 package warp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"runtime"
 
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core/types"
+	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/ava-labs/avalanchego/graft/evm/precompileconfig"
 	"github.com/ava-labs/avalanchego/graft/evm/predicate"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
+	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/set"
 
 	corethwarp "github.com/ava-labs/avalanchego/graft/coreth/precompile/contracts/warp"
@@ -45,7 +48,12 @@ func FromReceipts(rs types.Receipts) ([]*avalanchewarp.UnsignedMessage, error) {
 
 var errNoBlockContext = errors.New("no block context")
 
-var warpConfig = &corethwarp.Config{}
+// Config configures how received messages are verified. The zero value is
+// the C-Chain's.
+type Config struct {
+	QuorumNumerator              uint64 // 0 means 67
+	RequirePrimaryNetworkSigners bool
+}
 
 // MessagesFromAccessList returns the Warp messages in list, in order.
 func MessagesFromAccessList(list types.AccessList) []predicate.Predicate {
@@ -63,6 +71,7 @@ func MessagesFromAccessList(list types.AccessList) []predicate.Predicate {
 func VerifyBlock(
 	snowContext *snow.Context,
 	blockContext *block.Context, // MAY be nil
+	cfg Config,
 	txs []*types.Transaction,
 ) (predicate.BlockResults, error) {
 	type result = lazyEntry[common.Hash, predicate.PrecompileResults]
@@ -91,7 +100,7 @@ func VerifyBlock(
 		}
 		results = append(results, result{
 			key:   tx.Hash(),
-			value: verifyTx(pc, messages, eg),
+			value: verifyTx(pc, cfg, messages, eg),
 		})
 	}
 	if err := eg.Wait(); err != nil {
@@ -128,16 +137,16 @@ func collect[K comparable, V any](entries []lazyEntry[K, V]) map[K]V {
 // The results MUST be collected after eg.Wait has returned.
 func verifyTx(
 	pc *precompileconfig.PredicateContext,
+	cfg Config,
 	messages []predicate.Predicate,
 	eg *errgroup.Group,
 ) lazy[predicate.PrecompileResults] {
 	failures := make([]bool, len(messages))
 	for i, msg := range messages {
 		eg.Go(func() error {
-			// TODO(StephenButtolph): Properly report unexpected errors when
-			// cleaning up the coreth precompile code.
-			failures[i] = warpConfig.VerifyPredicate(pc, msg) != nil
-			return nil
+			valid, err := verifyMessage(pc, cfg, msg)
+			failures[i] = !valid
+			return err
 		})
 	}
 	return func() predicate.PrecompileResults {
@@ -149,4 +158,86 @@ func verifyTx(
 		}
 		return predicate.PrecompileResults{corethwarp.ContractAddress: r}
 	}
+}
+
+// verifyMessage reports whether pred is a valid Warp message. It is a copy of
+// [corethwarp.Config.VerifyPredicate] that only errors if the validator sets
+// can't be retrieved.
+func verifyMessage(
+	pc *precompileconfig.PredicateContext,
+	cfg Config,
+	pred predicate.Predicate,
+) (valid bool, _ error) {
+	unpackedPredicateBytes, err := pred.Bytes()
+	if err != nil {
+		return false, nil //nolint:nilerr // invalid message
+	}
+
+	warpMsg, err := avalanchewarp.ParseMessage(unpackedPredicateBytes)
+	if err != nil {
+		return false, nil //nolint:nilerr // invalid message
+	}
+
+	quorumNumerator := corethwarp.WarpDefaultQuorumNumerator
+	if cfg.QuorumNumerator != 0 {
+		quorumNumerator = cfg.QuorumNumerator
+	}
+
+	pc.SnowCtx.Log.Debug("verifying warp message",
+		zap.Stringer("warpMsg", warpMsg),
+		zap.Uint64("quorumNum", quorumNumerator),
+		zap.Uint64("quorumDenom", corethwarp.WarpQuorumDenominator),
+	)
+
+	sourceSubnetID, err := pc.SnowCtx.ValidatorState.GetSubnetID(
+		context.TODO(),
+		warpMsg.SourceChainID,
+	)
+	if err != nil {
+		pc.SnowCtx.Log.Debug("failed to retrieve subnetID for chain",
+			zap.Stringer("msgID", warpMsg.ID()),
+			zap.Stringer("chainID", warpMsg.SourceChainID),
+			zap.Error(err),
+		)
+		return false, nil
+	}
+
+	if sourceSubnetID == constants.PrimaryNetworkID {
+		// The P-Chain is always synced, so its messages never need primary
+		// network signers.
+		if !cfg.RequirePrimaryNetworkSigners || warpMsg.SourceChainID == constants.PlatformChainID {
+			sourceSubnetID = pc.SnowCtx.SubnetID
+		}
+	}
+
+	height := pc.ProposerVMBlockCtx.PChainHeight
+	validatorSets, err := pc.SnowCtx.ValidatorState.GetWarpValidatorSets(context.TODO(), height)
+	if err != nil {
+		pc.SnowCtx.Log.Debug("failed to retrieve canonical validator sets",
+			zap.Stringer("msgID", warpMsg.ID()),
+			zap.Stringer("subnetID", sourceSubnetID),
+			zap.Error(err),
+		)
+		return false, fmt.Errorf("getting warp validator sets at P-Chain height %d: %w", height, err)
+	}
+	validatorSet, ok := validatorSets[sourceSubnetID]
+	if !ok {
+		return false, nil
+	}
+
+	err = warpMsg.Signature.Verify(
+		&warpMsg.UnsignedMessage,
+		pc.SnowCtx.NetworkID,
+		validatorSet,
+		quorumNumerator,
+		corethwarp.WarpQuorumDenominator,
+	)
+	if err != nil {
+		pc.SnowCtx.Log.Debug("failed to verify warp signature",
+			zap.Stringer("msgID", warpMsg.ID()),
+			zap.Error(err),
+		)
+		return false, nil
+	}
+	return true, nil
 }

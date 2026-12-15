@@ -120,17 +120,23 @@ func (v *Validators) NodeIDs() set.Set[ids.NodeID] {
 // [warp.BitSetSignature] covering the whole set.
 func (v *Validators) Sign(tb testing.TB, msg *warp.UnsignedMessage) *warp.Message {
 	tb.Helper()
+	return v.SignWith(tb, msg, len(v.validators))
+}
+
+// SignWith signs msg with the first signers validators in canonical order.
+func (v *Validators) SignWith(tb testing.TB, msg *warp.UnsignedMessage, signers int) *warp.Message {
+	tb.Helper()
 
 	var (
-		sigs    = make([]*bls.Signature, len(v.validators))
-		signers = set.NewBits()
+		sigs   = make([]*bls.Signature, signers)
+		bitSet = set.NewBits()
 	)
-	for i, vdr := range v.validators {
+	for i, vdr := range v.validators[:signers] {
 		sk := v.signers[string(vdr.PublicKeyBytes)]
 		sig, err := sk.Sign(msg.Bytes())
 		require.NoErrorf(tb, err, "%T.Sign(...)", sk)
 		sigs[i] = sig
-		signers.Add(i)
+		bitSet.Add(i)
 	}
 
 	aggSig, err := bls.AggregateSignatures(sigs)
@@ -139,7 +145,7 @@ func (v *Validators) Sign(tb testing.TB, msg *warp.UnsignedMessage) *warp.Messag
 	signed, err := warp.NewMessage(
 		msg,
 		&warp.BitSetSignature{
-			Signers:   signers.Bytes(),
+			Signers:   bitSet.Bytes(),
 			Signature: [bls.SignatureLen]byte(bls.SignatureToBytes(aggSig)),
 		},
 	)

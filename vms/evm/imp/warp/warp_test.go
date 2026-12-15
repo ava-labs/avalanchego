@@ -4,6 +4,8 @@
 package warp
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -15,8 +17,11 @@ import (
 	"github.com/ava-labs/avalanchego/codec"
 	"github.com/ava-labs/avalanchego/graft/evm/predicate"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/snow/snowtest"
+	"github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/snow/validators/validatorstest"
 	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/set"
@@ -281,11 +286,192 @@ func TestVerifyBlock(t *testing.T) {
 			snowContext := snowtest.Context(t, snowtest.CChainID)
 			warptest.SetValidators(t, snowContext, vdrs)
 
-			got, err := VerifyBlock(snowContext, test.blockContext, test.txs)
+			got, err := VerifyBlock(snowContext, test.blockContext, Config{}, test.txs)
 			require.ErrorIs(t, err, test.wantErr, "VerifyBlock()")
 			require.Equal(t, test.want, got, "VerifyBlock()")
 		})
 	}
+}
+
+func TestVerifyBlockConfig(t *testing.T) {
+	var (
+		localSubnetID = ids.GenerateTestID()
+		local         = warptest.NewValidators(t, warptest.WithMinimum(100))
+		primary       = warptest.NewValidators(t, warptest.WithMinimum(100))
+		otherSubnetID = ids.GenerateTestID()
+		otherChainID  = ids.GenerateTestID()
+		other         = warptest.NewValidators(t, warptest.WithMinimum(100))
+	)
+	newContext := func(t *testing.T, err error, omitOtherSet bool) *snow.Context {
+		t.Helper()
+		snowContext := snowtest.Context(t, snowtest.CChainID)
+		snowContext.SubnetID = localSubnetID
+		vdrState, ok := snowContext.ValidatorState.(*validatorstest.State)
+		require.Truef(t, ok, "unexpected type %T for validator state", snowContext.ValidatorState)
+		getSubnetID := vdrState.GetSubnetIDF
+		vdrState.GetSubnetIDF = func(ctx context.Context, chainID ids.ID) (ids.ID, error) {
+			if chainID == otherChainID {
+				return otherSubnetID, nil
+			}
+			return getSubnetID(ctx, chainID)
+		}
+		vdrState.GetWarpValidatorSetsF = func(context.Context, uint64) (map[ids.ID]validators.WarpSet, error) {
+			if err != nil {
+				return nil, err
+			}
+			sets := map[ids.ID]validators.WarpSet{
+				localSubnetID:              local.WarpSet(),
+				constants.PrimaryNetworkID: primary.WarpSet(),
+			}
+			if !omitOtherSet {
+				sets[otherSubnetID] = other.WarpSet()
+			}
+			return sets, nil
+		}
+		return snowContext
+	}
+	// numSigners of 0 signs with every validator.
+	newTx := func(t *testing.T, sourceChainID ids.ID, signers *warptest.Validators, numSigners int) *types.Transaction {
+		t.Helper()
+		p, err := payload.NewAddressedCall(utils.RandomBytes(20), []byte("test"))
+		require.NoError(t, err, "payload.NewAddressedCall()")
+		msg, err := avalanchewarp.NewUnsignedMessage(constants.UnitTestID, sourceChainID, p.Bytes())
+		require.NoError(t, err, "warp.NewUnsignedMessage()")
+
+		var signed *avalanchewarp.Message
+		if numSigners == 0 {
+			signed = signers.Sign(t, msg)
+		} else {
+			signed = signers.SignWith(t, msg, numSigners)
+		}
+		return types.NewTx(&types.DynamicFeeTx{
+			AccessList: types.AccessList{
+				{Address: corethwarp.ContractAddress, StorageKeys: predicate.New(signed.Bytes())},
+			},
+		})
+	}
+
+	tests := []struct {
+		name          string
+		sourceChainID ids.ID
+		signers       *warptest.Validators
+		numSigners    int
+		cfg           Config
+		omitOtherSet  bool
+		wantValid     bool
+	}{
+		{
+			name:          "default_quorum_met",
+			sourceChainID: snowtest.XChainID,
+			signers:       local,
+			numSigners:    67,
+			wantValid:     true,
+		},
+		{
+			name:          "default_quorum_missed",
+			sourceChainID: snowtest.XChainID,
+			signers:       local,
+			numSigners:    66,
+		},
+		{
+			name:          "custom_quorum_met",
+			sourceChainID: snowtest.XChainID,
+			signers:       local,
+			numSigners:    80,
+			cfg:           Config{QuorumNumerator: 80},
+			wantValid:     true,
+		},
+		{
+			name:          "custom_quorum_missed",
+			sourceChainID: snowtest.XChainID,
+			signers:       local,
+			numSigners:    79,
+			cfg:           Config{QuorumNumerator: 80},
+		},
+		{
+			name:          "primary_source_local_signers",
+			sourceChainID: snowtest.XChainID,
+			signers:       local,
+			wantValid:     true,
+		},
+		{
+			name:          "primary_source_primary_signers_not_required",
+			sourceChainID: snowtest.XChainID,
+			signers:       primary,
+		},
+		{
+			name:          "primary_signers_required_met",
+			sourceChainID: snowtest.XChainID,
+			signers:       primary,
+			cfg:           Config{RequirePrimaryNetworkSigners: true},
+			wantValid:     true,
+		},
+		{
+			name:          "primary_signers_required_missed",
+			sourceChainID: snowtest.XChainID,
+			signers:       local,
+			cfg:           Config{RequirePrimaryNetworkSigners: true},
+		},
+		{
+			name:          "p_chain_exempt",
+			sourceChainID: constants.PlatformChainID,
+			signers:       local,
+			cfg:           Config{RequirePrimaryNetworkSigners: true},
+			wantValid:     true,
+		},
+		{
+			name:          "unknown_source_chain",
+			sourceChainID: ids.GenerateTestID(),
+			signers:       local,
+		},
+		{
+			name:          "other_subnet_own_signers",
+			sourceChainID: otherChainID,
+			signers:       other,
+			wantValid:     true,
+		},
+		{
+			name:          "other_subnet_local_signers",
+			sourceChainID: otherChainID,
+			signers:       local,
+		},
+		{
+			name:          "other_subnet_own_signers_primary_required",
+			sourceChainID: otherChainID,
+			signers:       other,
+			cfg:           Config{RequirePrimaryNetworkSigners: true},
+			wantValid:     true,
+		},
+		{
+			name:          "other_subnet_missing_set",
+			sourceChainID: otherChainID,
+			signers:       other,
+			omitOtherSet:  true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			tx := newTx(t, test.sourceChainID, test.signers, test.numSigners)
+			got, err := VerifyBlock(newContext(t, nil, test.omitOtherSet), &block.Context{}, test.cfg, []*types.Transaction{tx})
+			require.NoError(t, err, "VerifyBlock()")
+
+			want := set.NewBits(0)
+			if test.wantValid {
+				want = set.NewBits()
+			}
+			require.Equal(t, predicate.BlockResults{
+				tx.Hash(): {corethwarp.ContractAddress: want},
+			}, got, "VerifyBlock()")
+		})
+	}
+
+	t.Run("validator_sets_error", func(t *testing.T) {
+		errTest := errors.New("test")
+		tx := newTx(t, snowtest.XChainID, local, 0)
+		got, err := VerifyBlock(newContext(t, errTest, false), &block.Context{}, Config{}, []*types.Transaction{tx})
+		require.ErrorIs(t, err, errTest, "VerifyBlock()")
+		require.Nil(t, got, "VerifyBlock()")
+	})
 }
 
 func BenchmarkVerifyBlock(b *testing.B) {
@@ -323,7 +509,7 @@ func BenchmarkVerifyBlock(b *testing.B) {
 
 				// Confirm the predicates verify before timing, so the benchmark
 				// measures the success path rather than an early failure.
-				results, err := VerifyBlock(snowContext, blockContext, txs)
+				results, err := VerifyBlock(snowContext, blockContext, Config{}, txs)
 				require.NoError(b, err, "VerifyBlock()")
 				require.Len(b, results, numTxs, "VerifyBlock() results length")
 
@@ -335,7 +521,7 @@ func BenchmarkVerifyBlock(b *testing.B) {
 				}
 
 				for b.Loop() {
-					_, _ = VerifyBlock(snowContext, blockContext, txs)
+					_, _ = VerifyBlock(snowContext, blockContext, Config{}, txs)
 				}
 
 				predicates := numTxs * predicatesPerTx

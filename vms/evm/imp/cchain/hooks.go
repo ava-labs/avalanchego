@@ -527,7 +527,7 @@ func (b *builder) BuildBlock(
 	}
 
 	// SAE blocks are post-Helicon, and therefore post-Durango.
-	warpValidity, err := warp.VerifyBlock(b.ctx, blockCtx, ethTxs)
+	warpValidity, err := warp.VerifyBlock(b.ctx, blockCtx, warp.Config{}, ethTxs)
 	if err != nil {
 		return nil, fmt.Errorf("verifying warp messages: %w", err)
 	}
