@@ -4,7 +4,9 @@
 package simplex
 
 import (
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -112,6 +114,60 @@ func TestCommBroadcast(t *testing.T) {
 			NodeIDs: set.Of(expectedNodes[i+1:]...),
 		}
 		comm.Broadcast(&testSimplexMessage)
+	}
+}
+
+// TestCommBroadcastConcurrentPeerChanges tests that Broadcast can be called
+// while peers are concurrently connecting and disconnecting.
+func TestCommBroadcastConcurrentPeerChanges(t *testing.T) {
+	config := newEngineConfig(t, 3)
+	comm := NewComm(config.Log, config.Ctx, config.Sender, config.OutboundMsgBuilder)
+	vote, err := newVote(config.Ctx.ChainID, testSimplexMessage.VoteMessage)
+	require.NoError(t, err)
+	outboundMsg, err := config.OutboundMsgBuilder.SimplexMessage(vote)
+	require.NoError(t, err)
+
+	validators := config.Params.InitialValidators
+	expectedNodes := make([]ids.NodeID, 0, len(validators)-1)
+	for _, vldr := range validators {
+		comm.connected(vldr.NodeID)
+		if vldr.NodeID == config.Ctx.NodeID {
+			continue // we do not expect to send ourselves the message
+		}
+
+		expectedNodes = append(expectedNodes, vldr.NodeID)
+	}
+
+	// Every broadcast misses at most one disconnected peer node.
+	allNodes := set.Of(expectedNodes...)
+	sender := config.Sender.(*sendertest.External)
+	sender.SendF = func(msg *message.OutboundMessage, c common.SendConfig, subnetID ids.ID, allower subnets.Allower) set.Set[ids.NodeID] {
+		require.Equal(t, outboundMsg, msg)
+		require.Subset(t, allNodes.List(), c.NodeIDs.List())
+		require.GreaterOrEqual(t, c.NodeIDs.Len(), allNodes.Len()-1)
+		require.Equal(t, config.Ctx.SubnetID, subnetID)
+		require.Equal(t, subnets.NoOpAllower, allower)
+		return nil
+	}
+
+	var finished atomic.Bool
+
+	// Go routine that connects and disconnects
+	go func() {
+		defer finished.Store(true)
+
+		disconnectingTimes := 100
+		for i := range disconnectingTimes {
+			node := expectedNodes[i%len(expectedNodes)]
+			comm.disconnected(node)
+			time.Sleep(time.Millisecond)
+			comm.connected(node)
+		}
+	}()
+
+	for !finished.Load() {
+		comm.Broadcast(&testSimplexMessage)
+		time.Sleep(time.Millisecond)
 	}
 }
 
