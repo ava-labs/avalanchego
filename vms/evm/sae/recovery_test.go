@@ -27,6 +27,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/vms/evm/blocks"
 	"github.com/ava-labs/avalanchego/vms/evm/firewood"
+	"github.com/ava-labs/avalanchego/vms/evm/hook"
 	"github.com/ava-labs/avalanchego/vms/evm/hook/hookstest"
 	"github.com/ava-labs/avalanchego/vms/evm/saedb"
 	"github.com/ava-labs/avalanchego/vms/evm/saetest"
@@ -246,7 +247,7 @@ func TestRecover(t *testing.T) {
 					lastOnDisk, err := canonicalBlock(sut.rawVM.db, committedHeight)
 					require.NoErrorf(t, err, "canonicalBlock(): %d", committedHeight)
 
-					for i := sut.hooks.SettledBy(lastOnDisk.Header()).Height + 1; i < lastSettled; i++ {
+					for i := hook.SettledHeight(sut.hooks, lastOnDisk.Header()) + 1; i < lastSettled; i++ {
 						ethB, err := canonicalBlock(sut.rawVM.db, i)
 						require.NoErrorf(t, err, "canonicalBlock(%d)", i)
 						b, err := blocks.RestoreSettledBlock(ethB, sut.hooks, sut.logger, sut.db, sut.rawVM.xdb, sut.rawVM.exec.ChainConfig())

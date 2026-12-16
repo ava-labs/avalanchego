@@ -37,7 +37,6 @@ go_library(
         "//snow/engine/snowman/block",
         "//snow/validators",
         "//staking",
-        "//upgrade",
         "//utils/constants",
         "//utils/json",
         "//utils/logging",

@@ -204,7 +204,7 @@ In order to create the sealing block, the following criteria need to be met:
 The first criterion is satisfied by nodes ensuring their P-chain possess the P-chain height corresponding to `next_p_chain_reference_height`.
 A block containing a specific `next_p_chain_reference_height` indicates that at least `f+1` correct nodes have observed that P-chain height in the P-chain.
 
-The second criterion is satisfied by the `next_epoch_approvals` field containing an aggregated BLS signature from at least `n-f` nodes
+The second criterion is satisfied by the `next_epoch_approvals` field containing an aggregated signature from at least `n-f` nodes
 belonging to the next epoch. Unlike the previous field, this field also needs to be updated by nodes in the next epoch that might not be in the current epoch.
 To that end, nodes in the next epoch create a `NextEpochApprovals` message with `node_ids` belonging only to themselves, and broadcast it to the nodes in the current epoch.
 Then, when a node in the current epoch builds a block, it sets the bits in the `node_ids` field corresponding to the union of the existing and new approving nodes, and aggregates the signatures of the nodes.
@@ -418,9 +418,9 @@ message ICMEpochInfo {
 The Simplex epoch information is a canoto encoded message with the following schema:
 
 ```proto
-message NodeBLSMapping {
+message NodePKMapping {
     bytes node_id = 1; // The nodeID
-    bytes bls_key = 2; // The BLS key of the node
+    bytes pub_key = 2; // The public key of the node
         uint64 weight = 3; // The weight of the node in the validator set, used for quorum calculations.
   }
 
@@ -432,7 +432,7 @@ message BlockValidationDescriptor {
 }
 
 type AggregatedMembership {
-  repeated NodeBLSMapping members = 1; // The BLS keys of the nodes in the next epoch
+  repeated NodePKMapping members = 1; // The public keys of the nodes in the next epoch
 }
 
 message NextEpochApprovals {
