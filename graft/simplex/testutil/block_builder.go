@@ -11,7 +11,6 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -57,7 +56,7 @@ func (t *TestBlockBuilder) WithBuiltBuffer(buffer uint64) *TestBlockBuilder {
 	return t
 }
 
-func (t *TestBlockBuilder) BuildBlock(_ context.Context, metadata wire.ProtocolMetadata, blacklist common.Blacklist) (common.VerifiedBlock, bool) {
+func (t *TestBlockBuilder) BuildBlock(_ context.Context, metadata common.ProtocolMetadata, blacklist common.Blacklist) (common.VerifiedBlock, bool) {
 	tb := NewTestBlock(metadata, blacklist)
 
 	select {

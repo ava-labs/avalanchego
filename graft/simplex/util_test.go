@@ -9,7 +9,6 @@ import (
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,7 +44,7 @@ func nonSimplexBlock(height uint64) metadata.StateMachineBlock {
 func simplexBlock(epoch, seq uint64) metadata.StateMachineBlock {
 	return metadata.StateMachineBlock{
 		Metadata: metadata.StateMachineMetadata{
-			SimplexProtocolMetadata: wire.ProtocolMetadata{Epoch: epoch, Seq: seq},
+			SimplexProtocolMetadata: common.ProtocolMetadata{Epoch: epoch, Seq: seq},
 		},
 	}
 }

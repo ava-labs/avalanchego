@@ -11,7 +11,6 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,7 +50,7 @@ func DefaultTestNodeEpochConfig(t *testing.T, nodeID common.NodeID, comm common.
 
 type AnyBlock interface {
 	// BlockHeader encodes a succinct and collision-free representation of a block.
-	BlockHeader() wire.BlockHeader
+	BlockHeader() common.BlockHeader
 }
 
 func NewTestVote(block AnyBlock, id common.NodeID) (*common.Vote, error) {

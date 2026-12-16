@@ -9,7 +9,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,7 +36,7 @@ func (r *recordingSender) Send(msg *common.Message, to common.NodeID) {
 
 // finalizedQR returns a finalized quorum round for a block at seq in epoch, sealing when sealing is true.
 func finalizedQR(seq, epoch uint64, sealing bool) common.QuorumRound {
-	block := newBlock(seq, epoch, wire.Digest{})
+	block := newBlock(seq, epoch, common.Digest{})
 	if sealing {
 		block.SealingInfo = &common.SealingBlockInfo{ValidatorSet: listenerValidators}
 	}
@@ -70,7 +69,7 @@ func newTestFutureEpochListener(t *testing.T) *triggeredListener {
 // of the highest epoch a message references, from the sender, only when that epoch is after ours.
 func TestFutureEpochListenerRequestsSealingBlock(t *testing.T) {
 	from := listenerValidators[0].Id
-	higherEpochBlock := newBlock(20, 15, wire.Digest{})
+	higherEpochBlock := newBlock(20, 15, common.Digest{})
 
 	tests := []struct {
 		name          string
@@ -80,7 +79,7 @@ func TestFutureEpochListenerRequestsSealingBlock(t *testing.T) {
 		{
 			name: "finalization from our epoch",
 			msg: &common.Message{Finalization: &common.Finalization{
-				Finalization: common.ToBeSignedFinalization{BlockHeader: newBlock(20, listenerEpoch, wire.Digest{}).BlockHeader()},
+				Finalization: common.ToBeSignedFinalization{BlockHeader: newBlock(20, listenerEpoch, common.Digest{}).BlockHeader()},
 			}},
 		},
 		{

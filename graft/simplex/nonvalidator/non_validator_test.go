@@ -17,7 +17,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/stretchr/testify/require"
 )
@@ -43,8 +42,8 @@ func blockMessage(t *testing.T, block common.Block, from common.NodeID) *common.
 	}
 }
 
-func newBlock(seq, epoch uint64, prev wire.Digest) *testutil.TestBlock {
-	return testutil.NewTestBlock(wire.ProtocolMetadata{
+func newBlock(seq, epoch uint64, prev common.Digest) *testutil.TestBlock {
+	return testutil.NewTestBlock(common.ProtocolMetadata{
 		Round: seq,
 		Seq:   seq,
 		Epoch: epoch,
@@ -170,7 +169,7 @@ func TestHandleMessages(t *testing.T) {
 				b3 := tc.appendBlock()
 				f3 := finalizationMsg(t, b3, testNodes)
 
-				b3.Digest = wire.Digest{}
+				b3.Digest = common.Digest{}
 				blockMsg := blockMsg(t, b3, testNodes)
 				return tc, []*messageInfo{
 					blockMsg,
@@ -184,7 +183,7 @@ func TestHandleMessages(t *testing.T) {
 			setup: func(t *testing.T) (*testChain, []*messageInfo) {
 				tc := newSeededChain(t, testNodes, 2)
 				b3 := tc.appendBlock()
-				junk := testutil.NewTestBlock(wire.ProtocolMetadata{
+				junk := testutil.NewTestBlock(common.ProtocolMetadata{
 					Round: b3.Metadata.Round + uint64(len(testNodes)),
 					Seq:   b3.Metadata.Seq,
 					Epoch: b3.Metadata.Epoch,
@@ -204,7 +203,7 @@ func TestHandleMessages(t *testing.T) {
 			setup: func(t *testing.T) (*testChain, []*messageInfo) {
 				tc := newSeededChain(t, testNodes, 2)
 				b3 := tc.appendBlock()
-				junk := testutil.NewTestBlock(wire.ProtocolMetadata{
+				junk := testutil.NewTestBlock(common.ProtocolMetadata{
 					Round: b3.Metadata.Round + uint64(len(testNodes)),
 					Seq:   b3.Metadata.Seq,
 					Epoch: b3.Metadata.Epoch,
@@ -224,7 +223,7 @@ func TestHandleMessages(t *testing.T) {
 			setup: func(t *testing.T) (*testChain, []*messageInfo) {
 				tc := newSeededChain(t, testNodes, 2)
 				b3 := tc.appendBlock()
-				junk := testutil.NewTestBlock(wire.ProtocolMetadata{
+				junk := testutil.NewTestBlock(common.ProtocolMetadata{
 					Round: b3.Metadata.Round + uint64(len(testNodes)),
 					Seq:   b3.Metadata.Seq,
 					Epoch: b3.Metadata.Epoch,
@@ -246,7 +245,7 @@ func TestHandleMessages(t *testing.T) {
 			setup: func(t *testing.T) (*testChain, []*messageInfo) {
 				tc := newSeededChain(t, testNodes, 2)
 				b3 := tc.appendBlock()
-				junk := testutil.NewTestBlock(wire.ProtocolMetadata{
+				junk := testutil.NewTestBlock(common.ProtocolMetadata{
 					Round: b3.Metadata.Round + uint64(len(testNodes)),
 					Seq:   b3.Metadata.Seq,
 					Epoch: b3.Metadata.Epoch,
@@ -266,7 +265,7 @@ func TestHandleMessages(t *testing.T) {
 			setup: func(t *testing.T) (*testChain, []*messageInfo) {
 				tc := newSeededChain(t, testNodes, 2)
 				b3 := tc.appendBlock()
-				junk := testutil.NewTestBlock(wire.ProtocolMetadata{
+				junk := testutil.NewTestBlock(common.ProtocolMetadata{
 					Round: b3.Metadata.Round + uint64(len(testNodes)),
 					Seq:   b3.Metadata.Seq,
 					Epoch: b3.Metadata.Epoch,
@@ -286,7 +285,7 @@ func TestHandleMessages(t *testing.T) {
 			setup: func(t *testing.T) (*testChain, []*messageInfo) {
 				tc := newSeededChain(t, testNodes, 2)
 				b3 := tc.appendBlock()
-				junk := testutil.NewTestBlock(wire.ProtocolMetadata{
+				junk := testutil.NewTestBlock(common.ProtocolMetadata{
 					Round: b3.Metadata.Round + uint64(len(testNodes)),
 					Seq:   b3.Metadata.Seq,
 					Epoch: b3.Metadata.Epoch,
@@ -1798,7 +1797,7 @@ func TestNonValidatorServesReplicationRequest(t *testing.T) {
 	defer nv.Stop()
 
 	requester := testNodes[0].Id
-	req := &common.Message{ReplicationRequest: &wire.ReplicationRequest{Seqs: []uint64{9, 3, 2}, LatestFinalizedSeq: 1}}
+	req := &common.Message{ReplicationRequest: &common.ReplicationRequest{Seqs: []uint64{9, 3, 2}, LatestFinalizedSeq: 1}}
 	require.NoError(t, nv.HandleMessage(req, requester))
 
 	mi, ok := msgQueue.popResponse()
@@ -1817,7 +1816,7 @@ func TestNonValidatorServesReplicationRequest(t *testing.T) {
 	require.Equal(t, uint64(5), resp.LatestSeq.Block.BlockHeader().Seq)
 
 	// nothing to serve for a seq past our tip
-	req = &common.Message{ReplicationRequest: &wire.ReplicationRequest{Seqs: []uint64{6}, LatestFinalizedSeq: 6}}
+	req = &common.Message{ReplicationRequest: &common.ReplicationRequest{Seqs: []uint64{6}, LatestFinalizedSeq: 6}}
 	require.NoError(t, nv.HandleMessage(req, requester))
 	_, ok = msgQueue.popResponse()
 	require.False(t, ok)

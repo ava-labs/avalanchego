@@ -13,7 +13,6 @@ import (
 	. "github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -159,7 +158,7 @@ func TestRecoverFromWalWithStorage(t *testing.T) {
 	sigAggregrator := &testutil.TestSignatureAggregator{N: 4}
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 
-	indexedBlock := testutil.NewTestBlock(wire.ProtocolMetadata{Seq: 0, Round: 0, Epoch: 0}, emptyBlacklist)
+	indexedBlock := testutil.NewTestBlock(ProtocolMetadata{Seq: 0, Round: 0, Epoch: 0}, emptyBlacklist)
 	indexedFinalization, _ := testutil.NewFinalizationRecord(t, sigAggregrator, indexedBlock, nodes[0:quorum])
 	require.NoError(t, storage.Index(ctx, indexedBlock, indexedFinalization))
 
@@ -498,7 +497,7 @@ func TestRecoveryBlocksIndexed(t *testing.T) {
 	quorum := Quorum(len(nodes))
 	conf, wal, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 
-	protocolMetadata := wire.ProtocolMetadata{Seq: 0, Round: 0, Epoch: 0}
+	protocolMetadata := ProtocolMetadata{Seq: 0, Round: 0, Epoch: 0}
 	firstBlock, ok := bb.BuildBlock(ctx, protocolMetadata, emptyBlacklist)
 	fBytes := firstBlock.Bytes()
 	require.True(t, ok)
@@ -607,7 +606,7 @@ func TestEpochCorrectlyInitializesMetadataFromStorage(t *testing.T) {
 			storage: func(t *testing.T) Storage {
 				storage := testutil.NewInMemStorage()
 				for i, block := range createBlocks(t, nodes, 2) {
-					block.VerifiedBlock.(*testutil.TestBlock).Metadata = wire.ProtocolMetadata{
+					block.VerifiedBlock.(*testutil.TestBlock).Metadata = ProtocolMetadata{
 						Seq: uint64(i), // set the sequence so we can index without error
 					}
 					require.NoError(t, storage.Index(ctx, block.VerifiedBlock, Finalization{}))
@@ -745,7 +744,7 @@ func TestWalRecoveryTriggersEmptyVoteTimeout(t *testing.T) {
 	// In this test say Node ID 3 crashed(it is the block proposer).
 	// If our node cannot properly resume from the wal and trigger empty vote timeouts, the other
 	// two node will be stuck waiting for an empty notarization.
-	emptyVote := createEmptyVote(wire.EmptyVoteMetadata{
+	emptyVote := createEmptyVote(EmptyVoteMetadata{
 		Round: protocolMetadata.Round + 1,
 		Epoch: protocolMetadata.Epoch,
 	}, e.ID).Vote
@@ -836,7 +835,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 		{
 			name: "single notarization round 0",
 			setupRecords: func(t *testing.T, bb *testutil.TestBlockBuilder, conf EpochConfig) [][]byte {
-				block, ok := bb.BuildBlock(ctx, wire.ProtocolMetadata{Round: 0, Epoch: 0}, emptyBlacklist)
+				block, ok := bb.BuildBlock(ctx, ProtocolMetadata{Round: 0, Epoch: 0}, emptyBlacklist)
 				require.True(t, ok)
 				bBytes := block.Bytes()
 				blockRecord, err := BlockRecord(block.BlockHeader(), bBytes)
@@ -854,7 +853,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 			name: "finalization round 1, empty notarization round 0 (out of order)",
 			setupRecords: func(t *testing.T, bb *testutil.TestBlockBuilder, conf EpochConfig) [][]byte {
 				// Create block for round 1
-				block1, ok := bb.BuildBlock(ctx, wire.ProtocolMetadata{Round: 1, Epoch: 0, Seq: 1}, emptyBlacklist)
+				block1, ok := bb.BuildBlock(ctx, ProtocolMetadata{Round: 1, Epoch: 0, Seq: 1}, emptyBlacklist)
 				require.True(t, ok)
 
 				bBytes1 := block1.Bytes()
@@ -877,7 +876,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 			name: "notarization rounds 0,1,2, empty notarization round 3 (out of order)",
 			setupRecords: func(t *testing.T, bb *testutil.TestBlockBuilder, conf EpochConfig) [][]byte {
 				// Create blocks and notarizations for rounds 0, 1, 2
-				block0, ok := bb.BuildBlock(ctx, wire.ProtocolMetadata{Round: 0, Epoch: 0, Seq: 0}, emptyBlacklist)
+				block0, ok := bb.BuildBlock(ctx, ProtocolMetadata{Round: 0, Epoch: 0, Seq: 0}, emptyBlacklist)
 				require.True(t, ok)
 				bBytes0 := block0.Bytes()
 				blockRecord0, err := BlockRecord(block0.BlockHeader(), bBytes0)
@@ -885,7 +884,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				notarizationRecord0, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block0, nodes[0:quorum])
 				require.NoError(t, err)
 
-				block1, ok := bb.BuildBlock(ctx, wire.ProtocolMetadata{Round: 1, Epoch: 0, Seq: 1}, emptyBlacklist)
+				block1, ok := bb.BuildBlock(ctx, ProtocolMetadata{Round: 1, Epoch: 0, Seq: 1}, emptyBlacklist)
 				require.True(t, ok)
 				bBytes1 := block1.Bytes()
 				require.NoError(t, err)
@@ -894,7 +893,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				notarizationRecord1, err := testutil.NewNotarizationRecord(conf.Logger, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block1, nodes[0:quorum])
 				require.NoError(t, err)
 
-				block2, ok := bb.BuildBlock(ctx, wire.ProtocolMetadata{Round: 2, Epoch: 0, Seq: 2}, emptyBlacklist)
+				block2, ok := bb.BuildBlock(ctx, ProtocolMetadata{Round: 2, Epoch: 0, Seq: 2}, emptyBlacklist)
 				require.True(t, ok)
 				bBytes2 := block2.Bytes()
 				require.NoError(t, err)
@@ -922,7 +921,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 			name: "mixed types in reverse order",
 			setupRecords: func(t *testing.T, bb *testutil.TestBlockBuilder, conf EpochConfig) [][]byte {
 				// Create finalization for round 3
-				block3, ok := bb.BuildBlock(ctx, wire.ProtocolMetadata{Round: 3, Epoch: 1, Seq: 3}, emptyBlacklist)
+				block3, ok := bb.BuildBlock(ctx, ProtocolMetadata{Round: 3, Epoch: 1, Seq: 3}, emptyBlacklist)
 				require.True(t, ok)
 				bBytes3 := block3.Bytes()
 				blockRecord3, err := BlockRecord(block3.BlockHeader(), bBytes3)
@@ -935,7 +934,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				emptyNotarizationRecord2 := NewEmptyNotarizationRecord(emptyNotarization2)
 
 				// Create notarization for round 1
-				block1, ok := bb.BuildBlock(ctx, wire.ProtocolMetadata{Round: 1, Epoch: 1, Seq: 1}, emptyBlacklist)
+				block1, ok := bb.BuildBlock(ctx, ProtocolMetadata{Round: 1, Epoch: 1, Seq: 1}, emptyBlacklist)
 				require.True(t, ok)
 				bBytes1 := block1.Bytes()
 				blockRecord1, err := BlockRecord(block1.BlockHeader(), bBytes1)
@@ -957,7 +956,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 			name: "large gap with highest in middle",
 			setupRecords: func(t *testing.T, bb *testutil.TestBlockBuilder, conf EpochConfig) [][]byte {
 				// Create notarization for round 0
-				block0, ok := bb.BuildBlock(ctx, wire.ProtocolMetadata{Round: 0, Epoch: 0, Seq: 0}, emptyBlacklist)
+				block0, ok := bb.BuildBlock(ctx, ProtocolMetadata{Round: 0, Epoch: 0, Seq: 0}, emptyBlacklist)
 				require.True(t, ok)
 				bBytes0 := block0.Bytes()
 				blockRecord0, err := BlockRecord(block0.BlockHeader(), bBytes0)
@@ -966,7 +965,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 				require.NoError(t, err)
 
 				// Create finalization for round 10 (highest)
-				block10, ok := bb.BuildBlock(ctx, wire.ProtocolMetadata{Round: 10, Epoch: 0, Seq: 10}, emptyBlacklist)
+				block10, ok := bb.BuildBlock(ctx, ProtocolMetadata{Round: 10, Epoch: 0, Seq: 10}, emptyBlacklist)
 				require.True(t, ok)
 				bBytes10 := block10.Bytes()
 				require.NoError(t, err)
@@ -992,7 +991,7 @@ func TestWalRecoverySetsRoundCorrectly(t *testing.T) {
 			name: "all same round with different types",
 			setupRecords: func(t *testing.T, bb *testutil.TestBlockBuilder, conf EpochConfig) [][]byte {
 				// Create block and all record types for round 2
-				block2, ok := bb.BuildBlock(ctx, wire.ProtocolMetadata{Round: 2, Epoch: 0, Seq: 2}, emptyBlacklist)
+				block2, ok := bb.BuildBlock(ctx, ProtocolMetadata{Round: 2, Epoch: 0, Seq: 2}, emptyBlacklist)
 				require.True(t, ok)
 				bBytes2 := block2.Bytes()
 				blockRecord2, err := BlockRecord(block2.BlockHeader(), bBytes2)

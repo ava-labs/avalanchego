@@ -10,7 +10,6 @@ import (
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 
 	"github.com/stretchr/testify/require"
 )
@@ -43,19 +42,19 @@ type stubAuxInfoApp struct {
 	generated  []byte
 }
 
-func (s *stubAuxInfoApp) IsLegalAppend(wire.VersionID, metadata.NodePKMappings, [][]byte, []byte) error {
+func (s *stubAuxInfoApp) IsLegalAppend(common.VersionID, metadata.NodePKMappings, [][]byte, []byte) error {
 	return nil
 }
 
-func (s *stubAuxInfoApp) IsSufficient(wire.VersionID, metadata.NodePKMappings, [][]byte) (bool, error) {
+func (s *stubAuxInfoApp) IsSufficient(common.VersionID, metadata.NodePKMappings, [][]byte) (bool, error) {
 	return s.sufficient, nil
 }
 
-func (s *stubAuxInfoApp) Generate(wire.VersionID, metadata.NodePKMappings, [][]byte) ([]byte, error) {
+func (s *stubAuxInfoApp) Generate(common.VersionID, metadata.NodePKMappings, [][]byte) ([]byte, error) {
 	return s.generated, nil
 }
 
-func (s *stubAuxInfoApp) DefaultVersionID() wire.VersionID {
+func (s *stubAuxInfoApp) DefaultVersionID() common.VersionID {
 	return 7
 }
 
@@ -73,7 +72,7 @@ func newListenerTestEnv(t *testing.T, nextEpochValidatorSet metadata.NodePKMappi
 	getValidatorSet := func(uint64) (metadata.NodePKMappings, error) {
 		return nextEpochValidatorSet, nil
 	}
-	getBlock := func(seq uint64, _ wire.Digest) (metadata.StateMachineBlock, *common.Finalization, error) {
+	getBlock := func(seq uint64, _ common.Digest) (metadata.StateMachineBlock, *common.Finalization, error) {
 		require.Fail(t, "unexpected getBlock call", "seq %d", seq)
 		return metadata.StateMachineBlock{}, nil, nil
 	}
@@ -102,7 +101,7 @@ func newTransitionBlock(t *testing.T, nextPChainRef uint64) *ParsedBlock {
 	block := &ParsedBlock{
 		StateMachineBlock: metadata.StateMachineBlock{
 			Metadata: metadata.StateMachineMetadata{
-				SimplexProtocolMetadata: wire.ProtocolMetadata{Seq: 10},
+				SimplexProtocolMetadata: common.ProtocolMetadata{Seq: 10},
 				SimplexEpochInfo: metadata.SimplexEpochInfo{
 					NextPChainReferenceHeight: nextPChainRef,
 				},
@@ -172,7 +171,7 @@ func TestTransitionSendsApproval(t *testing.T) {
 	approval := msg.EpochTransitionApproval
 	require.Equal(t, testNodeID, approval.NodeID)
 	require.Equal(t, nextPChainRef, approval.PChainHeight)
-	require.Equal(t, wire.Digest{}, approval.AuxInfoDigest) // no auxiliary info was collected
+	require.Equal(t, common.Digest{}, approval.AuxInfoDigest) // no auxiliary info was collected
 	require.Equal(t, stubSignature, approval.Signature)
 
 	// a validator also records its own approval locally so its next block includes it

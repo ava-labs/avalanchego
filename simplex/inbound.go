@@ -10,7 +10,6 @@ import (
 	"math"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 )
@@ -131,7 +130,7 @@ func finalizeVoteFromP2P(finalizeVote *p2p.Vote) (*common.Message, error) {
 
 func replicationRequestFromP2P(replicationRequest *p2p.ReplicationRequest) *common.Message {
 	return &common.Message{
-		ReplicationRequest: &wire.ReplicationRequest{
+		ReplicationRequest: &common.ReplicationRequest{
 			Seqs:               replicationRequest.Seqs,
 			Rounds:             replicationRequest.Rounds,
 			LatestRound:        replicationRequest.LatestRound,
@@ -176,7 +175,7 @@ func blockDigestRequestFromP2P(blockDigestRequest *p2p.BlockDigestRequest) (*com
 	}
 
 	return &common.Message{
-		BlockDigestRequest: &wire.BlockDigestRequest{
+		BlockDigestRequest: &common.BlockDigestRequest{
 			Seq:    blockDigestRequest.Seq,
 			Digest: digest,
 		},
@@ -185,9 +184,9 @@ func blockDigestRequestFromP2P(blockDigestRequest *p2p.BlockDigestRequest) (*com
 
 func auxiliaryInfoFromP2P(auxInfo *p2p.AuxiliaryInfo) *common.Message {
 	return &common.Message{
-		AuxiliaryInfo: &wire.AuxiliaryInfo{
+		AuxiliaryInfo: &common.AuxiliaryInfo{
 			Epoch:   auxInfo.Epoch,
-			Version: wire.VersionID(auxInfo.Version),
+			Version: common.VersionID(auxInfo.Version),
 			Data:    auxInfo.Data,
 		},
 	}
@@ -256,41 +255,41 @@ func p2pSignatureToSimplexSignature(p2pSig *p2p.Signature) (common.Signature, er
 	}, nil
 }
 
-func p2pBlockHeaderToSimplexBlockHeader(p2pHeader *p2p.BlockHeader) (wire.BlockHeader, error) {
+func p2pBlockHeaderToSimplexBlockHeader(p2pHeader *p2p.BlockHeader) (common.BlockHeader, error) {
 	if p2pHeader == nil {
-		return wire.BlockHeader{}, errNilField
+		return common.BlockHeader{}, errNilField
 	}
 
 	md, err := p2pMetadataToSimplexMetadata(p2pHeader.Metadata)
 	if err != nil {
-		return wire.BlockHeader{}, fmt.Errorf("failed to convert previous metadata: %w", err)
+		return common.BlockHeader{}, fmt.Errorf("failed to convert previous metadata: %w", err)
 	}
 
 	digest, err := digestFromP2P(p2pHeader.Digest)
 	if err != nil {
-		return wire.BlockHeader{}, fmt.Errorf("failed to convert digest: %w", err)
+		return common.BlockHeader{}, fmt.Errorf("failed to convert digest: %w", err)
 	}
 
-	return wire.BlockHeader{
+	return common.BlockHeader{
 		ProtocolMetadata: md,
 		Digest:           digest,
 	}, nil
 }
 
-func p2pMetadataToSimplexMetadata(p2pMetadata *p2p.ProtocolMetadata) (wire.ProtocolMetadata, error) {
+func p2pMetadataToSimplexMetadata(p2pMetadata *p2p.ProtocolMetadata) (common.ProtocolMetadata, error) {
 	if p2pMetadata == nil {
-		return wire.ProtocolMetadata{}, errNilField
+		return common.ProtocolMetadata{}, errNilField
 	}
 
 	if p2pMetadata.Version > math.MaxUint8 {
-		return wire.ProtocolMetadata{}, fmt.Errorf("version %d exceeds maximum value %d", p2pMetadata.Version, math.MaxUint8)
+		return common.ProtocolMetadata{}, fmt.Errorf("version %d exceeds maximum value %d", p2pMetadata.Version, math.MaxUint8)
 	}
 	prev, err := digestFromP2P(p2pMetadata.Prev)
 	if err != nil {
-		return wire.ProtocolMetadata{}, err
+		return common.ProtocolMetadata{}, err
 	}
 
-	return wire.ProtocolMetadata{
+	return common.ProtocolMetadata{
 		Version: uint8(p2pMetadata.Version),
 		Epoch:   p2pMetadata.Epoch,
 		Round:   p2pMetadata.Round,
@@ -299,23 +298,23 @@ func p2pMetadataToSimplexMetadata(p2pMetadata *p2p.ProtocolMetadata) (wire.Proto
 	}, nil
 }
 
-func emptyVoteMetadataFromP2P(emptyVote *p2p.EmptyVoteMetadata) (wire.EmptyVoteMetadata, error) {
+func emptyVoteMetadataFromP2P(emptyVote *p2p.EmptyVoteMetadata) (common.EmptyVoteMetadata, error) {
 	if emptyVote == nil {
-		return wire.EmptyVoteMetadata{}, errNilField
+		return common.EmptyVoteMetadata{}, errNilField
 	}
 
-	return wire.EmptyVoteMetadata{
+	return common.EmptyVoteMetadata{
 		Round: emptyVote.Round,
 		Epoch: emptyVote.Epoch,
 	}, nil
 }
 
-func digestFromP2P(p2pDigest []byte) (wire.Digest, error) {
+func digestFromP2P(p2pDigest []byte) (common.Digest, error) {
 	if len(p2pDigest) != 32 {
-		return wire.Digest{}, fmt.Errorf("%w: got %d, expected %d", errInvalidDigestLength, len(p2pDigest), 32)
+		return common.Digest{}, fmt.Errorf("%w: got %d, expected %d", errInvalidDigestLength, len(p2pDigest), 32)
 	}
 
-	var digest wire.Digest
+	var digest common.Digest
 	copy(digest[:], p2pDigest)
 	return digest, nil
 }

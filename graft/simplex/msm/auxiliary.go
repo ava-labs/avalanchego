@@ -10,19 +10,18 @@ import (
 	"sync"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"go.uber.org/zap"
 )
 
 type AuxInfoHistory struct {
 	Data            [][]byte
 	LastSeq         uint64
-	OldestVersionID wire.VersionID // oldest version id in the histories data, or DefaultVersionID if no history
+	OldestVersionID common.VersionID // oldest version id in the histories data, or DefaultVersionID if no history
 }
 
-func (aih *AuxInfoHistory) LastHistoryDigest() wire.Digest {
+func (aih *AuxInfoHistory) LastHistoryDigest() common.Digest {
 	if len(aih.Data) == 0 {
-		return wire.Digest{}
+		return common.Digest{}
 	}
 	last := aih.Data[len(aih.Data)-1]
 	return sha256.Sum256(last)
@@ -32,7 +31,7 @@ func (aih *AuxInfoHistory) LastHistoryDigest() wire.Digest {
 // It returns the collected auxiliary info ordered from oldest to newest, the sequence of the newest block it was collected from,
 // and the version ID of the oldest non-empty auxiliary info entry (or defaultVersionID if there was none).
 // blockSeq must be the sequence of the given block.
-func GetAuxiliaryHistory(block *StateMachineBlock, blockSeq uint64, getBlock BlockRetriever, defaultVersionID wire.VersionID) (AuxInfoHistory, error) {
+func GetAuxiliaryHistory(block *StateMachineBlock, blockSeq uint64, getBlock BlockRetriever, defaultVersionID common.VersionID) (AuxInfoHistory, error) {
 	var lastSeq *uint64
 	var history [][]byte
 	var versionID = defaultVersionID
@@ -68,7 +67,7 @@ func GetAuxiliaryHistory(block *StateMachineBlock, blockSeq uint64, getBlock Blo
 			break
 		}
 		currentSeq = batch.PrevAuxInfoSeq
-		prevBlock, _, err := getBlock(batch.PrevAuxInfoSeq, wire.Digest{})
+		prevBlock, _, err := getBlock(batch.PrevAuxInfoSeq, common.Digest{})
 		if err != nil {
 			return AuxInfoHistory{}, fmt.Errorf("%w: at sequence %d: %w", errAuxInfoBlockRetrieval, batch.PrevAuxInfoSeq, err)
 		}
@@ -91,18 +90,18 @@ type auxInfoStore struct {
 	logger common.Logger
 
 	lock     sync.Mutex
-	sentInfo map[common.NodeID]wire.AuxiliaryInfo
+	sentInfo map[common.NodeID]common.AuxiliaryInfo
 }
 
 func newAuxInfoStore(app AuxiliaryInfoGenVerifier, logger common.Logger) *auxInfoStore {
 	return &auxInfoStore{
 		app:      app,
-		sentInfo: make(map[common.NodeID]wire.AuxiliaryInfo),
+		sentInfo: make(map[common.NodeID]common.AuxiliaryInfo),
 		logger:   logger,
 	}
 }
 
-func (a *auxInfoStore) HandleAuxiliaryMessage(info wire.AuxiliaryInfo, from common.NodeID) {
+func (a *auxInfoStore) HandleAuxiliaryMessage(info common.AuxiliaryInfo, from common.NodeID) {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 
@@ -111,7 +110,7 @@ func (a *auxInfoStore) HandleAuxiliaryMessage(info wire.AuxiliaryInfo, from comm
 }
 
 // collectAuxInfo returns the stored entries that are legal appends to the given history.
-func (a *auxInfoStore) collectAuxInfo(history AuxInfoHistory, validators NodePKMappings) []wire.AuxiliaryInfo {
+func (a *auxInfoStore) collectAuxInfo(history AuxInfoHistory, validators NodePKMappings) []common.AuxiliaryInfo {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 
@@ -124,7 +123,7 @@ func (a *auxInfoStore) collectAuxInfo(history AuxInfoHistory, validators NodePKM
 		return x.Compare(y)
 	})
 
-	var legalAppends []wire.AuxiliaryInfo
+	var legalAppends []common.AuxiliaryInfo
 	legalHistory := append([][]byte{}, history.Data...)
 
 	for _, nodeID := range nodeIDs {

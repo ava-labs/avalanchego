@@ -6,7 +6,6 @@ package common
 import (
 	"sync"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"go.uber.org/zap"
 )
 
@@ -108,4 +107,4 @@ func (as *BasicScheduler) ScheduleOrReplace(task Task) {
 	as.tasks <- task
 }
 
-type Task func() wire.Digest
+type Task func() Digest

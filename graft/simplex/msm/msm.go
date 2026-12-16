@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"go.uber.org/zap"
@@ -127,7 +126,7 @@ type ValidatorSetRetriever func(pChainHeight uint64) (NodePKMappings, error)
 // BlockRetriever retrieves a block and its finalization status given the block's sequence number and expected digest.
 // If the block cannot be found it returns ErrBlockNotFound.
 // If an error occurs during retrieval, it returns a non-nil error.
-type BlockRetriever func(seq uint64, digest wire.Digest) (StateMachineBlock, *common.Finalization, error)
+type BlockRetriever func(seq uint64, digest common.Digest) (StateMachineBlock, *common.Finalization, error)
 
 // BlockBuilder builds a new VM block with the given observed P-chain height.
 type BlockBuilder interface {
@@ -144,11 +143,11 @@ type AuxiliaryInfoGenVerifier interface {
 	// IsLegalAppend checks whether the given auxiliary information byte slice [x]
 	// can be appended to the history of auxiliary information for the given versionID, according to the app's rules.
 	// Returns nil if the append is legal, or an error if the append is not legal or if any error occurs during the check.
-	IsLegalAppend(versionID wire.VersionID, nodes NodePKMappings, history [][]byte, x []byte) error
+	IsLegalAppend(versionID common.VersionID, nodes NodePKMappings, history [][]byte, x []byte) error
 
 	// IsSufficient checks whether the given history of auxiliary information for the given versionID is sufficient
 	// to start the epoch transition process.
-	IsSufficient(versionID wire.VersionID, nodes NodePKMappings, history [][]byte) (bool, error)
+	IsSufficient(versionID common.VersionID, nodes NodePKMappings, history [][]byte) (bool, error)
 
 	// Generate generates an auxiliary information encoded as a byte slice based on the history of auxiliary information
 	// for the given versionID in the current epoch so far.
@@ -156,10 +155,10 @@ type AuxiliaryInfoGenVerifier interface {
 	// Otherwise, the versionID from previous blocks in the epoch should be used.
 	// If the application deems the given history to be sufficient for the epoch change, it can return a nil byte slice,
 	// in which case it will not be appended to the history.
-	Generate(versionID wire.VersionID, nodes NodePKMappings, history [][]byte) ([]byte, error)
+	Generate(versionID common.VersionID, nodes NodePKMappings, history [][]byte) ([]byte, error)
 
 	// DefaultVersionID returns the default VersionID that should be used for epochs that don't have any any auxiliary information yet.
-	DefaultVersionID() wire.VersionID
+	DefaultVersionID() common.VersionID
 }
 
 // StateMachine manages block building and verification across epoch transitions.
@@ -241,7 +240,7 @@ func NewStateMachine(config *Config) (*StateMachine, error) {
 	sm := StateMachine{Config: config, auxInfoStore: newAuxInfoStore(config.AuxiliaryInfoApp, config.Logger)}
 
 	// Get the last block
-	lastBlock, _, err := config.GetBlock(config.LatestPersistedHeight, wire.Digest{})
+	lastBlock, _, err := config.GetBlock(config.LatestPersistedHeight, common.Digest{})
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +249,7 @@ func NewStateMachine(config *Config) (*StateMachine, error) {
 }
 
 // HandleAuxiliaryInfo processes auxiliary information received from a node.
-func (sm *StateMachine) HandleAuxiliaryInfo(info wire.AuxiliaryInfo, from common.NodeID) {
+func (sm *StateMachine) HandleAuxiliaryInfo(info common.AuxiliaryInfo, from common.NodeID) {
 	sm.lock.Lock()
 	defer sm.lock.Unlock()
 
@@ -312,7 +311,7 @@ func (sm *StateMachine) maybeInitApprovalStore(block StateMachineBlock) error {
 // WaitForPendingBlock waits for either the VM to signal that a block is ready to be built,
 // or for the state machine to determine that a block should be built immediately due to an epoch transition.
 // In the latter case, we only wait up to MaxBlockBuildingWaitTime before returning.
-func (sm *StateMachine) WaitForPendingBlock(ctx context.Context, currentRoundMetadata wire.ProtocolMetadata) {
+func (sm *StateMachine) WaitForPendingBlock(ctx context.Context, currentRoundMetadata common.ProtocolMetadata) {
 	if currentRoundMetadata.Seq == 0 {
 		// This shouldn't happen because we never build the genesis block.
 		// Just call the VM's WaitForPendingBlock to avoid blocking the state machine.
@@ -343,7 +342,7 @@ func (sm *StateMachine) WaitForPendingBlock(ctx context.Context, currentRoundMet
 	if lastBlock.Type() == BlockTypeTelock {
 		sealingBlockSeq := lastBlock.Metadata.SimplexEpochInfo.SealingBlockSeq
 		var sealingBlock StateMachineBlock
-		sealingBlock, finalization, err = sm.GetBlock(sealingBlockSeq, wire.Digest{})
+		sealingBlock, finalization, err = sm.GetBlock(sealingBlockSeq, common.Digest{})
 		if err != nil {
 			sm.Logger.Debug("Failed retrieving sealing block for previous epoch", zap.Uint64("seq", sealingBlockSeq), zap.Error(err))
 			sm.BlockBuilder.WaitForPendingBlock(ctx)
@@ -429,7 +428,7 @@ func (sm *StateMachine) WaitForPendingBlock(ctx context.Context, currentRoundMet
 }
 
 // BuildBlock constructs the next block on top of the given parent block, and passes in the provided simplex metadata and blacklist.
-func (sm *StateMachine) BuildBlock(ctx context.Context, metadata wire.ProtocolMetadata, blacklist common.Blacklist) (*StateMachineBlock, error) {
+func (sm *StateMachine) BuildBlock(ctx context.Context, metadata common.ProtocolMetadata, blacklist common.Blacklist) (*StateMachineBlock, error) {
 	// The zero sequence number is reserved for the genesis block, which should never be built.
 	if metadata.Seq == 0 {
 		return nil, fmt.Errorf("%w: got %d", errInvalidProtocolMetadataSeq, metadata.Seq)
@@ -584,7 +583,7 @@ func verifyTimestamp(block *StateMachineBlock, prevBlock *StateMachineBlock, now
 //	│ NPCH = 0        │          │ NPCH = 0        │        │ NPCH = p' (> 0) │
 //	└─────────────────┘          └─────────────────┘        └─────────────────┘
 //	                             → stays NormalOp           → CollectingApprovals
-func (sm *StateMachine) buildBlockNormalOp(ctx context.Context, parentBlock *StateMachineBlock, simplexMetadata wire.ProtocolMetadata, simplexBlacklist common.Blacklist, prevBlockSeq uint64) (*StateMachineBlock, error) {
+func (sm *StateMachine) buildBlockNormalOp(ctx context.Context, parentBlock *StateMachineBlock, simplexMetadata common.ProtocolMetadata, simplexBlacklist common.Blacklist, prevBlockSeq uint64) (*StateMachineBlock, error) {
 	// Since in the previous block, we were not transitioning to a new epoch,
 	// the P-chain reference height and epoch of the new block should remain the same.
 	newSimplexEpochInfo := SimplexEpochInfo{
@@ -596,7 +595,7 @@ func (sm *StateMachine) buildBlockNormalOp(ctx context.Context, parentBlock *Sta
 }
 
 // buildBlockOrTransitionEpoch builds a block and decides whether to transition to a new epoch based on the P-chain height and validator set changes.
-func (sm *StateMachine) buildBlockOrTransitionEpoch(ctx context.Context, parentBlock *StateMachineBlock, simplexMetadata wire.ProtocolMetadata, simplexBlacklist common.Blacklist, newSimplexEpochInfo SimplexEpochInfo) (*StateMachineBlock, error) {
+func (sm *StateMachine) buildBlockOrTransitionEpoch(ctx context.Context, parentBlock *StateMachineBlock, simplexMetadata common.ProtocolMetadata, simplexBlacklist common.Blacklist, newSimplexEpochInfo SimplexEpochInfo) (*StateMachineBlock, error) {
 	var currentValidatorSet NodePKMappings
 	var err error
 
@@ -668,7 +667,7 @@ func (sm *StateMachine) buildBlockOrTransitionEpoch(ctx context.Context, parentB
 }
 
 func (sm *StateMachine) isFinalized(blockSeq uint64) (bool, error) {
-	_, finalization, err := sm.GetBlock(blockSeq, wire.Digest{})
+	_, finalization, err := sm.GetBlock(blockSeq, common.Digest{})
 	if err != nil {
 		return false, fmt.Errorf("failed to retrieve block (%d): %w", blockSeq, err)
 	}
@@ -785,7 +784,7 @@ func (sm *StateMachine) verifyNextPChainRefHeightNormal(parentBlock *StateMachin
 	// we need to ensure that we have finalized the sealing block of the previous epoch.
 	if next.NextPChainReferenceHeight > 0 {
 		sealingBlockSeq := prevMD.SimplexProtocolMetadata.Epoch
-		_, finalization, err := sm.GetBlock(sealingBlockSeq, wire.Digest{})
+		_, finalization, err := sm.GetBlock(sealingBlockSeq, common.Digest{})
 		if err != nil {
 			return fmt.Errorf("failed to retrieve sealing block for previous epoch (%d): %w", sealingBlockSeq, err)
 		}
@@ -934,7 +933,7 @@ func (sm *StateMachine) createBlockBuildingDecider(currentValidatorSet NodePKMap
 //		        otherwise it points to the previous epoch's sealing block.
 //		- SBS : 0 except on Telocks of a sealed-but-not-yet-finalized epoch, where
 //		        it equals the sequence number of that epoch's sealing block.
-func (sm *StateMachine) buildBlockZero(parentBlock StateMachineBlock, simplexMetadata wire.ProtocolMetadata, simplexBlacklist common.Blacklist) (*StateMachineBlock, error) {
+func (sm *StateMachine) buildBlockZero(parentBlock StateMachineBlock, simplexMetadata common.ProtocolMetadata, simplexBlacklist common.Blacklist) (*StateMachineBlock, error) {
 	pChainHeight := sm.LastNonSimplexBlockPChainHeight
 
 	var validatorSet NodePKMappings
@@ -1084,7 +1083,7 @@ func (sm *StateMachine) verifyBlockZero(block *StateMachineBlock, prevBlock Stat
 //	│                  │             │                    │             │        sealing block)      │
 //	└──────────────────┘             └────────────────────┘             └────────────────────────────┘
 //	                                 → stays Collecting                 → BuildBlockEpochSealed
-func (sm *StateMachine) buildBlockCollectingApprovals(ctx context.Context, parentBlock *StateMachineBlock, simplexMetadata wire.ProtocolMetadata, simplexBlacklist common.Blacklist, prevBlockSeq uint64) (*StateMachineBlock, error) {
+func (sm *StateMachine) buildBlockCollectingApprovals(ctx context.Context, parentBlock *StateMachineBlock, simplexMetadata common.ProtocolMetadata, simplexBlacklist common.Blacklist, prevBlockSeq uint64) (*StateMachineBlock, error) {
 	// We prepare information that is needed to compute the approvals for the new epoch,
 	// such as the validator set for the next epoch, and the approvals from peers.
 	prevBlockNextPChainReferenceHeight := parentBlock.Metadata.SimplexEpochInfo.NextPChainReferenceHeight
@@ -1213,7 +1212,7 @@ func (sm *StateMachine) verifyCollectingApprovalsBlock(ctx context.Context, pare
 	return verifyAgainstExpected(ctx, parentBlock, nextBlock.InnerBlock, newSimplexEpochInfo, parentEpoch, nextBlock.Metadata.PChainHeight, nextBlock, timestamp, icmEpochInfo, expectedAuxInfo)
 }
 
-func (sm *StateMachine) verifyNextEpochApprovalsSignature(prevMD StateMachineMetadata, nextMD StateMachineMetadata, validators NodePKMappings, auxInfoDigest wire.Digest) error {
+func (sm *StateMachine) verifyNextEpochApprovalsSignature(prevMD StateMachineMetadata, nextMD StateMachineMetadata, validators NodePKMappings, auxInfoDigest common.Digest) error {
 	prev := prevMD.SimplexEpochInfo
 	next := nextMD.SimplexEpochInfo
 
@@ -1241,7 +1240,7 @@ func (sm *StateMachine) verifyNextEpochApprovalsSignature(prevMD StateMachineMet
 
 // assembleApprovalToBeSigned assembles the payload that is signed when approving an epoch transition.
 // It consists of the P-chain reference height and the aux info digest (zeroed if not applicable).
-func assembleApprovalToBeSigned(pChainHeight uint64, auxInfoDigest wire.Digest) ([]byte, error) {
+func assembleApprovalToBeSigned(pChainHeight uint64, auxInfoDigest common.Digest) ([]byte, error) {
 	payloadToSignBuff := make([]byte, 8+32) // 8 bytes for the P-chain height and 32 bytes for the aux info digest if applicable.
 	binary.BigEndian.PutUint64(payloadToSignBuff[:8], pChainHeight)
 	copy(payloadToSignBuff[8:], auxInfoDigest[:])
@@ -1250,7 +1249,7 @@ func assembleApprovalToBeSigned(pChainHeight uint64, auxInfoDigest wire.Digest) 
 	return asn1.Marshal(signedMsg)
 }
 
-func SignApproval(signer common.Signer, nextPChainReferenceHeight uint64, auxInfoDigest wire.Digest) ([]byte, error) {
+func SignApproval(signer common.Signer, nextPChainReferenceHeight uint64, auxInfoDigest common.Digest) ([]byte, error) {
 	toBeSigned, err := assembleApprovalToBeSigned(nextPChainReferenceHeight, auxInfoDigest)
 	if err != nil {
 		return nil, err
@@ -1308,7 +1307,7 @@ func computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock *StateMachin
 	return newSimplexEpochInfo
 }
 
-func (sm *StateMachine) computeNewApprovals(parentBlock *StateMachineBlock, validators NodePKMappings, auxInfoDigest wire.Digest) (*approvals, error) {
+func (sm *StateMachine) computeNewApprovals(parentBlock *StateMachineBlock, validators NodePKMappings, auxInfoDigest common.Digest) (*approvals, error) {
 	prevBlockNextPChainReferenceHeight := parentBlock.Metadata.SimplexEpochInfo.NextPChainReferenceHeight
 	sigAggr := sm.SignatureAggregatorCreator(validators.Nodes())
 
@@ -1356,7 +1355,7 @@ func (sm *StateMachine) computeNewApprovals(parentBlock *StateMachineBlock, vali
 func (sm *StateMachine) buildBlockImpatiently(ctx context.Context,
 	parentBlock *StateMachineBlock,
 	timestamp time.Time,
-	simplexMetadata wire.ProtocolMetadata,
+	simplexMetadata common.ProtocolMetadata,
 	simplexBlacklist common.Blacklist,
 	simplexEpochInfo SimplexEpochInfo,
 	pChainHeight uint64,
@@ -1384,7 +1383,7 @@ func (sm *StateMachine) buildBlockImpatiently(ctx context.Context,
 func (sm *StateMachine) createSealingBlock(ctx context.Context,
 	parentBlock *StateMachineBlock,
 	timestamp time.Time,
-	simplexMetadata wire.ProtocolMetadata,
+	simplexMetadata common.ProtocolMetadata,
 	simplexBlacklist common.Blacklist,
 	simplexEpochInfo SimplexEpochInfo,
 	epoch uint64,
@@ -1410,7 +1409,7 @@ func (sm *StateMachine) computeSimplexEpochInfoForSealingBlock(simplexEpochInfo 
 	}
 	simplexEpochInfo.BlockValidationDescriptor.AggregatedMembership.Members = validators
 
-	prevSealingBlock, finalization, err := sm.GetBlock(epoch, wire.Digest{})
+	prevSealingBlock, finalization, err := sm.GetBlock(epoch, common.Digest{})
 	if err != nil {
 		sm.Logger.Error("Error retrieving previous sealing block", zap.Uint64("seq", epoch), zap.Error(err))
 		return SimplexEpochInfo{}, fmt.Errorf("failed to retrieve previous sealing InnerBlock at epoch %d: %w", epoch, err)
@@ -1434,7 +1433,7 @@ func getCurrentValidatorSet(parentBlock *StateMachineBlock, getBlock BlockRetrie
 			parentBlock.Metadata.SimplexProtocolMetadata.Seq)
 	}
 	epoch := parentBlock.Metadata.SimplexProtocolMetadata.Epoch
-	block, finalization, err := getBlock(epoch, wire.Digest{}) // The sealing block of the current epoch should be finalized.
+	block, finalization, err := getBlock(epoch, common.Digest{}) // The sealing block of the current epoch should be finalized.
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve sealing block %d: %w", epoch, err)
 	}
@@ -1461,7 +1460,7 @@ func wrapBlock(
 	innerBlock common.VMBlock,
 	newSimplexEpochInfo SimplexEpochInfo,
 	pChainHeight uint64,
-	simplexMetadata wire.ProtocolMetadata,
+	simplexMetadata common.ProtocolMetadata,
 	simplexBlacklist common.Blacklist,
 	timestamp time.Time,
 	parentTimestamp uint64,
@@ -1500,7 +1499,7 @@ func (sm *StateMachine) areWeReadyToTransitionEpoch(parentBlock *StateMachineBlo
 		return false, 0, StateMachineBlock{}, errSealingBlockSeqUnset
 	}
 
-	sealingBlock, finalization, err := sm.GetBlock(sealingBlockSeq, wire.Digest{})
+	sealingBlock, finalization, err := sm.GetBlock(sealingBlockSeq, common.Digest{})
 	if err != nil {
 		return false, 0, StateMachineBlock{}, fmt.Errorf("failed to retrieve sealing block at sequence %d: %w", sealingBlockSeq, err)
 	}
@@ -1524,7 +1523,7 @@ func (sm *StateMachine) areWeReadyToTransitionEpoch(parentBlock *StateMachineBlo
 //	│ BVD  = vset@p'   │          │ BVD  = nil       │             │ BVD  = nil               │
 //	└──────────────────┘          └──────────────────┘             └──────────────────────────┘
 //	                              → stays EpochSealed              → NormalOp (new epoch)
-func (sm *StateMachine) buildBlockEpochSealed(ctx context.Context, parentBlock *StateMachineBlock, simplexMetadata wire.ProtocolMetadata, simplexBlacklist common.Blacklist, prevBlockSeq uint64) (*StateMachineBlock, error) {
+func (sm *StateMachine) buildBlockEpochSealed(ctx context.Context, parentBlock *StateMachineBlock, simplexMetadata common.ProtocolMetadata, simplexBlacklist common.Blacklist, prevBlockSeq uint64) (*StateMachineBlock, error) {
 	// We check if the sealing block has already been finalized.
 	// If not, we build a Telock block.
 	readyToTransitionEpoch, sealingBlockSeq, sealingBlock, err := sm.areWeReadyToTransitionEpoch(parentBlock, prevBlockSeq)
@@ -1605,19 +1604,19 @@ func (sm *StateMachine) verifyBlockEpochSealed(ctx context.Context, parentBlock 
 
 // computeExpectedAuxInfoForApprovalCollection computes the expected AuxiliaryInfo that should be included in the proposed block
 // for approval collection, and returns the auxiliary info digest, and whether the auxiliary info history is ready for epoch transition.
-func (sm *StateMachine) computeExpectedAuxInfoForApprovalCollection(parentBlock *StateMachineBlock, nextBlock *StateMachineBlock, prevBlockSeq uint64, validators NodePKMappings) (*AuxiliaryInfoBatch, wire.Digest, bool, error) {
+func (sm *StateMachine) computeExpectedAuxInfoForApprovalCollection(parentBlock *StateMachineBlock, nextBlock *StateMachineBlock, prevBlockSeq uint64, validators NodePKMappings) (*AuxiliaryInfoBatch, common.Digest, bool, error) {
 	nextMD := nextBlock.Metadata
 	prevMD := parentBlock.Metadata
 
 	auxInfoHistory, err := GetAuxiliaryHistory(parentBlock, prevBlockSeq, sm.GetBlock, sm.AuxiliaryInfoApp.DefaultVersionID())
 	if err != nil {
-		return nil, wire.Digest{}, false, err
+		return nil, common.Digest{}, false, err
 	}
 
 	if len(auxInfoHistory.Data) > 0 && nextMD.AuxiliaryInfoBatch == nil {
 		// If we have auxiliary info history but the proposed block doesn't include any auxiliary info,
 		// it means the block builder has dropped the auxiliary info, which is not allowed.
-		return nil, wire.Digest{}, false, fmt.Errorf("expected auxiliary info for application %d with history length %d, but got nil", auxInfoHistory.OldestVersionID, len(auxInfoHistory.Data))
+		return nil, common.Digest{}, false, fmt.Errorf("expected auxiliary info for application %d with history length %d, but got nil", auxInfoHistory.OldestVersionID, len(auxInfoHistory.Data))
 	}
 
 	// Else, either len(auxInfoHistory) == 0,
@@ -1626,7 +1625,7 @@ func (sm *StateMachine) computeExpectedAuxInfoForApprovalCollection(parentBlock 
 	// We will verify the legality of the proposed auxiliary info (if any) in the next step.
 
 	var expectedAuxInfo *AuxiliaryInfoBatch
-	var proposedAuxInfos []wire.AuxiliaryInfo
+	var proposedAuxInfos []common.AuxiliaryInfo
 
 	if nextMD.AuxiliaryInfoBatch != nil {
 		proposedAuxInfos = nextMD.AuxiliaryInfoBatch.data
@@ -1643,10 +1642,10 @@ func (sm *StateMachine) computeExpectedAuxInfoForApprovalCollection(parentBlock 
 	legalHistory := auxInfoHistory.Data
 	for _, info := range proposedAuxInfos {
 		if auxInfoHistory.OldestVersionID != info.Version {
-			return nil, wire.Digest{}, false, fmt.Errorf("proposed auxiliary info does not have the proper version %d", auxInfoHistory.OldestVersionID)
+			return nil, common.Digest{}, false, fmt.Errorf("proposed auxiliary info does not have the proper version %d", auxInfoHistory.OldestVersionID)
 		}
 		if err := sm.AuxiliaryInfoApp.IsLegalAppend(auxInfoHistory.OldestVersionID, validators, legalHistory, info.Data); err != nil {
-			return nil, wire.Digest{}, false, fmt.Errorf("%w for application %d: %w", errAuxInfoIllegalAppend, auxInfoHistory.OldestVersionID, err)
+			return nil, common.Digest{}, false, fmt.Errorf("%w for application %d: %w", errAuxInfoIllegalAppend, auxInfoHistory.OldestVersionID, err)
 		}
 
 		legalHistory = append(legalHistory, info.Data)
@@ -1656,10 +1655,10 @@ func (sm *StateMachine) computeExpectedAuxInfoForApprovalCollection(parentBlock 
 	// the builder, which checks sufficiency before collecting new info.
 	auxInfoReady, err := sm.AuxiliaryInfoApp.IsSufficient(auxInfoHistory.OldestVersionID, validators, auxInfoHistory.Data)
 	if err != nil {
-		return nil, wire.Digest{}, false, fmt.Errorf("failed to check if auxiliary info history is final for application %d: %w", auxInfoHistory.OldestVersionID, err)
+		return nil, common.Digest{}, false, fmt.Errorf("failed to check if auxiliary info history is final for application %d: %w", auxInfoHistory.OldestVersionID, err)
 	}
 
-	var digest wire.Digest
+	var digest common.Digest
 	if auxInfoReady {
 		digest = auxInfoHistory.LastHistoryDigest()
 	}
@@ -1674,7 +1673,7 @@ func (sm *StateMachine) buildAuxInfoBatch(history AuxInfoHistory, parentBlock *S
 		prevAuxInfoSeq = history.LastSeq
 	}
 
-	var info []wire.AuxiliaryInfo
+	var info []common.AuxiliaryInfo
 	if shouldGenerate {
 		info = sm.auxInfoStore.collectAuxInfo(history, validators)
 	}
@@ -1705,8 +1704,8 @@ func constructSimplexZeroBlockSimplexEpochInfo(pChainHeight uint64, newValidator
 		},
 		NextEpochApprovals:        nil, // We don't need to collect approvals to seal the first ever epoch.
 		PrevVMBlockSeq:            prevVMBlockSeq,
-		SealingBlockSeq:           0,             // We don't have a sealing block in the zero block.
-		PrevSealingBlockHash:      wire.Digest{}, // The zero block has no previous sealing block.
+		SealingBlockSeq:           0,               // We don't have a sealing block in the zero block.
+		PrevSealingBlockHash:      common.Digest{}, // The zero block has no previous sealing block.
 		NextPChainReferenceHeight: 0,
 	}
 	return newSimplexEpochInfo
@@ -1716,7 +1715,7 @@ func computeNewApprovals(
 	prevNextEpochApprovals *NextEpochApprovals,
 	approvalsFromPeers ValidatorSetApprovals,
 	pChainHeight uint64,
-	auxInfoDigest wire.Digest,
+	auxInfoDigest common.Digest,
 	sigAggr common.SignatureAggregator,
 	validators NodePKMappings,
 	logger common.Logger,
@@ -1808,13 +1807,13 @@ func computeNewApproverSignaturesAndSigners(
 
 // sanitizeApprovals filters out approvals that are not valid by checking if they agree with our candidate auxiliary info digest and P-Chain height,
 // and if they are from the validator set and haven't already been approved.
-func sanitizeApprovals(approvals ValidatorSetApprovals, pChainHeight uint64, auxInfoDigest wire.Digest, nodeID2ValidatorIndex map[common.NodeID]int, oldApprovingNodes set.Bits, logger common.Logger) ValidatorSetApprovals {
+func sanitizeApprovals(approvals ValidatorSetApprovals, pChainHeight uint64, auxInfoDigest common.Digest, nodeID2ValidatorIndex map[common.NodeID]int, oldApprovingNodes set.Bits, logger common.Logger) ValidatorSetApprovals {
 	filter1 := approvalsThatAgreeWithPChainHeightAndAuxInfoDigest(pChainHeight, auxInfoDigest)
 	filter2 := approvalsThatAreInValidatorSetAndHaveNotAlreadyApproved(oldApprovingNodes, nodeID2ValidatorIndex)
 	return approvals.Filter(filter1, logger).Filter(filter2, logger).UniqueByNodeID()
 }
 
-func approvalsThatAgreeWithPChainHeightAndAuxInfoDigest(pChainHeight uint64, auxInfoDigest wire.Digest) func(approval common.ValidatorSetApproval, logger common.Logger) bool {
+func approvalsThatAgreeWithPChainHeightAndAuxInfoDigest(pChainHeight uint64, auxInfoDigest common.Digest) func(approval common.ValidatorSetApproval, logger common.Logger) bool {
 	return func(approval common.ValidatorSetApproval, logger common.Logger) bool {
 		// Pick only approvals that agree with our P-Chain height
 		ok := approval.PChainHeight == pChainHeight && approval.AuxInfoDigest == auxInfoDigest

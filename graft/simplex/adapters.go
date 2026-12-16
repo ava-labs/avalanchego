@@ -11,7 +11,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 )
 
 type communication struct {
@@ -97,18 +96,18 @@ type CachedStorage struct {
 	msm                  *metadata.StateMachine
 	lock                 sync.RWMutex
 	Storage
-	cache map[wire.Digest]cachedBlock
+	cache map[common.Digest]cachedBlock
 }
 
 func NewCachedStorage(storage Storage, lastNonSimplexHeight uint64) *CachedStorage {
 	return &CachedStorage{
 		lastNonSimplexHeight: lastNonSimplexHeight,
 		Storage:              storage,
-		cache:                make(map[wire.Digest]cachedBlock),
+		cache:                make(map[common.Digest]cachedBlock),
 	}
 }
 
-func (cs *CachedStorage) RetrieveBlock(seq uint64, digest wire.Digest) (metadata.StateMachineBlock, *common.Finalization, error) {
+func (cs *CachedStorage) RetrieveBlock(seq uint64, digest common.Digest) (metadata.StateMachineBlock, *common.Finalization, error) {
 	block, finalization, err := cs.Retrieve(seq, digest)
 	if err != nil {
 		return metadata.StateMachineBlock{}, nil, err
@@ -117,7 +116,7 @@ func (cs *CachedStorage) RetrieveBlock(seq uint64, digest wire.Digest) (metadata
 	return block.(*ParsedBlock).Clone(), finalization, nil
 }
 
-func (cs *CachedStorage) Retrieve(seq uint64, digest wire.Digest) (common.VerifiedBlock, *common.Finalization, error) {
+func (cs *CachedStorage) Retrieve(seq uint64, digest common.Digest) (common.VerifiedBlock, *common.Finalization, error) {
 	cs.lock.RLock()
 
 	item, exists := cs.cache[digest]
@@ -128,7 +127,7 @@ func (cs *CachedStorage) Retrieve(seq uint64, digest wire.Digest) (common.Verifi
 
 	for _, cb := range cs.cache {
 		if cb.BlockHeader().Seq == seq {
-			if cb.Digest() == digest || digest == (wire.Digest{}) {
+			if cb.Digest() == digest || digest == (common.Digest{}) {
 				cs.lock.RUnlock()
 				return cb.ParsedBlock, nil, nil
 			}
@@ -144,11 +143,11 @@ func (cs *CachedStorage) Retrieve(seq uint64, digest wire.Digest) (common.Verifi
 
 	legacy := seq <= cs.lastNonSimplexHeight
 
-	if digest != (wire.Digest{}) {
+	if digest != (common.Digest{}) {
 		// A block predating Simplex is identified by its inner block's digest, not by a Simplex block digest.
 		blockDigest := block.Digest()
 		if legacy && block.InnerBlock != nil {
-			blockDigest = wire.Digest(block.InnerBlock.Digest())
+			blockDigest = common.Digest(block.InnerBlock.Digest())
 		}
 		if blockDigest != digest {
 			return nil, nil, common.ErrBlockNotFound
@@ -201,22 +200,22 @@ func (cs *CachedStorage) insertBlock(block *ParsedBlock) {
 
 type NoopAuxiliaryInfoApp struct{}
 
-func (n *NoopAuxiliaryInfoApp) IsLegalAppend(versionID wire.VersionID, nodes metadata.NodePKMappings, history [][]byte, x []byte) error {
+func (n *NoopAuxiliaryInfoApp) IsLegalAppend(versionID common.VersionID, nodes metadata.NodePKMappings, history [][]byte, x []byte) error {
 	if len(x) > 0 {
 		return fmt.Errorf("input should be empty")
 	}
 	return nil
 }
 
-func (n *NoopAuxiliaryInfoApp) IsSufficient(versionID wire.VersionID, nodes metadata.NodePKMappings, history [][]byte) (bool, error) {
+func (n *NoopAuxiliaryInfoApp) IsSufficient(versionID common.VersionID, nodes metadata.NodePKMappings, history [][]byte) (bool, error) {
 	return true, nil
 }
 
-func (n *NoopAuxiliaryInfoApp) Generate(wire.VersionID, metadata.NodePKMappings, [][]byte) ([]byte, error) {
+func (n *NoopAuxiliaryInfoApp) Generate(common.VersionID, metadata.NodePKMappings, [][]byte) ([]byte, error) {
 	return nil, nil
 }
 
-func (n *NoopAuxiliaryInfoApp) DefaultVersionID() wire.VersionID {
+func (n *NoopAuxiliaryInfoApp) DefaultVersionID() common.VersionID {
 	return 0
 }
 
@@ -260,7 +259,7 @@ func (bw *blockBuilderWaiter) WaitForPendingBlock(ctx context.Context) {
 	bw.msm.WaitForPendingBlock(ctx, md)
 }
 
-func (bw *blockBuilderWaiter) BuildBlock(ctx context.Context, metadata wire.ProtocolMetadata, blacklist common.Blacklist) (common.VerifiedBlock, bool) {
+func (bw *blockBuilderWaiter) BuildBlock(ctx context.Context, metadata common.ProtocolMetadata, blacklist common.Blacklist) (common.VerifiedBlock, bool) {
 	block, err := bw.msm.BuildBlock(ctx, metadata, blacklist)
 	if err != nil {
 		return nil, false

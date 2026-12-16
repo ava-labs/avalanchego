@@ -8,8 +8,6 @@ import (
 	"encoding/asn1"
 	"encoding/binary"
 	"fmt"
-
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 )
 
 type Message struct {
@@ -24,15 +22,15 @@ type Message struct {
 
 	// Replication Messages
 	ReplicationResponse *ReplicationResponse
-	ReplicationRequest  *wire.ReplicationRequest
-	BlockDigestRequest  *wire.BlockDigestRequest
+	ReplicationRequest  *ReplicationRequest
+	BlockDigestRequest  *BlockDigestRequest
 
 	// Verified Messages
 	VerifiedBlockMessage        *VerifiedBlockMessage
 	VerifiedReplicationResponse *VerifiedReplicationResponse
 
 	// Epoch Transition Messages
-	AuxiliaryInfo           *wire.AuxiliaryInfo
+	AuxiliaryInfo           *AuxiliaryInfo
 	EpochTransitionApproval *ValidatorSetApproval
 }
 
@@ -74,8 +72,13 @@ func (m *Message) Epoch() (uint64, bool) {
 	}
 }
 
+type EmptyVoteMetadata struct {
+	Round uint64
+	Epoch uint64
+}
+
 type ToBeSignedEmptyVote struct {
-	wire.EmptyVoteMetadata
+	EmptyVoteMetadata
 }
 
 const emptyVoteLen = 1 + 8 + 8 // Version + Epoch + Round
@@ -95,7 +98,7 @@ func (v *ToBeSignedEmptyVote) FromBytes(buff []byte) error {
 	epoch := binary.BigEndian.Uint64(buff[1:9])
 	round := binary.BigEndian.Uint64(buff[9:17])
 
-	v.EmptyVoteMetadata = wire.EmptyVoteMetadata{
+	v.EmptyVoteMetadata = EmptyVoteMetadata{
 		Round: round,
 		Epoch: epoch,
 	}
@@ -121,7 +124,7 @@ func (v *ToBeSignedEmptyVote) Verify(signature SignatureBytes, verifier Signatur
 }
 
 type ToBeSignedVote struct {
-	wire.BlockHeader
+	BlockHeader
 }
 
 func (v *ToBeSignedVote) Sign(signer Signer) (SignatureBytes, error) {
@@ -139,7 +142,7 @@ func (v *ToBeSignedVote) Verify(signature SignatureBytes, verifier SignatureVeri
 }
 
 type ToBeSignedFinalization struct {
-	wire.BlockHeader
+	BlockHeader
 }
 
 func (f *ToBeSignedFinalization) Sign(signer Signer) (SignatureBytes, error) {
@@ -270,7 +273,6 @@ func (en *EmptyNotarization) Verify(nodes Nodes) error {
 	context := "ToBeSignedEmptyVote"
 	return verifyContextQC(en.QC, en.Vote.Bytes(), context, nodes)
 }
-
 func (en *EmptyNotarization) Size() int {
 	return en.Vote.Size() + en.QC.Size()
 }
@@ -291,6 +293,13 @@ type QuorumCertificate interface {
 	Bytes() []byte
 	// Size returns the number of bytes
 	Size() int
+}
+
+type ReplicationRequest struct {
+	Seqs               []uint64 // sequences we are requesting
+	Rounds             []uint64 // rounds we are requesting
+	LatestRound        uint64   // latest round that we are aware of
+	LatestFinalizedSeq uint64   // latest finalized sequence that we are aware of
 }
 
 type ReplicationResponse struct {
@@ -484,10 +493,48 @@ type VerifiedFinalizedBlock struct {
 	Finalization  Finalization
 }
 
+// BlockDigestRequest requests the block with the given sequence and digest.
+// They are used by simplex to fetch a specific block for a potentially equivocated round.
+type BlockDigestRequest struct {
+	Seq    uint64
+	Digest Digest
+}
+
+// VersionID is an identifier for applications that care about epoch changes.
+type VersionID uint32
+
+//go:generate go run github.com/StephenButtolph/canoto/canoto msg.go
+
+// AuxiliaryInfo defines application-specific information for applications that might care about epoch change,
+// such as distributed key generation.
+type AuxiliaryInfo struct {
+	// The epoch this Auxiliary info is associated with
+	Epoch uint64 `canoto:"uint,1"`
+
+	// Version is an identifier that identifies the application.
+	// Can be used for backward-compatibility and upgrade purposes.
+	Version VersionID `canoto:"uint,2"`
+
+	// Data is opaque bytes that can be used by applications to encode any information that describes
+	// the current state for the application.
+	Data []byte `canoto:"bytes,3"`
+
+	canotoData canotoData_AuxiliaryInfo
+}
+
+// Clone returns a copy of the AuxiliaryInfo.
+func (ai *AuxiliaryInfo) Clone() AuxiliaryInfo {
+	return AuxiliaryInfo{
+		Epoch:   ai.Epoch,
+		Version: ai.Version,
+		Data:    ai.Data,
+	}
+}
+
 // ValidatorSetApproval is an approval from a validator
 type ValidatorSetApproval struct {
 	NodeID        NodeID
-	AuxInfoDigest wire.Digest
+	AuxInfoDigest Digest
 	PChainHeight  uint64
 	Signature     SignatureBytes
 }

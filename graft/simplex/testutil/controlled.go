@@ -10,7 +10,6 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
@@ -209,7 +208,7 @@ func (t *TestControlledBlockBuilder) TriggerNewBlock() {
 	}
 }
 
-func (t *TestControlledBlockBuilder) BuildBlock(ctx context.Context, metadata wire.ProtocolMetadata, blacklist common.Blacklist) (common.VerifiedBlock, bool) {
+func (t *TestControlledBlockBuilder) BuildBlock(ctx context.Context, metadata common.ProtocolMetadata, blacklist common.Blacklist) (common.VerifiedBlock, bool) {
 	select {
 	case <-t.control:
 	case <-ctx.Done():

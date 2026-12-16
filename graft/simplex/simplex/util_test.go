@@ -12,14 +12,13 @@ import (
 	. "github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 
 	"github.com/stretchr/testify/require"
 )
 
 func TestRetrieveFromStorage(t *testing.T) {
 	nodes := ShortIDs(4)
-	block := testutil.NewTestBlock(wire.ProtocolMetadata{Seq: 0}, emptyBlacklist)
+	block := testutil.NewTestBlock(ProtocolMetadata{Seq: 0}, emptyBlacklist)
 	finalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{N: len(nodes)}, block, nodes[:Quorum(len(nodes))])
 	normalStorage := testutil.NewInMemStorage()
 	err := normalStorage.Index(context.Background(), block, finalization)
@@ -85,7 +84,7 @@ func TestVerifyQC(t *testing.T) {
 		{
 			name: "valid finalization",
 			finalization: func() Finalization {
-				block := testutil.NewTestBlock(wire.ProtocolMetadata{}, emptyBlacklist)
+				block := testutil.NewTestBlock(ProtocolMetadata{}, emptyBlacklist)
 				finalization, _ := testutil.NewFinalizationRecord(t, signatureAggregator, block, nodeIDs[:quorumSize])
 				return finalization
 			}(),
@@ -93,7 +92,7 @@ func TestVerifyQC(t *testing.T) {
 		}, {
 			name: "not enough signers",
 			finalization: func() Finalization {
-				block := testutil.NewTestBlock(wire.ProtocolMetadata{}, emptyBlacklist)
+				block := testutil.NewTestBlock(ProtocolMetadata{}, emptyBlacklist)
 				finalization, _ := testutil.NewFinalizationRecord(t, signatureAggregator, block, nodeIDs[:quorumSize-1])
 				return finalization
 			}(),
@@ -103,7 +102,7 @@ func TestVerifyQC(t *testing.T) {
 		{
 			name: "signer signed twice",
 			finalization: func() Finalization {
-				block := testutil.NewTestBlock(wire.ProtocolMetadata{}, emptyBlacklist)
+				block := testutil.NewTestBlock(ProtocolMetadata{}, emptyBlacklist)
 				doubleNodes := []NodeID{ShortID(1), ShortID(2), ShortID(3), ShortID(4), ShortID(4)}
 				finalization, _ := testutil.NewFinalizationRecord(t, signatureAggregator, block, doubleNodes)
 				return finalization
@@ -120,7 +119,7 @@ func TestVerifyQC(t *testing.T) {
 		{
 			name: "nodes are not eligible signers",
 			finalization: func() Finalization {
-				block := testutil.NewTestBlock(wire.ProtocolMetadata{}, emptyBlacklist)
+				block := testutil.NewTestBlock(ProtocolMetadata{}, emptyBlacklist)
 				signers := []NodeID{ShortID(1), ShortID(2), ShortID(3), ShortID(4), ShortID(6)}
 				finalization, _ := testutil.NewFinalizationRecord(t, signatureAggregator, block, signers)
 				return finalization
@@ -130,7 +129,7 @@ func TestVerifyQC(t *testing.T) {
 		{
 			name: "invalid QC",
 			finalization: func() Finalization {
-				block := testutil.NewTestBlock(wire.ProtocolMetadata{}, emptyBlacklist)
+				block := testutil.NewTestBlock(ProtocolMetadata{}, emptyBlacklist)
 				finalization, _ := testutil.NewFinalizationRecord(t, signatureAggregator, block, nodeIDs[:quorumSize])
 				return finalization
 			}(),
@@ -167,7 +166,7 @@ func TestGetHighestQuorumRound(t *testing.T) {
 	signatureAggregator := &testutil.TestSignatureAggregator{N: len(nodes)}
 
 	// seq 1
-	block1 := testutil.NewTestBlock(wire.ProtocolMetadata{
+	block1 := testutil.NewTestBlock(ProtocolMetadata{
 		Seq:   1,
 		Round: 1,
 	}, emptyBlacklist)
@@ -176,7 +175,7 @@ func TestGetHighestQuorumRound(t *testing.T) {
 	finalization1, _ := testutil.NewFinalizationRecord(t, signatureAggregator, block1, nodes)
 
 	// seq 10
-	block10 := testutil.NewTestBlock(wire.ProtocolMetadata{Seq: 10, Round: 10}, emptyBlacklist)
+	block10 := testutil.NewTestBlock(ProtocolMetadata{Seq: 10, Round: 10}, emptyBlacklist)
 	notarization10, err := testutil.NewNotarization(l, signatureAggregator, block10, nodes)
 	require.NoError(t, err)
 

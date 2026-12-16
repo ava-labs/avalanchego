@@ -71,7 +71,6 @@ go_test(
         "//database/memdb",
         "//graft/simplex/common",
         "//graft/simplex/wal",
-        "//graft/simplex/wire",
         "//ids",
         "//message",
         "//proto/pb/p2p",

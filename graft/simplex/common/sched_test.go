@@ -8,7 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,7 +25,7 @@ func TestAsyncScheduler(t *testing.T) {
 
 		dig2 := makeDigest(t)
 
-		as.Schedule(func() wire.Digest {
+		as.Schedule(func() Digest {
 			defer wg.Done()
 			<-ticks
 			return dig2
@@ -43,7 +42,7 @@ func TestAsyncScheduler(t *testing.T) {
 		as.Close()
 
 		dig := makeDigest(t)
-		as.Schedule(func() wire.Digest {
+		as.Schedule(func() Digest {
 			close(ticks)
 			return dig
 		})
@@ -52,8 +51,8 @@ func TestAsyncScheduler(t *testing.T) {
 	})
 }
 
-func makeDigest(t *testing.T) wire.Digest {
-	var dig wire.Digest
+func makeDigest(t *testing.T) Digest {
+	var dig Digest
 	_, err := rand.Read(dig[:])
 	require.NoError(t, err)
 	return dig

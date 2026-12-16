@@ -9,7 +9,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +26,7 @@ func TestIsReplicationMessage(t *testing.T) {
 		},
 		{
 			name:     "replication request",
-			msg:      common.Message{ReplicationRequest: &wire.ReplicationRequest{}},
+			msg:      common.Message{ReplicationRequest: &common.ReplicationRequest{}},
 			expected: true,
 		},
 		{
@@ -83,7 +82,7 @@ func TestIsReplicationMessage(t *testing.T) {
 		{
 			// A block digest request is a request but not a replication message.
 			name:     "block digest request",
-			msg:      common.Message{BlockDigestRequest: &wire.BlockDigestRequest{}},
+			msg:      common.Message{BlockDigestRequest: &common.BlockDigestRequest{}},
 			expected: true,
 		},
 		{
@@ -91,7 +90,7 @@ func TestIsReplicationMessage(t *testing.T) {
 			name: "block message and replication request",
 			msg: common.Message{
 				BlockMessage:       &common.BlockMessage{},
-				ReplicationRequest: &wire.ReplicationRequest{},
+				ReplicationRequest: &common.ReplicationRequest{},
 			},
 			expected: true,
 		},
@@ -199,8 +198,8 @@ func TestQuorumRoundMalformed(t *testing.T) {
 			name: "block and notarization and finalization of different epochs",
 			qr: common.QuorumRound{
 				Block:        &testutil.TestBlock{},
-				Notarization: &common.Notarization{Vote: common.ToBeSignedVote{BlockHeader: wire.BlockHeader{ProtocolMetadata: wire.ProtocolMetadata{Epoch: 1}}}},
-				Finalization: &common.Finalization{Finalization: common.ToBeSignedFinalization{BlockHeader: wire.BlockHeader{ProtocolMetadata: wire.ProtocolMetadata{Epoch: 2}}}},
+				Notarization: &common.Notarization{Vote: common.ToBeSignedVote{BlockHeader: common.BlockHeader{ProtocolMetadata: common.ProtocolMetadata{Epoch: 1}}}},
+				Finalization: &common.Finalization{Finalization: common.ToBeSignedFinalization{BlockHeader: common.BlockHeader{ProtocolMetadata: common.ProtocolMetadata{Epoch: 2}}}},
 			},
 			expectedErr: true,
 		},
@@ -208,8 +207,8 @@ func TestQuorumRoundMalformed(t *testing.T) {
 			name: "block and notarization and empty notarization of different epochs",
 			qr: common.QuorumRound{
 				Block:             &testutil.TestBlock{},
-				Notarization:      &common.Notarization{Vote: common.ToBeSignedVote{BlockHeader: wire.BlockHeader{ProtocolMetadata: wire.ProtocolMetadata{Epoch: 1}}}},
-				EmptyNotarization: &common.EmptyNotarization{Vote: common.ToBeSignedEmptyVote{EmptyVoteMetadata: wire.EmptyVoteMetadata{Epoch: 2}}},
+				Notarization:      &common.Notarization{Vote: common.ToBeSignedVote{BlockHeader: common.BlockHeader{ProtocolMetadata: common.ProtocolMetadata{Epoch: 1}}}},
+				EmptyNotarization: &common.EmptyNotarization{Vote: common.ToBeSignedEmptyVote{EmptyVoteMetadata: common.EmptyVoteMetadata{Epoch: 2}}},
 			},
 			expectedErr: true,
 		},
@@ -217,8 +216,8 @@ func TestQuorumRoundMalformed(t *testing.T) {
 			name: "block and finalization and empty notarization of different epochs",
 			qr: common.QuorumRound{
 				Block:             &testutil.TestBlock{},
-				Finalization:      &common.Finalization{Finalization: common.ToBeSignedFinalization{BlockHeader: wire.BlockHeader{ProtocolMetadata: wire.ProtocolMetadata{Epoch: 1}}}},
-				EmptyNotarization: &common.EmptyNotarization{Vote: common.ToBeSignedEmptyVote{EmptyVoteMetadata: wire.EmptyVoteMetadata{Epoch: 2}}},
+				Finalization:      &common.Finalization{Finalization: common.ToBeSignedFinalization{BlockHeader: common.BlockHeader{ProtocolMetadata: common.ProtocolMetadata{Epoch: 1}}}},
+				EmptyNotarization: &common.EmptyNotarization{Vote: common.ToBeSignedEmptyVote{EmptyVoteMetadata: common.EmptyVoteMetadata{Epoch: 2}}},
 			},
 			expectedErr: true,
 		},
@@ -269,20 +268,20 @@ func TestSizeMatchesBytes(t *testing.T) {
 		{Signer: ShortID(3), Value: []byte("signature3")},
 	}
 
-	bh := wire.BlockHeader{
-		ProtocolMetadata: wire.ProtocolMetadata{
+	bh := common.BlockHeader{
+		ProtocolMetadata: common.ProtocolMetadata{
 			Version: 1,
 			Epoch:   2,
 			Round:   3,
 			Seq:     4,
-			Prev:    wire.Digest{3},
+			Prev:    common.Digest{3},
 		},
-		Digest: wire.Digest{6},
+		Digest: common.Digest{6},
 	}
 	require.Equal(t, len(bh.Bytes()), bh.Size())
 
 	emptyVote := common.ToBeSignedEmptyVote{
-		EmptyVoteMetadata: wire.EmptyVoteMetadata{Round: 7, Epoch: 8},
+		EmptyVoteMetadata: common.EmptyVoteMetadata{Round: 7, Epoch: 8},
 	}
 	require.Equal(t, len(emptyVote.Bytes()), emptyVote.Size())
 
@@ -298,26 +297,26 @@ func TestSizeMatchesBytes(t *testing.T) {
 }
 
 func TestVerifyQCConsistentWithBlock(t *testing.T) {
-	block := testutil.NewTestBlock(wire.ProtocolMetadata{
+	block := testutil.NewTestBlock(common.ProtocolMetadata{
 		Version: 1,
 		Epoch:   2,
 		Round:   5,
 		Seq:     4,
-		Prev:    wire.Digest{7},
+		Prev:    common.Digest{7},
 	}, common.Blacklist{})
 	bh := block.BlockHeader()
 
-	finalization := func(bh wire.BlockHeader) *common.Finalization {
+	finalization := func(bh common.BlockHeader) *common.Finalization {
 		return &common.Finalization{Finalization: common.ToBeSignedFinalization{BlockHeader: bh}}
 	}
-	notarization := func(bh wire.BlockHeader) *common.Notarization {
+	notarization := func(bh common.BlockHeader) *common.Notarization {
 		return &common.Notarization{Vote: common.ToBeSignedVote{BlockHeader: bh}}
 	}
 	emptyNotarization := func(round, epoch uint64) *common.EmptyNotarization {
-		return &common.EmptyNotarization{Vote: common.ToBeSignedEmptyVote{EmptyVoteMetadata: wire.EmptyVoteMetadata{Round: round, Epoch: epoch}}}
+		return &common.EmptyNotarization{Vote: common.ToBeSignedEmptyVote{EmptyVoteMetadata: common.EmptyVoteMetadata{Round: round, Epoch: epoch}}}
 	}
 	// mutateHeader returns the block's header with one field changed, so the digest still matches the block.
-	mutateHeader := func(mutate func(*wire.BlockHeader)) wire.BlockHeader {
+	mutateHeader := func(mutate func(*common.BlockHeader)) common.BlockHeader {
 		mutated := bh
 		mutate(&mutated)
 		return mutated
@@ -351,47 +350,47 @@ func TestVerifyQCConsistentWithBlock(t *testing.T) {
 		},
 		{
 			name:        "finalization digest mismatch",
-			qr:          common.QuorumRound{Block: block, Finalization: finalization(mutateHeader(func(h *wire.BlockHeader) { h.Digest = wire.Digest{9} }))},
+			qr:          common.QuorumRound{Block: block, Finalization: finalization(mutateHeader(func(h *common.BlockHeader) { h.Digest = common.Digest{9} }))},
 			expectedErr: true,
 		},
 		{
 			name:        "finalization round mismatch",
-			qr:          common.QuorumRound{Block: block, Finalization: finalization(mutateHeader(func(h *wire.BlockHeader) { h.Round++ }))},
+			qr:          common.QuorumRound{Block: block, Finalization: finalization(mutateHeader(func(h *common.BlockHeader) { h.Round++ }))},
 			expectedErr: true,
 		},
 		{
 			name:        "finalization seq mismatch",
-			qr:          common.QuorumRound{Block: block, Finalization: finalization(mutateHeader(func(h *wire.BlockHeader) { h.Seq++ }))},
+			qr:          common.QuorumRound{Block: block, Finalization: finalization(mutateHeader(func(h *common.BlockHeader) { h.Seq++ }))},
 			expectedErr: true,
 		},
 		{
 			name:        "finalization epoch mismatch",
-			qr:          common.QuorumRound{Block: block, Finalization: finalization(mutateHeader(func(h *wire.BlockHeader) { h.Epoch++ }))},
+			qr:          common.QuorumRound{Block: block, Finalization: finalization(mutateHeader(func(h *common.BlockHeader) { h.Epoch++ }))},
 			expectedErr: true,
 		},
 		{
 			name:        "finalization prev mismatch",
-			qr:          common.QuorumRound{Block: block, Finalization: finalization(mutateHeader(func(h *wire.BlockHeader) { h.Prev = wire.Digest{8} }))},
+			qr:          common.QuorumRound{Block: block, Finalization: finalization(mutateHeader(func(h *common.BlockHeader) { h.Prev = common.Digest{8} }))},
 			expectedErr: true,
 		},
 		{
 			name:        "finalization version mismatch",
-			qr:          common.QuorumRound{Block: block, Finalization: finalization(mutateHeader(func(h *wire.BlockHeader) { h.Version++ }))},
+			qr:          common.QuorumRound{Block: block, Finalization: finalization(mutateHeader(func(h *common.BlockHeader) { h.Version++ }))},
 			expectedErr: true,
 		},
 		{
 			name:        "notarization digest mismatch",
-			qr:          common.QuorumRound{Block: block, Notarization: notarization(mutateHeader(func(h *wire.BlockHeader) { h.Digest = wire.Digest{9} }))},
+			qr:          common.QuorumRound{Block: block, Notarization: notarization(mutateHeader(func(h *common.BlockHeader) { h.Digest = common.Digest{9} }))},
 			expectedErr: true,
 		},
 		{
 			name:        "notarization round mismatch",
-			qr:          common.QuorumRound{Block: block, Notarization: notarization(mutateHeader(func(h *wire.BlockHeader) { h.Round++ }))},
+			qr:          common.QuorumRound{Block: block, Notarization: notarization(mutateHeader(func(h *common.BlockHeader) { h.Round++ }))},
 			expectedErr: true,
 		},
 		{
 			name:        "notarization seq mismatch",
-			qr:          common.QuorumRound{Block: block, Notarization: notarization(mutateHeader(func(h *wire.BlockHeader) { h.Seq++ }))},
+			qr:          common.QuorumRound{Block: block, Notarization: notarization(mutateHeader(func(h *common.BlockHeader) { h.Seq++ }))},
 			expectedErr: true,
 		},
 		{

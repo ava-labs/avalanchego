@@ -17,7 +17,6 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//graft/simplex/common",
-        "//graft/simplex/wire",
         "//ids",
         "//utils/set",
         "@com_github_stephenbuttolph_canoto//:canoto",
@@ -45,7 +44,6 @@ graft_go_test(
         "//graft/simplex/simplex",
         "//graft/simplex/testutil",
         "//graft/simplex/testutil/ids",
-        "//graft/simplex/wire",
         "//ids",
         "//utils/set",
         "@com_github_stretchr_testify//require",

@@ -10,7 +10,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +21,7 @@ func TestMempoolVerifiesTx(t *testing.T) {
 
 	ctx := context.Background()
 	require := require.New(t)
-	round0MD := NewProtocolMetadata(0, 0, wire.Digest{})
+	round0MD := NewProtocolMetadata(0, 0, common.Digest{})
 	config := DefaultFuzzConfig(t)
 
 	tests := []struct {
@@ -115,7 +114,7 @@ func TestMempoolVerifiesTx(t *testing.T) {
 				err := mempool.VerifyBlock(ctx, blockWithSameTxButNotParent)
 
 				mempool.AddPendingTXs(tx1)
-				block := NewBlock(NewProtocolMetadata(1, 1, wire.Digest{}), emptyBlacklist, mempool, []*TX{tx1})
+				block := NewBlock(NewProtocolMetadata(1, 1, common.Digest{}), emptyBlacklist, mempool, []*TX{tx1})
 				return mempool, block, err
 			},
 		},

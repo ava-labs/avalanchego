@@ -1,22 +1,15 @@
 load("@io_bazel_rules_go//go:def.bzl", "go_library")
-load("//.bazel:defs.bzl", "graft_go_test")
 
 go_library(
     name = "wire",
     srcs = [
-        "metadata.canoto.go",
-        "metadata.go",
         "msg.canoto.go",
         "msg.go",
     ],
     importpath = "github.com/ava-labs/avalanchego/graft/simplex/wire",
     visibility = ["//visibility:public"],
-    deps = ["@com_github_stephenbuttolph_canoto//:canoto"],
-)
-
-graft_go_test(
-    name = "wire_test",
-    srcs = ["metadata_test.go"],
-    embed = [":wire"],
-    deps = ["@com_github_stretchr_testify//require"],
+    deps = [
+        "//graft/simplex/common",
+        "@com_github_stephenbuttolph_canoto//:canoto",
+    ],
 )

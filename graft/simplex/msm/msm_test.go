@@ -17,7 +17,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +26,7 @@ var (
 )
 
 func TestMSMBuildAndVerifyBlocksAfterGenesis(t *testing.T) {
-	validMD := wire.ProtocolMetadata{
+	validMD := common.ProtocolMetadata{
 		Round: 1,
 		Seq:   1,
 		Epoch: 1,
@@ -36,7 +35,7 @@ func TestMSMBuildAndVerifyBlocksAfterGenesis(t *testing.T) {
 
 	for _, testCase := range []struct {
 		name        string
-		md          wire.ProtocolMetadata
+		md          common.ProtocolMetadata
 		err         error
 		configure   func(*StateMachine, *testConfig)
 		mutateBlock func(*StateMachineBlock)
@@ -186,7 +185,7 @@ func TestMSMFirstSimplexBlockAfterPreSimplexBlocks(t *testing.T) {
 		},
 	}
 
-	md := wire.ProtocolMetadata{
+	md := common.ProtocolMetadata{
 		Round: 0,
 		Seq:   43,
 		Epoch: 43,
@@ -252,8 +251,8 @@ func TestMSMZeroBlockPrevIsLastNonSimplexInnerBlockDigest(t *testing.T) {
 		},
 	}
 
-	innerDigest := wire.Digest(preSimplexParent.InnerBlock.Digest())
-	outerDigest := preSimplexParent.Digest()
+	innerDigest := common.Digest(preSimplexParent.InnerBlock.Digest())
+	outerDigest := common.Digest(preSimplexParent.Digest())
 	require.NotEqual(t, innerDigest, outerDigest)
 
 	newZeroBlockStateMachine := func(t *testing.T) *StateMachine {
@@ -266,7 +265,7 @@ func TestMSMZeroBlockPrevIsLastNonSimplexInnerBlockDigest(t *testing.T) {
 	t.Run("built zero block points to the inner digest", func(t *testing.T) {
 		sm := newZeroBlockStateMachine(t)
 
-		block, err := sm.BuildBlock(context.Background(), wire.ProtocolMetadata{
+		block, err := sm.BuildBlock(context.Background(), common.ProtocolMetadata{
 			Round: 0,
 			Seq:   43,
 			Epoch: 43,
@@ -284,7 +283,7 @@ func TestMSMZeroBlockPrevIsLastNonSimplexInnerBlockDigest(t *testing.T) {
 	t.Run("zero block not pointing to the inner digest is rejected", func(t *testing.T) {
 		sm := newZeroBlockStateMachine(t)
 
-		block, err := sm.BuildBlock(context.Background(), wire.ProtocolMetadata{
+		block, err := sm.BuildBlock(context.Background(), common.ProtocolMetadata{
 			Round: 0,
 			Seq:   43,
 			Epoch: 43,
@@ -303,7 +302,7 @@ func TestMSMBuildBlockRejectsZeroSeq(t *testing.T) {
 	// Seq 0 is reserved for the genesis block, which should never be built.
 	sm, _ := newStateMachine(t)
 
-	block, err := sm.BuildBlock(context.Background(), wire.ProtocolMetadata{Seq: 0}, emptyBlacklist)
+	block, err := sm.BuildBlock(context.Background(), common.ProtocolMetadata{Seq: 0}, emptyBlacklist)
 	require.ErrorIs(t, err, errInvalidProtocolMetadataSeq)
 	require.Nil(t, block)
 }
@@ -394,7 +393,7 @@ func TestMSMNormalOp(t *testing.T) {
 		{
 			name: "non-empty PrevSealingBlockHash",
 			mutateBlock: func(block *StateMachineBlock) {
-				block.Metadata.SimplexEpochInfo.PrevSealingBlockHash = wire.Digest{1, 2, 3}
+				block.Metadata.SimplexEpochInfo.PrevSealingBlockHash = common.Digest{1, 2, 3}
 			},
 			err: errBlockDigestMismatch,
 		},
@@ -781,7 +780,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 
 			// ----- Step 1: Build zero epoch block (first simplex block) -----
 			tc.blockBuilder.Block = nextBlock(1)
-			md := wire.ProtocolMetadata{
+			md := common.ProtocolMetadata{
 				Seq:   baseSeq + 1,
 				Round: 0,
 				Epoch: testCase.epochNum,
@@ -820,7 +819,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 			// ----- Step 2: Build a normal block (no validator set change) -----
 			currentTime = startTime.Add(2 * time.Millisecond)
 			tc.blockBuilder.Block = nextBlock(2)
-			md = wire.ProtocolMetadata{Seq: baseSeq + 2, Round: 1, Epoch: testCase.epochNum, Prev: block1.Digest()}
+			md = common.ProtocolMetadata{Seq: baseSeq + 2, Round: 1, Epoch: testCase.epochNum, Prev: block1.Digest()}
 			block2, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
 			require.NoError(t, err)
 			require.Equal(t, &StateMachineBlock{
@@ -849,7 +848,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 			// epochStart + 1s and transitions ICM to epoch 2.
 			currentTime = startTime.Add(time.Second + 3*time.Millisecond)
 			tc.blockBuilder.Block = nextBlock(3)
-			md = wire.ProtocolMetadata{Seq: baseSeq + 3, Round: 2, Epoch: testCase.epochNum, Prev: block2.Digest()}
+			md = common.ProtocolMetadata{Seq: baseSeq + 3, Round: 2, Epoch: testCase.epochNum, Prev: block2.Digest()}
 			block3, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
 			require.NoError(t, err)
 			require.Equal(t, &StateMachineBlock{
@@ -889,7 +888,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 
 			currentTime = startTime.Add(time.Second + 4*time.Millisecond)
 			tc.blockBuilder.Block = nextBlock(4)
-			md = wire.ProtocolMetadata{Seq: baseSeq + 4, Round: 3, Epoch: testCase.epochNum, Prev: block3.Digest()}
+			md = common.ProtocolMetadata{Seq: baseSeq + 4, Round: 3, Epoch: testCase.epochNum, Prev: block3.Digest()}
 			block4, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
 			require.NoError(t, err)
 			require.Equal(t, &StateMachineBlock{
@@ -930,7 +929,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 
 			currentTime = startTime.Add(time.Second + 5*time.Millisecond)
 			tc.blockBuilder.Block = nextBlock(5)
-			md = wire.ProtocolMetadata{Seq: baseSeq + 5, Round: 4, Epoch: testCase.epochNum, Prev: block4.Digest()}
+			md = common.ProtocolMetadata{Seq: baseSeq + 5, Round: 4, Epoch: testCase.epochNum, Prev: block4.Digest()}
 			block5, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
 			require.NoError(t, err)
 			require.Equal(t, &StateMachineBlock{
@@ -971,7 +970,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 
 			currentTime = startTime.Add(time.Second + 6*time.Millisecond)
 			tc.blockBuilder.Block = nextBlock(6)
-			md = wire.ProtocolMetadata{Seq: baseSeq + 6, Round: 5, Epoch: testCase.epochNum, Prev: block5.Digest()}
+			md = common.ProtocolMetadata{Seq: baseSeq + 6, Round: 5, Epoch: testCase.epochNum, Prev: block5.Digest()}
 			block6, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
 			require.NoError(t, err)
 			require.Equal(t, &StateMachineBlock{
@@ -1035,7 +1034,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 					subTestCase.setup()
 
 					tc.blockBuilder.Block = nextBlock(7)
-					md = wire.ProtocolMetadata{Seq: baseSeq + 7, Round: 6, Epoch: testCase.epochNum, Prev: block6.Digest()}
+					md = common.ProtocolMetadata{Seq: baseSeq + 7, Round: 6, Epoch: testCase.epochNum, Prev: block6.Digest()}
 
 					// If the sealing block isn't finalized yet, we expect to build a Telock.
 					// However, despite the fact that the block builder is willing to build a new block,
@@ -1136,7 +1135,7 @@ func TestIdentifyCurrentState(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			md := StateMachineMetadata{
-				SimplexProtocolMetadata: wire.ProtocolMetadata{Epoch: tc.epoch},
+				SimplexProtocolMetadata: common.ProtocolMetadata{Epoch: tc.epoch},
 				SimplexEpochInfo:        tc.input,
 			}
 			require.Equal(t, tc.expected, md.NextState())
@@ -1202,7 +1201,7 @@ func TestVerifyNextPChainRefHeightNormal(t *testing.T) {
 	setB := NodePKMappings{{PubKey: []byte{2}, Weight: 1}}
 
 	prevMD := StateMachineMetadata{
-		SimplexProtocolMetadata: wire.ProtocolMetadata{Epoch: sealingBlockSeq},
+		SimplexProtocolMetadata: common.ProtocolMetadata{Epoch: sealingBlockSeq},
 		SimplexEpochInfo: SimplexEpochInfo{
 			PChainReferenceHeight: prevPChainRefHeight,
 		},
@@ -1223,7 +1222,7 @@ func TestVerifyNextPChainRefHeightNormal(t *testing.T) {
 				BlockValidationDescriptor: &BlockValidationDescriptor{
 					AggregatedMembership: AggregatedMembership{Members: setA},
 				},
-				PrevSealingBlockHash: wire.Digest{0xaa},
+				PrevSealingBlockHash: common.Digest{0xaa},
 			},
 		}}}
 		if finalized {
@@ -1344,7 +1343,7 @@ func TestVerifyDoesNotInitializeApprovalStore(t *testing.T) {
 		return set.BitsFromBytes(collecting.Metadata.SimplexEpochInfo.NextEpochApprovals.NodeIDs)
 	}
 
-	var auxInfoDigest wire.Digest
+	var auxInfoDigest common.Digest
 	approval := &common.ValidatorSetApproval{
 		NodeID:        common.NodeID{ShortID: [20]byte{3}},
 		PChainHeight:  newPChainHeight,
@@ -1577,18 +1576,18 @@ func TestSanitizeApprovals(t *testing.T) {
 			{NodeID: node1, PChainHeight: 200},
 		}
 		oldApproving := set.BitsFromBytes(nil)
-		result := sanitizeApprovals(approvals, 100, wire.Digest{}, nodeID2Index, oldApproving, logger)
+		result := sanitizeApprovals(approvals, 100, common.Digest{}, nodeID2Index, oldApproving, logger)
 		require.Len(t, result, 1)
 		require.Equal(t, node0, result[0].NodeID)
 	})
 
 	t.Run("filters by aux info digest", func(t *testing.T) {
 		approvals := ValidatorSetApprovals{
-			{NodeID: node0, PChainHeight: 100, AuxInfoDigest: wire.Digest{0xAA}},
-			{NodeID: node1, PChainHeight: 100, AuxInfoDigest: wire.Digest{0xBB}},
+			{NodeID: node0, PChainHeight: 100, AuxInfoDigest: common.Digest{0xAA}},
+			{NodeID: node1, PChainHeight: 100, AuxInfoDigest: common.Digest{0xBB}},
 		}
 		oldApproving := set.BitsFromBytes(nil)
-		result := sanitizeApprovals(approvals, 100, wire.Digest{0xAA}, nodeID2Index, oldApproving, logger)
+		result := sanitizeApprovals(approvals, 100, common.Digest{0xAA}, nodeID2Index, oldApproving, logger)
 		require.Len(t, result, 1)
 		require.Equal(t, node0, result[0].NodeID)
 	})
@@ -1599,7 +1598,7 @@ func TestSanitizeApprovals(t *testing.T) {
 			{NodeID: node1, PChainHeight: 100},
 		}
 		oldApproving := set.BitsFromBytes([]byte{1})
-		result := sanitizeApprovals(approvals, 100, wire.Digest{}, nodeID2Index, oldApproving, logger)
+		result := sanitizeApprovals(approvals, 100, common.Digest{}, nodeID2Index, oldApproving, logger)
 		require.Len(t, result, 1)
 		require.Equal(t, node1, result[0].NodeID)
 	})
@@ -1610,7 +1609,7 @@ func TestSanitizeApprovals(t *testing.T) {
 			{NodeID: node2, PChainHeight: 100},
 		}
 		oldApproving := set.BitsFromBytes(nil)
-		result := sanitizeApprovals(approvals, 100, wire.Digest{}, nodeID2Index, oldApproving, logger)
+		result := sanitizeApprovals(approvals, 100, common.Digest{}, nodeID2Index, oldApproving, logger)
 		require.Len(t, result, 1)
 		require.Equal(t, node2, result[0].NodeID)
 	})
@@ -1621,7 +1620,7 @@ func TestSanitizeApprovals(t *testing.T) {
 			{NodeID: node0, PChainHeight: 100},
 		}
 		oldApproving := set.BitsFromBytes(nil)
-		result := sanitizeApprovals(approvals, 100, wire.Digest{}, nodeID2Index, oldApproving, logger)
+		result := sanitizeApprovals(approvals, 100, common.Digest{}, nodeID2Index, oldApproving, logger)
 		require.Len(t, result, 1)
 	})
 }
@@ -1789,7 +1788,7 @@ func TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds(t *testing.T
 		InnerBlock: &testutil.InnerBlock{TS: time.Now(), BlockHeight: 1, Content: []byte{0xAA}},
 		Metadata: StateMachineMetadata{
 			PChainHeight: 200,
-			SimplexProtocolMetadata: wire.ProtocolMetadata{
+			SimplexProtocolMetadata: common.ProtocolMetadata{
 				Seq: parentSeq, Round: 5, Epoch: 1,
 			},
 			SimplexEpochInfo: SimplexEpochInfo{
@@ -1803,7 +1802,7 @@ func TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds(t *testing.T
 
 	// ----- Round 1: first collecting-approvals block -----
 	tc.blockBuilder.Block = &testutil.InnerBlock{TS: time.Now(), BlockHeight: 2, Content: []byte{0x01}}
-	md1 := wire.ProtocolMetadata{Seq: parentSeq + 1, Round: 6, Epoch: 1, Prev: parent.Digest()}
+	md1 := common.ProtocolMetadata{Seq: parentSeq + 1, Round: 6, Epoch: 1, Prev: parent.Digest()}
 	block1, err := sm.BuildBlock(context.Background(), md1, emptyBlacklist)
 	require.NoError(t, err)
 	require.NotNil(t, block1.Metadata.SimplexEpochInfo.NextEpochApprovals,
@@ -1819,7 +1818,7 @@ func TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds(t *testing.T
 
 	// ----- Round 2: another collecting-approvals block, still no peer approvals -----
 	tc.blockBuilder.Block = &testutil.InnerBlock{TS: time.Now(), BlockHeight: 3, Content: []byte{0x02}}
-	md2 := wire.ProtocolMetadata{Seq: md1.Seq + 1, Round: 7, Epoch: 1, Prev: block1.Digest()}
+	md2 := common.ProtocolMetadata{Seq: md1.Seq + 1, Round: 7, Epoch: 1, Prev: block1.Digest()}
 	block2, err := sm.BuildBlock(context.Background(), md2, emptyBlacklist)
 	require.NoError(t, err)
 	require.NotNil(t, block2.Metadata.SimplexEpochInfo.NextEpochApprovals)
@@ -1860,7 +1859,7 @@ func TestVerifyCollectingApprovalsNotReady(t *testing.T) {
 			InnerBlock: &testutil.InnerBlock{TS: time.Now(), BlockHeight: 1, Content: []byte{0xAA}},
 			Metadata: StateMachineMetadata{
 				PChainHeight: nextPChainRefHeight,
-				SimplexProtocolMetadata: wire.ProtocolMetadata{
+				SimplexProtocolMetadata: common.ProtocolMetadata{
 					Seq: parentSeq, Round: 5, Epoch: 1,
 				},
 				SimplexEpochInfo: SimplexEpochInfo{
@@ -1877,7 +1876,7 @@ func TestVerifyCollectingApprovalsNotReady(t *testing.T) {
 
 	build := func(t *testing.T, sm *StateMachine, tc *testConfig, parent StateMachineBlock) *StateMachineBlock {
 		tc.blockBuilder.Block = &testutil.InnerBlock{TS: time.Now(), BlockHeight: 2, Content: []byte{0x01}}
-		md := wire.ProtocolMetadata{Seq: parentSeq + 1, Round: 6, Epoch: 1, Prev: parent.Digest()}
+		md := common.ProtocolMetadata{Seq: parentSeq + 1, Round: 6, Epoch: 1, Prev: parent.Digest()}
 		block, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
 		require.NoError(t, err)
 		return block
@@ -1964,7 +1963,7 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 		InnerBlock: &testutil.InnerBlock{TS: time.Now(), BlockHeight: 1, Content: []byte{0xAA}},
 		Metadata: StateMachineMetadata{
 			PChainHeight: nextPChainRefHeight,
-			SimplexProtocolMetadata: wire.ProtocolMetadata{
+			SimplexProtocolMetadata: common.ProtocolMetadata{
 				Seq: parentSeq, Round: 5, Epoch: 1,
 			},
 			SimplexEpochInfo: SimplexEpochInfo{
@@ -1981,7 +1980,7 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 	// as a parent (and as a back-pointer target for the aux info history), and verifies it.
 	buildAndVerify := func(seq uint64, prev StateMachineBlock) *StateMachineBlock {
 		tc.blockBuilder.Block = &testutil.InnerBlock{TS: time.Now(), BlockHeight: seq, Content: []byte{byte(seq)}}
-		md := wire.ProtocolMetadata{Seq: seq, Round: seq, Epoch: 1, Prev: prev.Digest()}
+		md := common.ProtocolMetadata{Seq: seq, Round: seq, Epoch: 1, Prev: prev.Digest()}
 		block, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
 		require.NoError(t, err)
 		require.NoError(t, sm.VerifyBlock(context.Background(), block))
@@ -2000,7 +1999,7 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 	auxVersionId := auxiliaryApp.DefaultVersionID()
 	firstAuxInfoBytes, err := auxiliaryApp.Generate(auxVersionId, validators, [][]byte{})
 	require.NoError(t, err)
-	firstAuxInfo := wire.AuxiliaryInfo{
+	firstAuxInfo := common.AuxiliaryInfo{
 		Version: auxVersionId,
 		Data:    firstAuxInfoBytes,
 	}
@@ -2008,7 +2007,7 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 
 	// block1: history empty, not final -> generates vote1, collects no approvals.
 	block1 := buildAndVerify(parentSeq+1, parent)
-	requireAuxInfo(&AuxiliaryInfoBatch{data: []wire.AuxiliaryInfo{firstAuxInfo}}, block1.Metadata.AuxiliaryInfoBatch)
+	requireAuxInfo(&AuxiliaryInfoBatch{data: []common.AuxiliaryInfo{firstAuxInfo}}, block1.Metadata.AuxiliaryInfoBatch)
 	require.Empty(t, approvals(block1).NodeIDs)
 
 	// we get another auxiliary info sent
@@ -2016,7 +2015,7 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 	require.NoError(t, err)
 	secondAuxInfoBytes, err := auxiliaryApp.Generate(auxVersionId, validators, auxInfoHistory.Data)
 	require.NoError(t, err)
-	secondAuxInfo := wire.AuxiliaryInfo{
+	secondAuxInfo := common.AuxiliaryInfo{
 		Version: auxVersionId,
 		Data:    secondAuxInfoBytes,
 	}
@@ -2024,7 +2023,7 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 
 	// block2: history [vote1], still not final -> generates vote2, collects no approvals.
 	block2 := buildAndVerify(parentSeq+2, *block1)
-	requireAuxInfo(&AuxiliaryInfoBatch{data: []wire.AuxiliaryInfo{secondAuxInfo}, PrevAuxInfoSeq: parentSeq + 1}, block2.Metadata.AuxiliaryInfoBatch)
+	requireAuxInfo(&AuxiliaryInfoBatch{data: []common.AuxiliaryInfo{secondAuxInfo}, PrevAuxInfoSeq: parentSeq + 1}, block2.Metadata.AuxiliaryInfoBatch)
 	require.Empty(t, approvals(block2).NodeIDs)
 
 	block3 := buildAndVerify(parentSeq+3, *block2)
@@ -2079,7 +2078,7 @@ func TestVerifyCollectingApprovalsRejectsIllegalAuxInfoBatch(t *testing.T) {
 		InnerBlock: &testutil.InnerBlock{TS: time.Now(), BlockHeight: 1, Content: []byte{0xAA}},
 		Metadata: StateMachineMetadata{
 			PChainHeight: nextPChainRefHeight,
-			SimplexProtocolMetadata: wire.ProtocolMetadata{
+			SimplexProtocolMetadata: common.ProtocolMetadata{
 				Seq: parentSeq, Round: 5, Epoch: 1,
 			},
 			SimplexEpochInfo: SimplexEpochInfo{
@@ -2092,18 +2091,18 @@ func TestVerifyCollectingApprovalsRejectsIllegalAuxInfoBatch(t *testing.T) {
 	tc.blockStore[parentSeq] = &outerBlock{block: parent}
 	require.NoError(t, sm.OnBlockIndex(parent))
 
-	vote := wire.AuxiliaryInfo{Version: 1, Data: []byte("vote-1")}
+	vote := common.AuxiliaryInfo{Version: 1, Data: []byte("vote-1")}
 	sm.HandleAuxiliaryInfo(vote, validators[1].NodeID.ToNodeID())
 
 	tc.blockBuilder.Block = &testutil.InnerBlock{TS: time.Now(), BlockHeight: 2, Content: []byte{0x01}}
-	md := wire.ProtocolMetadata{Seq: parentSeq + 1, Round: 6, Epoch: 1, Prev: parent.Digest()}
+	md := common.ProtocolMetadata{Seq: parentSeq + 1, Round: 6, Epoch: 1, Prev: parent.Digest()}
 	block, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
 	require.NoError(t, err)
-	wantBatch := &AuxiliaryInfoBatch{data: []wire.AuxiliaryInfo{vote}}
+	wantBatch := &AuxiliaryInfoBatch{data: []common.AuxiliaryInfo{vote}}
 	require.True(t, wantBatch.Equal(block.Metadata.AuxiliaryInfoBatch))
 
 	// A malicious proposer includes the same vote twice.
-	block.Metadata.AuxiliaryInfoBatch = &AuxiliaryInfoBatch{data: []wire.AuxiliaryInfo{vote, vote}}
+	block.Metadata.AuxiliaryInfoBatch = &AuxiliaryInfoBatch{data: []common.AuxiliaryInfo{vote, vote}}
 
 	err = sm.VerifyBlock(context.Background(), block)
 	require.ErrorIs(t, err, errAuxInfoIllegalAppend)
@@ -2162,7 +2161,7 @@ func TestCollectingApprovalsAuxInfoVersionIDIsBackwardCompatible(t *testing.T) {
 		InnerBlock: &testutil.InnerBlock{TS: time.Now(), BlockHeight: 1, Content: []byte{0xAA}},
 		Metadata: StateMachineMetadata{
 			PChainHeight: nextPChainRefHeight,
-			SimplexProtocolMetadata: wire.ProtocolMetadata{
+			SimplexProtocolMetadata: common.ProtocolMetadata{
 				Seq: parentSeq, Round: 5, Epoch: 1,
 			},
 			SimplexEpochInfo: SimplexEpochInfo{
@@ -2180,7 +2179,7 @@ func TestCollectingApprovalsAuxInfoVersionIDIsBackwardCompatible(t *testing.T) {
 	// can serve as the next parent (and as a back-pointer target for the aux info history).
 	buildAndVerify := func(seq uint64, prev StateMachineBlock) *StateMachineBlock {
 		tc.blockBuilder.Block = &testutil.InnerBlock{TS: time.Now(), BlockHeight: seq, Content: []byte{byte(seq)}}
-		md := wire.ProtocolMetadata{Seq: seq, Round: seq, Epoch: 1, Prev: prev.Digest()}
+		md := common.ProtocolMetadata{Seq: seq, Round: seq, Epoch: 1, Prev: prev.Digest()}
 		block, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
 		require.NoError(t, err)
 		require.NoError(t, sm.VerifyBlock(context.Background(), block))
@@ -2193,7 +2192,7 @@ func TestCollectingApprovalsAuxInfoVersionIDIsBackwardCompatible(t *testing.T) {
 	receiveAuxVote := func(from common.NodeID) {
 		data, err := app.Generate(app.expectedVersionID, validators, nil)
 		require.NoError(t, err)
-		sm.HandleAuxiliaryInfo(wire.AuxiliaryInfo{Version: app.expectedVersionID, Data: data}, from)
+		sm.HandleAuxiliaryInfo(common.AuxiliaryInfo{Version: app.expectedVersionID, Data: data}, from)
 	}
 
 	// block1: default is still 1 and the history is empty, so the received vote (VersionID 1) sets
@@ -2201,18 +2200,18 @@ func TestCollectingApprovalsAuxInfoVersionIDIsBackwardCompatible(t *testing.T) {
 	// the default to 2; every later build/verify must keep reading 1 back from the chain.
 	receiveAuxVote(validators[0].NodeID.ToNodeID())
 	block1 := buildAndVerify(parentSeq+1, parent)
-	require.Equal(t, wire.VersionID(1), block1.Metadata.AuxiliaryInfoBatch.data[0].Version)
+	require.Equal(t, common.VersionID(1), block1.Metadata.AuxiliaryInfoBatch.data[0].Version)
 	app.defaultVersionID = 2
 
 	// block2, block3: the default is now 2, but each block's build and verify still read VersionID 1
 	// back from the chain and ignore the changed default.
 	receiveAuxVote(validators[1].NodeID.ToNodeID())
 	block2 := buildAndVerify(parentSeq+2, *block1)
-	require.Equal(t, wire.VersionID(1), block2.Metadata.AuxiliaryInfoBatch.data[0].Version)
+	require.Equal(t, common.VersionID(1), block2.Metadata.AuxiliaryInfoBatch.data[0].Version)
 
 	receiveAuxVote(validators[2].NodeID.ToNodeID())
 	block3 := buildAndVerify(parentSeq+3, *block2)
-	require.Equal(t, wire.VersionID(1), block3.Metadata.AuxiliaryInfoBatch.data[0].Version)
+	require.Equal(t, common.VersionID(1), block3.Metadata.AuxiliaryInfoBatch.data[0].Version)
 }
 
 func TestCollectingApprovalsIncludesMultipleAuxInfoMessages(t *testing.T) {
@@ -2244,7 +2243,7 @@ func TestCollectingApprovalsIncludesMultipleAuxInfoMessages(t *testing.T) {
 		InnerBlock: &testutil.InnerBlock{TS: time.Now(), BlockHeight: 1, Content: []byte{0xAA}},
 		Metadata: StateMachineMetadata{
 			PChainHeight: nextPChainRefHeight,
-			SimplexProtocolMetadata: wire.ProtocolMetadata{
+			SimplexProtocolMetadata: common.ProtocolMetadata{
 				Seq: parentSeq, Round: 5, Epoch: 1,
 			},
 			SimplexEpochInfo: SimplexEpochInfo{
@@ -2265,11 +2264,11 @@ func TestCollectingApprovalsIncludesMultipleAuxInfoMessages(t *testing.T) {
 	buildWithAuxMessages := func(seq uint64, prev StateMachineBlock, payloads [][]byte) *StateMachineBlock {
 		require.Len(t, payloads, len(validators))
 		for i, payload := range payloads {
-			sm.HandleAuxiliaryInfo(wire.AuxiliaryInfo{Version: version, Data: payload}, validators[i].NodeID.ToNodeID())
+			sm.HandleAuxiliaryInfo(common.AuxiliaryInfo{Version: version, Data: payload}, validators[i].NodeID.ToNodeID())
 		}
 
 		tc.blockBuilder.Block = &testutil.InnerBlock{TS: time.Now(), BlockHeight: seq, Content: []byte{byte(seq)}}
-		md := wire.ProtocolMetadata{Seq: seq, Round: seq, Epoch: 1, Prev: prev.Digest()}
+		md := common.ProtocolMetadata{Seq: seq, Round: seq, Epoch: 1, Prev: prev.Digest()}
 		block, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
 		require.NoError(t, err)
 		require.NoError(t, sm.VerifyBlock(context.Background(), block))
@@ -2332,13 +2331,13 @@ func TestMSMWaitForPendingBlock(t *testing.T) {
 		collecting = SimplexEpochInfo{PChainReferenceHeight: 100, NextPChainReferenceHeight: 200}
 		telock     = SimplexEpochInfo{PChainReferenceHeight: 100, NextPChainReferenceHeight: 200, SealingBlockSeq: 5}
 		sealing    = SimplexEpochInfo{PChainReferenceHeight: 100, NextPChainReferenceHeight: 200,
-			BlockValidationDescriptor: &BlockValidationDescriptor{AggregatedMembership: AggregatedMembership{Members: defaultSet}}, PrevSealingBlockHash: wire.Digest{0xaa}}
+			BlockValidationDescriptor: &BlockValidationDescriptor{AggregatedMembership: AggregatedMembership{Members: defaultSet}}, PrevSealingBlockHash: common.Digest{0xaa}}
 	)
 
 	// Every parent below belongs to epoch 1.
 	block := func(sei SimplexEpochInfo, finalized bool) *outerBlock {
 		ob := &outerBlock{block: StateMachineBlock{Metadata: StateMachineMetadata{
-			SimplexProtocolMetadata: wire.ProtocolMetadata{Epoch: 1},
+			SimplexProtocolMetadata: common.ProtocolMetadata{Epoch: 1},
 			SimplexEpochInfo:        sei,
 		}}}
 		if finalized {
@@ -2352,7 +2351,7 @@ func TestMSMWaitForPendingBlock(t *testing.T) {
 		return &outerBlock{
 			finalization: &common.Finalization{},
 			block: StateMachineBlock{Metadata: StateMachineMetadata{
-				SimplexProtocolMetadata: wire.ProtocolMetadata{Epoch: 1},
+				SimplexProtocolMetadata: common.ProtocolMetadata{Epoch: 1},
 				SimplexEpochInfo: SimplexEpochInfo{
 					BlockValidationDescriptor: &BlockValidationDescriptor{AggregatedMembership: AggregatedMembership{Members: set}},
 				},
@@ -2486,7 +2485,7 @@ func TestMSMWaitForPendingBlock(t *testing.T) {
 				cfg.blockStore[seq] = blk
 			}
 
-			md := wire.ProtocolMetadata{Seq: tt.seq}
+			md := common.ProtocolMetadata{Seq: tt.seq}
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -2525,7 +2524,7 @@ func TestMSMWaitForPendingBlock(t *testing.T) {
 // buildFirstSimplexBlock builds and stores the first simplex ("zero") block on top of
 // genesis, so that a follow-up normal-op block can be built on it.
 func buildFirstSimplexBlock(t *testing.T, sm *StateMachine, tc *testConfig) *StateMachineBlock {
-	md := wire.ProtocolMetadata{Round: 1, Seq: 1, Epoch: 1, Prev: genesisBlock.Digest()}
+	md := common.ProtocolMetadata{Round: 1, Seq: 1, Epoch: 1, Prev: genesisBlock.Digest()}
 	block, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
 	require.NoError(t, err)
 	require.NotNil(t, block)
@@ -2561,7 +2560,7 @@ func TestMSMBuildBlockBuildsEmptyBlockWhenBlockBuildingCancelled(t *testing.T) {
 		sm, tc := newStateMachine(t)
 		block1 := buildFirstSimplexBlock(t, sm, tc)
 
-		md := wire.ProtocolMetadata{Round: 2, Seq: 2, Epoch: 1, Prev: block1.Digest()}
+		md := common.ProtocolMetadata{Round: 2, Seq: 2, Epoch: 1, Prev: block1.Digest()}
 		ctx, cancel := context.WithCancelCause(context.Background())
 		cancel(common.ErrShouldBuildEmptyBlock)
 
@@ -2579,7 +2578,7 @@ func TestMSMBuildBlockBuildsEmptyBlockWhenBlockBuildingCancelled(t *testing.T) {
 		sm, tc := newStateMachine(t)
 		block1 := buildFirstSimplexBlock(t, sm, tc)
 
-		md := wire.ProtocolMetadata{Round: 2, Seq: 2, Epoch: 1, Prev: block1.Digest()}
+		md := common.ProtocolMetadata{Round: 2, Seq: 2, Epoch: 1, Prev: block1.Digest()}
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
@@ -2609,7 +2608,7 @@ func TestMSMBuildBlockBuildsEmptyBlockWhenInnerBlockBuildingCancelled(t *testing
 			err:         errVMBuildFailed,
 		}
 
-		md := wire.ProtocolMetadata{Round: 2, Seq: 2, Epoch: 1, Prev: block1.Digest()}
+		md := common.ProtocolMetadata{Round: 2, Seq: 2, Epoch: 1, Prev: block1.Digest()}
 		block, err := sm.BuildBlock(ctx, md, emptyBlacklist)
 		require.NoError(t, err)
 		require.NotNil(t, block)
@@ -2625,7 +2624,7 @@ func TestMSMBuildBlockBuildsEmptyBlockWhenInnerBlockBuildingCancelled(t *testing
 
 		sm.BlockBuilder = &emptyBlockRequestingBuilder{err: errVMBuildFailed}
 
-		md := wire.ProtocolMetadata{Round: 2, Seq: 2, Epoch: 1, Prev: block1.Digest()}
+		md := common.ProtocolMetadata{Round: 2, Seq: 2, Epoch: 1, Prev: block1.Digest()}
 		block, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
 		require.ErrorIs(t, err, errVMBuildFailed)
 		require.Nil(t, block)
@@ -2655,8 +2654,8 @@ func TestGetCurrentValidatorSet(t *testing.T) {
 		return &outerBlock{
 			finalization: finalization,
 			block: StateMachineBlock{Metadata: StateMachineMetadata{
-				SimplexProtocolMetadata: wire.ProtocolMetadata{Seq: seq},
-				SimplexEpochInfo:        SimplexEpochInfo{PrevSealingBlockHash: wire.Digest{1}, BlockValidationDescriptor: bvd},
+				SimplexProtocolMetadata: common.ProtocolMetadata{Seq: seq},
+				SimplexEpochInfo:        SimplexEpochInfo{PrevSealingBlockHash: common.Digest{1}, BlockValidationDescriptor: bvd},
 			}},
 		}
 	}
@@ -2666,7 +2665,7 @@ func TestGetCurrentValidatorSet(t *testing.T) {
 		return &outerBlock{
 			finalization: finalized,
 			block: StateMachineBlock{Metadata: StateMachineMetadata{
-				SimplexProtocolMetadata: wire.ProtocolMetadata{Seq: seq, Epoch: epoch},
+				SimplexProtocolMetadata: common.ProtocolMetadata{Seq: seq, Epoch: epoch},
 			}},
 		}
 	}
@@ -2737,7 +2736,7 @@ func TestGetCurrentValidatorSet(t *testing.T) {
 		{
 			name:        "sealing block as parent is rejected",
 			epoch:       1,
-			parent:      SimplexEpochInfo{PrevSealingBlockHash: wire.Digest{1}, BlockValidationDescriptor: descriptor(validators)},
+			parent:      SimplexEpochInfo{PrevSealingBlockHash: common.Digest{1}, BlockValidationDescriptor: descriptor(validators)},
 			blocks:      blockStore{1: zeroBlock(descriptor(validators), finalized)},
 			expectedErr: "did not expect block 20 to be a sealing block or a Telock",
 		},
@@ -2751,7 +2750,7 @@ func TestGetCurrentValidatorSet(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			parent := &StateMachineBlock{Metadata: StateMachineMetadata{
-				SimplexProtocolMetadata: wire.ProtocolMetadata{Seq: 20, Epoch: testCase.epoch},
+				SimplexProtocolMetadata: common.ProtocolMetadata{Seq: 20, Epoch: testCase.epoch},
 				SimplexEpochInfo:        testCase.parent,
 			}}
 

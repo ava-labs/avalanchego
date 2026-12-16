@@ -10,7 +10,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/stretchr/testify/require"
 )
@@ -30,9 +29,9 @@ func (b *sealingTestBlock) Verify(_ context.Context, _ ...common.VerifyOptions) 
 	return b, nil
 }
 
-func newSealingTestBlock(seq, epoch uint64, prev wire.Digest, sealingInfo *common.SealingBlockInfo) *sealingTestBlock {
+func newSealingTestBlock(seq, epoch uint64, prev common.Digest, sealingInfo *common.SealingBlockInfo) *sealingTestBlock {
 	return &sealingTestBlock{
-		TestBlock: testutil.NewTestBlock(wire.ProtocolMetadata{
+		TestBlock: testutil.NewTestBlock(common.ProtocolMetadata{
 			Seq:   seq,
 			Round: seq,
 			Epoch: epoch,
@@ -128,7 +127,7 @@ func TestNewEpochs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			storage := testutil.NewInMemStorage()
 			for _, b := range tt.blocks {
-				block := newSealingTestBlock(b.seq, b.epoch, wire.Digest{}, b.sealingInfo)
+				block := newSealingTestBlock(b.seq, b.epoch, common.Digest{}, b.sealingInfo)
 				require.NoError(t, storage.Index(context.Background(), block, common.Finalization{}))
 			}
 
@@ -248,7 +247,7 @@ func newSealingQuorumRound(epoch uint64, numValidators int) *common.QuorumRound 
 	}
 
 	return &common.QuorumRound{
-		Block: newSealingTestBlock(1, epoch, wire.Digest{}, &common.SealingBlockInfo{
+		Block: newSealingTestBlock(1, epoch, common.Digest{}, &common.SealingBlockInfo{
 			ValidatorSet: validatorSet,
 		}),
 	}
@@ -304,8 +303,8 @@ func TestCollectedSealingBlockInfoOneResponsePerValidator(t *testing.T) {
 		return validators
 	}, countSignatureAggregatorCreator)
 
-	seq5 := newSealingTestBlock(5, 1, wire.Digest{}, info).BlockHeader()
-	seq6 := newSealingTestBlock(6, 1, wire.Digest{}, info).BlockHeader()
+	seq5 := newSealingTestBlock(5, 1, common.Digest{}, info).BlockHeader()
+	seq6 := newSealingTestBlock(6, 1, common.Digest{}, info).BlockHeader()
 
 	// threshold is 2, one validator sending distinct sequences never reaches it
 	require.False(t, e.maybeObserveThresholdResponses(info, seq6, validators[0].Id))
@@ -346,13 +345,13 @@ func weightedNodes(weights ...uint64) common.Nodes {
 
 func TestCollectedSealingBlockInfoWeightedByStake(t *testing.T) {
 	info := &common.SealingBlockInfo{}
-	sealingBlock := newSealingTestBlock(5, 1, wire.Digest{1}, info).BlockHeader()
-	otherSealingBlock := newSealingTestBlock(5, 1, wire.Digest{2}, info).BlockHeader()
+	sealingBlock := newSealingTestBlock(5, 1, common.Digest{1}, info).BlockHeader()
+	otherSealingBlock := newSealingTestBlock(5, 1, common.Digest{2}, info).BlockHeader()
 	require.NotEqual(t, sealingBlock.Digest, otherSealingBlock.Digest)
 
 	type report struct {
 		from     byte
-		header   wire.BlockHeader
+		header   common.BlockHeader
 		accepted bool
 	}
 
@@ -415,7 +414,7 @@ func TestCollectedSealingBlockInfoWeightedByStake(t *testing.T) {
 // its sender has in the latest validator set, not the stake it had when the response arrived.
 func TestCollectedSealingBlockInfoUsesLatestStake(t *testing.T) {
 	info := &common.SealingBlockInfo{}
-	bh := newSealingTestBlock(5, 1, wire.Digest{}, info).BlockHeader()
+	bh := newSealingTestBlock(5, 1, common.Digest{}, info).BlockHeader()
 
 	latest := weightedNodes(100, 100, 100, 100)
 	e := newEpochReplicator(testutil.MakeLogger(t, 1), func() common.Nodes {

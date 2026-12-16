@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -29,7 +28,7 @@ func TestBlockVerificationScheduler(t *testing.T) {
 		wg := sync.WaitGroup{}
 		wg.Add(1)
 
-		task := func() wire.Digest {
+		task := func() Digest {
 			defer wg.Done()
 			return makeDigest(t)
 		}
@@ -46,7 +45,7 @@ func TestBlockVerificationScheduler(t *testing.T) {
 		prev := makeDigest(t)
 		done := make(chan struct{}, 1)
 
-		task := func() wire.Digest {
+		task := func() Digest {
 			done <- struct{}{}
 			return makeDigest(t)
 		}
@@ -66,7 +65,7 @@ func TestBlockVerificationScheduler(t *testing.T) {
 		defer bvs.Close()
 
 		done := make(chan struct{}, 1)
-		task := func() wire.Digest {
+		task := func() Digest {
 			done <- struct{}{}
 			return makeDigest(t)
 		}
@@ -89,7 +88,7 @@ func TestBlockVerificationScheduler(t *testing.T) {
 
 		prev := makeDigest(t)
 		done := make(chan struct{}, 1)
-		task := func() wire.Digest {
+		task := func() Digest {
 			done <- struct{}{}
 			return makeDigest(t)
 		}
@@ -114,7 +113,7 @@ func TestBlockVerificationScheduler(t *testing.T) {
 
 		prev := makeDigest(t)
 		done := make(chan struct{}, 1)
-		task := func() wire.Digest {
+		task := func() Digest {
 			done <- struct{}{}
 			return makeDigest(t)
 		}
@@ -140,14 +139,14 @@ func TestBlockVerificationScheduler(t *testing.T) {
 		// Task A produces digest 'Aout'
 		Aout := makeDigest(t)
 		aRan := make(chan struct{}, 1)
-		taskA := func() wire.Digest {
+		taskA := func() Digest {
 			aRan <- struct{}{}
 			return Aout
 		}
 
 		// Task B depends on A's output digest
 		bRan := make(chan struct{}, 1)
-		taskB := func() wire.Digest {
+		taskB := func() Digest {
 			bRan <- struct{}{}
 			return makeDigest(t)
 		}
@@ -175,12 +174,12 @@ func TestBlockVerificationScheduler(t *testing.T) {
 		prev := makeDigest(t)
 
 		// First: add one task with a dependency (it will sit in ds.dependencies)
-		require.NoError(t, bvs.ScheduleTaskWithDependencies(func() wire.Digest {
+		require.NoError(t, bvs.ScheduleTaskWithDependencies(func() Digest {
 			return makeDigest(t)
 		}, 0, 0, &prev, nil))
 
 		// Second: trying to add another should exceed the limit.
-		err := bvs.ScheduleTaskWithDependencies(func() wire.Digest {
+		err := bvs.ScheduleTaskWithDependencies(func() Digest {
 			return makeDigest(t)
 		}, 0, 0, &prev, nil)
 
@@ -196,13 +195,13 @@ func TestBlockVerificationScheduler(t *testing.T) {
 		prev2 := makeDigest(t)
 
 		done1 := make(chan struct{}, 1)
-		task1 := func() wire.Digest {
+		task1 := func() Digest {
 			done1 <- struct{}{}
 			return makeDigest(t)
 		}
 
 		done2 := make(chan struct{}, 1)
-		task2 := func() wire.Digest {
+		task2 := func() Digest {
 			done2 <- struct{}{}
 			return makeDigest(t)
 		}
@@ -234,7 +233,7 @@ func TestBlockVerificationScheduler(t *testing.T) {
 
 		started := make(chan struct{}, 1)
 		release := make(chan struct{})
-		task := func() wire.Digest {
+		task := func() Digest {
 			started <- struct{}{}
 			<-release
 			return makeDigest(t)
@@ -257,7 +256,7 @@ func TestBlockVerificationScheduler(t *testing.T) {
 		bvs := NewBlockVerificationScheduler(noopLogger{}, defaultMaxDeps, scheduler)
 		defer bvs.Close()
 
-		task := func() wire.Digest { return makeDigest(t) }
+		task := func() Digest { return makeDigest(t) }
 
 		require.NoError(t, bvs.ScheduleTaskWithDependencies(task, 4, 0, nil, []uint64{1}))
 		require.True(t, bvs.IsSequenceScheduled(4, 0))
@@ -283,11 +282,11 @@ func TestBlockVerificationScheduler(t *testing.T) {
 		oldRan := make(chan struct{}, 1)
 		newRan := make(chan struct{}, 1)
 
-		taskOld := func() wire.Digest {
+		taskOld := func() Digest {
 			oldRan <- struct{}{}
 			return makeDigest(t)
 		}
-		taskNew := func() wire.Digest {
+		taskNew := func() Digest {
 			newRan <- struct{}{}
 			return makeDigest(t)
 		}

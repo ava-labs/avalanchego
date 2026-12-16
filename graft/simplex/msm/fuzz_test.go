@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
@@ -218,13 +217,13 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 		}
 	}
 	build := func(seq, round, epoch uint64, prev *StateMachineBlock) *StateMachineBlock {
-		var prevDigest wire.Digest
+		var prevDigest common.Digest
 		if prev != nil {
 			prevDigest = prev.Digest()
 		} else {
 			prevDigest = genesis.Digest()
 		}
-		md := wire.ProtocolMetadata{Seq: seq, Round: round, Epoch: epoch, Prev: prevDigest}
+		md := common.ProtocolMetadata{Seq: seq, Round: round, Epoch: epoch, Prev: prevDigest}
 		block, err := sm.BuildBlock(ctx, md, emptyBlacklist)
 		require.NoError(tb, err)
 		return block
@@ -258,7 +257,7 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	// LastHistoryDigest returns the zero digest for an empty history. That zero value is the
 	// candidate digest the builder signs over, so peer approvals must carry it to survive
 	// sanitizeApprovals' digest filter.
-	var auxInfoDigest wire.Digest
+	var auxInfoDigest common.Digest
 
 	// block4 & block5: collecting-approvals blocks (1/3 then 2/3, not enough to seal).
 	sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: node1}, PChainHeight: pChainHeight2, AuxInfoDigest: auxInfoDigest, Signature: signApproval(pChainHeight2, auxInfoDigest)})

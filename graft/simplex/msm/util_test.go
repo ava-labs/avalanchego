@@ -18,7 +18,6 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -92,7 +91,7 @@ func (bs blockStore) clone() blockStore {
 	return newStore
 }
 
-func (bs blockStore) getBlock(seq uint64, _ wire.Digest) (StateMachineBlock, *common.Finalization, error) {
+func (bs blockStore) getBlock(seq uint64, _ common.Digest) (StateMachineBlock, *common.Finalization, error) {
 	blk, exits := bs[seq]
 	if !exits {
 		return StateMachineBlock{}, nil, fmt.Errorf("%w: block %d not found", common.ErrBlockNotFound, seq)
@@ -111,7 +110,7 @@ func (s *signer) Sign(digest []byte) (common.SignatureBytes, error) {
 // for an epoch-transition approval (assembleApprovalToBeSigned), using the shared test key. The
 // signatureVerifier above accepts it. Use this instead of placeholder signature bytes for any
 // approval fixture that is expected to pass signature verification.
-func signApproval(pChainHeight uint64, auxInfoDigest wire.Digest) []byte {
+func signApproval(pChainHeight uint64, auxInfoDigest common.Digest) []byte {
 	toBeSigned, err := assembleApprovalToBeSigned(pChainHeight, auxInfoDigest)
 	if err != nil {
 		panic(fmt.Sprintf("failed to assemble approval payload: %v", err))
@@ -294,7 +293,7 @@ func makeZeroBlock(blocks []StateMachineBlock, validatorSet NodePKMappings, roun
 		Metadata: StateMachineMetadata{
 			Timestamp:    uint64(parent.InnerBlock.Timestamp().UnixMilli()),
 			PChainHeight: 100,
-			SimplexProtocolMetadata: wire.ProtocolMetadata{
+			SimplexProtocolMetadata: common.ProtocolMetadata{
 				Round: round,
 				Seq:   seq,
 				Epoch: seq,
@@ -322,14 +321,14 @@ func makeNormalSimplexBlock(t *testing.T, index int, blocks []StateMachineBlock,
 		},
 		Metadata: StateMachineMetadata{
 			PChainHeight: 100,
-			SimplexProtocolMetadata: wire.ProtocolMetadata{
+			SimplexProtocolMetadata: common.ProtocolMetadata{
 				Round: round,
 				Seq:   seq,
 				Epoch: epoch,
 				Prev:  parent.Digest(),
 			},
 			SimplexEpochInfo: SimplexEpochInfo{
-				PrevSealingBlockHash:  wire.Digest{},
+				PrevSealingBlockHash:  common.Digest{},
 				PChainReferenceHeight: 100,
 				PrevVMBlockSeq:        computePrevVMBlockSeq(&parent, uint64(index-1)),
 			},
@@ -491,19 +490,19 @@ func (failingAggregator) AboveByzantineThreshold([]common.NodeID) bool {
 type noopTestAuxInfoApp struct {
 }
 
-func (t *noopTestAuxInfoApp) IsLegalAppend(wire.VersionID, NodePKMappings, [][]byte, []byte) error {
+func (t *noopTestAuxInfoApp) IsLegalAppend(common.VersionID, NodePKMappings, [][]byte, []byte) error {
 	return nil
 }
 
-func (t *noopTestAuxInfoApp) IsSufficient(wire.VersionID, NodePKMappings, [][]byte) (bool, error) {
+func (t *noopTestAuxInfoApp) IsSufficient(common.VersionID, NodePKMappings, [][]byte) (bool, error) {
 	return true, nil
 }
 
-func (t *noopTestAuxInfoApp) Generate(wire.VersionID, NodePKMappings, [][]byte) ([]byte, error) {
+func (t *noopTestAuxInfoApp) Generate(common.VersionID, NodePKMappings, [][]byte) ([]byte, error) {
 	return nil, nil
 }
 
-func (t *noopTestAuxInfoApp) DefaultVersionID() wire.VersionID {
+func (t *noopTestAuxInfoApp) DefaultVersionID() common.VersionID {
 	return 1
 }
 
@@ -512,7 +511,7 @@ type voteCountingAuxInfoApp struct {
 	randomTape func() []byte
 }
 
-func (t *voteCountingAuxInfoApp) IsLegalAppend(_ wire.VersionID, _ NodePKMappings, history [][]byte, addition []byte) error {
+func (t *voteCountingAuxInfoApp) IsLegalAppend(_ common.VersionID, _ NodePKMappings, history [][]byte, addition []byte) error {
 	set := make(map[string]struct{})
 	for _, item := range history {
 		set[string(item)] = struct{}{}
@@ -523,7 +522,7 @@ func (t *voteCountingAuxInfoApp) IsLegalAppend(_ wire.VersionID, _ NodePKMapping
 	return nil
 }
 
-func (t *voteCountingAuxInfoApp) IsSufficient(appID wire.VersionID, nodes NodePKMappings, history [][]byte) (bool, error) {
+func (t *voteCountingAuxInfoApp) IsSufficient(appID common.VersionID, nodes NodePKMappings, history [][]byte) (bool, error) {
 	if len(history) == 0 {
 		return t.threshold == 0, nil
 	}
@@ -542,7 +541,7 @@ func (t *voteCountingAuxInfoApp) IsSufficient(appID wire.VersionID, nodes NodePK
 	return final, nil
 }
 
-func (t *voteCountingAuxInfoApp) Generate(wire.VersionID, NodePKMappings, [][]byte) ([]byte, error) {
+func (t *voteCountingAuxInfoApp) Generate(common.VersionID, NodePKMappings, [][]byte) ([]byte, error) {
 	// Simulate a random node voting
 	if t.randomTape != nil {
 		return t.randomTape(), nil
@@ -552,7 +551,7 @@ func (t *voteCountingAuxInfoApp) Generate(wire.VersionID, NodePKMappings, [][]by
 	return id[:], nil
 }
 
-func (t *voteCountingAuxInfoApp) DefaultVersionID() wire.VersionID {
+func (t *voteCountingAuxInfoApp) DefaultVersionID() common.VersionID {
 	return 1
 }
 
@@ -566,15 +565,15 @@ type versionRecordingAuxInfoApp struct {
 	t                 *testing.T
 	threshold         int
 	votes             [][]byte
-	defaultVersionID  wire.VersionID
-	expectedVersionID wire.VersionID
+	defaultVersionID  common.VersionID
+	expectedVersionID common.VersionID
 }
 
-func (a *versionRecordingAuxInfoApp) DefaultVersionID() wire.VersionID {
+func (a *versionRecordingAuxInfoApp) DefaultVersionID() common.VersionID {
 	return a.defaultVersionID
 }
 
-func (a *versionRecordingAuxInfoApp) IsLegalAppend(versionID wire.VersionID, _ NodePKMappings, history [][]byte, addition []byte) error {
+func (a *versionRecordingAuxInfoApp) IsLegalAppend(versionID common.VersionID, _ NodePKMappings, history [][]byte, addition []byte) error {
 	require.Equal(a.t, a.expectedVersionID, versionID)
 	set := make(map[string]struct{})
 	for _, item := range history {
@@ -586,7 +585,7 @@ func (a *versionRecordingAuxInfoApp) IsLegalAppend(versionID wire.VersionID, _ N
 	return nil
 }
 
-func (a *versionRecordingAuxInfoApp) IsSufficient(versionID wire.VersionID, _ NodePKMappings, history [][]byte) (bool, error) {
+func (a *versionRecordingAuxInfoApp) IsSufficient(versionID common.VersionID, _ NodePKMappings, history [][]byte) (bool, error) {
 	require.Equal(a.t, a.expectedVersionID, versionID)
 	set := make(map[string]struct{})
 	for _, item := range history {
@@ -595,7 +594,7 @@ func (a *versionRecordingAuxInfoApp) IsSufficient(versionID wire.VersionID, _ No
 	return len(set) >= a.threshold, nil
 }
 
-func (a *versionRecordingAuxInfoApp) Generate(versionID wire.VersionID, _ NodePKMappings, _ [][]byte) ([]byte, error) {
+func (a *versionRecordingAuxInfoApp) Generate(versionID common.VersionID, _ NodePKMappings, _ [][]byte) ([]byte, error) {
 	require.Equal(a.t, a.expectedVersionID, versionID)
 	next := a.votes[0]
 	a.votes = a.votes[1:]
