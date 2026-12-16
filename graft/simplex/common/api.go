@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"golang.org/x/exp/constraints"
 )
 
 type Logger interface {
@@ -165,17 +166,13 @@ type Signature struct {
 type QCDeserializer interface {
 	// DeserializeQuorumCertificate parses the given bytes and initializes a QuorumCertificate.
 	// Returns an error upon failure.
-	DeserializeQuorumCertificate(bytes []byte) (QuorumCertificate, error)
+	DeserializeQuorumCertificate(bytes []byte, nodes NodeIDs) (QuorumCertificate, error)
 }
 
 // SignatureAggregator aggregates signatures into a QuorumCertificate
 type SignatureAggregator interface {
 	// Aggregate aggregates several signatures into a QuorumCertificate
 	Aggregate([]Signature) (QuorumCertificate, error)
-
-	// AppendSignatures appends signatures to an existing signature.
-	// If the existing signature is empty, it just aggregates the given signatures.
-	AppendSignatures(SignatureBytes, ...SignatureBytes) (SignatureBytes, error)
 
 	// IsQuorum returns true if the given signers constitute a quorum.
 	// In the case of PoA, this means at least a quorum of the nodes are given.
@@ -267,7 +264,7 @@ func SortNodes(nodes Nodes) {
 	})
 }
 
-func Quorum(n int) int {
+func Quorum[N constraints.Integer](n N) N {
 	f := (n - 1) / 3
 	// Obtained from the equation:
 	// Quorum * 2 = N + F + 1

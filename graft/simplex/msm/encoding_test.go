@@ -139,20 +139,20 @@ func TestSimplexEpochInfoEqual(t *testing.T) {
 		{
 			name: "with NextEpochApprovals equal",
 			a: &SimplexEpochInfo{
-				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
+				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signatures: [][]byte{{3, 4}}},
 			},
 			b: &SimplexEpochInfo{
-				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
+				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signatures: [][]byte{{3, 4}}},
 			},
 			expected: true,
 		},
 		{
 			name: "with NextEpochApprovals different",
 			a: &SimplexEpochInfo{
-				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
+				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signatures: [][]byte{{3, 4}}},
 			},
 			b: &SimplexEpochInfo{
-				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{5, 6}, Signature: []byte{7, 8}},
+				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{5, 6}, Signatures: [][]byte{{7, 8}}},
 			},
 			expected: false,
 		},
@@ -328,8 +328,8 @@ func TestNextEpochApprovalsEquals(t *testing.T) {
 		},
 		{
 			name:     "equal",
-			a:        &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
-			b:        &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
+			a:        &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signatures: [][]byte{{3, 4}}},
+			b:        &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signatures: [][]byte{{3, 4}}},
 			expected: true,
 		},
 		{
@@ -340,8 +340,8 @@ func TestNextEpochApprovalsEquals(t *testing.T) {
 		},
 		{
 			name:     "different Signature",
-			a:        &NextEpochApprovals{Signature: []byte{1}},
-			b:        &NextEpochApprovals{Signature: []byte{2}},
+			a:        &NextEpochApprovals{Signatures: [][]byte{{1}}},
+			b:        &NextEpochApprovals{Signatures: [][]byte{{2}}},
 			expected: false,
 		},
 	}
