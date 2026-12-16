@@ -6,8 +6,8 @@ go_library(
     srcs = [
         "metadata.canoto.go",
         "metadata.go",
-        "simplex.canoto.go",
-        "simplex.go",
+        "msg.canoto.go",
+        "msg.go",
     ],
     importpath = "github.com/ava-labs/avalanchego/graft/simplex/wire",
     visibility = ["//visibility:public"],
@@ -16,13 +16,7 @@ go_library(
 
 graft_go_test(
     name = "wire_test",
-    srcs = [
-        "leak_test.go",
-        "metadata_test.go",
-    ],
+    srcs = ["metadata_test.go"],
     embed = [":wire"],
-    deps = [
-        "@com_github_stretchr_testify//require",
-        "@org_uber_go_goleak//:goleak",
-    ],
+    deps = ["@com_github_stretchr_testify//require"],
 )
