@@ -4,9 +4,13 @@
 
 ### Features
 
+- Updated the minimum Go version from `1.26.10` to `1.27.5`.
+
 ### APIs
 
 ### Configs
+
+- The `db-dir` and `chain-data-dir` flags are deprecated. Instead, use `data-dir`, which contains both `db/` and `chainData/` as subdirectories.
 
 ### Fixes
 

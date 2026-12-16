@@ -139,9 +139,9 @@ type settledOverride struct {
 	height uint64
 }
 
-func (s settledOverride) SettledBy(header *types.Header) hook.Settled {
+func (s settledOverride) SettledBy(header *types.Header) *hook.Settled {
 	if header.Number.Uint64() <= s.height {
-		return hook.Settled{}
+		return nil
 	}
 	return s.Stub.SettledBy(header)
 }
