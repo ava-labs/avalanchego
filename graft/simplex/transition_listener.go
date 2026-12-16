@@ -112,7 +112,7 @@ func (a *epochTransitionListener) handleTransitionBlock(block *ParsedBlock) erro
 }
 
 // sendToValidators sends the message individually to every validator in the set except ourselves.
-func (a *epochTransitionListener) sendToValidators(validators metadata.NodeBLSMappings, msg *common.Message) {
+func (a *epochTransitionListener) sendToValidators(validators metadata.NodePKMappings, msg *common.Message) {
 	for _, validator := range validators {
 		if validator.NodeID.ToNodeID() == a.myNodeID {
 			continue
@@ -121,7 +121,7 @@ func (a *epochTransitionListener) sendToValidators(validators metadata.NodeBLSMa
 	}
 }
 
-func (a *epochTransitionListener) maybeSendApprovals(block *ParsedBlock, nextEpochValidatorSet metadata.NodeBLSMappings, auxInfoDigest common.Digest) error {
+func (a *epochTransitionListener) maybeSendApprovals(block *ParsedBlock, nextEpochValidatorSet metadata.NodePKMappings, auxInfoDigest common.Digest) error {
 	nextEpochPChainReference := block.Metadata.SimplexEpochInfo.NextPChainReferenceHeight
 
 	sig, err := metadata.SignApproval(a.signer, nextEpochPChainReference, auxInfoDigest)

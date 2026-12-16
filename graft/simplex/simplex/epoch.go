@@ -361,6 +361,7 @@ func (e *Epoch) loadBlockRecord(block common.Block) error {
 
 	// we have not indexed this block so we need to verify before restoring
 	e.Logger.Debug("Verifying block from WAL", zap.Uint64("Round", block.BlockHeader().Round), zap.Uint64("Seq", block.BlockHeader().Seq))
+	block = e.oneTimeVerifier.Wrap(block)
 	verifiedBlock, err := block.Verify(e.finishCtx, common.OnlyVMVerifyOpt)
 	if err != nil {
 		e.Logger.Error("Failed to verify block from WAL", zap.Uint64("Round", block.BlockHeader().Round), zap.Uint64("Seq", block.BlockHeader().Seq), zap.Error(err))

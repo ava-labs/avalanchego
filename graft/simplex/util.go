@@ -48,7 +48,7 @@ func getLastAcceptedValidatorSet(config *Config) (common.Nodes, error) {
 	seq := lastBlock.Metadata.SimplexProtocolMetadata.Seq
 	genesisValidatorSet := config.PlatformChain.GenesisValidatorSet()
 
-	var validatorSet metadata.NodeBLSMappings
+	var validatorSet metadata.NodePKMappings
 	var nodes common.Nodes
 
 	switch {
@@ -83,35 +83,39 @@ func getLastAcceptedValidatorSet(config *Config) (common.Nodes, error) {
 	return nodes, nil
 }
 
-func validatorSetToNodes(validatorSet metadata.NodeBLSMappings) common.Nodes {
+func validatorSetToNodes(validatorSet metadata.NodePKMappings) common.Nodes {
 	var nodes common.Nodes
 	for i := range validatorSet {
 		vdr := &validatorSet[i]
 		nodes = append(nodes, common.Node{
 			Id:     vdr.NodeID.ToNodeID(),
 			Weight: vdr.Weight,
-			PK:     vdr.BLSKey,
+			PK:     vdr.PubKey,
 		})
 	}
 	return nodes
 }
 
-func constructValidatorSetFromSealingBlock(bvd *metadata.BlockValidationDescriptor) metadata.NodeBLSMappings {
-	var validatorSet metadata.NodeBLSMappings
+func constructValidatorSetFromSealingBlock(bvd *metadata.BlockValidationDescriptor) metadata.NodePKMappings {
+	var validatorSet metadata.NodePKMappings
 	vdrs := bvd.AggregatedMembership.Members
 	for i := range vdrs {
 		vdr := &vdrs[i]
-		validatorSet = append(validatorSet, metadata.NodeBLSMapping{
+		validatorSet = append(validatorSet, metadata.NodePKMapping{
 			NodeID: vdr.NodeID,
-			BLSKey: vdr.BLSKey,
+			PubKey: vdr.PubKey,
 			Weight: vdr.Weight,
 		})
 	}
 	return validatorSet
 }
 
-func getLatestPlatformChainValidatorSet(platformChain PlatformChain) (metadata.NodeBLSMappings, error) {
-	height := platformChain.GetCurrentHeight()
+func getLatestPlatformChainValidatorSet(platformChain PlatformChain) (metadata.NodePKMappings, error) {
+	height, err := platformChain.GetCurrentHeight()
+	if err != nil {
+		return nil, err
+	}
+
 	mappings, err := platformChain.GetValidatorSet(height)
 	return mappings, err
 }

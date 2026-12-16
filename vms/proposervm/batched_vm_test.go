@@ -953,7 +953,6 @@ func initTestRemoteProposerVM(
 	proVM := New(
 		coreVM,
 		Config{
-			Upgrades:            upgrades,
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: DefaultNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -1000,6 +999,7 @@ func initTestRemoteProposerVM(
 
 	ctx := snowtest.Context(t, snowtest.CChainID)
 	ctx.NodeID = ids.NodeIDFromCert(pTestCert)
+	ctx.NetworkUpgrades = upgrades
 	ctx.ValidatorState = valState
 
 	require.NoError(proVM.Initialize(

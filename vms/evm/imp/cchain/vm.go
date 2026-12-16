@@ -306,7 +306,7 @@ func (vm *VM) Initialize(
 			// Firewood can only be opened once, but a HashDB shouldn't share a cache with execution.
 			if saeConfig.DBConfig.Scheme != firewood.Scheme {
 				// The triedb shouldn't share a cache with execution.
-				tdb := triedb.NewDatabase(ethDB, tdbConfig)
+				tdb = triedb.NewDatabase(ethDB, tdbConfig)
 				vm.onClose = append(vm.onClose, func(context.Context) error {
 					return tdb.Close()
 				})

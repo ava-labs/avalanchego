@@ -84,7 +84,6 @@ func TestPostForkCommonComponents_buildChild(t *testing.T) {
 	require.NoError(err)
 	vm := &VM{
 		Config: Config{
-			Upgrades:          upgradetest.GetConfig(upgrade.Latest),
 			StakingCertLeaf:   &staking.Certificate{},
 			StakingLeafSigner: pk,
 			Registerer:        prometheus.NewRegistry(),
@@ -92,9 +91,10 @@ func TestPostForkCommonComponents_buildChild(t *testing.T) {
 		ChainVM:        innerVM,
 		blockBuilderVM: innerBlockBuilderVM,
 		ctx: &snow.Context{
-			NodeID:         nodeID,
-			ValidatorState: vdrState,
-			Log:            logging.NoLog{},
+			NodeID:          nodeID,
+			NetworkUpgrades: upgradetest.GetConfig(upgrade.Latest),
+			ValidatorState:  vdrState,
+			Log:             logging.NoLog{},
 		},
 		Windower: windower,
 	}
@@ -389,16 +389,16 @@ func TestPreEtnaContextPChainHeight(t *testing.T) {
 
 	vm := &VM{
 		Config: Config{
-			Upgrades:          upgradetest.GetConfig(upgrade.Durango), // Use Durango for pre-Etna behavior
 			StakingCertLeaf:   pTestCert,
 			StakingLeafSigner: pTestSigner,
 			Registerer:        prometheus.NewRegistry(),
 		},
 		blockBuilderVM: innerBlockBuilderVM,
 		ctx: &snow.Context{
-			NodeID:         nodeID,
-			ValidatorState: vdrState,
-			Log:            logging.NoLog{},
+			NodeID:          nodeID,
+			NetworkUpgrades: upgradetest.GetConfig(upgrade.Durango), // Use Durango for pre-Etna behavior
+			ValidatorState:  vdrState,
+			Log:             logging.NoLog{},
 		},
 		Windower: windower,
 	}

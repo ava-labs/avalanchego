@@ -228,7 +228,7 @@ func TestBlockVerify_PostForkBlock_PostDurango_ParentChecks(t *testing.T) {
 
 	parentPChainHeight := parentBlk.(*postForkBlock).PChainHeight()
 	nextEpoch := acp181.NewEpoch(
-		proVM.Upgrades,
+		proVM.ctx.NetworkUpgrades,
 		parentPChainHeight,
 		block.Epoch{},
 		parentBlk.Timestamp(),
@@ -540,7 +540,7 @@ func TestBlockVerify_PostForkBlock_PChainHeightChecks(t *testing.T) {
 
 	parentBlkPChainHeight := parentBlk.(*postForkBlock).PChainHeight()
 	nextEpoch := acp181.NewEpoch(
-		proVM.Upgrades,
+		proVM.ctx.NetworkUpgrades,
 		parentBlkPChainHeight,
 		block.Epoch{},
 		parentBlk.Timestamp(),
