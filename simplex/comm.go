@@ -130,7 +130,7 @@ func simplexMessageToP2P(chainID ids.ID, msg *simplexcommon.Message) (*p2p.Simpl
 
 func (c *comm) connected(nodeID ids.NodeID) {
 	c.lock.Lock()
-	c.lock.Unlock()
+	defer c.lock.Unlock()
 
 	if c.ctx.NodeID == nodeID {
 		return
@@ -140,6 +140,7 @@ func (c *comm) connected(nodeID ids.NodeID) {
 
 func (c *comm) disconnected(nodeID ids.NodeID) {
 	c.lock.Lock()
-	c.lock.Unlock()
+	defer c.lock.Unlock()
+
 	c.connectedNodes.Remove(nodeID)
 }

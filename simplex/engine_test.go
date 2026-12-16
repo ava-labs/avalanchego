@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ava-labs/avalanchego/ids"
@@ -19,7 +18,6 @@ import (
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/networking/sender/sendermock"
 	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
@@ -288,15 +286,11 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 	ctx := t.Context()
 
 	config := configs[0]
-	config.Sender.(*sendermock.ExternalSender).
-		EXPECT().
-		Send(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-		AnyTimes()
 
 	engine, err := NewEngine(ctx, config)
 	require.NoError(t, err)
 
-	config.VM.(*wrappedVM).ParseBlockF = func(_ context.Context, _ []byte) (snowman.Block, error) {
+	config.VM.(*wrappedVM).ParseBlockF = func(_ context.Context, _ []byte) (snowman.Block, error) { //nolint:unparam
 		return newTestBlock(newBlockConfig{round: 1}).vmBlock, nil
 	}
 
@@ -1258,7 +1252,6 @@ func createSimplexEngineConfig(t *testing.T, reuseKeys keyReuseOption) []*Config
 	configs := newNetworkConfigsWithKeyReuse(t, 4, reuseKeys)
 
 	config := configs[0]
-	config.Sender.(*sendermock.ExternalSender).EXPECT().Send(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 
 	config.VM.(*wrappedVM).ParseBlockF = func(_ context.Context, _ []byte) (snowman.Block, error) {
 		return newTestBlock(newBlockConfig{round: 1}).vmBlock, nil

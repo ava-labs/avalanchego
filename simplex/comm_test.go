@@ -7,12 +7,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.uber.org/mock/gomock"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/networking/sender/sendermock"
+	"github.com/ava-labs/avalanchego/snow/networking/sender/sendertest"
+	"github.com/ava-labs/avalanchego/subnets"
 	"github.com/ava-labs/avalanchego/utils/set"
 
 	simplexcommon "github.com/ava-labs/avalanchego/graft/simplex/common"
@@ -51,8 +52,14 @@ func TestCommSendMessage(t *testing.T) {
 	expectedSendConfig := common.SendConfig{
 		NodeIDs: set.Of(destinationNodeID),
 	}
-	sender := config.Sender.(*sendermock.ExternalSender)
-	sender.EXPECT().Send(outboundMsg, expectedSendConfig, config.Ctx.SubnetID, gomock.Any())
+	sender := config.Sender.(*sendertest.External)
+	sender.SendF = func(msg *message.OutboundMessage, c common.SendConfig, subnetID ids.ID, allower subnets.Allower) set.Set[ids.NodeID] {
+		require.Equal(t, outboundMsg, msg)
+		require.Equal(t, expectedSendConfig, c)
+		require.Equal(t, config.Ctx.SubnetID, subnetID)
+		require.Equal(t, subnets.NoOpAllower, allower)
+		return nil
+	}
 
 	comm.Send(&testSimplexMessage, simplexcommon.NodeIDFromAvalancheID(destinationNodeID))
 }
@@ -61,7 +68,6 @@ func TestCommSendMessage(t *testing.T) {
 // not including the sending node.
 func TestCommBroadcast(t *testing.T) {
 	config := newEngineConfig(t, 3)
-	sender := config.Sender.(*sendermock.ExternalSender)
 	ourNodeID := simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID)
 	comm := NewComm(config.Log, config.Ctx, config.Sender, config.OutboundMsgBuilder)
 	vote, err := newVote(config.Ctx.ChainID, testSimplexMessage.VoteMessage)
@@ -88,7 +94,14 @@ func TestCommBroadcast(t *testing.T) {
 		NodeIDs: set.Of(expectedNodes...),
 	}
 
-	sender.EXPECT().Send(outboundMsg, expectedSendConfig, config.Ctx.SubnetID, gomock.Any())
+	sender := config.Sender.(*sendertest.External)
+	sender.SendF = func(msg *message.OutboundMessage, c common.SendConfig, subnetID ids.ID, allower subnets.Allower) set.Set[ids.NodeID] {
+		require.Equal(t, outboundMsg, msg)
+		require.Equal(t, expectedSendConfig, c)
+		require.Equal(t, config.Ctx.SubnetID, subnetID)
+		require.Equal(t, subnets.NoOpAllower, allower)
+		return nil
+	}
 	comm.Broadcast(&testSimplexMessage)
 
 	// Disconnect peers one at a time. After each disconnect, Broadcast
@@ -98,7 +111,6 @@ func TestCommBroadcast(t *testing.T) {
 		expectedSendConfig = common.SendConfig{
 			NodeIDs: set.Of(expectedNodes[i+1:]...),
 		}
-		sender.EXPECT().Send(outboundMsg, expectedSendConfig, config.Ctx.SubnetID, gomock.Any())
 		comm.Broadcast(&testSimplexMessage)
 	}
 }

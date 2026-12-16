@@ -79,8 +79,9 @@ go_test(
         "//snow/engine/enginetest",
         "//snow/engine/snowman/block",
         "//snow/engine/snowman/block/blocktest",
-        "//snow/networking/sender/sendermock",
+        "//snow/networking/sender/sendertest",
         "//snow/snowtest",
+        "//subnets",
         "//utils",
         "//utils/constants",
         "//utils/crypto/bls",
@@ -92,6 +93,5 @@ go_test(
         "@com_github_stephenbuttolph_canoto//:canoto",
         "@com_github_stretchr_testify//require",
         "@org_golang_google_protobuf//proto",
-        "@org_uber_go_mock//gomock",
     ],
 )
