@@ -84,97 +84,82 @@ func TestPlatformChainGenesis(t *testing.T) {
 }
 
 func TestPlatformChainGetValidatorSet(t *testing.T) {
-	require := require.New(t)
+	const pChainHeight = uint64(42)
 
-	const (
-		numValidators = 10
-		pChainHeight  = uint64(42)
-	)
-	subnetID := ids.GenerateTestID()
-
-	vdrs := make(map[ids.NodeID]*validators.GetValidatorOutput, numValidators)
-	for i := range numValidators {
-		sk, err := localsigner.New()
-		require.NoError(err)
-
-		nodeID := ids.GenerateTestNodeID()
-		vdrs[nodeID] = &validators.GetValidatorOutput{
-			NodeID:    nodeID,
-			PublicKey: sk.PublicKey(),
-			Weight:    uint64(i + 1),
-		}
-	}
-	state := &validatorstest.State{
-		T: t,
-		GetValidatorSetF: func(_ context.Context, height uint64, gotSubnetID ids.ID) (map[ids.NodeID]*validators.GetValidatorOutput, error) {
-			require.Equal(pChainHeight, height)
-			require.Equal(subnetID, gotSubnetID)
-			return vdrs, nil
-		},
-	}
-	p := newPlatformChain(subnetID, state, nil, &testProgressWaiter{})
-
-	mappings, err := p.GetValidatorSet(pChainHeight)
-	require.NoError(err)
-	require.Len(mappings, len(vdrs))
-
-	for _, mapping := range mappings {
-		nodeID, err := mapping.NodeID.ToNodeID().ToAvalancheID()
-		require.NoError(err)
-
-		vdr, ok := vdrs[nodeID]
-		require.True(ok)
-		require.Equal(vdr.Weight, mapping.Weight)
-		require.Equal(vdr.PublicKey.Compress(), mapping.PubKey)
-	}
-}
-
-// TestPlatformChainGetValidatorSetSkipsMissingPublicKey ensures validators without a public key are left out.
-func TestPlatformChainGetValidatorSetSkipsMissingPublicKey(t *testing.T) {
-	require := require.New(t)
-
-	sk, err := localsigner.New()
-	require.NoError(err)
+	sk0, err := localsigner.New()
+	require.NoError(t, err)
+	sk1, err := localsigner.New()
+	require.NoError(t, err)
 
 	var (
-		nodeID      = ids.GenerateTestNodeID()
+		subnetID    = ids.GenerateTestID()
+		nodeID0     = ids.GenerateTestNodeID()
+		nodeID1     = ids.GenerateTestNodeID()
 		noKeyNodeID = ids.GenerateTestNodeID()
-	)
-	state := &validatorstest.State{
-		T: t,
-		GetValidatorSetF: func(context.Context, uint64, ids.ID) (map[ids.NodeID]*validators.GetValidatorOutput, error) {
-			return map[ids.NodeID]*validators.GetValidatorOutput{
-				nodeID:      {NodeID: nodeID, PublicKey: sk.PublicKey(), Weight: 1},
-				noKeyNodeID: {NodeID: noKeyNodeID, Weight: 100},
-			}, nil
-		},
-	}
-	p := newPlatformChain(ids.GenerateTestID(), state, nil, &testProgressWaiter{})
 
-	mappings, err := p.GetValidatorSet(0)
-	require.NoError(err)
-	require.Equal(metadata.NodePKMappings{
-		{
-			NodeID: metadata.NewEncodedNodeID(common.NodeIDFromAvalancheID(nodeID)),
-			PubKey: sk.PublicKey().Compress(),
+		vdr0 = &validators.GetValidatorOutput{NodeID: nodeID0, PublicKey: sk0.PublicKey(), Weight: 1}
+		vdr1 = &validators.GetValidatorOutput{NodeID: nodeID1, PublicKey: sk1.PublicKey(), Weight: 2}
+
+		mapping0 = metadata.NodePKMapping{
+			NodeID: metadata.NewEncodedNodeID(common.NodeIDFromAvalancheID(nodeID0)),
+			PubKey: sk0.PublicKey().Compress(),
 			Weight: 1,
+		}
+		mapping1 = metadata.NodePKMapping{
+			NodeID: metadata.NewEncodedNodeID(common.NodeIDFromAvalancheID(nodeID1)),
+			PubKey: sk1.PublicKey().Compress(),
+			Weight: 2,
+		}
+	)
+
+	tests := []struct {
+		name     string
+		vdrs     map[ids.NodeID]*validators.GetValidatorOutput
+		err      error
+		expected metadata.NodePKMappings
+	}{
+		{
+			name: "success",
+			vdrs: map[ids.NodeID]*validators.GetValidatorOutput{
+				nodeID0: vdr0,
+				nodeID1: vdr1,
+			},
+			expected: metadata.NodePKMappings{mapping0, mapping1},
 		},
-	}, mappings)
-}
-
-func TestPlatformChainGetValidatorSetError(t *testing.T) {
-	require := require.New(t)
-
-	state := &validatorstest.State{
-		T: t,
-		GetValidatorSetF: func(context.Context, uint64, ids.ID) (map[ids.NodeID]*validators.GetValidatorOutput, error) {
-			return nil, errTestPlatform
+		{
+			name: "skips validators without a public key",
+			vdrs: map[ids.NodeID]*validators.GetValidatorOutput{
+				nodeID0:     vdr0,
+				noKeyNodeID: {NodeID: noKeyNodeID, Weight: 100},
+			},
+			expected: metadata.NodePKMappings{mapping0},
+		},
+		{
+			name: "error",
+			err:  errTestPlatform,
 		},
 	}
-	p := newPlatformChain(ids.GenerateTestID(), state, nil, &testProgressWaiter{})
 
-	_, err := p.GetValidatorSet(0)
-	require.ErrorIs(err, errTestPlatform)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+
+			state := &validatorstest.State{
+				T: t,
+				GetValidatorSetF: func(_ context.Context, height uint64, gotSubnetID ids.ID) (map[ids.NodeID]*validators.GetValidatorOutput, error) {
+					require.Equal(pChainHeight, height)
+					require.Equal(subnetID, gotSubnetID)
+					return tt.vdrs, tt.err
+				},
+			}
+			p := newPlatformChain(subnetID, state, nil, &testProgressWaiter{})
+
+			mappings, err := p.GetValidatorSet(pChainHeight)
+			require.ErrorIs(err, tt.err)
+			// The order of the returned validators is unspecified.
+			require.ElementsMatch(tt.expected, mappings)
+		})
+	}
 }
 
 func TestPlatformChainWaitForProgress(t *testing.T) {
