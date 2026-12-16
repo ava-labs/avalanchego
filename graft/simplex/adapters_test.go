@@ -223,7 +223,7 @@ func TestCachedStoragePopulatedBySelfBuiltBlock(t *testing.T) {
 	require.NoError(t, err)
 	cs.msm = msm
 
-	vm := newBlockBuilderVM(storage, newPendingBlockSignal())
+	vm := newTestBlockBuilderVM(t, storage)
 	bw := newBlockBuilderWaiter(msm, cs, vm)
 
 	// Build a block on top of genesis, which as a block predating Simplex is identified by its inner digest.
