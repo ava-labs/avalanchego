@@ -268,7 +268,6 @@ To verify that cache preparation does not change module metadata, run:
 git diff --exit-code -- \
   go.work.sum \
   go.sum \
-  graft/coreth/go.sum \
   graft/evm/go.sum \
   graft/subnet-evm/go.sum
 ```

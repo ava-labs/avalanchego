@@ -1,2 +1,0 @@
-params/config_test.go
-params/config.go
