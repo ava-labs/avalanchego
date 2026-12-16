@@ -1,6 +1,6 @@
 # L1 VM (`l1s`)
 
-`l1s` is a thin harness around the EVM framework, in the same way as [`cchain`](../cchain/README.md). Unlike the C-Chain, there is no single L1. Each L1 is its own chain, configured by its creator, and most behavior is selected through [chain configuration](#chain-configuration) rather than code. This includes gas pricing, precompiles, and hard fork features.
+`l1s` is a thin harness around the Avalanche's EVM implementation with asynchronous execution, in the same way as [`cchain`](../cchain/README.md). Unlike the C-Chain, there is no single L1. Each L1 is its own chain, configured by its creator, and most behavior is selected through [chain configuration](#chain-configuration) rather than code. This includes gas pricing, precompiles, and hard fork features.
 
 ## Table of contents
 
@@ -95,29 +95,16 @@ A minimal genesis with the default fee settings, Warp and the Native Minter enab
 {
   "config": {
     "chainId": 99999,
-    "feeConfig": {
-      "gasLimit": 15000000,
-      "targetBlockRate": 2,
-      "minBaseFee": 25000000000,
-      "targetGas": 15000000,
-      "baseFeeChangeDenominator": 36,
-      "minBlockGasCost": 0,
-      "maxBlockGasCost": 1000000,
-      "blockGasCostStep": 200000
-    },
     "warpConfig": {
-      "blockTimestamp": 1700000000
+      "blockTimestamp": 1710000000
     },
     "contractNativeMinterConfig": {
-      "blockTimestamp": 1700000000,
-      "adminAddresses": ["0x8db97C7cEcE249c2b98bDC0226Cc4C2A57BF52FC"],
-      "initialMint": {
-        "0x8db97C7cEcE249c2b98bDC0226Cc4C2A57BF52FC": "0x52B7D2DCC80CD2E4000000"
-      }
+      "blockTimestamp": 1710000000,
+      "adminAddresses": ["0x8db97C7cEcE249c2b98bDC0226Cc4C2A57BF52FC"]
     }
   },
-  "timestamp": "0x6553f100",
-  "gasLimit": "0xe4e1c0",
+  "timestamp": "0x65ec8780",
+  "gasLimit": "0x7a1200",
   "difficulty": "0x0",
   "alloc": {
     "8db97C7cEcE249c2b98bDC0226Cc4C2A57BF52FC": {
@@ -145,7 +132,7 @@ The genesis is a JSON object. Nested `config` settings are written `config.<name
 | `timestamp`                                 | No       | Timestamp of the genesis block, in Unix seconds. Network upgrades and precompiles whose activation timestamp is at or before this value are active in the genesis block.                                                                                                                          |
 | `coinbase`, `nonce`, `extraData`, `mixHash` | No       | Copied verbatim into the genesis header.                                                                                                                                                                                                                                                          |
 
-The standard Ethereum fork fields (`homesteadBlock`, `londonBlock`, `shanghaiTime`, etc.) are not used. They are derived from the network upgrade timestamps.
+ The block-based Ethereum fork fields (`homesteadBlock`, `londonBlock`, etc.) default to block `0` when omitted; explicit values are preserved. `shanghaiTime` and `cancunTime` are set from Durango and Etna, respectively, when those upgrades are scheduled.
 
 #### Fee config
 
@@ -201,12 +188,12 @@ It is recommend that all operators use the default network upgrades as determine
 
 #### State upgrades
 
-`stateUpgrades` is a list of blocks at which to directly modify account state at a given `blockTimestamp`: set code, set storage, and adjust balances. This does not modify nonces in the normal case.
+`stateUpgrades` is a list of blocks at which to directly modify account state at a given `blockTimestamp`: set code, set storage, and adjust balances. This does not modify nonces in the normal case. See the [struct](../../../../graft/subnet-evm/stateupgrade/state_upgrade.go) for more information on fields.
 
-Although this is provided for network operators to provide patches, these are easily misused and can cause incorrectly structure blocks. Follow the following guidelines:
+Although this is provided for network operators to provide patches, these are easily misused and can cause incorrectly structure blocks. Adhere the following guidelines:
 
 1. Do not add code to an existing EOA. Only create new contracts or update existing contracts.
-2. `balanceChange` MUST be a positive integer. One must take care to not overflow the account's balance, with a max value of `2^256`.
+2. `balanceChange` MUST be a positive integer. One must take care to not overflow the account's balance, with a max value of `2^256 - 1`.
 
 ## Precompiles
 
