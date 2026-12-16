@@ -82,6 +82,7 @@ function _check_license_header {
       ! -name '*.canoto.go' \
       ! -name '*.bindings.go' \
       ! -name '*.gen.go' \
+      ! -name 'gen_*.go' \
       "${FIND_EXCLUDES[@]}" \
       "$@"
     )
