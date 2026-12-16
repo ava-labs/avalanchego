@@ -144,13 +144,13 @@ Configuration is provided as a JSON object. All fields are optional unless other
 
 | Option | Type | Description | Default |
 |--------|------|-------------|---------|
-| `tx-pool-price-limit` | uint64 | Minimum gas price for transaction acceptance | - |
-| `tx-pool-price-bump` | uint64 | Minimum price bump percentage for transaction replacement | - |
-| `tx-pool-account-slots` | uint64 | Maximum number of executable transaction slots per account | - |
-| `tx-pool-global-slots` | uint64 | Maximum number of executable transaction slots for all accounts | - |
-| `tx-pool-account-queue` | uint64 | Maximum number of non-executable transaction slots per account | - |
-| `tx-pool-global-queue` | uint64 | Maximum number of non-executable transaction slots for all accounts | - |
-| `tx-pool-lifetime` | duration | Maximum time transactions can stay in the pool | - |
+| `tx-pool-price-limit` | uint64 | Minimum gas price for transaction acceptance | `1` |
+| `tx-pool-price-bump` | uint64 | Minimum price bump percentage for transaction replacement | `10` |
+| `tx-pool-account-slots` | uint64 | Maximum number of executable transaction slots per account | `16` |
+| `tx-pool-global-slots` | uint64 | Maximum number of executable transaction slots for all accounts | `5120` |
+| `tx-pool-account-queue` | uint64 | Maximum number of non-executable transaction slots per account | `64` |
+| `tx-pool-global-queue` | uint64 | Maximum number of non-executable transaction slots for all accounts | `1024` |
+| `tx-pool-lifetime` | duration | Maximum time transactions can stay in the pool | `10m` |
 
 ## Gossip Configuration
 

@@ -17,7 +17,6 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//graft/coreth/nativeasset",
-        "//graft/coreth/plugin/evm/customtypes",
         "//graft/coreth/precompile/contract",
         "//graft/coreth/precompile/contracts/warp",
         "//graft/evm/precompileconfig",
@@ -27,6 +26,7 @@ go_library(
         "//utils",
         "//utils/set",
         "//vms/evm/hook",
+        "//vms/evm/imp/cchain/libevm/customtypes",
         "@com_github_ava_labs_libevm//common",
         "@com_github_ava_labs_libevm//core/vm",
         "@com_github_ava_labs_libevm//libevm",

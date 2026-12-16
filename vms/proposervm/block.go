@@ -136,7 +136,7 @@ func (p *postForkCommonComponents) Verify(
 		// Some L1s that missed the Granite upgrade accepted blocks without
 		// epochs enabled. By enforcing this check only after syncing, new nodes
 		// are able to join the network.
-		if expected := acp181.NewEpoch(p.vm.Upgrades, parentPChainHeight, parentEpoch, parentTimestamp, childTimestamp); childEpoch != expected {
+		if expected := acp181.NewEpoch(p.vm.ctx.NetworkUpgrades, parentPChainHeight, parentEpoch, parentTimestamp, childTimestamp); childEpoch != expected {
 			return fmt.Errorf("%w: epoch %v != expected %v", errEpochMismatch, childEpoch, expected)
 		}
 
@@ -159,7 +159,7 @@ func (p *postForkCommonComponents) Verify(
 		}
 
 		var shouldHaveProposer bool
-		if p.vm.Upgrades.IsDurangoActivated(parentTimestamp) {
+		if p.vm.ctx.NetworkUpgrades.IsDurangoActivated(parentTimestamp) {
 			shouldHaveProposer, err = p.verifyPostDurangoBlockDelay(ctx, parentTimestamp, parentPChainHeight, child)
 		} else {
 			shouldHaveProposer, err = p.verifyPreDurangoBlockDelay(ctx, parentTimestamp, parentPChainHeight, child)
@@ -182,9 +182,9 @@ func (p *postForkCommonComponents) Verify(
 
 	var contextPChainHeight uint64
 	switch {
-	case p.vm.Upgrades.IsGraniteActivated(childTimestamp):
+	case p.vm.ctx.NetworkUpgrades.IsGraniteActivated(childTimestamp):
 		contextPChainHeight = childEpoch.PChainHeight
-	case p.vm.Upgrades.IsEtnaActivated(childTimestamp):
+	case p.vm.ctx.NetworkUpgrades.IsEtnaActivated(childTimestamp):
 		contextPChainHeight = childPChainHeight
 	default:
 		contextPChainHeight = parentPChainHeight
@@ -225,7 +225,7 @@ func (p *postForkCommonComponents) buildChild(
 	}
 
 	var shouldBuildSignedBlock bool
-	if p.vm.Upgrades.IsDurangoActivated(parentTimestamp) {
+	if p.vm.ctx.NetworkUpgrades.IsDurangoActivated(parentTimestamp) {
 		shouldBuildSignedBlock, err = p.shouldBuildSignedBlockPostDurango(
 			ctx,
 			parentID,
@@ -246,13 +246,13 @@ func (p *postForkCommonComponents) buildChild(
 		return nil, err
 	}
 
-	epoch := acp181.NewEpoch(p.vm.Upgrades, parentPChainHeight, parentEpoch, parentTimestamp, newTimestamp)
+	epoch := acp181.NewEpoch(p.vm.ctx.NetworkUpgrades, parentPChainHeight, parentEpoch, parentTimestamp, newTimestamp)
 
 	var contextPChainHeight uint64
 	switch {
-	case p.vm.Upgrades.IsGraniteActivated(newTimestamp):
+	case p.vm.ctx.NetworkUpgrades.IsGraniteActivated(newTimestamp):
 		contextPChainHeight = epoch.PChainHeight
-	case p.vm.Upgrades.IsEtnaActivated(newTimestamp):
+	case p.vm.ctx.NetworkUpgrades.IsEtnaActivated(newTimestamp):
 		contextPChainHeight = pChainHeight
 	default:
 		contextPChainHeight = parentPChainHeight
