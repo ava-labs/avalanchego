@@ -95,6 +95,22 @@ jobs:
         if: ${{ !cancelled() }}
         run: git reset --hard HEAD && git clean -ffd
 
+      - id: codec
+        name: Check generated gencodec code
+        continue-on-error: true
+        run: ./scripts/run_task.sh check-generate-codec
+      - name: Restore clean checkout after gencodec check
+        if: ${{ !cancelled() }}
+        run: git reset --hard HEAD && git clean -ffd
+
+      - id: rlp
+        name: Check generated RLP code
+        continue-on-error: true
+        run: ./scripts/run_task.sh check-generate-rlp
+      - name: Restore clean checkout after RLP check
+        if: ${{ !cancelled() }}
+        run: git reset --hard HEAD && git clean -ffd
+
       - id: mocks
         name: Check generated mocks
         continue-on-error: true
