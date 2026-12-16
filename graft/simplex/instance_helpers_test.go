@@ -149,12 +149,12 @@ func (pc *testPlatformChain) GenesisValidatorSet() metadata.NodePKMappings {
 	return pc.validatorSetAtHeight[pc.genesisHeight]
 }
 
-func (pc *testPlatformChain) GetMinimumHeight() uint64 {
-	return pc.currentHeight()
+func (pc *testPlatformChain) GetMinimumHeight() (uint64, error) {
+	return pc.currentHeight(), nil
 }
 
-func (pc *testPlatformChain) GetCurrentHeight() uint64 {
-	return pc.currentHeight()
+func (pc *testPlatformChain) GetCurrentHeight() (uint64, error) {
+	return pc.currentHeight(), nil
 }
 
 // WaitForProgress blocks until the context is cancelled, the P-chain height
