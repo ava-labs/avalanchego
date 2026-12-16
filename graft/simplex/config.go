@@ -17,7 +17,7 @@ const DefaultWALGCInterval uint64 = 10_000
 type ParameterConfig struct {
 	// WALMaxSizeBytes is the maximum size, in bytes, that a write-ahead log may reach
 	// before it is closed and a new one is started. Zero selects the default.
-	WALMaxSizeBytes int
+	WALMaxSizeBytes uint64
 	// MaxNetworkDelay is the assumed upper bound on the network delay for messages to be delivered.
 	MaxNetworkDelay time.Duration
 	// MaxRoundWindow is the maximum number of rounds that can be stored in memory.
@@ -33,9 +33,9 @@ type ParameterConfig struct {
 
 // PlatformChain is an interface that abstracts the interaction with the P-chain.
 type PlatformChain interface {
-	GetValidatorSet(uint64) (metadata.NodeBLSMappings, error)
+	GetValidatorSet(uint64) (metadata.NodePKMappings, error)
 	// GenesisValidatorSet returns the first ever validator set for this network.
-	GenesisValidatorSet() metadata.NodeBLSMappings
+	GenesisValidatorSet() metadata.NodePKMappings
 	// GetMinimumHeight returns the minimum height of the block still in the proposal window.
 	GetMinimumHeight() uint64
 	// GetCurrentHeight returns the current height of the P-chain.

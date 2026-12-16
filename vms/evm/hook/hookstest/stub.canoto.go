@@ -59,13 +59,13 @@ func (*extra) DescribeCanoto(types ...reflect.Type) *canoto.Spec {
 				/*types:         */ types,
 			),
 			canoto.FieldTypeFromField(
-				/*type inference:*/ (&zero.settled),
+				/*type inference:*/ (zero.settled),
 				/*FieldNumber:   */ canotoNumber_extra__settled,
 				/*Name:          */ "settled",
 				/*FixedLength:   */ 0,
 				/*Repeated:      */ false,
 				/*OneOf:         */ "",
-				/*Pointer:       */ false,
+				/*Pointer:       */ true,
 				/*types:         */ types,
 			),
 		},
@@ -175,11 +175,11 @@ func (c *extra) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalResult, er
 			if err := canoto.ReadSubReader(&r, &msgReader); err != nil {
 				return canoto.UnmarshalResult{}, err
 			}
-			if !canoto.HasNext(&msgReader) {
-				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
-			}
 
-			result, err := (&c.settled).UnmarshalCanotoFrom(msgReader)
+			if err := canoto.MakePointer(&msgReader, &c.settled); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			result, err := (c.settled).UnmarshalCanotoFrom(msgReader)
 			if err != nil {
 				return canoto.UnmarshalResult{}, err
 			}
@@ -208,8 +208,9 @@ func (c *extra) CacheCanoto() {
 			size += uint64(len(canotoTag_extra__ops)) + canoto.SizeUint(fieldSize) + fieldSize
 		}
 	}
-	(&c.settled).CacheCanoto()
-	if fieldSize := (&c.settled).SizeCanoto(); fieldSize != 0 {
+	if c.settled != nil {
+		(c.settled).CacheCanoto()
+		fieldSize := (c.settled).SizeCanoto()
 		size += uint64(len(canotoTag_extra__settled)) + canoto.SizeUint(fieldSize) + fieldSize
 	}
 	canoto.CacheUint64(&c.canotoData.size, size)
@@ -245,7 +246,7 @@ func (c *extra) CheckCanoto() bool {
 			}
 		}
 	}
-	if !(&c.settled).CheckCanoto() {
+	if c.settled != nil && !(c.settled).CheckCanoto() {
 		return false
 	}
 	return true
@@ -283,10 +284,11 @@ func (c *extra) AppendCanoto(w canoto.Writer) canoto.Writer {
 			w = (&field[i]).AppendCanoto(w)
 		}
 	}
-	if fieldSize := (&c.settled).SizeCanoto(); fieldSize != 0 {
+	if c.settled != nil {
+		fieldSize := (c.settled).SizeCanoto()
 		canoto.Append(&w, canotoTag_extra__settled)
 		canoto.AppendUint(&w, fieldSize)
-		w = (&c.settled).AppendCanoto(w)
+		w = (c.settled).AppendCanoto(w)
 	}
 	return w
 }

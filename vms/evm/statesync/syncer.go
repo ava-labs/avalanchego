@@ -235,7 +235,7 @@ func (s *Syncer) WriteSynced(summary *Summary) error {
 	if lastAccepted == nil {
 		return errors.New("couldn't find last accepted header")
 	}
-	settledHeight := s.hooks.SettledBy(lastAccepted).Height
+	settledHeight := hook.SettledHeight(s.hooks, lastAccepted)
 	settledHash := rawdb.ReadCanonicalHash(s.db, settledHeight)
 	if settledHash == (common.Hash{}) {
 		return fmt.Errorf("no canonical hash for settled block at height %d", settledHeight)

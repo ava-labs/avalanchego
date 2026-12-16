@@ -16,10 +16,10 @@ type ValidatorCache struct {
 	PlatformChain
 	lock         sync.Mutex
 	cachedHeight uint64
-	cachedResult metadata.NodeBLSMappings
+	cachedResult metadata.NodePKMappings
 }
 
-func (vc *ValidatorCache) GetValidatorSet(height uint64) (metadata.NodeBLSMappings, error) {
+func (vc *ValidatorCache) GetValidatorSet(height uint64) (metadata.NodePKMappings, error) {
 	vc.lock.Lock()
 	defer vc.lock.Unlock()
 	cachedHeight := vc.cachedHeight
