@@ -2,8 +2,11 @@
 // See the file LICENSE for licensing terms.
 
 // Package wire defines the Simplex messages that are sent between nodes as
-// canoto structs. The block metadata that Simplex signs and persists, and the
-// auxiliary info, are canoto structs owned by [common] and are embedded as-is.
+// canoto structs.
+//
+// This package does not depend on the Simplex consensus implementation.
+// Types that also exist there, such as [BlockHeader] and [AuxiliaryInfo], are
+// duplicated here and translated by the integration layer.
 //
 // The p2p envelope in network/wire carries [Simplex] as one of its messages, so
 // this package follows the rules documented there. In particular, the encoding
@@ -14,8 +17,6 @@ package wire
 import (
 	"encoding/json"
 	"fmt"
-
-	"github.com/ava-labs/avalanchego/graft/simplex/common"
 )
 
 //go:generate go run github.com/StephenButtolph/canoto/canoto $GOFILE
@@ -35,7 +36,7 @@ type Simplex struct {
 	ReplicationRequest      *ReplicationRequest   `canoto:"pointer,9,Message"  json:",omitempty"`
 	ReplicationResponse     *ReplicationResponse  `canoto:"pointer,10,Message" json:",omitempty"`
 	BlockDigestRequest      *BlockDigestRequest   `canoto:"pointer,11,Message" json:",omitempty"`
-	AuxiliaryInfo           *common.AuxiliaryInfo `canoto:"pointer,12,Message" json:",omitempty"`
+	AuxiliaryInfo           *AuxiliaryInfo        `canoto:"pointer,12,Message" json:",omitempty"`
 	EpochTransitionApproval *ValidatorSetApproval `canoto:"pointer,13,Message" json:",omitempty"`
 
 	canotoData canotoData_Simplex
@@ -61,6 +62,28 @@ type BlockProposal struct {
 	canotoData canotoData_BlockProposal
 }
 
+// Digest is a collision resistant short representation of a block.
+type Digest [32]byte
+
+// ProtocolMetadata is the protocol state at the time a block was proposed.
+type ProtocolMetadata struct {
+	Version uint8  `canoto:"uint,1"        json:",omitempty"`
+	Epoch   uint64 `canoto:"uint,2"        json:",omitempty"`
+	Round   uint64 `canoto:"uint,3"        json:",omitempty"`
+	Seq     uint64 `canoto:"uint,4"        json:",omitempty"`
+	Prev    Digest `canoto:"fixed bytes,5" json:",omitzero"`
+
+	canotoData canotoData_ProtocolMetadata
+}
+
+// BlockHeader identifies a block.
+type BlockHeader struct {
+	ProtocolMetadata ProtocolMetadata `canoto:"value,1"       json:",omitzero"`
+	Digest           Digest           `canoto:"fixed bytes,2" json:",omitzero"`
+
+	canotoData canotoData_BlockHeader
+}
+
 // EmptyVoteMetadata identifies the round an [EmptyVote] is for.
 type EmptyVoteMetadata struct {
 	Epoch uint64 `canoto:"uint,1" json:",omitempty"`
@@ -79,8 +102,8 @@ type Signature struct {
 
 // Vote is a signed vote for a block.
 type Vote struct {
-	BlockHeader common.BlockHeader `canoto:"value,1" json:",omitzero"`
-	Signature   Signature          `canoto:"value,2" json:",omitzero"`
+	BlockHeader BlockHeader `canoto:"value,1" json:",omitzero"`
+	Signature   Signature   `canoto:"value,2" json:",omitzero"`
 
 	canotoData canotoData_Vote
 }
@@ -95,8 +118,8 @@ type EmptyVote struct {
 
 // QuorumCertificate is a quorum's signature on a block.
 type QuorumCertificate struct {
-	BlockHeader       common.BlockHeader `canoto:"value,1" json:",omitzero"`
-	QuorumCertificate []byte             `canoto:"bytes,2" json:",omitempty"`
+	BlockHeader       BlockHeader `canoto:"value,1" json:",omitzero"`
+	QuorumCertificate []byte      `canoto:"bytes,2" json:",omitempty"`
 
 	canotoData canotoData_QuorumCertificate
 }
@@ -138,10 +161,22 @@ type ReplicationResponse struct {
 // BlockDigestRequest asks for the block with the given sequence and digest.
 // Simplex uses it to fetch a block for a round that may have equivocated.
 type BlockDigestRequest struct {
-	Seq    uint64        `canoto:"uint,1"        json:",omitempty"`
-	Digest common.Digest `canoto:"fixed bytes,2" json:",omitzero"`
+	Seq    uint64 `canoto:"uint,1"        json:",omitempty"`
+	Digest Digest `canoto:"fixed bytes,2" json:",omitzero"`
 
 	canotoData canotoData_BlockDigestRequest
+}
+
+// AuxiliaryInfo is application data for an epoch change.
+type AuxiliaryInfo struct {
+	// Epoch is the epoch this data is for.
+	Epoch uint64 `canoto:"uint,1" json:",omitempty"`
+	// Version identifies the application.
+	Version uint32 `canoto:"uint,2" json:",omitempty"`
+	// Data is opaque to Simplex.
+	Data []byte `canoto:"bytes,3" json:",omitempty"`
+
+	canotoData canotoData_AuxiliaryInfo
 }
 
 // ValidatorSetApproval is a validator's approval of an epoch transition.

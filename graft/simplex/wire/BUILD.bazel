@@ -8,8 +8,5 @@ go_library(
     ],
     importpath = "github.com/ava-labs/avalanchego/graft/simplex/wire",
     visibility = ["//visibility:public"],
-    deps = [
-        "//graft/simplex/common",
-        "@com_github_stephenbuttolph_canoto//:canoto",
-    ],
+    deps = ["@com_github_stephenbuttolph_canoto//:canoto"],
 )
