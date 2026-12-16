@@ -134,7 +134,8 @@ func (e *Unhealthy) Block() *blocks.Block {
 }
 
 // queueError returns any error resulting from queue processing, after which
-// the [Executor] no longer executes blocks.
+// the [Executor] no longer executes blocks. Any error returned will be of type
+// [Unhealthy].
 func (e *Executor) queueError() error {
 	if err := e.queueErr.Load(); err != nil { // Avoids returning typed nil
 		return err
@@ -145,29 +146,26 @@ func (e *Executor) queueError() error {
 // HealthCheck returns any error resulting from queue processing. It MAY return
 // nil even if the [Executor] has been closed, as long as the shutdown was
 // graceful. This error could indicate a fatal execution error (e.g. invalid
-// nonce) or a transitive error (e.g. slow execution). If non-nil, the error
+// nonce) or a transient error (e.g. slow execution). If non-nil, the error
 // will be of type [Unhealthy].
 func (e *Executor) HealthCheck() error {
-	if err := e.queueError(); err != nil {
-		return err
-	}
-	if err := e.slowExecution(time.Now()); err != nil { // Avoids returning typed nil
-		return err
-	}
-	return nil
+	return errors.Join(
+		e.queueError(),
+		e.slowExecution(),
+	)
 }
 
 var errSlowExecution = errors.New("slow execution")
 
 // slowExecution returns a non-nil error i.f.f. the oldest enqueued block was
-// enqueued more than [slowExecutionThreshold] before `now` and has not yet
-// finished executing.
-func (e *Executor) slowExecution(now time.Time) *Unhealthy {
+// enqueued more than [saeparams.MaxQueueWallTime] before `now` and has not yet
+// finished executing. If non-nil, the error will be of type [Unhealthy].
+func (e *Executor) slowExecution() error {
 	qb := e.executing.Load()
 	if qb == nil {
 		return nil
 	}
-	age := now.Sub(qb.enqueuedAt)
+	age := time.Since(qb.enqueuedAt)
 	if age <= saeparams.MaxQueueWallTime {
 		return nil
 	}
