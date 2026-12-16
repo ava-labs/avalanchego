@@ -34,7 +34,7 @@ func (d *dummyConfig) Verify(chainConfig precompileconfig.ChainConfig) error {
 }
 
 func (d *dummyConfig) Equal(cfg precompileconfig.Config) bool {
-	other, ok := (cfg).(*dummyConfig)
+	other, ok := cfg.(*dummyConfig)
 	if !ok {
 		return false
 	}

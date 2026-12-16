@@ -46,7 +46,7 @@ func GetRulesExtra(r Rules) *extras.Rules {
 
 func (r RulesExtra) CanCreateContract(ac *libevm.AddressContext, gas uint64, state libevm.StateReader) (uint64, error) {
 	// If the allow list is enabled, check that [ac.Origin] has permission to deploy a contract.
-	rules := (extras.Rules)(r)
+	rules := extras.Rules(r)
 	if rules.IsPrecompileEnabled(deployerallowlist.ContractAddress) {
 		allowListRole := deployerallowlist.GetContractDeployerAllowListStatus(state, ac.Origin)
 		if !allowListRole.IsEnabled() {
