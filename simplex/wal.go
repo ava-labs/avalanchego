@@ -1,4 +1,4 @@
-// Copyright (C) 2019-2025, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
 package simplex
@@ -58,6 +58,11 @@ func parseWALSeq(fileName string) (uint64, error) {
 func openWALs(dir string) ([]wal.DeletableWAL, *walCreator, error) {
 	if err := os.MkdirAll(dir, walDirPermissions); err != nil {
 		return nil, nil, fmt.Errorf("failed to create WAL directory %q: %w", dir, err)
+	}
+
+	// Sync [dir]'s parent so that [dir] survives a crash if it was just created.
+	if err := syncDir(filepath.Dir(dir)); err != nil {
+		return nil, nil, err
 	}
 
 	entries, err := os.ReadDir(dir)
@@ -125,7 +130,23 @@ func (c *walCreator) create() (wal.DeletableWAL, error) {
 	if err := f.Close(); err != nil {
 		return nil, fmt.Errorf("failed to close WAL %q: %w", path, err)
 	}
+	if err := syncDir(c.dir); err != nil {
+		return nil, err
+	}
 
 	c.nextSeq++
 	return wal.New(path), nil
+}
+
+// syncDir flushes [dir]'s entries to persistent storage, so that files created
+// in [dir] survive a crash.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("failed to open directory %q: %w", dir, err)
+	}
+	if err := errors.Join(d.Sync(), d.Close()); err != nil {
+		return fmt.Errorf("failed to sync directory %q: %w", dir, err)
+	}
+	return nil
 }
