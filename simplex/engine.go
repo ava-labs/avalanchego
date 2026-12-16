@@ -78,17 +78,9 @@ func newEngineWithSignerVerifier(ctx context.Context, config *Config, signer Sig
 		return nil, errNilSimplexParameters
 	}
 
-	// The signer bitmask indexes into the validators sorted the same way the epoch sorts them.
-	var validators simplexcommon.Nodes
-	for _, vdr := range config.Params.InitialValidators {
-		validators = append(validators, simplexcommon.Node{Id: simplexcommon.NodeIDFromAvalancheID(vdr.NodeID)})
-	}
-	simplexcommon.SortNodes(validators)
-
 	qcDeserializer := &QCDeserializer{
 		chainID:   config.Ctx.ChainID,
 		networkID: config.Ctx.NetworkID,
-		nodes:     validators.NodeIDs(),
 	}
 
 	comm, err := NewComm(config)

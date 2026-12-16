@@ -603,14 +603,14 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 	node3 := [20]byte{3}
 
 	validatorSet1 := NodePKMappings{
-		{NodeID: EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{2}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{3}, Weight: 1},
+		{NodeID: common.EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
+		{NodeID: common.EncodedNodeID{ShortID: node2}, PubKey: []byte{2}, Weight: 1},
+		{NodeID: common.EncodedNodeID{ShortID: node3}, PubKey: []byte{3}, Weight: 1},
 	}
 	validatorSet2 := NodePKMappings{
-		{NodeID: EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{4}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{5}, Weight: 1},
+		{NodeID: common.EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
+		{NodeID: common.EncodedNodeID{ShortID: node2}, PubKey: []byte{4}, Weight: 1},
+		{NodeID: common.EncodedNodeID{ShortID: node3}, PubKey: []byte{5}, Weight: 1},
 	}
 
 	pChainHeight1 := uint64(100)
@@ -1296,8 +1296,8 @@ func TestVerifyDoesNotInitializeApprovalStore(t *testing.T) {
 	const simplexStartHeight, chainEndHeight = 5, 10
 	newPChainHeight := uint64(200)
 
-	currentSet := NodePKMappings{{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}}
-	newSet := NodePKMappings{{PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}, {PubKey: []byte{3}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{3}}}}
+	currentSet := NodePKMappings{{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}}}
+	newSet := NodePKMappings{{PubKey: []byte{2}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}}, {PubKey: []byte{3}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{3}}}}
 
 	sm, tc := newStateMachine(t)
 	sm.AuxiliaryInfoApp = &noopTestAuxInfoApp{}
@@ -1788,9 +1788,9 @@ func TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds(t *testing.T
 	// Place MyNodeID at index 0 of a 3-node validator set so quorum is not
 	// reachable from a single approval (canSeal stays false on both rounds).
 	validators := NodePKMappings{
-		{NodeID: NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
 	}
 	tc.validatorSetRetriever.result = validators
 
@@ -1966,9 +1966,9 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 
 	// A 3-node validator set including MyNodeID at index 0
 	validators := NodePKMappings{
-		{NodeID: NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
 	}
 	tc.validatorSetRetriever.result = validators
 
@@ -2084,9 +2084,9 @@ func TestVerifyCollectingApprovalsRejectsIllegalAuxInfoBatch(t *testing.T) {
 	sm.GetPChainHeightForVerifying = func() uint64 { return nextPChainRefHeight }
 
 	validators := NodePKMappings{
-		{NodeID: NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
 	}
 	tc.validatorSetRetriever.result = validators
 
@@ -2165,9 +2165,9 @@ func TestCollectingApprovalsAuxInfoVersionIDIsBackwardCompatible(t *testing.T) {
 	sm.AuxiliaryInfoApp = app
 
 	validators := NodePKMappings{
-		{NodeID: NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
 	}
 	tc.validatorSetRetriever.result = validators
 
@@ -2249,9 +2249,9 @@ func TestCollectingApprovalsIncludesMultipleAuxInfoMessages(t *testing.T) {
 	sm.AuxiliaryInfoApp = &voteCountingAuxInfoApp{threshold: 10}
 
 	validators := NodePKMappings{
-		{NodeID: NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
-		{NodeID: NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
 	}
 	tc.validatorSetRetriever.result = validators
 
@@ -2338,8 +2338,8 @@ func TestMSMWaitForPendingBlock(t *testing.T) {
 	// The current validator set is now read from a block's BlockValidationDescriptor rather than
 	// from GetValidatorSet(refHeight), so every block whose set we consult must carry one.
 	defaultSet := NodePKMappings{
-		{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}},
-		{PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
+		{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}},
+		{PubKey: []byte{2}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}},
 	}
 
 	var (

@@ -23,12 +23,12 @@ var emptyAuxInfoDigest common.Digest
 func TestFakeNodeEpochChangesDespiteEmptyMempool(t *testing.T) {
 	validatorSetRetriever := validatorSetRetriever{
 		resultMap: map[uint64]NodePKMappings{
-			0:   {{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}},
-			100: {{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}},
-			200: {{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 2, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
-				{PubKey: []byte{3}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{3}}}},
-			300: {{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 2, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
-				{PubKey: []byte{3}, Weight: 3, NodeID: EncodedNodeID{ShortID: [20]byte{3}}}, {PubKey: []byte{4}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{4}}}},
+			0:   {{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}}},
+			100: {{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}}},
+			200: {{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 2, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}},
+				{PubKey: []byte{3}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{3}}}},
+			300: {{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 2, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}},
+				{PubKey: []byte{3}, Weight: 3, NodeID: common.EncodedNodeID{ShortID: [20]byte{3}}}, {PubKey: []byte{4}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{4}}}},
 		},
 	}
 
@@ -78,12 +78,12 @@ func TestFakeNodeEpochChangesDespiteEmptyMempool(t *testing.T) {
 func TestFakeNode(t *testing.T) {
 	validatorSetRetriever := validatorSetRetriever{
 		resultMap: map[uint64]NodePKMappings{
-			0:   {{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}},
-			100: {{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}},
-			200: {{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 2, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
-				{PubKey: []byte{3}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{3}}}},
-			300: {{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 2, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
-				{PubKey: []byte{3}, Weight: 3, NodeID: EncodedNodeID{ShortID: [20]byte{3}}}, {PubKey: []byte{4}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{4}}}},
+			0:   {{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}}},
+			100: {{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}}},
+			200: {{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 2, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}},
+				{PubKey: []byte{3}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{3}}}},
+			300: {{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 2, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}},
+				{PubKey: []byte{3}, Weight: 3, NodeID: common.EncodedNodeID{ShortID: [20]byte{3}}}, {PubKey: []byte{4}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{4}}}},
 		},
 	}
 
@@ -143,12 +143,12 @@ func TestFakeNode(t *testing.T) {
 func TestFakeNodeEmptyMempool(t *testing.T) {
 	validatorSetRetriever := validatorSetRetriever{
 		resultMap: map[uint64]NodePKMappings{
-			0:   {{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}},
-			100: {{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}},
-			200: {{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 2, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
-				{PubKey: []byte{3}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{3}}}},
-			300: {{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 2, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
-				{PubKey: []byte{3}, Weight: 3, NodeID: EncodedNodeID{ShortID: [20]byte{3}}}, {PubKey: []byte{4}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{4}}}},
+			0:   {{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}}},
+			100: {{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}}},
+			200: {{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 2, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}},
+				{PubKey: []byte{3}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{3}}}},
+			300: {{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}}, {PubKey: []byte{2}, Weight: 2, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}},
+				{PubKey: []byte{3}, Weight: 3, NodeID: common.EncodedNodeID{ShortID: [20]byte{3}}}, {PubKey: []byte{4}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{4}}}},
 		},
 	}
 

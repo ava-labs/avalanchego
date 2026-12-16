@@ -5,6 +5,8 @@ package simplex
 
 import (
 	"errors"
+	"math/rand"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -34,7 +36,7 @@ func (c *fetchCountingChain) GetValidatorSet(height uint64) (metadata.NodePKMapp
 }
 
 func validatorSetForHeight(height uint64) metadata.NodePKMappings {
-	return metadata.NodePKMappings{{NodeID: metadata.NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{byte(height)}}), PubKey: []byte{byte(height)}, Weight: height}}
+	return metadata.NodePKMappings{{NodeID: common.NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{byte(height)}}), PubKey: []byte{byte(height)}, Weight: height}}
 }
 
 func newTestValidatorCache() (*ValidatorCache, *fetchCountingChain) {
@@ -87,7 +89,7 @@ func TestValidatorCacheReturnedSliceIsIsolated(t *testing.T) {
 		set, err := vc.GetValidatorSet(4)
 		require.NoError(t, err)
 		set[0].Weight = 12345
-		set[0].NodeID = metadata.NewEncodedNodeID(ShortID(255))
+		set[0].NodeID = common.NewEncodedNodeID(ShortID(255))
 
 		again, err := vc.GetValidatorSet(4)
 		require.NoError(t, err)
@@ -114,4 +116,58 @@ func TestValidatorCacheConcurrentAccessReturnsRequestedHeight(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+func TestValidatorCacheSortsByNodeID(t *testing.T) {
+	mapping := func(id byte) metadata.NodePKMapping {
+		return metadata.NodePKMapping{NodeID: common.NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{id}}), PubKey: []byte{id}, Weight: uint64(id)}
+	}
+
+	vdrs := metadata.NodePKMappings{
+		mapping(12),
+		mapping(11),
+		mapping(10),
+		mapping(9),
+		mapping(8),
+		mapping(7),
+		mapping(6),
+		mapping(5),
+		mapping(4),
+		mapping(3),
+		mapping(2),
+		mapping(1),
+	}
+
+	vdrsClone := vdrs.Clone()
+
+	sorted := vdrs.Clone()
+	slices.SortFunc(sorted, func(a, b metadata.NodePKMapping) int {
+		return a.NodeID.Compare(b.NodeID)
+	})
+
+	pc := &unsortedChain{
+		PlatformChain: newTestPChain(vdrs),
+	}
+	vc := &ValidatorCache{PlatformChain: pc}
+
+	for _, height := range []uint64{1, 1, 2, 3, 3, 4, 4, 5, 5} {
+		set, err := vc.GetValidatorSet(height)
+		require.NoError(t, err)
+		require.Equal(t, sorted, set)
+	}
+
+	// The slice owned by the wrapped PlatformChain is left untouched.
+	require.Equal(t, vdrsClone, vdrs)
+}
+
+type unsortedChain struct {
+	PlatformChain
+}
+
+func (c *unsortedChain) GetValidatorSet(h uint64) (metadata.NodePKMappings, error) {
+	vdrs, _ := c.PlatformChain.GetValidatorSet(h)
+	result := make(metadata.NodePKMappings, len(vdrs))
+	for i, vdr := range rand.Perm(len(vdrs)) {
+		result[i] = vdrs[vdr]
+	}
+	return result, nil
 }

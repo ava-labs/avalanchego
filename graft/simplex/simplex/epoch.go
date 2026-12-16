@@ -380,7 +380,7 @@ func (e *Epoch) loadBlockRecord(block common.Block) error {
 }
 
 func (e *Epoch) restoreNotarizationRecord(r []byte, highestWalRound *walRound) error {
-	notarization, err := common.NotarizationFromRecord(r, e.QCDeserializer, e.validatorNodeIDs)
+	notarization, err := common.NotarizationFromRecord(r, e.QCDeserializer)
 	if err != nil {
 		return err
 	}
@@ -399,7 +399,7 @@ func (e *Epoch) restoreNotarizationRecord(r []byte, highestWalRound *walRound) e
 }
 
 func (e *Epoch) loadNotarizationRecord(r []byte) error {
-	notarization, err := common.NotarizationFromRecord(r, e.QCDeserializer, e.validatorNodeIDs)
+	notarization, err := common.NotarizationFromRecord(r, e.QCDeserializer)
 	if err != nil {
 		return err
 	}
@@ -459,7 +459,7 @@ func (e *Epoch) storeNotarization(notarization *common.Notarization) error {
 }
 
 func (e *Epoch) restoreEmptyNotarizationRecord(r []byte, highestWalRound *walRound) error {
-	emptyNotarization, err := common.EmptyNotarizationFromRecord(r, e.QCDeserializer, e.validatorNodeIDs)
+	emptyNotarization, err := common.EmptyNotarizationFromRecord(r, e.QCDeserializer)
 	if err != nil {
 		return err
 	}
@@ -478,7 +478,7 @@ func (e *Epoch) restoreEmptyNotarizationRecord(r []byte, highestWalRound *walRou
 }
 
 func (e *Epoch) loadEmptyNotarizationRecord(r []byte) error {
-	emptyNotarization, err := common.EmptyNotarizationFromRecord(r, e.QCDeserializer, e.validatorNodeIDs)
+	emptyNotarization, err := common.EmptyNotarizationFromRecord(r, e.QCDeserializer)
 	if err != nil {
 		return err
 	}
@@ -535,7 +535,7 @@ func (e *Epoch) loadEmptyVoteRecord(r []byte) error {
 }
 
 func (e *Epoch) restoreFinalizationRecord(r []byte, highestWalRound *walRound) error {
-	finalization, err := common.FinalizationFromRecord(r, e.QCDeserializer, e.validatorNodeIDs)
+	finalization, err := common.FinalizationFromRecord(r, e.QCDeserializer)
 	if err != nil {
 		return err
 	}
@@ -554,7 +554,7 @@ func (e *Epoch) restoreFinalizationRecord(r []byte, highestWalRound *walRound) e
 }
 
 func (e *Epoch) loadFinalizationRecord(r []byte) error {
-	finalization, err := common.FinalizationFromRecord(r, e.QCDeserializer, e.validatorNodeIDs)
+	finalization, err := common.FinalizationFromRecord(r, e.QCDeserializer)
 	if err != nil {
 		return err
 	}
@@ -725,7 +725,7 @@ func (e *Epoch) setMetadataFromRecords(records [][]byte) error {
 		recordType := binary.BigEndian.Uint16(records[i])
 		switch recordType {
 		case common.NotarizationRecordType:
-			notarization, err := common.NotarizationFromRecord(records[i], e.QCDeserializer, e.validatorNodeIDs)
+			notarization, err := common.NotarizationFromRecord(records[i], e.QCDeserializer)
 			if err != nil {
 				return err
 			}
@@ -735,7 +735,7 @@ func (e *Epoch) setMetadataFromRecords(records [][]byte) error {
 				found = true
 			}
 		case common.EmptyNotarizationRecordType:
-			emptyNotarization, err := common.EmptyNotarizationFromRecord(records[i], e.QCDeserializer, e.validatorNodeIDs)
+			emptyNotarization, err := common.EmptyNotarizationFromRecord(records[i], e.QCDeserializer)
 			if err != nil {
 				return err
 			}
@@ -745,7 +745,7 @@ func (e *Epoch) setMetadataFromRecords(records [][]byte) error {
 				found = true
 			}
 		case common.FinalizationRecordType:
-			finalization, err := common.FinalizationFromRecord(records[i], e.QCDeserializer, e.validatorNodeIDs)
+			finalization, err := common.FinalizationFromRecord(records[i], e.QCDeserializer)
 			if err != nil {
 				return err
 			}
@@ -865,7 +865,7 @@ func (e *Epoch) handleFinalizationMessage(message *common.Finalization, from com
 		return nil
 	}
 
-	if err := VerifyQC(message.QC, e.signatureAggregator.IsQuorum, e.validatorsToPKs, message, e.validators); err != nil {
+	if err := VerifyQC(message.QC, common.IsQuorum, e.validatorsToPKs, message, e.validators); err != nil {
 		e.Logger.Debug(fmt.Sprintf("Finalization %s", err),
 			zap.Int("round", int(message.Finalization.Round)),
 			zap.Stringer("NodeID", from))
@@ -1331,7 +1331,7 @@ func (e *Epoch) maybeCollectFinalization(round *Round) error {
 	var finalizations []*common.FinalizeVote
 
 	for _, finalizationsWithTheSameDigest := range finalizationsByMD {
-		if e.signatureAggregator.IsQuorum(NodeIDsFromVotes(finalizationsWithTheSameDigest)) {
+		if common.IsQuorum(NodeIDsFromVotes(finalizationsWithTheSameDigest), e.validators) {
 			finalizations = finalizationsWithTheSameDigest
 			break
 		}
@@ -1606,7 +1606,7 @@ func (e *Epoch) maybeAssembleEmptyNotarization() error {
 	}
 
 	// Check if we found a quorum of votes for the same metadata
-	popularEmptyVote, signatures, found := findEmptyVoteThatIsQuorum(emptyVotes.votes, e.signatureAggregator.IsQuorum)
+	popularEmptyVote, signatures, found := findEmptyVoteThatIsQuorum(emptyVotes.votes, common.IsQuorum, e.validators)
 	if !found {
 		e.Logger.Debug("Could not find empty vote with a quorum or more votes", zap.Uint64("round", e.round))
 		return nil
@@ -1626,7 +1626,7 @@ func (e *Epoch) maybeAssembleEmptyNotarization() error {
 	return e.persistEmptyNotarization(emptyVotes, true)
 }
 
-func findEmptyVoteThatIsQuorum(votes map[common.NodeID]*common.EmptyVote, isQuorum func([]common.NodeID) bool) (common.ToBeSignedEmptyVote, []common.Signature, bool) {
+func findEmptyVoteThatIsQuorum(votes map[common.NodeID]*common.EmptyVote, isQuorum func(common.NodeIDs, common.Nodes) bool, validators common.Nodes) (common.ToBeSignedEmptyVote, []common.Signature, bool) {
 	votesByBytes := make(map[string][]*common.EmptyVote)
 	for _, vote := range votes {
 		key := string(vote.Vote.Bytes())
@@ -1634,7 +1634,7 @@ func findEmptyVoteThatIsQuorum(votes map[common.NodeID]*common.EmptyVote, isQuor
 	}
 
 	for _, votes := range votesByBytes {
-		if len(votes) > 0 && isQuorum(NodeIDsFromVotes(votes)) {
+		if len(votes) > 0 && isQuorum(NodeIDsFromVotes(votes), validators) {
 			return votes[0].Vote, emptyVotesToSignatures(votes), true
 		}
 	}
@@ -1723,7 +1723,7 @@ func (e *Epoch) maybeCollectNotarization() error {
 		}
 	}
 
-	if !e.signatureAggregator.IsQuorum(NodeIDsFromVotes(votesForOurBlock)) {
+	if !common.IsQuorum(NodeIDsFromVotes(votesForOurBlock), e.validators) {
 		e.Logger.Debug("Not enough votes to form a notarization for our block",
 			zap.Uint64("round", e.round),
 			zap.Int("voteForOurBlock", len(votesForOurBlock)),
@@ -1821,7 +1821,7 @@ func (e *Epoch) handleEmptyNotarizationMessage(emptyNotarization *common.EmptyNo
 	}
 
 	// Otherwise, this round is not notarized or finalized yet, so verify the empty notarization and store it.
-	if err := VerifyQC(emptyNotarization.QC, e.signatureAggregator.IsQuorum, e.validatorsToPKs, emptyNotarization, e.validators); err != nil {
+	if err := VerifyQC(emptyNotarization.QC, common.IsQuorum, e.validatorsToPKs, emptyNotarization, e.validators); err != nil {
 		e.Logger.Debug(fmt.Sprintf("Empty notarization %s", err),
 			zap.Stringer("NodeID", from))
 		return nil
@@ -1879,7 +1879,7 @@ func (e *Epoch) handleNotarizationMessage(message *common.Notarization, from com
 		return nil
 	}
 
-	if err := VerifyQC(message.QC, e.signatureAggregator.IsQuorum, e.validatorsToPKs, message, e.validators); err != nil {
+	if err := VerifyQC(message.QC, common.IsQuorum, e.validatorsToPKs, message, e.validators); err != nil {
 		e.Logger.Debug(fmt.Sprintf("Notarization %s", err),
 			zap.Stringer("NodeID", from))
 		return nil
@@ -3654,19 +3654,19 @@ func (e *Epoch) verifyQuorumRound(q common.QuorumRound) error {
 
 	if q.Finalization != nil {
 		// extra check needed if we have a finalized block
-		if err := VerifyQC(q.Finalization.QC, e.signatureAggregator.IsQuorum, e.validatorsToPKs, q.Finalization, e.validators); err != nil {
+		if err := VerifyQC(q.Finalization.QC, common.IsQuorum, e.validatorsToPKs, q.Finalization, e.validators); err != nil {
 			return fmt.Errorf("invalid finalization: %w", err)
 		}
 	}
 
 	if q.Notarization != nil {
-		if err := VerifyQC(q.Notarization.QC, e.signatureAggregator.IsQuorum, e.validatorsToPKs, q.Notarization, e.validators); err != nil {
+		if err := VerifyQC(q.Notarization.QC, common.IsQuorum, e.validatorsToPKs, q.Notarization, e.validators); err != nil {
 			return fmt.Errorf("invalid notarization: %w", err)
 		}
 	}
 
 	if q.EmptyNotarization != nil {
-		if err := VerifyQC(q.EmptyNotarization.QC, e.signatureAggregator.IsQuorum, e.validatorsToPKs, q.EmptyNotarization, e.validators); err != nil {
+		if err := VerifyQC(q.EmptyNotarization.QC, common.IsQuorum, e.validatorsToPKs, q.EmptyNotarization, e.validators); err != nil {
 			return fmt.Errorf("invalid empty notarization QC: %w", err)
 		}
 	}

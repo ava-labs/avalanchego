@@ -105,14 +105,14 @@ func TestSimplexEpochInfoEqual(t *testing.T) {
 			a: &SimplexEpochInfo{
 				BlockValidationDescriptor: &BlockValidationDescriptor{
 					AggregatedMembership: AggregatedMembership{
-						Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+						Members: []NodePKMapping{{NodeID: common.NewEncodedNodeID(ShortID(1)), Weight: 10}},
 					},
 				},
 			},
 			b: &SimplexEpochInfo{
 				BlockValidationDescriptor: &BlockValidationDescriptor{
 					AggregatedMembership: AggregatedMembership{
-						Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+						Members: []NodePKMapping{{NodeID: common.NewEncodedNodeID(ShortID(1)), Weight: 10}},
 					},
 				},
 			},
@@ -123,14 +123,14 @@ func TestSimplexEpochInfoEqual(t *testing.T) {
 			a: &SimplexEpochInfo{
 				BlockValidationDescriptor: &BlockValidationDescriptor{
 					AggregatedMembership: AggregatedMembership{
-						Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+						Members: []NodePKMapping{{NodeID: common.NewEncodedNodeID(ShortID(1)), Weight: 10}},
 					},
 				},
 			},
 			b: &SimplexEpochInfo{
 				BlockValidationDescriptor: &BlockValidationDescriptor{
 					AggregatedMembership: AggregatedMembership{
-						Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
+						Members: []NodePKMapping{{NodeID: common.NewEncodedNodeID(ShortID(2)), Weight: 20}},
 					},
 				},
 			},
@@ -178,14 +178,14 @@ func TestNodePKMappingEquals(t *testing.T) {
 		},
 		{
 			name:     "equal with values",
-			a:        NodePKMapping{NodeID: NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{1, 2, 3}}), PubKey: []byte{4, 5}, Weight: 100},
-			b:        NodePKMapping{NodeID: NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{1, 2, 3}}), PubKey: []byte{4, 5}, Weight: 100},
+			a:        NodePKMapping{NodeID: common.NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{1, 2, 3}}), PubKey: []byte{4, 5}, Weight: 100},
+			b:        NodePKMapping{NodeID: common.NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{1, 2, 3}}), PubKey: []byte{4, 5}, Weight: 100},
 			expected: true,
 		},
 		{
 			name:     "different NodeID",
-			a:        NodePKMapping{NodeID: NewEncodedNodeID(ShortID(1))},
-			b:        NodePKMapping{NodeID: NewEncodedNodeID(ShortID(2))},
+			a:        NodePKMapping{NodeID: common.NewEncodedNodeID(ShortID(1))},
+			b:        NodePKMapping{NodeID: common.NewEncodedNodeID(ShortID(2))},
 			expected: false,
 		},
 		{
@@ -234,12 +234,12 @@ func TestBlockValidationDescriptorEquals(t *testing.T) {
 			name: "equal members",
 			a: &BlockValidationDescriptor{
 				AggregatedMembership: AggregatedMembership{
-					Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+					Members: []NodePKMapping{{NodeID: common.NewEncodedNodeID(ShortID(1)), Weight: 10}},
 				},
 			},
 			b: &BlockValidationDescriptor{
 				AggregatedMembership: AggregatedMembership{
-					Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+					Members: []NodePKMapping{{NodeID: common.NewEncodedNodeID(ShortID(1)), Weight: 10}},
 				},
 			},
 			expected: true,
@@ -248,12 +248,12 @@ func TestBlockValidationDescriptorEquals(t *testing.T) {
 			name: "different members",
 			a: &BlockValidationDescriptor{
 				AggregatedMembership: AggregatedMembership{
-					Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
+					Members: []NodePKMapping{{NodeID: common.NewEncodedNodeID(ShortID(1)), Weight: 10}},
 				},
 			},
 			b: &BlockValidationDescriptor{
 				AggregatedMembership: AggregatedMembership{
-					Members: []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
+					Members: []NodePKMapping{{NodeID: common.NewEncodedNodeID(ShortID(2)), Weight: 20}},
 				},
 			},
 			expected: false,
@@ -285,14 +285,14 @@ func TestAggregatedMembershipEquals(t *testing.T) {
 		},
 		{
 			name:     "equal",
-			members:  []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), PubKey: []byte{2}, Weight: 3}},
-			other:    []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1)), PubKey: []byte{2}, Weight: 3}},
+			members:  []NodePKMapping{{NodeID: common.NewEncodedNodeID(ShortID(1)), PubKey: []byte{2}, Weight: 3}},
+			other:    []NodePKMapping{{NodeID: common.NewEncodedNodeID(ShortID(1)), PubKey: []byte{2}, Weight: 3}},
 			expected: true,
 		},
 		{
 			name:     "different",
-			members:  []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(1))}},
-			other:    []NodePKMapping{{NodeID: NewEncodedNodeID(ShortID(2))}},
+			members:  []NodePKMapping{{NodeID: common.NewEncodedNodeID(ShortID(1))}},
+			other:    []NodePKMapping{{NodeID: common.NewEncodedNodeID(ShortID(2))}},
 			expected: false,
 		},
 	}
@@ -371,20 +371,20 @@ func TestNodePKMappingsCompare(t *testing.T) {
 		},
 		{
 			name:     "equal same order",
-			a:        NodePKMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}, {NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
-			b:        NodePKMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}, {NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
+			a:        NodePKMappings{{NodeID: common.NewEncodedNodeID(ShortID(1)), Weight: 10}, {NodeID: common.NewEncodedNodeID(ShortID(2)), Weight: 20}},
+			b:        NodePKMappings{{NodeID: common.NewEncodedNodeID(ShortID(1)), Weight: 10}, {NodeID: common.NewEncodedNodeID(ShortID(2)), Weight: 20}},
 			expected: true,
 		},
 		{
 			name:     "equal different order",
-			a:        NodePKMappings{{NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}, {NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
-			b:        NodePKMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}, {NodeID: NewEncodedNodeID(ShortID(2)), Weight: 20}},
+			a:        NodePKMappings{{NodeID: common.NewEncodedNodeID(ShortID(2)), Weight: 20}, {NodeID: common.NewEncodedNodeID(ShortID(1)), Weight: 10}},
+			b:        NodePKMappings{{NodeID: common.NewEncodedNodeID(ShortID(1)), Weight: 10}, {NodeID: common.NewEncodedNodeID(ShortID(2)), Weight: 20}},
 			expected: true,
 		},
 		{
 			name:     "different values",
-			a:        NodePKMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 10}},
-			b:        NodePKMappings{{NodeID: NewEncodedNodeID(ShortID(1)), Weight: 99}},
+			a:        NodePKMappings{{NodeID: common.NewEncodedNodeID(ShortID(1)), Weight: 10}},
+			b:        NodePKMappings{{NodeID: common.NewEncodedNodeID(ShortID(1)), Weight: 99}},
 			expected: false,
 		},
 	}

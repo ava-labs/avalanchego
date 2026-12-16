@@ -50,7 +50,7 @@ func hasSomeNodeSignedTwice(nodeIDs []common.NodeID) (common.NodeID, bool) {
 	return common.NodeID{}, false
 }
 
-func VerifyQC(qc common.QuorumCertificate, isQuorum func(signers []common.NodeID) bool, eligibleSigners map[common.NodeID][]byte, messageToVerify verifiableMessage, nodes common.Nodes) error {
+func VerifyQC(qc common.QuorumCertificate, isQuorum func(signers common.NodeIDs, validators common.Nodes) bool, eligibleSigners map[common.NodeID][]byte, messageToVerify verifiableMessage, nodes common.Nodes) error {
 	if qc == nil {
 		return fmt.Errorf("nil QuorumCertificate")
 	}
@@ -61,7 +61,7 @@ func VerifyQC(qc common.QuorumCertificate, isQuorum func(signers []common.NodeID
 	}
 
 	// Check enough signers signed the QuorumCertificate
-	if !isQuorum(qc.Signers()) {
+	if !isQuorum(qc.Signers(), nodes) {
 		return fmt.Errorf("quorum certificate signed by insufficient (%d) nodes", len(qc.Signers()))
 	}
 
@@ -208,8 +208,8 @@ type voteSigner interface {
 	Signer() common.NodeID
 }
 
-func NodeIDsFromVotes[VS voteSigner](votes []VS) []common.NodeID {
-	nodeIDs := make([]common.NodeID, 0, len(votes))
+func NodeIDsFromVotes[VS voteSigner](votes []VS) common.NodeIDs {
+	nodeIDs := make(common.NodeIDs, 0, len(votes))
 	for _, vote := range votes {
 		nodeIDs = append(nodeIDs, vote.Signer())
 	}

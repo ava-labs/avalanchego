@@ -166,21 +166,13 @@ type Signature struct {
 type QCDeserializer interface {
 	// DeserializeQuorumCertificate parses the given bytes and initializes a QuorumCertificate.
 	// Returns an error upon failure.
-	DeserializeQuorumCertificate(bytes []byte, nodes NodeIDs) (QuorumCertificate, error)
+	DeserializeQuorumCertificate(bytes []byte) (QuorumCertificate, error)
 }
 
 // SignatureAggregator aggregates signatures into a QuorumCertificate
 type SignatureAggregator interface {
 	// Aggregate aggregates several signatures into a QuorumCertificate
 	Aggregate([]Signature) (QuorumCertificate, error)
-
-	// IsQuorum returns true if the given signers constitute a quorum.
-	// In the case of PoA, this means at least a quorum of the nodes are given.
-	// In the case of PoS, this means at least two thirds of the st.
-	IsQuorum([]NodeID) bool
-
-	// AboveByzantineThreshold returns true if the given signers constitute a set that includes at least one non Byzantine node.
-	AboveByzantineThreshold([]NodeID) bool
 }
 
 // Nodes is a list of Node elements.

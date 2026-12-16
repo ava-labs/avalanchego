@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls/signer/localsigner"
 )
 
@@ -23,8 +24,8 @@ func TestVerifier(t *testing.T) {
 	msg := []byte("That's one small step for a man, a giant leap for mankind")
 	validSig, err := signer.Sign(msg)
 	require.NoError(t, err)
-	encodedSig := func(keyType KeyType, b []byte) []byte {
-		return (&EncodedSignature{Type: keyType, Bytes: b}).MarshalCanoto()
+	encodedSig := func(keyType common.KeyType, b []byte) []byte {
+		return (&common.EncodedSignature{Type: keyType, Bytes: b}).MarshalCanoto()
 	}
 
 	tests := []struct {
@@ -90,25 +91,25 @@ func TestVerifier(t *testing.T) {
 			name:      "undefined_signature_type",
 			expectErr: errFailedToParseSignature,
 			pk:        ownPK,
-			sig:       encodedSig(KeyTypeUndefined, []byte{1}),
+			sig:       encodedSig(common.KeyTypeUndefined, []byte{1}),
 		},
 		{
 			name:      "unsupported_key_type",
 			expectErr: errUnsupportedKeyType,
-			pk:        (&EncodedPublicKey{Type: 99, Bytes: []byte{1}}).MarshalCanoto(),
+			pk:        (&common.EncodedPublicKey{Type: 99, Bytes: []byte{1}}).MarshalCanoto(),
 			sig:       encodedSig(99, []byte{1}),
 		},
 		{
 			name:      "malformed_bls_public_key",
 			expectErr: errInvalidPK,
-			pk:        (&EncodedPublicKey{Type: KeyTypeBLS, Bytes: []byte{1, 2, 3}}).MarshalCanoto(),
+			pk:        (&common.EncodedPublicKey{Type: common.KeyTypeBLS, Bytes: []byte{1, 2, 3}}).MarshalCanoto(),
 			sig:       validSig,
 		},
 		{
 			name:      "malformed_bls_signature",
 			expectErr: errFailedToParseSignature,
 			pk:        ownPK,
-			sig:       encodedSig(KeyTypeBLS, []byte{1, 2, 3}),
+			sig:       encodedSig(common.KeyTypeBLS, []byte{1, 2, 3}),
 		},
 	}
 

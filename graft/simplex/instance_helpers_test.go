@@ -223,7 +223,7 @@ func (c *testCryptoOps) CreateSignatureAggregator(nodes []common.Node) common.Si
 	return &testutil.TestSignatureAggregator{N: len(nodes)}
 }
 
-func (c *testCryptoOps) DeserializeQuorumCertificate(bytes []byte, _ common.NodeIDs) (common.QuorumCertificate, error) {
+func (c *testCryptoOps) DeserializeQuorumCertificate(bytes []byte) (common.QuorumCertificate, error) {
 	qc, err := testutil.DeserializeTestQC(bytes)
 	if err != nil {
 		return nil, err
@@ -938,7 +938,7 @@ func newNodeMapping(id int) metadata.NodePKMapping {
 	avaID := [20]byte{byte(id)}
 
 	return metadata.NodePKMapping{
-		NodeID: metadata.EncodedNodeID{ShortID: avaID},
+		NodeID: common.EncodedNodeID{ShortID: avaID},
 		PubKey: []byte{avaID[0], byte(id + 1)},
 		Weight: 1,
 	}

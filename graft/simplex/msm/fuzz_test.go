@@ -159,14 +159,14 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	node3 := [20]byte{3}
 
 	validatorSet1 := NodePKMappings{
-		{NodeID: EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{2}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{3}, Weight: 1},
+		{NodeID: common.EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
+		{NodeID: common.EncodedNodeID{ShortID: node2}, PubKey: []byte{2}, Weight: 1},
+		{NodeID: common.EncodedNodeID{ShortID: node3}, PubKey: []byte{3}, Weight: 1},
 	}
 	validatorSet2 := NodePKMappings{
-		{NodeID: EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{4}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{5}, Weight: 1},
+		{NodeID: common.EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
+		{NodeID: common.EncodedNodeID{ShortID: node2}, PubKey: []byte{4}, Weight: 1},
+		{NodeID: common.EncodedNodeID{ShortID: node3}, PubKey: []byte{5}, Weight: 1},
 	}
 
 	pChainHeight1 := uint64(100)

@@ -53,8 +53,8 @@ func init() {
 
 // encodePublicKey returns the canoto encoded BLS public key of [sk].
 func encodePublicKey(sk *localsigner.LocalSigner) []byte {
-	pk := EncodedPublicKey{
-		Type:  KeyTypeBLS,
+	pk := common.EncodedPublicKey{
+		Type:  common.KeyTypeBLS,
 		Bytes: sk.PublicKey().Compress(),
 	}
 	return pk.MarshalCanoto()
@@ -62,12 +62,12 @@ func encodePublicKey(sk *localsigner.LocalSigner) []byte {
 
 // newSignFunc returns a SignFunc that signs messages with the BLS key [sk].
 func newSignFunc(sk *localsigner.LocalSigner) SignFunc {
-	return func(msg []byte) ([]byte, KeyType, error) {
+	return func(msg []byte) ([]byte, common.KeyType, error) {
 		sig, err := sk.Sign(msg)
 		if err != nil {
-			return nil, KeyTypeUndefined, err
+			return nil, common.KeyTypeUndefined, err
 		}
-		return bls.SignatureToBytes(sig), KeyTypeBLS, nil
+		return bls.SignatureToBytes(sig), common.KeyTypeBLS, nil
 	}
 }
 
@@ -159,7 +159,6 @@ func newTestQCDeserializer(config *Config) *QCDeserializer {
 	return &QCDeserializer{
 		networkID: config.Ctx.NetworkID,
 		chainID:   config.Ctx.ChainID,
-		nodes:     testValidators(config).NodeIDs(),
 	}
 }
 

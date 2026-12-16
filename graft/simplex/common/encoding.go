@@ -4,11 +4,17 @@
 package common
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
+
+	"github.com/ava-labs/avalanchego/ids"
 )
+
+//go:generate go run github.com/StephenButtolph/canoto/canoto encoding.go
 
 const (
 	maxAllocationSize = 100_000_000 // Arbitrary limit to prevent excessive memory allocation, should never happen in practice
@@ -54,13 +60,13 @@ func (qr *QuorumRecord) Bytes() []byte {
 	return buff
 }
 
-func FinalizationFromRecord(record []byte, qd QCDeserializer, nodes NodeIDs) (Finalization, error) {
+func FinalizationFromRecord(record []byte, qd QCDeserializer) (Finalization, error) {
 	qcBytes, finalization, err := parseFinalizationRecord(record)
 	if err != nil {
 		return Finalization{}, err
 	}
 
-	qc, err := qd.DeserializeQuorumCertificate(qcBytes, nodes)
+	qc, err := qd.DeserializeQuorumCertificate(qcBytes)
 	if err != nil {
 		return Finalization{}, err
 	}
@@ -120,13 +126,13 @@ func ParseNotarizationRecord(r []byte) ([]byte, ToBeSignedVote, error) {
 	return nr.QC, vote, nil
 }
 
-func NotarizationFromRecord(record []byte, qd QCDeserializer, nodes NodeIDs) (Notarization, error) {
+func NotarizationFromRecord(record []byte, qd QCDeserializer) (Notarization, error) {
 	qcBytes, vote, err := ParseNotarizationRecord(record)
 	if err != nil {
 		return Notarization{}, err
 	}
 
-	qc, err := qd.DeserializeQuorumCertificate(qcBytes, nodes)
+	qc, err := qd.DeserializeQuorumCertificate(qcBytes)
 	if err != nil {
 		return Notarization{}, err
 	}
@@ -392,4 +398,131 @@ func RecordsFromEpoch(records [][]byte, epoch uint64) ([][]byte, error) {
 		}
 	}
 	return filtered, nil
+}
+
+type KeyType uint8
+
+const (
+	KeyTypeUndefined KeyType = iota
+	KeyTypeBLS
+)
+
+// EncodedCryptoMaterial is a generic representation of cryptographic material (e.g., public keys, signatures).
+type EncodedCryptoMaterial struct {
+	// Type is the type of the key or signature.
+	Type  KeyType `canoto:"uint,1"`
+	Bytes []byte  `canoto:"bytes,2"`
+
+	canotoData canotoData_EncodedCryptoMaterial
+}
+
+// EncodedPublicKey is a representation of a public key.
+type EncodedPublicKey EncodedCryptoMaterial
+
+func (pk *EncodedPublicKey) UnmarshalCanoto(bytes []byte) error {
+	return (*EncodedCryptoMaterial)(pk).UnmarshalCanoto(bytes)
+}
+
+func (pk *EncodedPublicKey) MarshalCanoto() []byte {
+	cm := EncodedCryptoMaterial(*pk)
+	return cm.MarshalCanoto()
+}
+
+// EncodedSignature is a representation of a signature.
+// It includes the node ID of the signer and the signature itself as EncodedCryptoMaterial,
+// which contains the type of the signature and the signature bytes.
+type EncodedSignature struct {
+	NodeID                EncodedNodeID `canoto:"value,1"`
+	EncodedCryptoMaterial `canoto:"value,2"`
+
+	canotoData canotoData_EncodedSignature
+}
+
+// Clone returns a deep copy of the EncodedSignature without the cached serialization data.
+func (sig *EncodedSignature) Clone() EncodedSignature {
+	return EncodedSignature{
+		NodeID: sig.NodeID.Clone(),
+		EncodedCryptoMaterial: EncodedCryptoMaterial{
+			Type:  sig.Type,
+			Bytes: slices.Clone(sig.Bytes),
+		},
+	}
+}
+
+// Equals returns whether both signatures hold the same signer, type and bytes.
+// It must be used instead of == because == also compares the cached serialization data.
+func (sig *EncodedSignature) Equals(other EncodedSignature) bool {
+	return sig.NodeID.Equals(other.NodeID) && sig.Type == other.Type && bytes.Equal(sig.Bytes, other.Bytes)
+}
+
+type EncodedSignatures []EncodedSignature
+
+func (sig EncodedSignatures) Signers() EncodedNodeIDs {
+	result := make([]EncodedNodeID, 0, len(sig))
+	for _, s := range sig {
+		result = append(result, s.NodeID)
+	}
+	return result
+}
+
+type EncodedNodeID struct {
+	ShortID ids.ShortID `canoto:"fixed bytes,1"`
+	LongID  [32]byte    `canoto:"fixed bytes,2"`
+
+	canotoData canotoData_EncodedNodeID
+}
+
+// NewEncodedNodeID converts a [NodeID] to its serializable form.
+func NewEncodedNodeID(nodeID NodeID) EncodedNodeID {
+	return EncodedNodeID{
+		ShortID: nodeID.ShortID,
+		LongID:  nodeID.LongID,
+	}
+}
+
+// ToNodeID converts the serializable form back to a [NodeID].
+func (nodeID *EncodedNodeID) ToNodeID() NodeID {
+	return NodeID{
+		ShortID: nodeID.ShortID,
+		LongID:  nodeID.LongID,
+	}
+}
+
+// Equals returns whether both IDs hold the same ShortID and LongID.
+// It must be used instead of == because == also compares the cached serialization data.
+func (nodeID *EncodedNodeID) Equals(other EncodedNodeID) bool {
+	return nodeID.ShortID == other.ShortID && nodeID.LongID == other.LongID
+}
+
+// Compare orders by LongID first and then by ShortID, like [NodeID.Compare].
+func (nodeID *EncodedNodeID) Compare(other EncodedNodeID) int {
+	return nodeID.ToNodeID().Compare(other.ToNodeID())
+}
+
+// Clone returns a copy of the EncodedNodeID without the cached serialization data.
+func (nodeID *EncodedNodeID) Clone() EncodedNodeID {
+	return EncodedNodeID{
+		ShortID: nodeID.ShortID,
+		LongID:  nodeID.LongID,
+	}
+}
+
+type EncodedNodeIDs []EncodedNodeID
+
+// Contains returns true if all node IDs in nodeIDs2 are present in nodeIDs.
+func (nodeIDs EncodedNodeIDs) Contains(nodeIDs2 EncodedNodeIDs) bool {
+	// It doesn't hold that there exists some n2 in nodeIDs2 that isn't found in nodeIDs.
+	return !slices.ContainsFunc(nodeIDs2, func(n2 EncodedNodeID) bool {
+		return !slices.ContainsFunc(nodeIDs, func(n EncodedNodeID) bool {
+			return n.Equals(n2)
+		})
+	})
+}
+
+func (nodeIDs EncodedNodeIDs) ToNodeIDs() NodeIDs {
+	result := make(NodeIDs, 0, len(nodeIDs))
+	for _, n := range nodeIDs {
+		result = append(result, n.ToNodeID())
+	}
+	return result
 }

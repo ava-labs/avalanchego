@@ -20,10 +20,8 @@ const (
 
 const (
 	canotoNumber_canotoQC__Signatures = 1
-	canotoNumber_canotoQC__Signers    = 2
 
 	canotoTag_canotoQC__Signatures = "\x0a" // canoto.Tag(canotoNumber_canotoQC__Signatures, canoto.Len)
-	canotoTag_canotoQC__Signers    = "\x12" // canoto.Tag(canotoNumber_canotoQC__Signers, canoto.Len)
 )
 
 type canotoData_canotoQC struct {
@@ -50,12 +48,6 @@ func (*canotoQC) DescribeCanoto(types ...reflect.Type) *canoto.Spec {
 				/*Pointer:       */ false,
 				/*types:         */ types,
 			),
-			{
-				FieldNumber: canotoNumber_canotoQC__Signers,
-				Name:        "Signers",
-				OneOf:       "",
-				TypeBytes:   true,
-			},
 		},
 	}
 }
@@ -143,17 +135,6 @@ func (c *canotoQC) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalResult,
 				}
 				r.MemoryRemaining = result.MemoryRemaining
 			}
-		case canotoNumber_canotoQC__Signers:
-			if wireType != canoto.Len {
-				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
-			}
-
-			if err := canoto.ReadBytes(&r, &c.Signers); err != nil {
-				return canoto.UnmarshalResult{}, err
-			}
-			if len(c.Signers) == 0 {
-				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
-			}
 		default:
 			return canoto.UnmarshalResult{}, canoto.ErrUnknownField
 		}
@@ -174,9 +155,6 @@ func (c *canotoQC) CacheCanoto() {
 			fieldSize := (&field[i]).SizeCanoto()
 			size += uint64(len(canotoTag_canotoQC__Signatures)) + canoto.SizeUint(fieldSize) + fieldSize
 		}
-	}
-	if len(c.Signers) != 0 {
-		size += uint64(len(canotoTag_canotoQC__Signers)) + canoto.SizeBytes(c.Signers)
 	}
 	canoto.CacheUint64(&c.canotoData.size, size)
 }
@@ -241,10 +219,6 @@ func (c *canotoQC) AppendCanoto(w canoto.Writer) canoto.Writer {
 			canoto.AppendUint(&w, (&field[i]).SizeCanoto())
 			w = (&field[i]).AppendCanoto(w)
 		}
-	}
-	if len(c.Signers) != 0 {
-		canoto.Append(&w, canotoTag_canotoQC__Signers)
-		canoto.AppendBytes(&w, c.Signers)
 	}
 	return w
 }

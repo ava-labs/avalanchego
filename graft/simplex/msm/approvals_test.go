@@ -23,7 +23,7 @@ func makeValidators(n int) NodePKMappings {
 	vdrs := make(NodePKMappings, n)
 	for i := 0; i < n; i++ {
 		vdrs[i] = NodePKMapping{
-			NodeID: NewEncodedNodeID(makeNodeID(byte(i + 1))),
+			NodeID: common.NewEncodedNodeID(makeNodeID(byte(i + 1))),
 			PubKey: []byte{byte(i + 1)},
 			Weight: 1,
 		}

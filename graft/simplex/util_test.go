@@ -61,8 +61,8 @@ func sealingBlock(epoch, seq uint64, members []metadata.NodePKMapping) metadata.
 
 func testValidatorSet() metadata.NodePKMappings {
 	return metadata.NodePKMappings{
-		{NodeID: metadata.NewEncodedNodeID(ShortID(1)), PubKey: []byte{1, 2}, Weight: 1},
-		{NodeID: metadata.NewEncodedNodeID(ShortID(2)), PubKey: []byte{3, 4}, Weight: 2},
+		{NodeID: common.NewEncodedNodeID(ShortID(1)), PubKey: []byte{1, 2}, Weight: 1},
+		{NodeID: common.NewEncodedNodeID(ShortID(2)), PubKey: []byte{3, 4}, Weight: 2},
 	}
 }
 

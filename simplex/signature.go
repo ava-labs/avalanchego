@@ -14,7 +14,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
-	"github.com/ava-labs/avalanchego/utils/set"
 )
 
 var (
@@ -30,35 +29,15 @@ var (
 	_ common.SignatureAggregator = (*SignatureAggregator)(nil)
 )
 
-type KeyType uint8
-
-const (
-	KeyTypeUndefined KeyType = iota
-	KeyTypeBLS
-)
-
-type EncodedPublicKey struct {
-	Type  KeyType `canoto:"uint,1"`
-	Bytes []byte  `canoto:"bytes,2"`
-
-	canotoData canotoData_EncodedPublicKey
-}
-
-type EncodedSignature struct {
-	Type  KeyType `canoto:"uint,1"`
-	Bytes []byte  `canoto:"bytes,2"`
-
-	canotoData canotoData_EncodedSignature
-}
-
 // SignFunc is a function that signs a message and returns the signature, the key type, and an error if any.
-type SignFunc func(msg []byte) ([]byte, KeyType, error)
+type SignFunc func(msg []byte) ([]byte, common.KeyType, error)
 
 // Signer signs messages encoded with the provided ChainID and NetworkID.
 // using the Sign function.
 type Signer struct {
 	chainID   ids.ID
 	networkID uint32
+	nodeID    common.EncodedNodeID
 	// sign is passed in in case we want to support both software and hardware signing.
 	sign SignFunc
 }
@@ -73,9 +52,12 @@ func (s *Signer) Sign(message []byte) (common.SignatureBytes, error) {
 		return nil, err
 	}
 
-	signature := EncodedSignature{
-		Type:  keyType,
-		Bytes: sig,
+	signature := common.EncodedSignature{
+		NodeID: s.nodeID,
+		EncodedCryptoMaterial: common.EncodedCryptoMaterial{
+			Type:  keyType,
+			Bytes: sig,
+		},
 	}
 
 	return signature.MarshalCanoto(), nil
@@ -119,17 +101,17 @@ func encodeMessageToSign(message []byte, chainID ids.ID, networkID uint32) []byt
 }
 
 func (v Verifier) VerifySignature(message []byte, signature common.SignatureBytes, publicKey common.PublicKeyBytes) error {
-	var encodedSig EncodedSignature
+	var encodedSig common.EncodedSignature
 	if err := encodedSig.UnmarshalCanoto(signature); err != nil {
 		return fmt.Errorf("%w: %w", errFailedToParseSignature, err)
 	}
 
 	// An empty input decodes into a zero valued signature, so we must reject it explicitly.
-	if encodedSig.Type == KeyTypeUndefined || len(encodedSig.Bytes) == 0 {
+	if encodedSig.Type == common.KeyTypeUndefined || len(encodedSig.Bytes) == 0 {
 		return fmt.Errorf("%w: signature is empty or has an undefined type", errFailedToParseSignature)
 	}
 
-	var encodedPK EncodedPublicKey
+	var encodedPK common.EncodedPublicKey
 	if err := encodedPK.UnmarshalCanoto(publicKey); err != nil {
 		return fmt.Errorf("%w: %w", errInvalidPK, err)
 	}
@@ -143,16 +125,16 @@ func (v Verifier) VerifySignature(message []byte, signature common.SignatureByte
 	return verifyEncodedSignature(message2Verify, encodedPK, encodedSig)
 }
 
-func verifyEncodedSignature(message2Verify []byte, encodedPK EncodedPublicKey, encodedSig EncodedSignature) error {
+func verifyEncodedSignature(message2Verify []byte, encodedPK common.EncodedPublicKey, encodedSig common.EncodedSignature) error {
 	switch encodedPK.Type {
-	case KeyTypeBLS:
+	case common.KeyTypeBLS:
 		return verifyBLSSignature(message2Verify, encodedPK, encodedSig)
 	default:
 		return fmt.Errorf("%w: %d", errUnsupportedKeyType, encodedPK.Type)
 	}
 }
 
-func verifyBLSSignature(message []byte, encodedPK EncodedPublicKey, encodedSig EncodedSignature) error {
+func verifyBLSSignature(message []byte, encodedPK common.EncodedPublicKey, encodedSig common.EncodedSignature) error {
 	pk, err := bls.PublicKeyFromCompressedBytes(encodedPK.Bytes)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errInvalidPK, err)
@@ -214,12 +196,12 @@ func (a *SignatureAggregator) Aggregate(signatures []common.Signature) (common.Q
 			errUnexpectedSigners, a.quorumWeight, stakeOrNodes(a.nodes, a.quorumWeight), weightOfNodesThatSigned, a.totalWeight)
 	}
 
-	sigs, signerMask, err := a.encodeSignatures(signatures)
+	sigs, err := a.encodeSignatures(signatures)
 	if err != nil {
 		return nil, err
 	}
 
-	return newQC(a.networkID, a.chainID, signers, signerMask, sigs), nil
+	return newQC(a.networkID, a.chainID, signers, sigs), nil
 }
 
 // ensureSignersInMembershipSet returns an error if any of the given signers is not in the membership set.
@@ -242,51 +224,24 @@ func (a *SignatureAggregator) sortSignaturesByNodeIndex(signatures []common.Sign
 	return sorted
 }
 
-// encodeSignatures returns parsed signatures along with a bitmask of the signers' indices.
-func (a *SignatureAggregator) encodeSignatures(signatures []common.Signature) ([]EncodedSignature, set.Bits, error) {
-	sigs := make([]EncodedSignature, 0, len(signatures))
-	signerMask := set.NewBits()
+// encodeSignatures returns parsed signatures created out of the given signatures.
+func (a *SignatureAggregator) encodeSignatures(signatures []common.Signature) ([]common.EncodedSignature, error) {
+	sigs := make([]common.EncodedSignature, 0, len(signatures))
 
 	for _, signature := range signatures {
 		signer := signature.Signer
 
-		index := a.nodeIDToIndex[signer]
-
-		var encodedSignature EncodedSignature
+		var encodedSignature common.EncodedSignature
 		if err := encodedSignature.UnmarshalCanoto(signature.Value); err != nil {
-			return nil, set.Bits{}, fmt.Errorf("%w: %w", errFailedToParseSignature, err)
+			return nil, fmt.Errorf("%w: %w", errFailedToParseSignature, err)
 		}
 
-		signerMask.Add(index)
+		encodedSignature.NodeID = common.NewEncodedNodeID(signer)
+
 		sigs = append(sigs, encodedSignature)
 	}
 
-	return sigs, signerMask, nil
-}
-
-func (a *SignatureAggregator) AboveByzantineThreshold(nodes []common.NodeID) bool {
-	return 2*a.weightOfNodes(deduplicateNodeIDs(nodes)) > a.totalWeight
-}
-
-// IsQuorum checks if the provided nodes are a quorum of the membership set.
-func (a *SignatureAggregator) IsQuorum(nodes []common.NodeID) bool {
-	// First thing, de-duplicate the nodes, since we don't want to double count any signers.
-	uniqueNodes := deduplicateNodeIDs(nodes)
-	weightOfSignerParties := a.weightOfNodes(uniqueNodes)
-	return weightOfSignerParties >= a.quorumWeight
-}
-
-func deduplicateNodeIDs(nodes []common.NodeID) []common.NodeID {
-	res := make([]common.NodeID, 0, len(nodes))
-	uniqueNodes := set.NewSet[common.NodeID](len(nodes))
-	for _, node := range nodes {
-		if uniqueNodes.Contains(node) {
-			continue
-		}
-		uniqueNodes.Add(node)
-		res = append(res, node)
-	}
-	return res
+	return sigs, nil
 }
 
 func (a *SignatureAggregator) weightOfNodes(nodes []common.NodeID) uint64 {

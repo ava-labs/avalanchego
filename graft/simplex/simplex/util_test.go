@@ -141,7 +141,7 @@ func TestVerifyQC(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			isQuorum := func(signers []NodeID) bool {
+			isQuorum := func(signers NodeIDs, validators Nodes) bool {
 				return len(signers) >= tt.quorumSize
 			}
 			if tt.msgInvalid {

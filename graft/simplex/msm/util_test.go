@@ -343,14 +343,14 @@ func newStateMachineWithLogger(tb testing.TB, logger common.Logger) (*StateMachi
 	var testConfig testConfig
 	testConfig.blockStore = bs
 	testConfig.validatorSetRetriever.result = NodePKMappings{
-		{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}},
-		{PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
+		{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}},
+		{PubKey: []byte{2}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}},
 	}
 
 	smConfig := Config{
 		GenesisValidatorSet: NodePKMappings{
-			{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}},
-			{PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}},
+			{PubKey: []byte{1}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{1}}},
+			{PubKey: []byte{2}, Weight: 1, NodeID: common.EncodedNodeID{ShortID: [20]byte{2}}},
 		},
 		LastNonSimplexBlockPChainHeight: 100,
 		GetTime:                         time.Now,
