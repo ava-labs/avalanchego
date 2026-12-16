@@ -48,6 +48,7 @@ require (
 	github.com/StephenButtolph/canoto v1.1.0 // indirect
 	github.com/VictoriaMetrics/fastcache v1.12.1 // indirect
 	github.com/ava-labs/avalanchego/graft/coreth v1.15.5 // indirect
+	github.com/ava-labs/avalanchego/graft/simplex v1.15.5 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bits-and-blooms/bitset v1.20.0 // indirect
 	github.com/btcsuite/btcd/btcec/v2 v2.3.5 // indirect
@@ -212,4 +213,5 @@ replace (
 	github.com/ava-labs/avalanchego => ../../
 	github.com/ava-labs/avalanchego/graft/coreth => ../coreth
 	github.com/ava-labs/avalanchego/graft/evm => ../evm
+	github.com/ava-labs/avalanchego/graft/simplex => ../simplex
 )
