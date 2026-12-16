@@ -6,6 +6,7 @@ package simplex
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -49,13 +50,14 @@ func parseWALSeq(fileName string) (uint64, error) {
 
 // openWALs returns the WALs in [dir], ordered from oldest to newest, and a
 // [walCreator] that creates new WALs in [dir] after them.
-// [dir] is created if it does not exist.
+// [dir] is created if it does not exist, but its parent must already exist.
 // Returns an error if a WAL file in [dir] is not named after a sequence number.
 //
 // The order matters: the last WAL is the one appended to, and
 // records are replayed in the order of the returned WALs.
 func openWALs(dir string) ([]wal.DeletableWAL, *walCreator, error) {
-	if err := os.MkdirAll(dir, walDirPermissions); err != nil {
+	dir = filepath.Clean(dir)
+	if err := os.Mkdir(dir, walDirPermissions); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, nil, fmt.Errorf("failed to create WAL directory %q: %w", dir, err)
 	}
 

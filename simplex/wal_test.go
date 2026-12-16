@@ -100,7 +100,7 @@ func TestParseWALSeq(t *testing.T) {
 func TestOpenWALsCreatesDir(t *testing.T) {
 	require := require.New(t)
 
-	dir := filepath.Join(t.TempDir(), "nested", "wal")
+	dir := filepath.Join(t.TempDir(), "wal")
 
 	wals, _, err := openWALs(dir)
 	require.NoError(err)
@@ -109,6 +109,15 @@ func TestOpenWALsCreatesDir(t *testing.T) {
 	info, err := os.Stat(dir)
 	require.NoError(err)
 	require.True(info.IsDir())
+}
+
+// TestOpenWALsMissingParent ensures [openWALs] does not create missing parents
+// of the WAL directory.
+func TestOpenWALsMissingParent(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing", "wal")
+
+	_, _, err := openWALs(dir)
+	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 // TestOpenWALsInOrder ensures WALs are returned in order of their sequence.
