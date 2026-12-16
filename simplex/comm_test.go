@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
@@ -22,8 +21,8 @@ import (
 var testSimplexMessage = simplexcommon.Message{
 	VoteMessage: &simplexcommon.Vote{
 		Vote: simplexcommon.ToBeSignedVote{
-			BlockHeader: wire.BlockHeader{
-				ProtocolMetadata: wire.ProtocolMetadata{
+			BlockHeader: simplexcommon.BlockHeader{
+				ProtocolMetadata: simplexcommon.ProtocolMetadata{
 					Version: 1,
 					Epoch:   1,
 					Round:   1,
@@ -111,7 +110,7 @@ func TestSimplexMessageReplicationResponse(t *testing.T) {
 				Data: []simplexcommon.VerifiedQuorumRound{
 					{
 						VerifiedBlock: &Block{
-							metadata: wire.ProtocolMetadata{},
+							metadata: simplexcommon.ProtocolMetadata{},
 							vmBlock:  snowmantest.Genesis,
 						},
 					},
@@ -132,7 +131,7 @@ func TestSimplexMessageReplicationResponse(t *testing.T) {
 				Data: []simplexcommon.VerifiedQuorumRound{},
 				LatestRound: &simplexcommon.VerifiedQuorumRound{
 					VerifiedBlock: &Block{
-						metadata: wire.ProtocolMetadata{},
+						metadata: simplexcommon.ProtocolMetadata{},
 						vmBlock:  snowmantest.Genesis,
 					},
 				},

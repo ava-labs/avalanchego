@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"go.uber.org/zap"
 )
 
@@ -217,7 +216,7 @@ func (r *requestor) sendRequestToNode(seqsOrRounds []uint64, node common.NodeID)
 		r.highestRequested = last
 	}
 
-	request := &wire.ReplicationRequest{}
+	request := &common.ReplicationRequest{}
 	if r.replicateSeqs {
 		request.LatestFinalizedSeq = r.highestObserved.seq
 		request.Seqs = toRequest

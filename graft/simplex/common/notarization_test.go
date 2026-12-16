@@ -10,7 +10,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 
 	"github.com/stretchr/testify/require"
 )
@@ -140,9 +139,9 @@ func TestNewFinalization(t *testing.T) {
 		{
 			name: "finalizations with different digests",
 			finalizeVotes: []*common.FinalizeVote{
-				NewTestFinalizeVote(t, &TestBlock{Digest: wire.Digest{1}}, ShortID(1)),
-				NewTestFinalizeVote(t, &TestBlock{Digest: wire.Digest{2}}, ShortID(2)),
-				NewTestFinalizeVote(t, &TestBlock{Digest: wire.Digest{3}}, ShortID(3)),
+				NewTestFinalizeVote(t, &TestBlock{Digest: common.Digest{1}}, ShortID(1)),
+				NewTestFinalizeVote(t, &TestBlock{Digest: common.Digest{2}}, ShortID(2)),
+				NewTestFinalizeVote(t, &TestBlock{Digest: common.Digest{3}}, ShortID(3)),
 			},
 			signatureAggregator: &TestSignatureAggregator{N: 4},
 			expectError:         common.ErrorInvalidFinalizationDigest,

@@ -17,7 +17,6 @@ import (
 	. "github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zapcore"
 )
@@ -50,13 +49,13 @@ func TestEpochLeaderFailoverWithEmptyNotarization(t *testing.T) {
 	block0, _, err := storage.Retrieve(0)
 	require.NoError(t, err)
 
-	block1 := testutil.NewTestBlock(wire.ProtocolMetadata{
+	block1 := testutil.NewTestBlock(ProtocolMetadata{
 		Round: 1,
 		Prev:  block0.BlockHeader().Digest,
 		Seq:   1,
 	}, emptyBlacklist)
 
-	block2 := testutil.NewTestBlock(wire.ProtocolMetadata{
+	block2 := testutil.NewTestBlock(ProtocolMetadata{
 		Round: 3,
 		Prev:  block1.BlockHeader().Digest,
 		Seq:   2,
@@ -149,7 +148,7 @@ func TestEpochLeaderFailoverReceivesEmptyVotesEarly(t *testing.T) {
 		notarizeAndFinalizeRound(t, e, bb)
 	}
 
-	emptyBlockMd := wire.EmptyVoteMetadata{
+	emptyBlockMd := EmptyVoteMetadata{
 		Round: 3,
 		Epoch: 0,
 	}
@@ -251,7 +250,7 @@ func TestEpochLeaderFailover(t *testing.T) {
 	testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, e.Metadata().Round)
 
 	runCrashAndRestartExecution(t, e, bb, wal, storage, func(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, storage *testutil.InMemStorage, wal *testutil.TestWAL) {
-		emptyBlockMd := wire.EmptyVoteMetadata{
+		emptyBlockMd := EmptyVoteMetadata{
 			Round: 3,
 		}
 
@@ -324,7 +323,7 @@ func TestEpochLeaderFailoverDoNotPersistEmptyRoundTwice(t *testing.T) {
 
 	testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, e.Metadata().Round)
 
-	emptyBlockMd := wire.EmptyVoteMetadata{
+	emptyBlockMd := EmptyVoteMetadata{
 		Round: numRounds,
 	}
 
@@ -450,7 +449,7 @@ func TestEpochLeaderFailoverInLeaderRound(t *testing.T) {
 	}
 
 	block := bb.GetBuiltBlock()
-	md := wire.EmptyVoteMetadata{
+	md := EmptyVoteMetadata{
 		Round: block.Metadata.Round,
 	}
 
@@ -496,7 +495,7 @@ func TestEpochNoFinalizationAfterEmptyVote(t *testing.T) {
 	require.NoError(t, err)
 
 	leader := LeaderForRound(nodes, 1)
-	block, ok := bb.BuildBlock(context.Background(), wire.ProtocolMetadata{
+	block, ok := bb.BuildBlock(context.Background(), ProtocolMetadata{
 		Prev:  b.BlockHeader().Digest,
 		Round: 1,
 		Seq:   1,
@@ -594,7 +593,7 @@ func TestEpochLeaderFailoverAfterProposal(t *testing.T) {
 	testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, e.Metadata().Round)
 
 	runCrashAndRestartExecution(t, e, bb, wal, storage, func(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, storage *testutil.InMemStorage, wal *testutil.TestWAL) {
-		md := wire.EmptyVoteMetadata{
+		md := EmptyVoteMetadata{
 			Round: 3,
 		}
 
@@ -657,7 +656,7 @@ func TestEpochLeaderFailoverTwice(t *testing.T) {
 	testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, e.Metadata().Round)
 
 	runCrashAndRestartExecution(t, e, bb, wal, storage, func(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, storage *testutil.InMemStorage, wal *testutil.TestWAL) {
-		md := wire.EmptyVoteMetadata{
+		md := EmptyVoteMetadata{
 			Round: 2,
 		}
 
@@ -680,7 +679,7 @@ func TestEpochLeaderFailoverTwice(t *testing.T) {
 		testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, e.Metadata().Round)
 
 		runCrashAndRestartExecution(t, e, bb, wal, storage, func(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, storage *testutil.InMemStorage, wal *testutil.TestWAL) {
-			md := wire.EmptyVoteMetadata{
+			md := EmptyVoteMetadata{
 				Round: 3,
 			}
 
@@ -796,7 +795,7 @@ func TestEpochLeaderFailoverBecauseOfBadBlock(t *testing.T) {
 
 	notarizeAndFinalizeRound(t, e, bb)
 
-	emptyVoteMD := wire.EmptyVoteMetadata{
+	emptyVoteMD := EmptyVoteMetadata{
 		Round: e.Metadata().Round,
 		Epoch: e.Metadata().Epoch,
 	}
@@ -835,13 +834,13 @@ func TestEpochLeaderFailoverBecauseOfBadBlock(t *testing.T) {
 	notarizeAndFinalizeRound(t, e, bb)
 }
 
-func createEmptyVote(emptyVoteMD wire.EmptyVoteMetadata, signer NodeID) *EmptyVote {
+func createEmptyVote(emptyVoteMD EmptyVoteMetadata, signer NodeID) *EmptyVote {
 	emptyVoteFrom2 := &EmptyVote{
 		Signature: Signature{
 			Signer: signer,
 		},
 		Vote: ToBeSignedEmptyVote{
-			EmptyVoteMetadata: wire.EmptyVoteMetadata{
+			EmptyVoteMetadata: EmptyVoteMetadata{
 				Round: emptyVoteMD.Round,
 				Epoch: emptyVoteMD.Epoch,
 			},
@@ -955,7 +954,7 @@ func TestEpochBlacklist(t *testing.T) {
 
 	testutil.WaitForBlockProposerTimeout(t, e, &e.StartTime, timedOutRound)
 
-	emptyBlockMd := wire.EmptyVoteMetadata{
+	emptyBlockMd := EmptyVoteMetadata{
 		Round: 3,
 	}
 
@@ -1011,7 +1010,7 @@ func TestEpochBlacklist(t *testing.T) {
 
 	wal.AssertEmptyVote(7)
 
-	emptyBlockMd = wire.EmptyVoteMetadata{
+	emptyBlockMd = EmptyVoteMetadata{
 		Round: 7,
 	}
 	emptyVoteFrom1 = createEmptyVote(emptyBlockMd, nodes[1])
@@ -1050,7 +1049,7 @@ func TestEpochBlacklist(t *testing.T) {
 	notarizeAndFinalizeRound(t, e, bb)
 
 	// Node 4 is still blacklisted.
-	emptyBlockMd = wire.EmptyVoteMetadata{
+	emptyBlockMd = EmptyVoteMetadata{
 		Round: 11,
 	}
 	emptyVoteFrom1 = createEmptyVote(emptyBlockMd, nodes[1])

@@ -6,7 +6,6 @@ package nonvalidator
 import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"go.uber.org/zap"
 )
 
@@ -103,7 +102,7 @@ func (f *FutureEpochListener) requestSealingBlock(epoch uint64, to common.NodeID
 	f.logger.Debug("Requesting the block sealing a future epoch", zap.Uint64("Epoch", epoch), zap.Stringer("To", to))
 
 	f.sender.Send(&common.Message{
-		ReplicationRequest: &wire.ReplicationRequest{
+		ReplicationRequest: &common.ReplicationRequest{
 			Seqs: []uint64{epoch},
 		},
 	}, to)

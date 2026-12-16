@@ -11,7 +11,6 @@ import (
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/snow/snowtest"
@@ -41,8 +40,8 @@ func TestStorageNew(t *testing.T) {
 			}(),
 			db: func() database.KeyValueReaderWriter {
 				db := memdb.New()
-				finalization := newTestFinalization(t, newNetworkConfigs(t, 1), wire.BlockHeader{
-					ProtocolMetadata: wire.ProtocolMetadata{
+				finalization := newTestFinalization(t, newNetworkConfigs(t, 1), common.BlockHeader{
+					ProtocolMetadata: common.ProtocolMetadata{
 						Round: 1,
 						Seq:   1,
 					},

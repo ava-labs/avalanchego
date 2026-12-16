@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"go.uber.org/zap"
 )
@@ -115,7 +114,7 @@ type Epoch struct {
 	validatorsToPKs                map[common.NodeID][]byte
 	rounds                         map[uint64]*Round
 	emptyVotes                     map[uint64]*EmptyVoteSet
-	blockDigestsVotedFor           map[uint64]wire.Digest
+	blockDigestsVotedFor           map[uint64]common.Digest
 	futureMessages                 messagesFromNode
 	round                          uint64 // The current round we notarize
 	monitor                        *Monitor
@@ -243,7 +242,7 @@ func (e *Epoch) init() error {
 	e.replicationState = NewReplicationState(e.Logger, e.Comm, e.ID, e.MaxRoundWindow, e.ReplicationEnabled, e.StartTime, &e.lock, e.RandomSource)
 	e.timeoutHandler = common.NewTimeoutHandler(e.Logger, "emptyVoteRebroadcast", e.StartTime, e.MaxRebroadcastWait, e.emptyVoteTimeoutTaskRunner)
 	e.signatureAggregator = e.SignatureAggregatorCreator(e.validators)
-	e.blockDigestsVotedFor = make(map[uint64]wire.Digest)
+	e.blockDigestsVotedFor = make(map[uint64]common.Digest)
 	e.validatorsToPKs = make(map[common.NodeID][]byte, len(e.validatorNodeIDs))
 	for _, node := range e.validators {
 		e.validatorsToPKs[node.Id] = node.PK
@@ -592,7 +591,7 @@ func (e *Epoch) broadcastReplicationSync() {
 	}
 
 	replicationRequest := &common.Message{
-		ReplicationRequest: &wire.ReplicationRequest{
+		ReplicationRequest: &common.ReplicationRequest{
 			LatestRound:        latestRound,
 			LatestFinalizedSeq: latestFinalizedSeq,
 		},
@@ -1913,7 +1912,7 @@ func (e *Epoch) handleNotarizationMessage(message *common.Notarization, from com
 
 		// we need to request the block
 		blockDigestRequest := &common.Message{
-			BlockDigestRequest: &wire.BlockDigestRequest{
+			BlockDigestRequest: &common.BlockDigestRequest{
 				Digest: vote.Digest,
 				Seq:    vote.Seq,
 			},
@@ -2054,7 +2053,7 @@ func (e *Epoch) sendMissingRoundsRequest(to common.NodeID, missingRounds []uint6
 		zap.Uint64s("missing rounds", missingRounds))
 
 	request := &common.Message{
-		ReplicationRequest: &wire.ReplicationRequest{
+		ReplicationRequest: &common.ReplicationRequest{
 			Rounds: missingRounds,
 		},
 	}
@@ -2065,7 +2064,7 @@ func (e *Epoch) sendMissingRoundsRequest(to common.NodeID, missingRounds []uint6
 // blockDependencies returns the dependencies bh has before it can be verified.
 // It returns the digest of the previous block it depends on (or emptyDigest if none),
 // as well as a list of rounds for which it needs to verify empty notarizations.
-func (e *Epoch) blockDependencies(bh wire.BlockHeader) (*wire.Digest, []uint64) {
+func (e *Epoch) blockDependencies(bh common.BlockHeader) (*common.Digest, []uint64) {
 	if bh.Seq == 0 {
 		// genesis block has no dependencies
 		return nil, nil
@@ -2233,8 +2232,8 @@ func (e *Epoch) processNotarizedBlock(block common.Block, notarization *common.N
 // createBlockVerificationTask returns a task that verifies a proposed block and stores it in the rounds map.
 // The task returns the block's digest only if the block is stored, so that blocks depending on it are verified.
 // Otherwise it returns the zero digest, which executes no dependents.
-func (e *Epoch) createBlockVerificationTask(block common.Block, from common.NodeID, vote common.Vote) func() wire.Digest {
-	return func() wire.Digest {
+func (e *Epoch) createBlockVerificationTask(block common.Block, from common.NodeID, vote common.Vote) func() common.Digest {
+	return func() common.Digest {
 		md := block.BlockHeader()
 
 		e.Logger.Debug("Block verification started", zap.Uint64("round", md.Round))
@@ -2246,7 +2245,7 @@ func (e *Epoch) createBlockVerificationTask(block common.Block, from common.Node
 
 		if e.isEpochSealed() {
 			e.Logger.Debug("Aborting block verification because the epoch is sealed", zap.Uint64("seq", md.Seq))
-			return wire.Digest{}
+			return common.Digest{}
 		}
 		verifiedBlock, err := block.Verify(context.Background())
 
@@ -2263,18 +2262,18 @@ func (e *Epoch) createBlockVerificationTask(block common.Block, from common.Node
 				zap.Stringer("leader", leader),
 				zap.Error(err))
 			e.triggerEmptyBlockNotarization(md.Round)
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		// A higher round was finalized while we were verifying, so this block can no longer be finalized.
 		if e.isBelowHighestFinalizedRound(md.Round) {
 			e.Logger.Debug("Dropping proposal for a round below a finalized round", zap.Uint64("round", md.Round))
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		if !e.storeProposal(verifiedBlock) {
 			e.Logger.Debug("Unable to store proposed block for the round", zap.Stringer("NodeID", from), zap.Uint64("round", md.Round))
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		// We might have received votes and finalizations from future rounds before we received this block.
@@ -2302,7 +2301,7 @@ func (e *Epoch) createBlockVerificationTask(block common.Block, from common.Node
 		if !exists {
 			// This shouldn't happen, but in case it does, return an error
 			e.Logger.Error("programming error: round not found", zap.Uint64("round", md.Round))
-			return wire.Digest{}
+			return common.Digest{}
 		}
 		round.votes[vote.Signature.Signer] = &vote
 
@@ -2317,8 +2316,8 @@ func (e *Epoch) createBlockVerificationTask(block common.Block, from common.Node
 // createFinalizedBlockVerificationTask returns a task that verifies a replicated finalized block and indexes it.
 // The task returns the block's digest only if the block is stored, so that blocks depending on it are verified.
 // Otherwise it returns the zero digest, which executes no dependents.
-func (e *Epoch) createFinalizedBlockVerificationTask(block common.Block, finalization *common.Finalization) func() wire.Digest {
-	return func() wire.Digest {
+func (e *Epoch) createFinalizedBlockVerificationTask(block common.Block, finalization *common.Finalization) func() common.Digest {
+	return func() common.Digest {
 		md := block.BlockHeader()
 		e.Logger.Debug("Block verification started", zap.Uint64("round", md.Round))
 		start := time.Now()
@@ -2329,7 +2328,7 @@ func (e *Epoch) createFinalizedBlockVerificationTask(block common.Block, finaliz
 
 		if e.isEpochSealed() {
 			e.Logger.Debug("Aborting block verification because the epoch is sealed", zap.Uint64("seq", md.Seq))
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		verifiedBlock, err := block.Verify(context.Background(), common.OnlyVMVerifyOpt)
@@ -2339,7 +2338,7 @@ func (e *Epoch) createFinalizedBlockVerificationTask(block common.Block, finaliz
 			e.lock.Lock()
 			defer e.lock.Unlock()
 			e.replicationState.ResendFinalizationRequest(md.Seq, finalization.QC.Signers())
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		e.lock.Lock()
@@ -2353,7 +2352,7 @@ func (e *Epoch) createFinalizedBlockVerificationTask(block common.Block, finaliz
 		if e.Storage.NumBlocks() != md.Seq {
 			e.Logger.Debug("Received finalized block that is not the next sequence to commit",
 				zap.Uint64("seq", md.Seq), zap.Uint64("height", e.nextSeqToCommit()))
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		// Store the verified block in rounds map so subsequent blocks can find it as a dependency
@@ -2361,7 +2360,7 @@ func (e *Epoch) createFinalizedBlockVerificationTask(block common.Block, finaliz
 		e.rounds[md.Round] = roundEntry
 		if err := e.storeFinalization(finalization); err != nil {
 			// storeFinalization removes the round on a block header mismatch, so the block is not available.
-			return wire.Digest{}
+			return common.Digest{}
 		}
 		e.Logger.Debug("Stored finalized replicated block in rounds map",
 			zap.Uint64("round", md.Round),
@@ -2397,8 +2396,8 @@ func (e *Epoch) createFinalizedBlockVerificationTask(block common.Block, finaliz
 // createNotarizedBlockVerificationTask returns a task that verifies a replicated notarized block and stores it
 // along with its notarization. The task returns the block's digest only if the block is stored, so that blocks
 // depending on it are verified. Otherwise it returns the zero digest, which executes no dependents.
-func (e *Epoch) createNotarizedBlockVerificationTask(block common.Block, notarization common.Notarization) func() wire.Digest {
-	return func() wire.Digest {
+func (e *Epoch) createNotarizedBlockVerificationTask(block common.Block, notarization common.Notarization) func() common.Digest {
+	return func() common.Digest {
 		md := block.BlockHeader()
 
 		e.Logger.Debug("Block verification started", zap.Uint64("round", md.Round))
@@ -2410,7 +2409,7 @@ func (e *Epoch) createNotarizedBlockVerificationTask(block common.Block, notariz
 
 		if e.isEpochSealed() {
 			e.Logger.Debug("Aborting block verification because the epoch is sealed", zap.Uint64("seq", md.Seq))
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		verifiedBlock, err := block.Verify(context.Background(), common.OnlyVMVerifyOpt)
@@ -2419,7 +2418,7 @@ func (e *Epoch) createNotarizedBlockVerificationTask(block common.Block, notariz
 			e.lock.Lock()
 			defer e.lock.Unlock()
 			e.replicationState.ResendRoundRequest(md.Round, notarization.QC.Signers())
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		e.lock.Lock()
@@ -2430,7 +2429,7 @@ func (e *Epoch) createNotarizedBlockVerificationTask(block common.Block, notariz
 		// A higher round was finalized while we were verifying, so this block can no longer be finalized.
 		if e.isBelowHighestFinalizedRound(md.Round) {
 			e.Logger.Debug("Dropping notarized block for a round below a finalized round", zap.Uint64("round", md.Round))
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		// we started verifying the block when we didn't have a notarization, however its
@@ -2439,13 +2438,13 @@ func (e *Epoch) createNotarizedBlockVerificationTask(block common.Block, notariz
 		if ok && round.notarization != nil {
 			e.Logger.Debug("Verifying notarized block that already has a notarization for the round",
 				zap.Uint64("round", md.Round))
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		if ok && round.finalization != nil {
 			e.Logger.Debug("Verifying notarized block that already has a finalization for the round",
 				zap.Uint64("round", md.Round))
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		if ok && round.notarization == nil && round.finalization == nil && round.block != nil {
@@ -2458,12 +2457,12 @@ func (e *Epoch) createNotarizedBlockVerificationTask(block common.Block, notariz
 		// store the block in rounds
 		if !e.storeProposal(verifiedBlock) {
 			e.Logger.Debug("Unable to store proposed block for the round", zap.Uint64("round", md.Round))
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		if err := e.storeNotarization(&notarization); err != nil {
 			// storeNotarization removes the round on a block header mismatch, so the block is not available.
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		if err := e.persistNotarization(notarization); err != nil {
@@ -2496,7 +2495,7 @@ func (e *Epoch) createNotarizedBlockVerificationTask(block common.Block, notariz
 }
 
 // verifyBlockMessageVote verifies that the vote corresponds to the block proposed, and that the vote is properly signed.
-func (e *Epoch) verifyBlockMessageVote(from common.NodeID, md wire.BlockHeader, vote common.Vote) error {
+func (e *Epoch) verifyBlockMessageVote(from common.NodeID, md common.BlockHeader, vote common.Vote) error {
 	pk, exists := e.validatorsToPKs[vote.Signature.Signer]
 	if !exists {
 		e.Logger.Debug("Received a finalization from an unknown node", zap.Stringer("NodeID", from))
@@ -2522,7 +2521,7 @@ func (e *Epoch) verifyProposalMetadataAndBlacklist(block common.Block) bool {
 	bh := block.BlockHeader()
 
 	var expectedSeq uint64
-	var expectedPrevDigest wire.Digest
+	var expectedPrevDigest common.Digest
 
 	// Else, either it's not the first block, or we haven't committed the first block, and it is the first block.
 	// If it's the latter we have nothing else to do.
@@ -2559,9 +2558,9 @@ func (e *Epoch) verifyProposalMetadataAndBlacklist(block common.Block) bool {
 
 	digest := block.BlockHeader().Digest
 
-	expectedBH := wire.BlockHeader{
+	expectedBH := common.BlockHeader{
 		Digest: digest,
-		ProtocolMetadata: wire.ProtocolMetadata{
+		ProtocolMetadata: common.ProtocolMetadata{
 			Round:   e.round,
 			Seq:     expectedSeq,
 			Epoch:   e.Epoch,
@@ -2664,7 +2663,7 @@ func (e *Epoch) buildBlock() {
 
 	round := e.round
 
-	task := func() wire.Digest {
+	task := func() common.Digest {
 		digest := buildTheBlock()
 		e.lock.Lock()
 		defer e.lock.Unlock()
@@ -2676,7 +2675,7 @@ func (e *Epoch) buildBlock() {
 	e.buildBlockScheduler.ScheduleOrReplace(task)
 }
 
-func (e *Epoch) retrieveBlacklistForBlockBuilding(metadata wire.ProtocolMetadata) (common.Blacklist, bool) {
+func (e *Epoch) retrieveBlacklistForBlockBuilding(metadata common.ProtocolMetadata) (common.Blacklist, bool) {
 	var blacklist common.Blacklist
 	if metadata.Seq > 0 {
 		prevBlock, _, ok := e.locateBlock(metadata.Seq-1, metadata.Prev[:])
@@ -2704,18 +2703,18 @@ func (e *Epoch) retrieveBlacklistForBlockBuilding(metadata wire.ProtocolMetadata
 	return blacklist, true
 }
 
-func (e *Epoch) createBlockBuildingTask(metadata wire.ProtocolMetadata, blacklist common.Blacklist) func() wire.Digest {
+func (e *Epoch) createBlockBuildingTask(metadata common.ProtocolMetadata, blacklist common.Blacklist) func() common.Digest {
 	e.blockBuilderCancelFunc()
 	e.blockBuilderCtx, e.blockBuilderCancelFunc = context.WithCancel(e.finishCtx)
 	context := e.blockBuilderCtx
 	cancel := e.blockBuilderCancelFunc
 
-	return func() wire.Digest {
+	return func() common.Digest {
 		e.lock.Lock()
 		if e.isEpochSealed() {
 			e.lock.Unlock()
 			e.Logger.Debug("Aborting block building because the epoch is sealed")
-			return wire.Digest{}
+			return common.Digest{}
 		}
 		e.lock.Unlock()
 
@@ -2728,18 +2727,18 @@ func (e *Epoch) createBlockBuildingTask(metadata wire.ProtocolMetadata, blacklis
 		cancel()
 
 		if canceled {
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		if !ok {
 			e.Logger.Debug("Failed building block")
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		if err := e.proposeBlock(block); err != nil {
 			e.Logger.Error("Failed proposing block", zap.Error(err))
 			e.haltedError = err
-			return wire.Digest{}
+			return common.Digest{}
 		}
 
 		return block.BlockHeader().Digest
@@ -2781,15 +2780,15 @@ func (e *Epoch) proposeBlock(block common.VerifiedBlock) error {
 }
 
 // Metadata returns the metadata of the next expected block of the epoch.
-func (e *Epoch) Metadata() wire.ProtocolMetadata {
+func (e *Epoch) Metadata() common.ProtocolMetadata {
 	e.lock.Lock()
 	defer e.lock.Unlock()
 
 	return e.metadata()
 }
 
-func (e *Epoch) metadata() wire.ProtocolMetadata {
-	var prev wire.Digest
+func (e *Epoch) metadata() common.ProtocolMetadata {
+	var prev common.Digest
 	seq := e.nextSeqToCommit()
 
 	highestRound := e.getHighestRound()
@@ -2808,7 +2807,7 @@ func (e *Epoch) metadata() wire.ProtocolMetadata {
 		}
 	}
 
-	md := wire.ProtocolMetadata{
+	md := common.ProtocolMetadata{
 		Round:   e.round,
 		Seq:     seq,
 		Epoch:   e.Epoch,
@@ -2837,7 +2836,7 @@ func (e *Epoch) triggerEmptyBlockNotarization(round uint64) {
 		return
 	}
 
-	emptyVote := common.ToBeSignedEmptyVote{EmptyVoteMetadata: wire.EmptyVoteMetadata{
+	emptyVote := common.ToBeSignedEmptyVote{EmptyVoteMetadata: common.EmptyVoteMetadata{
 		Round: round,
 		Epoch: e.Epoch,
 	}}
@@ -3265,7 +3264,7 @@ func (e *Epoch) doNotarized(r uint64, advancedRound bool) error {
 	return errors.Join(advancedRoundErr, e.handleFinalizeVoteMessage(&finalizeVote, e.ID))
 }
 
-func (e *Epoch) maybeConstructFinalizeVoteMessage(md wire.BlockHeader) (common.FinalizeVote, *common.Message, error) {
+func (e *Epoch) maybeConstructFinalizeVoteMessage(md common.BlockHeader) (common.FinalizeVote, *common.Message, error) {
 	if e.haltedError != nil {
 		return common.FinalizeVote{}, nil, e.haltedError
 	}
@@ -3402,7 +3401,7 @@ func (e *Epoch) storeProposal(block common.VerifiedBlock) bool {
 }
 
 // HandleRequest processes a request and returns a response. It also sends a response to the sender.
-func (e *Epoch) handleReplicationRequest(req *wire.ReplicationRequest, from common.NodeID) error {
+func (e *Epoch) handleReplicationRequest(req *common.ReplicationRequest, from common.NodeID) error {
 	e.Logger.Debug("Received replication request", zap.Stringer("from", from), zap.Uint64s("seqs", req.Seqs), zap.Int("num rounds", len(req.Rounds)), zap.Uint64("latest round", req.LatestRound), zap.Uint64("latest seq", req.LatestFinalizedSeq))
 	if !e.ReplicationEnabled {
 		return nil
@@ -3596,7 +3595,7 @@ func (e *Epoch) locateQuorumRecordByRound(targetRound uint64) *common.VerifiedQu
 	return qr
 }
 
-func (e *Epoch) handleBlockDigestRequest(req *wire.BlockDigestRequest, from common.NodeID) error {
+func (e *Epoch) handleBlockDigestRequest(req *common.BlockDigestRequest, from common.NodeID) error {
 	e.Logger.Debug("Received block digest request", zap.Stringer("from", from), zap.Uint64("seq", req.Seq))
 	block, notarizationOrFinalization, ok := e.locateBlock(req.Seq, req.Digest[:])
 

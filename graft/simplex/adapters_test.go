@@ -11,7 +11,6 @@ import (
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	"github.com/ava-labs/avalanchego/graft/simplex/wal"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +20,7 @@ func newTestParsedBlock(num uint64, payload string) *ParsedBlock {
 	return &ParsedBlock{
 		StateMachineBlock: metadata.StateMachineBlock{
 			Metadata: metadata.StateMachineMetadata{
-				SimplexProtocolMetadata: wire.ProtocolMetadata{
+				SimplexProtocolMetadata: common.ProtocolMetadata{
 					Round: num,
 					Seq:   num,
 				},
@@ -55,7 +54,7 @@ func TestCachedStorageRetrieve(t *testing.T) {
 	tests := []struct {
 		name      string
 		seq       uint64
-		digest    wire.Digest
+		digest    common.Digest
 		wantBlock *ParsedBlock
 		// legacy marks a block predating Simplex, which is identified by its inner block's digest.
 		legacy  bool
@@ -75,7 +74,7 @@ func TestCachedStorageRetrieve(t *testing.T) {
 		{
 			name:    "cached block with mismatched digest",
 			seq:     verifiedBlockSeq,
-			digest:  wire.Digest{1, 2, 3},
+			digest:  common.Digest{1, 2, 3},
 			wantErr: common.ErrBlockNotFound,
 		},
 		{
@@ -88,7 +87,7 @@ func TestCachedStorageRetrieve(t *testing.T) {
 		{
 			name:    "indexed block with mismatched digest",
 			seq:     0,
-			digest:  wire.Digest{1, 2, 3},
+			digest:  common.Digest{1, 2, 3},
 			wantErr: common.ErrBlockNotFound,
 		},
 		{
@@ -106,9 +105,9 @@ func TestCachedStorageRetrieve(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			wantDigest := tt.wantBlock.Digest()
+			wantDigest := common.Digest(tt.wantBlock.Digest())
 			if tt.legacy {
-				wantDigest = wire.Digest(tt.wantBlock.InnerBlock.Digest())
+				wantDigest = common.Digest(tt.wantBlock.InnerBlock.Digest())
 			}
 			require.Equal(t, wantDigest, got.BlockHeader().Digest)
 			if tt.wantBlock == verifiedBlock {
@@ -135,7 +134,7 @@ func TestCachedStorageIndexEvictsSameSeqFork(t *testing.T) {
 	finalized := newTestParsedBlock(1, "finalized")
 	require.NoError(t, cs.Index(t.Context(), finalized, common.Finalization{}))
 
-	retrievedBlock, fin, err := cs.Retrieve(1, wire.Digest{})
+	retrievedBlock, fin, err := cs.Retrieve(1, common.Digest{})
 	require.NoError(t, err)
 	require.Equal(t, finalized.BlockHeader().Digest, retrievedBlock.BlockHeader().Digest)
 	require.NotNil(t, fin)
@@ -157,7 +156,7 @@ func TestCachedStorageLateVerifyDoesNotShadowIndexed(t *testing.T) {
 	_, err := delayedVerificationBlock.Verify(t.Context(), common.OnlyVMVerifyOpt)
 	require.NoError(t, err)
 
-	retrievedBlock, fin, err := cs.Retrieve(1, wire.Digest{})
+	retrievedBlock, fin, err := cs.Retrieve(1, common.Digest{})
 	require.NoError(t, err)
 	require.Equal(t, finalized.BlockHeader().Digest, retrievedBlock.BlockHeader().Digest)
 	require.NotNil(t, fin)
@@ -199,7 +198,7 @@ func TestCachedStoragePopulatedByWal(t *testing.T) {
 	// The restored block is verified asynchronously and not indexed, so poll until
 	// a seq-only lookup serves it from the cache.
 	require.Eventually(t, func() bool {
-		got, fin, err := node.inst.cs.Retrieve(1, wire.Digest{})
+		got, fin, err := node.inst.cs.Retrieve(1, common.Digest{})
 		if err != nil || fin != nil {
 			return false
 		}
@@ -228,7 +227,7 @@ func TestCachedStoragePopulatedBySelfBuiltBlock(t *testing.T) {
 	bw := newBlockBuilderWaiter(msm, cs, vm)
 
 	// Build a block on top of genesis, which as a block predating Simplex is identified by its inner digest.
-	md := wire.ProtocolMetadata{Seq: 1, Prev: wire.Digest(genesisBlock.Digest())}
+	md := common.ProtocolMetadata{Seq: 1, Prev: common.Digest(genesisBlock.Digest())}
 	vb, built := bw.BuildBlock(t.Context(), md, common.Blacklist{})
 	require.True(t, built)
 	require.Equal(t, md.Seq, vb.BlockHeader().Seq)

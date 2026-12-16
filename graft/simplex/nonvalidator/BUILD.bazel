@@ -13,7 +13,6 @@ go_library(
     deps = [
         "//graft/simplex/common",
         "//graft/simplex/simplex",
-        "//graft/simplex/wire",
         "@org_uber_go_zap//:zap",
     ],
 )
@@ -34,7 +33,6 @@ graft_go_test(
         "//graft/simplex/simplex",
         "//graft/simplex/testutil",
         "//graft/simplex/testutil/ids",
-        "//graft/simplex/wire",
         "//ids",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_goleak//:goleak",

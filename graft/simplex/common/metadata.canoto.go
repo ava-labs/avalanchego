@@ -3,7 +3,7 @@
 // 	canoto v0.20.0
 // source: metadata.go
 
-package wire
+package common
 
 import (
 	"reflect"

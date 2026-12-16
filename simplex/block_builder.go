@@ -9,7 +9,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -32,7 +31,7 @@ const (
 
 // BuildBlock continuously tries to build a block until the context is cancelled. If there are no blocks to be built, it will wait for an event from the VM.
 // It returns false if the context was cancelled, otherwise it returns the built block and true.
-func (b *BlockBuilder) BuildBlock(ctx context.Context, metadata wire.ProtocolMetadata, blacklist simplexcommon.Blacklist) (simplexcommon.VerifiedBlock, bool) {
+func (b *BlockBuilder) BuildBlock(ctx context.Context, metadata simplexcommon.ProtocolMetadata, blacklist simplexcommon.Blacklist) (simplexcommon.VerifiedBlock, bool) {
 	for curWait := initBackoff; ; curWait = backoff(ctx, curWait) {
 		if ctx.Err() != nil {
 			b.log.Debug("Context cancelled, stopping block building", zap.Error(ctx.Err()))

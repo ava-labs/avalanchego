@@ -14,7 +14,6 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
@@ -655,12 +654,12 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 // -----------------------------------------------------------------------------
 
 var (
-	blockMetadata = &wire.ProtocolMetadata{
+	blockMetadata = &simplexcommon.ProtocolMetadata{
 		Version: 1,
 		Epoch:   2,
 		Round:   3,
 		Seq:     4,
-		Prev:    wire.Digest{0x1, 0x2, 0x3, 0x4},
+		Prev:    simplexcommon.Digest{0x1, 0x2, 0x3, 0x4},
 	}
 
 	canotoBlock = &canotoSimplexBlock{

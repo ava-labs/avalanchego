@@ -5,7 +5,6 @@ package simplex
 
 import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 )
@@ -101,7 +100,7 @@ func (a *epochTransitionListener) handleTransitionBlock(block *ParsedBlock) erro
 	}
 
 	auxInfoMessage := &common.Message{
-		AuxiliaryInfo: &wire.AuxiliaryInfo{
+		AuxiliaryInfo: &common.AuxiliaryInfo{
 			Epoch:   block.BlockHeader().Epoch,
 			Version: auxInfoHistory.OldestVersionID,
 			Data:    generatedAuxInfo,
@@ -122,7 +121,7 @@ func (a *epochTransitionListener) sendToValidators(validators metadata.NodePKMap
 	}
 }
 
-func (a *epochTransitionListener) maybeSendApprovals(block *ParsedBlock, nextEpochValidatorSet metadata.NodePKMappings, auxInfoDigest wire.Digest) error {
+func (a *epochTransitionListener) maybeSendApprovals(block *ParsedBlock, nextEpochValidatorSet metadata.NodePKMappings, auxInfoDigest common.Digest) error {
 	nextEpochPChainReference := block.Metadata.SimplexEpochInfo.NextPChainReferenceHeight
 
 	sig, err := metadata.SignApproval(a.signer, nextEpochPChainReference, auxInfoDigest)

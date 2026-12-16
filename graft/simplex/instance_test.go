@@ -11,7 +11,6 @@ import (
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -262,7 +261,7 @@ func TestHonestLeaderBuildsOnFutureDatedParent(t *testing.T) {
 		InnerBlock: &testInnerBlock{Height_: network.seq, TS: futureTime, Payload: []byte("future-dated")},
 		Metadata: metadata.StateMachineMetadata{
 			Timestamp: uint64(futureTime.UnixMilli()),
-			SimplexProtocolMetadata: wire.ProtocolMetadata{
+			SimplexProtocolMetadata: common.ProtocolMetadata{
 				Epoch: parent.Metadata.SimplexProtocolMetadata.Epoch,
 				Round: parent.Metadata.SimplexProtocolMetadata.Round + 1,
 				Seq:   network.seq,
@@ -644,7 +643,7 @@ func TestNonValidatorSkipsMSMVerification(t *testing.T) {
 		InnerBlock: &testInnerBlock{Height_: 2, TS: time.Now(), Payload: []byte("invalid")},
 		Metadata: metadata.StateMachineMetadata{
 			Timestamp:               parent.Metadata.Timestamp - 1,
-			SimplexProtocolMetadata: wire.ProtocolMetadata{Epoch: 1, Round: 2, Seq: 2, Prev: parent.Digest()},
+			SimplexProtocolMetadata: common.ProtocolMetadata{Epoch: 1, Round: 2, Seq: 2, Prev: common.Digest(parent.Digest())},
 		},
 	}
 
@@ -733,7 +732,7 @@ func TestValidatorSkipsMSMVerificationWhenReplicating(t *testing.T) {
 				InnerBlock: &testInnerBlock{Height_: 2, TS: time.Now(), Payload: []byte("invalid")},
 				Metadata: metadata.StateMachineMetadata{
 					Timestamp:               parent.Metadata.Timestamp - 1,
-					SimplexProtocolMetadata: wire.ProtocolMetadata{Epoch: 1, Round: 2, Seq: 2, Prev: parent.Digest()},
+					SimplexProtocolMetadata: common.ProtocolMetadata{Epoch: 1, Round: 2, Seq: 2, Prev: common.Digest(parent.Digest())},
 				},
 			}
 
@@ -764,7 +763,7 @@ func TestValidatorRequestsGenesis(t *testing.T) {
 
 	// replication request for seq 0 (genesis)
 	msg := &common.Message{
-		ReplicationRequest: &wire.ReplicationRequest{
+		ReplicationRequest: &common.ReplicationRequest{
 			Seqs: []uint64{0},
 		},
 	}
@@ -783,7 +782,7 @@ func TestValidatorSetsMetadataFromSnowman(t *testing.T) {
 
 	var lastBlock common.VMBlock
 	for i := range numNonSimplexBlocks {
-		md := wire.ProtocolMetadata{
+		md := common.ProtocolMetadata{
 			Epoch: 0, // non-simplex don't have an epoch
 			Round: 0, // non-simplex blocks don't have rounds
 			Seq:   uint64(i),
@@ -854,7 +853,7 @@ func TestInstanceZeroBlockAfterPreSimplexBlocks(t *testing.T) {
 		require.Nil(t, zeroBlock.InnerBlock)
 
 		md := zeroBlock.Metadata.SimplexProtocolMetadata
-		require.Equal(t, wire.Digest(lastNonSimplexBlock.Digest()), md.Prev,
+		require.Equal(t, common.Digest(lastNonSimplexBlock.Digest()), md.Prev,
 			"zero block must point to the last non-Simplex block by its inner digest")
 		require.Equal(t, zeroBlockSeq, md.Seq)
 	}
@@ -1318,10 +1317,10 @@ func TestNonValidatorSurvivesStaleTelockQuorumRound(t *testing.T) {
 
 	// Two Telocks were finalized at the end of the old epoch. The one at k+2 is replayed to the non-validator.
 	// The test QC is not verified cryptographically, so the old epoch's validator signs the Telocks here.
-	makeTelock := func(seq uint64, prev wire.Digest) *ParsedBlock {
+	makeTelock := func(seq uint64, prev common.Digest) *ParsedBlock {
 		return &ParsedBlock{StateMachineBlock: metadata.StateMachineBlock{
 			Metadata: metadata.StateMachineMetadata{
-				SimplexProtocolMetadata: wire.ProtocolMetadata{
+				SimplexProtocolMetadata: common.ProtocolMetadata{
 					Epoch: sealingHeader.Epoch,
 					Round: sealingHeader.Round + (seq - sealingHeader.Seq),
 					Seq:   seq,
@@ -1399,7 +1398,7 @@ func TestNonValidatorStallsOnStaleTelockDependency(t *testing.T) {
 	require.NoError(t, err)
 
 	// telock() builds the Telock of the old epoch at seq, like the MSM does while the sealing block is not yet finalized.
-	telock := func(seq, round uint64, prev wire.Digest) *ParsedBlock {
+	telock := func(seq, round uint64, prev common.Digest) *ParsedBlock {
 		md := sealingBlock.Metadata.Clone()
 		md.SimplexProtocolMetadata.Seq = seq
 		md.SimplexProtocolMetadata.Round = round

@@ -11,6 +11,9 @@ go_library(
         "consts.go",
         "encoding.go",
         "global.go",
+        "metadata.canoto.go",
+        "metadata.go",
+        "msg.canoto.go",
         "msg.go",
         "notarization.go",
         "random.go",
@@ -20,7 +23,6 @@ go_library(
     importpath = "github.com/ava-labs/avalanchego/graft/simplex/common",
     visibility = ["//visibility:public"],
     deps = [
-        "//graft/simplex/wire",
         "//ids",
         "@com_github_stephenbuttolph_canoto//:canoto",
         "@org_uber_go_zap//:zap",
@@ -36,6 +38,7 @@ graft_go_test(
         "encoding_test.go",
         "global_test.go",
         "leak_test.go",
+        "metadata_test.go",
         "msg_test.go",
         "notarization_test.go",
         "sched_test.go",
@@ -45,7 +48,6 @@ graft_go_test(
     deps = [
         "//graft/simplex/testutil",
         "//graft/simplex/testutil/ids",
-        "//graft/simplex/wire",
         "//ids",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_goleak//:goleak",

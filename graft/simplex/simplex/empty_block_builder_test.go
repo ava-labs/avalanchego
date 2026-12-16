@@ -12,7 +12,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
-	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 
 	"github.com/stretchr/testify/require"
 )
@@ -36,7 +35,7 @@ func waitsForCancel(ctx context.Context) bool {
 // builder produces a block, that block is returned and the metadata is forwarded.
 func TestEmptyBlockBuilderReturnsRealBlockWhenBuilt(t *testing.T) {
 	bb := testutil.NewTestControlledBlockBuilder(t)
-	md := wire.ProtocolMetadata{Version: 1, Epoch: 2, Round: 3, Seq: 4}
+	md := common.ProtocolMetadata{Version: 1, Epoch: 2, Round: 3, Seq: 4}
 
 	ebb := &simplex.EmptyBlockBuilder{
 		// A long timeout guarantees the empty-block path never fires in this test.
@@ -68,7 +67,7 @@ func TestEmptyBlockBuilderReturnsEmptyBlockWhenShouldBuildEmpty(t *testing.T) {
 		ShouldBuildEmptyBlock: blocksUntilDone,
 	}
 
-	block, ok := ebb.BuildBlock(context.Background(), wire.ProtocolMetadata{}, common.NewBlacklist(simplex.DefaultMaxBlacklistedRounds))
+	block, ok := ebb.BuildBlock(context.Background(), common.ProtocolMetadata{}, common.NewBlacklist(simplex.DefaultMaxBlacklistedRounds))
 	require.True(t, ok)
 	require.NotNil(t, block)
 }
@@ -87,7 +86,7 @@ func TestEmptyBlockBuilderReturnsNoBlockOnCallerCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // caller cancels before the call.
 
-	block, ok := ebb.BuildBlock(ctx, wire.ProtocolMetadata{}, common.NewBlacklist(simplex.DefaultMaxBlacklistedRounds))
+	block, ok := ebb.BuildBlock(ctx, common.ProtocolMetadata{}, common.NewBlacklist(simplex.DefaultMaxBlacklistedRounds))
 	require.False(t, ok)
 	require.Nil(t, block)
 }
@@ -117,7 +116,7 @@ func TestEmptyBlockBuilderDoesNotCancelWhenShouldBuildReturnsFalse(t *testing.T)
 		bb.TriggerNewBlock()
 	}()
 
-	block, ok := ebb.BuildBlock(context.Background(), wire.ProtocolMetadata{}, common.NewBlacklist(simplex.DefaultMaxBlacklistedRounds))
+	block, ok := ebb.BuildBlock(context.Background(), common.ProtocolMetadata{}, common.NewBlacklist(simplex.DefaultMaxBlacklistedRounds))
 	require.True(t, ok)
 	require.NotNil(t, block)
 }
@@ -139,7 +138,7 @@ func TestEmptyBlockBuilderCleansUpAfterBuild(t *testing.T) {
 	}
 
 	bb.TriggerNewBlock()
-	_, ok := ebb.BuildBlock(context.Background(), wire.ProtocolMetadata{}, common.NewBlacklist(simplex.DefaultMaxBlacklistedRounds))
+	_, ok := ebb.BuildBlock(context.Background(), common.ProtocolMetadata{}, common.NewBlacklist(simplex.DefaultMaxBlacklistedRounds))
 	require.True(t, ok)
 
 	select {
