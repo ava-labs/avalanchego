@@ -149,7 +149,6 @@ func initTestProposerVM(
 	proVM := New(
 		coreVM,
 		Config{
-			Upgrades:            upgrades,
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: DefaultNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -198,6 +197,7 @@ func initTestProposerVM(
 
 	ctx := snowtest.Context(t, ids.ID{1})
 	ctx.NodeID = ids.NodeIDFromCert(pTestCert)
+	ctx.NetworkUpgrades = upgrades
 	ctx.ValidatorState = valState
 
 	db := prefixdb.New([]byte{0}, memdb.New())
@@ -933,7 +933,6 @@ func TestExpiredBuildBlock(t *testing.T) {
 	proVM := New(
 		coreVM,
 		Config{
-			Upgrades:            upgradetest.GetConfigWithUpgradeTime(upgrade.ApricotPhase4, time.Time{}),
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: DefaultNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -963,6 +962,7 @@ func TestExpiredBuildBlock(t *testing.T) {
 
 	ctx := snowtest.Context(t, snowtest.CChainID)
 	ctx.NodeID = ids.NodeIDFromCert(pTestCert)
+	ctx.NetworkUpgrades = upgradetest.GetConfigWithUpgradeTime(upgrade.ApricotPhase4, time.Time{})
 	ctx.ValidatorState = valState
 
 	coreVM.InitializeF = func(
@@ -1227,6 +1227,7 @@ func TestInnerVMRollback(t *testing.T) {
 
 	ctx := snowtest.Context(t, snowtest.CChainID)
 	ctx.NodeID = ids.NodeIDFromCert(pTestCert)
+	ctx.NetworkUpgrades = upgradetest.GetConfigWithUpgradeTime(upgrade.ApricotPhase4, time.Time{})
 	ctx.ValidatorState = valState
 
 	db := memdb.New()
@@ -1234,7 +1235,6 @@ func TestInnerVMRollback(t *testing.T) {
 	proVM := New(
 		coreVM,
 		Config{
-			Upgrades:            upgradetest.GetConfigWithUpgradeTime(upgrade.ApricotPhase4, time.Time{}),
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: DefaultNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -1312,7 +1312,6 @@ func TestInnerVMRollback(t *testing.T) {
 	proVM = New(
 		coreVM,
 		Config{
-			Upgrades:            upgradetest.GetConfigWithUpgradeTime(upgrade.ApricotPhase4, time.Time{}),
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: DefaultNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -1681,7 +1680,6 @@ func TestRejectedHeightNotIndexed(t *testing.T) {
 	proVM := New(
 		coreVM,
 		Config{
-			Upgrades:            upgradetest.GetConfigWithUpgradeTime(upgrade.Latest, time.Time{}),
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: DefaultNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -1728,6 +1726,7 @@ func TestRejectedHeightNotIndexed(t *testing.T) {
 
 	ctx := snowtest.Context(t, snowtest.CChainID)
 	ctx.NodeID = ids.NodeIDFromCert(pTestCert)
+	ctx.NetworkUpgrades = upgradetest.GetConfigWithUpgradeTime(upgrade.Latest, time.Time{})
 	ctx.ValidatorState = valState
 
 	require.NoError(proVM.Initialize(
@@ -1850,7 +1849,6 @@ func TestRejectedOptionHeightNotIndexed(t *testing.T) {
 	proVM := New(
 		coreVM,
 		Config{
-			Upgrades:            upgradetest.GetConfigWithUpgradeTime(upgrade.Latest, time.Time{}),
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: DefaultNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -1897,6 +1895,7 @@ func TestRejectedOptionHeightNotIndexed(t *testing.T) {
 
 	ctx := snowtest.Context(t, snowtest.CChainID)
 	ctx.NodeID = ids.NodeIDFromCert(pTestCert)
+	ctx.NetworkUpgrades = upgradetest.GetConfigWithUpgradeTime(upgrade.Latest, time.Time{})
 	ctx.ValidatorState = valState
 
 	require.NoError(proVM.Initialize(
@@ -1982,7 +1981,6 @@ func TestVMInnerBlkCache(t *testing.T) {
 	vm := New(
 		innerVM,
 		Config{
-			Upgrades:            upgradetest.GetConfig(upgrade.Latest),
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: DefaultNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -2093,7 +2091,6 @@ func TestVM_VerifyBlockWithContext(t *testing.T) {
 	vm := New(
 		innerVM,
 		Config{
-			Upgrades:            upgradetest.GetConfig(upgrade.Latest),
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: DefaultNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -2272,6 +2269,7 @@ func TestHistoricalBlockDeletion(t *testing.T) {
 
 	ctx := snowtest.Context(t, snowtest.CChainID)
 	ctx.NodeID = ids.NodeIDFromCert(pTestCert)
+	ctx.NetworkUpgrades = upgradetest.GetConfigWithUpgradeTime(upgrade.ApricotPhase4, time.Time{})
 	ctx.ValidatorState = &validatorstest.State{
 		T: t,
 		GetMinimumHeightF: func(context.Context) (uint64, error) {
@@ -2291,7 +2289,6 @@ func TestHistoricalBlockDeletion(t *testing.T) {
 	proVM := New(
 		coreVM,
 		Config{
-			Upgrades:            upgradetest.GetConfigWithUpgradeTime(upgrade.ApricotPhase4, time.Time{}),
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: DefaultNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -2380,7 +2377,6 @@ func TestHistoricalBlockDeletion(t *testing.T) {
 	proVM = New(
 		coreVM,
 		Config{
-			Upgrades:            upgradetest.GetConfigWithUpgradeTime(upgrade.ApricotPhase4, time.Time{}),
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: numHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -2422,7 +2418,6 @@ func TestHistoricalBlockDeletion(t *testing.T) {
 	proVM = New(
 		coreVM,
 		Config{
-			Upgrades:            upgradetest.GetConfigWithUpgradeTime(upgrade.ApricotPhase4, time.Time{}),
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: newNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -2799,7 +2794,6 @@ func TestBootstrappingWithDelayedGraniteActivation(t *testing.T) {
 	proVM := New(
 		coreVM,
 		Config{
-			Upgrades:            upgradetest.GetConfig(upgrade.Latest),
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: DefaultNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -2916,7 +2910,7 @@ func TestBootstrappingAheadOfPChainBuildBlockRegression(t *testing.T) {
 			}
 			return nil, database.ErrNotFound
 		},
-		LastAcceptedF: func(context.Context) (ids.ID, error) {
+		LastAcceptedF: func(context.Context) (ids.ID, error) { //nolint:unparam // signature is fixed by LastAcceptedF
 			var (
 				lastAcceptedID     ids.ID
 				lastAcceptedHeight uint64
@@ -2934,7 +2928,6 @@ func TestBootstrappingAheadOfPChainBuildBlockRegression(t *testing.T) {
 	proVM := New(
 		coreVM,
 		Config{
-			Upgrades:            upgradetest.GetConfig(upgrade.Latest),
 			MinBlkDelay:         DefaultMinBlockDelay,
 			NumHistoricalBlocks: DefaultNumHistoricalBlocks,
 			StakingLeafSigner:   pTestSigner,
@@ -3048,7 +3041,7 @@ func TestBootstrappingAheadOfPChainBuildBlockRegression(t *testing.T) {
 	innerBlock3 := snowmantest.BuildChild(innerBlock2)
 	innerVMBlks = append(innerVMBlks, innerBlock3)
 
-	coreVM.BuildBlockF = func(context.Context) (snowman.Block, error) {
+	coreVM.BuildBlockF = func(context.Context) (snowman.Block, error) { //nolint:unparam // signature is fixed by BuildBlockF
 		return innerBlock3, nil
 	}
 

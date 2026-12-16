@@ -19,7 +19,7 @@ let
     };
 
   # Update the following to change the version:
-  goVersion = "1.26.10";
+  goVersion = "1.27.5";
   # The sha256 checksums can fetched from https://go.dev/dl/ for new versions.
   #
   # If using a version of nix < 2.25, it will be necessary to manually update the golang flake hash:
@@ -31,9 +31,9 @@ let
   #  mv flake.lock.tmp flake.lock
   #
   goSHA256s = {
-    "linux-amd64" = "ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5";
-    "linux-arm64" = "3f4227ce7b206a513e794f1393adb473a07b46e94d18bd15d1c684bbb7319797";
-    "darwin-arm64" = "0b5183492292ada170f9b561a834863808dd02edba599e4ad0e89899330020b3";
+    "linux-amd64" = "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91";
+    "linux-arm64" = "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb";
+    "darwin-arm64" = "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0";
   };
 
   targetSystem = parseSystem pkgs.stdenv.hostPlatform.system;

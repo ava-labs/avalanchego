@@ -64,6 +64,7 @@
             yq                                         # YAML
 
             # Linters
+            actionlint
             shellcheck
             buildifier
             yamlfmt
