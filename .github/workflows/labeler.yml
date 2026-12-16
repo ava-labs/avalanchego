@@ -1,10 +1,12 @@
 name: Label PRs by changed paths
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 jobs:
   label:
+    # Fork and Dependabot PRs get a read-only GITHUB_TOKEN and no secrets, so writes would fail.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     permissions:
       contents: read # Required to read .github/labeler.yml

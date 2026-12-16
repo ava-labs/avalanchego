@@ -108,7 +108,7 @@ func (c *Config) Verify(chainConfig precompileconfig.ChainConfig) error {
 // Equal returns true if [s] is a [*Config] and it has been configured identical to [c].
 func (c *Config) Equal(s precompileconfig.Config) bool {
 	// typecast before comparison
-	other, ok := (s).(*Config)
+	other, ok := s.(*Config)
 	if !ok {
 		return false
 	}

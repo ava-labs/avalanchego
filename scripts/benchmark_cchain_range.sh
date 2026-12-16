@@ -71,7 +71,6 @@ Available tests:
   hashdb-archive-40m-41m            - Blocks 40m-41m with hashdb archive
   hashdb-69m-69m100k                - Blocks 69m-69.1m with hashdb
   hashdb-archive-69m-69m100k        - Blocks 69m-69.1m with hashdb archive
-  hashdb-archive-ssc-69m-69m100k    - Blocks 69m-69.1m with hashdb archive from a statesynced checkpoint
   firewood-101-250k                 - Blocks 101-250k with firewood
   firewood-archive-101-250k         - Blocks 101-250k with firewood archive
   firewood-33m-33m500k              - Blocks 33m-33.5m with firewood
@@ -139,13 +138,6 @@ if [[ -n "$TEST_NAME" ]]; then
         hashdb-archive-69m-69m100k)
             BLOCK_DIR_SRC="${BLOCK_DIR_SRC:-cchain-mainnet-blocks-69m-70m-ldb}"
             CURRENT_STATE_DIR_SRC="${CURRENT_STATE_DIR_SRC:-cchain-current-state-hashdb-archive-69m}"
-            START_BLOCK="${START_BLOCK:-69000001}"
-            END_BLOCK="${END_BLOCK:-69100000}"
-            CONFIG="${CONFIG:-archive}"
-            ;;
-        hashdb-archive-ssc-69m-69m100k)
-            BLOCK_DIR_SRC="${BLOCK_DIR_SRC:-cchain-mainnet-blocks-69m-70m-ldb}"
-            CURRENT_STATE_DIR_SRC="${CURRENT_STATE_DIR_SRC:-cchain-current-state-hashdb-statesync-checkpoint-69m}"
             START_BLOCK="${START_BLOCK:-69000001}"
             END_BLOCK="${END_BLOCK:-69100000}"
             CONFIG="${CONFIG:-archive}"

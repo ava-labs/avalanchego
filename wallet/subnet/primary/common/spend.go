@@ -19,8 +19,7 @@ func MatchOwners(
 	if owners.Locktime > minIssuanceTime {
 		return nil, false
 	}
-
-	sigs := make([]uint32, 0, owners.Threshold)
+	sigs := []uint32{}
 	for i := uint32(0); i < uint32(len(owners.Addrs)) && uint32(len(sigs)) < owners.Threshold; i++ {
 		addr := owners.Addrs[i]
 		if addrs.Contains(addr) {

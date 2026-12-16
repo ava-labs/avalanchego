@@ -156,7 +156,7 @@ func (vm *VM) getCurrentEpoch(ctx context.Context) (block.Epoch, error) {
 	}
 
 	return acp181.NewEpoch(
-		vm.Upgrades,
+		vm.ctx.NetworkUpgrades,
 		pChainHeight,
 		epoch,
 		timestamp,

@@ -104,8 +104,8 @@ func FuzzVerifyBlock(f *testing.F) {
 		// Model the verifier as knowing the P-chain exactly up to the height the block
 		// references — the minimal knowledge required to verify it, mirroring production
 		// where GetPChainHeightForVerifying returns the verifier's latest observed height.
-		sm.GetPChainHeightForProposing = func() uint64 { return block.Metadata.PChainHeight }
-		sm.GetPChainHeightForVerifying = func() uint64 { return block.Metadata.PChainHeight }
+		sm.GetPChainHeightForProposing = func() (uint64, error) { return block.Metadata.PChainHeight, nil }
+		sm.GetPChainHeightForVerifying = func() (uint64, error) { return block.Metadata.PChainHeight, nil }
 
 		// The unfuzzed block built by the chain MSM must verify.
 		require.NoError(t, sm.VerifyBlock(context.Background(), block),
@@ -158,15 +158,15 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	node2 := [20]byte{2}
 	node3 := [20]byte{3}
 
-	validatorSet1 := NodeBLSMappings{
-		{NodeID: EncodedNodeID{ShortID: node1}, BLSKey: []byte{1}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node2}, BLSKey: []byte{2}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node3}, BLSKey: []byte{3}, Weight: 1},
+	validatorSet1 := NodePKMappings{
+		{NodeID: EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{2}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{3}, Weight: 1},
 	}
-	validatorSet2 := NodeBLSMappings{
-		{NodeID: EncodedNodeID{ShortID: node1}, BLSKey: []byte{1}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node2}, BLSKey: []byte{4}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node3}, BLSKey: []byte{5}, Weight: 1},
+	validatorSet2 := NodePKMappings{
+		{NodeID: EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{4}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{5}, Weight: 1},
 	}
 
 	pChainHeight1 := uint64(100)
@@ -176,7 +176,7 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	// (see the comment in TestMSMFullEpochLifecycle).
 	startTime := time.Now().Truncate(time.Second)
 
-	getValidatorSet := func(height uint64) (NodeBLSMappings, error) {
+	getValidatorSet := func(height uint64) (NodePKMappings, error) {
 		if height >= pChainHeight2 {
 			return validatorSet2, nil
 		}
@@ -196,8 +196,8 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	// round (the builder only collects approvals once the aux info history is ready).
 	sm.AuxiliaryInfoApp = &noopTestAuxInfoApp{}
 	sm.GetValidatorSet = getValidatorSet
-	sm.GetPChainHeightForProposing = func() uint64 { return currentPChainHeight }
-	sm.GetPChainHeightForVerifying = func() uint64 { return currentPChainHeight }
+	sm.GetPChainHeightForProposing = func() (uint64, error) { return currentPChainHeight, nil }
+	sm.GetPChainHeightForVerifying = func() (uint64, error) { return currentPChainHeight, nil }
 	sm.GetTime = func() time.Time { return currentTime }
 	sm.GenesisValidatorSet = validatorSet1
 	sm.LastNonSimplexBlockPChainHeight = pChainHeight1
