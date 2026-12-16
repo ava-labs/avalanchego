@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/wal"
 )
@@ -108,15 +107,11 @@ var _ wal.Creator = (*walCreator)(nil).create
 type walCreator struct {
 	dir string
 
-	lock    sync.Mutex
 	nextSeq uint64
 }
 
 // create creates a new WAL
 func (c *walCreator) create() (wal.DeletableWAL, error) {
-	c.lock.Lock()
-	defer c.lock.Unlock()
-
 	if c.nextSeq == math.MaxUint64 {
 		return nil, fmt.Errorf("WAL sequence numbers in %q are exhausted", c.dir)
 	}
