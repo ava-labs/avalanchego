@@ -6,7 +6,6 @@ together:
 | Module | Import Path |
 |--------|-------------|
 | Main | `github.com/ava-labs/avalanchego` |
-| Coreth | `github.com/ava-labs/avalanchego/graft/coreth` |
 | EVM | `github.com/ava-labs/avalanchego/graft/evm` |
 | Simplex | `github.com/ava-labs/avalanchego/graft/simplex` |
 | Subnet-EVM | `github.com/ava-labs/avalanchego/graft/subnet-evm` |
@@ -19,18 +18,17 @@ Strategy](design/multi-module-release.md).
 For tagged releases, simply use `go get`:
 
 ```bash
-go get github.com/ava-labs/avalanchego@v1.15.0
+go get github.com/ava-labs/avalanchego@v1.15.5
 ```
 
 All submodules automatically resolve to matching versions:
 
 ```bash
 $ go list -m all | grep avalanchego
-github.com/ava-labs/avalanchego v1.15.0
-github.com/ava-labs/avalanchego/graft/coreth v1.15.0
-github.com/ava-labs/avalanchego/graft/evm v1.15.0
-github.com/ava-labs/avalanchego/graft/simplex v1.15.0
-github.com/ava-labs/avalanchego/graft/subnet-evm v1.15.0
+github.com/ava-labs/avalanchego v1.15.5
+github.com/ava-labs/avalanchego/graft/evm v1.15.5
+github.com/ava-labs/avalanchego/graft/simplex v1.15.5
+github.com/ava-labs/avalanchego/graft/subnet-evm v1.15.5
 ```
 
 ## Depending on Development Tags
@@ -56,7 +54,6 @@ unreleased changes), add `replace` directives to your project's
 ```go
 replace (
     github.com/ava-labs/avalanchego => /path/to/avalanchego
-    github.com/ava-labs/avalanchego/graft/coreth => /path/to/avalanchego/graft/coreth
     github.com/ava-labs/avalanchego/graft/evm => /path/to/avalanchego/graft/evm
     github.com/ava-labs/avalanchego/graft/simplex => /path/to/avalanchego/graft/simplex
     github.com/ava-labs/avalanchego/graft/subnet-evm => /path/to/avalanchego/graft/subnet-evm

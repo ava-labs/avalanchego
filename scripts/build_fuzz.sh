@@ -51,7 +51,7 @@ do
     do
         echo "Fuzzing $func in $file"
         parentDir=$(dirname "$file")
-        # cd into parentDir so packages in sub-modules (e.g. ./graft/coreth)
+        # cd into parentDir so packages in sub-modules (e.g. ./graft/subnet-evm)
         # resolve against their own go.mod rather than the main module.
         # If any of the fuzz tests fail, return exit code 1
         if ! ( cd "$parentDir" && go test -timeout="$timeout" . -run="$func" -fuzz="$func" "${fuzzTimeArgs[@]}" ); then

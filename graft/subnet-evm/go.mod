@@ -47,7 +47,6 @@ require (
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/StephenButtolph/canoto v0.20.0 // indirect
 	github.com/VictoriaMetrics/fastcache v1.12.1 // indirect
-	github.com/ava-labs/avalanchego/graft/coreth v1.15.5 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bits-and-blooms/bitset v1.20.0 // indirect
 	github.com/btcsuite/btcd/btcec/v2 v2.3.5 // indirect
@@ -210,6 +209,5 @@ tool (
 
 replace (
 	github.com/ava-labs/avalanchego => ../../
-	github.com/ava-labs/avalanchego/graft/coreth => ../coreth
 	github.com/ava-labs/avalanchego/graft/evm => ../evm
 )

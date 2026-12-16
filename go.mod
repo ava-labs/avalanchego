@@ -23,7 +23,6 @@ require (
 	github.com/StephenButtolph/canoto v0.20.0
 	github.com/antithesishq/antithesis-sdk-go v0.3.8
 	github.com/arr4n/shed v0.0.0-20260908170710-35e123a98127
-	github.com/ava-labs/avalanchego/graft/coreth v1.15.5
 	github.com/ava-labs/avalanchego/graft/evm v1.15.5
 	github.com/ava-labs/avalanchego/graft/simplex v1.15.5
 	github.com/ava-labs/avalanchego/graft/subnet-evm v1.15.5
@@ -216,7 +215,6 @@ tool (
 )
 
 replace (
-	github.com/ava-labs/avalanchego/graft/coreth => ./graft/coreth
 	github.com/ava-labs/avalanchego/graft/evm => ./graft/evm
 	github.com/ava-labs/avalanchego/graft/simplex => ./graft/simplex
 	github.com/ava-labs/avalanchego/graft/subnet-evm => ./graft/subnet-evm

@@ -13,7 +13,6 @@ The repository contains 5 Go modules with circular dependencies:
 | Module | Path |
 |--------|------|
 | Main | `github.com/ava-labs/avalanchego` |
-| Coreth | `github.com/ava-labs/avalanchego/graft/coreth` |
 | EVM | `github.com/ava-labs/avalanchego/graft/evm` |
 | Simplex | `github.com/ava-labs/avalanchego/graft/simplex` |
 | Subnet-EVM | `github.com/ava-labs/avalanchego/graft/subnet-evm` |

@@ -203,7 +203,6 @@ The repository contains multiple Go modules with different licenses:
 | Module | Path | License | Import Path |
 |--------|------|---------|-------------|
 | avalanchego | `/` (root) | BSD-3 | `github.com/ava-labs/avalanchego` |
-| coreth | `graft/coreth/` | LGPL-3 | `github.com/ava-labs/avalanchego/graft/coreth` |
 | evm | `graft/evm/` | - | `github.com/ava-labs/avalanchego/graft/evm` |
 | simplex | `graft/simplex/` | BSD-3 | `github.com/ava-labs/avalanchego/graft/simplex` |
 | subnet-evm | `graft/subnet-evm/` | LGPL-3 | `github.com/ava-labs/avalanchego/graft/subnet-evm` |
@@ -239,7 +238,6 @@ custom content that would be lost if deleted:
 |------|---------------|
 | `BUILD.bazel` (root) | Gazelle directives (prefix, exclude, proto) + `gazelle()` rule |
 | `main/BUILD.bazel` | `x_defs` for Git commit stamping |
-| `graft/coreth/BUILD.bazel` | `gazelle:prefix`, `gazelle:map_kind` for test timeouts |
 | `graft/evm/BUILD.bazel` | `gazelle:prefix`, `gazelle:map_kind` for test timeouts |
 | `graft/simplex/BUILD.bazel` | `gazelle:prefix`, `gazelle:map_kind` for test timeouts |
 | `graft/subnet-evm/BUILD.bazel` | `gazelle:prefix`, `gazelle:map_kind` for test timeouts |
@@ -301,8 +299,8 @@ Each Go module root needs a `BUILD.bazel` with a `gazelle:prefix`
 directive:
 
 ```python
-# graft/coreth/BUILD.bazel
-# gazelle:prefix github.com/ava-labs/avalanchego/graft/coreth
+# graft/simplex/BUILD.bazel
+# gazelle:prefix github.com/ava-labs/avalanchego/graft/simplex
 ```
 
 Dependencies are similarly unified via a single declaration:
@@ -315,14 +313,14 @@ dependencies from graft modules are resolved automatically.
 
 ### Custom Test Macros via `gazelle:map_kind`
 
-The graft modules (coreth, evm, simplex, subnet-evm) have longer test timeouts
+The graft modules (evm, simplex, subnet-evm) have longer test timeouts
 than the root module. Each graft module's root BUILD.bazel uses a
 `gazelle:map_kind` directive to remap `go_test` to the `graft_go_test`
 macro (defined in `.bazel/defs.bzl`, Bazel "long" timeout, 900s):
 
 ```python
-# graft/coreth/BUILD.bazel
-# gazelle:prefix github.com/ava-labs/avalanchego/graft/coreth
+# graft/simplex/BUILD.bazel
+# gazelle:prefix github.com/ava-labs/avalanchego/graft/simplex
 # gazelle:map_kind go_test graft_go_test //.bazel:defs.bzl
 ```
 

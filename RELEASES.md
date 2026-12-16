@@ -5,6 +5,7 @@
 ### Features
 
 - Updated the minimum Go version from `1.26.10` to `1.27.5`.
+- Coreth functionality is no longer published at a separate tag.
 
 ### APIs
 
