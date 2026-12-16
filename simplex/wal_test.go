@@ -43,6 +43,60 @@ func TestWALFileName(t *testing.T) {
 	require.Equal(uint64(42), seq)
 }
 
+func TestParseWALSeq(t *testing.T) {
+	tests := []struct {
+		name        string
+		fileName    string
+		expectedSeq uint64
+		expectedErr error
+	}{
+		{
+			name:        "valid",
+			fileName:    "12.wal",
+			expectedSeq: 12,
+		},
+		{
+			name:        "zero",
+			fileName:    "0.wal",
+			expectedSeq: 0,
+		},
+		{
+			name:        "leading zeros",
+			fileName:    "007.wal",
+			expectedErr: errInvalidWALFileName,
+		},
+		{
+			name:        "empty sequence",
+			fileName:    ".wal",
+			expectedErr: errInvalidWALFileName,
+		},
+		{
+			name:        "wrong extension",
+			fileName:    "12.log",
+			expectedErr: errInvalidWALFileName,
+		},
+		{
+			name:        "shorter than extension",
+			fileName:    "wal",
+			expectedErr: errInvalidWALFileName,
+		},
+		{
+			name:        "negative",
+			fileName:    "-1.wal",
+			expectedErr: errInvalidWALFileName,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+
+			seq, err := parseWALSeq(tt.fileName)
+			require.ErrorIs(err, tt.expectedErr)
+			require.Equal(tt.expectedSeq, seq)
+		})
+	}
+}
+
 func TestOpenWALsCreatesDir(t *testing.T) {
 	require := require.New(t)
 

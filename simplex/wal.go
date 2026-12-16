@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/wal"
@@ -30,17 +31,19 @@ func walFileName(seq uint64) string {
 }
 
 // parseWALSeq returns the sequence number of the WAL file named [name].
-// [name] must end in walFileExtension.
-func parseWALSeq(name string) (uint64, error) {
-	seqStr := name[:len(name)-len(walFileExtension)]
+func parseWALSeq(fileName string) (uint64, error) {
+	seqStr, ok := strings.CutSuffix(fileName, walFileExtension)
+	if !ok {
+		return 0, fmt.Errorf("%w %q: missing %q suffix", errInvalidWALFileName, fileName, walFileExtension)
+	}
 	seq, err := strconv.ParseUint(seqStr, 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("%w %q: %w", errInvalidWALFileName, name, err)
+		return 0, fmt.Errorf("%w %q: %w", errInvalidWALFileName, fileName, err)
 	}
-	// Reject non-canonical names, such as ones with leading zeros, so that
-	// every sequence number maps to exactly one file name.
-	if name != walFileName(seq) {
-		return 0, fmt.Errorf("%w %q: expected %q", errInvalidWALFileName, name, walFileName(seq))
+
+	// Reject non-canonical names, such as ones with leading zeros.
+	if seqStr != strconv.FormatUint(seq, 10) {
+		return 0, fmt.Errorf("%w %q: expected %q", errInvalidWALFileName, fileName, walFileName(seq))
 	}
 	return seq, nil
 }
