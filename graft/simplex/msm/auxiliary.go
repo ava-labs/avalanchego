@@ -110,7 +110,7 @@ func (a *auxInfoStore) HandleAuxiliaryMessage(info common.AuxiliaryInfo, from co
 }
 
 // collectAuxInfo returns the stored entries that are legal appends to the given history.
-func (a *auxInfoStore) collectAuxInfo(history AuxInfoHistory, validators NodeBLSMappings) []common.AuxiliaryInfo {
+func (a *auxInfoStore) collectAuxInfo(history AuxInfoHistory, validators NodePKMappings) []common.AuxiliaryInfo {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 

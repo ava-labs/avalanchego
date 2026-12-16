@@ -404,7 +404,7 @@ func (vm *VM) SetPreference(ctx context.Context, preferred ids.ID) error {
 		// is already activated.
 		timestamp := blk.Timestamp()
 		nextEpoch := acp181.NewEpoch(
-			vm.Upgrades,
+			vm.ctx.NetworkUpgrades,
 			preferredPChainHeight,
 			preferredEpoch,
 			timestamp,
@@ -510,7 +510,7 @@ func (vm *VM) timeToBuild(ctx context.Context) (time.Time, bool, error) {
 		parentTimestamp  = blk.Timestamp()
 		nextStartTime    time.Time
 	)
-	if vm.Upgrades.IsDurangoActivated(parentTimestamp) {
+	if vm.ctx.NetworkUpgrades.IsDurangoActivated(parentTimestamp) {
 		currentTime := vm.Clock.Time().Truncate(time.Second)
 		if nextStartTime, err = vm.getPostDurangoSlotTime(
 			ctx,

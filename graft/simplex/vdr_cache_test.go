@@ -25,7 +25,7 @@ type fetchCountingChain struct {
 	err     error
 }
 
-func (c *fetchCountingChain) GetValidatorSet(height uint64) (metadata.NodeBLSMappings, error) {
+func (c *fetchCountingChain) GetValidatorSet(height uint64) (metadata.NodePKMappings, error) {
 	c.fetches.Add(1)
 	if c.err != nil {
 		return nil, c.err
@@ -33,8 +33,8 @@ func (c *fetchCountingChain) GetValidatorSet(height uint64) (metadata.NodeBLSMap
 	return validatorSetForHeight(height), nil
 }
 
-func validatorSetForHeight(height uint64) metadata.NodeBLSMappings {
-	return metadata.NodeBLSMappings{{NodeID: metadata.NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{byte(height)}}), BLSKey: []byte{byte(height)}, Weight: height}}
+func validatorSetForHeight(height uint64) metadata.NodePKMappings {
+	return metadata.NodePKMappings{{NodeID: metadata.NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{byte(height)}}), PubKey: []byte{byte(height)}, Weight: height}}
 }
 
 func newTestValidatorCache() (*ValidatorCache, *fetchCountingChain) {
