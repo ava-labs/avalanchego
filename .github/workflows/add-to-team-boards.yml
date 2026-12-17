@@ -2,11 +2,13 @@ name: Add team items to project boards
 on:
   issues:
     types: [opened]
-  pull_request_target:
+  pull_request:
     types: [opened]
 
 jobs:
   route_team_items:
+    # Fork and Dependabot PRs get a read-only GITHUB_TOKEN and no secrets, so writes would fail.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-24.04
     permissions:
       issues: write # Required for GITHUB_TOKEN to add the evm label to issues
@@ -47,7 +49,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Assign PR to author
-        if: github.event_name == 'pull_request_target' && (steps.membership.outputs.avalanchego == 'true' || steps.membership.outputs.evm == 'true')
+        if: github.event_name == 'pull_request' && (steps.membership.outputs.avalanchego == 'true' || steps.membership.outputs.evm == 'true')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NUMBER: ${{ github.event.pull_request.number }}

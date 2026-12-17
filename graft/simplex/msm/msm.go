@@ -13,8 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/avalanchego"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils/set"
 	"go.uber.org/zap"
 )
 
@@ -93,6 +94,8 @@ var (
 	errTimestampTooFarInFuture           = errors.New("invalid timestamp: proposed timestamp is too far in the future compared to current time")
 	errAuxInfoBlockRetrieval             = errors.New("failed to retrieve block while collecting auxiliary info")
 	errAuxInfoIllegalAppend              = errors.New("proposed auxiliary info is not a legal append to the history")
+	errNodeIDWithShortAndLongID          = errors.New("node ID has both a short ID and a long ID")
+	errNodeIDWithEmptyShortAndLongID     = errors.New("node ID has both an empty short ID and an empty long ID")
 
 	signatureContext = "MSM approval"
 )
@@ -118,7 +121,7 @@ type KeyAggregator interface {
 }
 
 // ValidatorSetRetriever retrieves the validator set at a given P-chain height.
-type ValidatorSetRetriever func(pChainHeight uint64) (NodeBLSMappings, error)
+type ValidatorSetRetriever func(pChainHeight uint64) (NodePKMappings, error)
 
 // BlockRetriever retrieves a block and its finalization status given the block's sequence number and expected digest.
 // If the block cannot be found it returns ErrBlockNotFound.
@@ -127,7 +130,7 @@ type BlockRetriever func(seq uint64, digest common.Digest) (StateMachineBlock, *
 
 // BlockBuilder builds a new VM block with the given observed P-chain height.
 type BlockBuilder interface {
-	BuildBlock(ctx context.Context, pChainHeight uint64) (avalanchego.VMBlock, error)
+	BuildBlock(ctx context.Context, pChainHeight uint64) (common.VMBlock, error)
 
 	// WaitForPendingBlock returns when either the given context is cancelled,
 	// or when the VM signals that a block should be built.
@@ -140,11 +143,11 @@ type AuxiliaryInfoGenVerifier interface {
 	// IsLegalAppend checks whether the given auxiliary information byte slice [x]
 	// can be appended to the history of auxiliary information for the given versionID, according to the app's rules.
 	// Returns nil if the append is legal, or an error if the append is not legal or if any error occurs during the check.
-	IsLegalAppend(versionID common.VersionID, nodes NodeBLSMappings, history [][]byte, x []byte) error
+	IsLegalAppend(versionID common.VersionID, nodes NodePKMappings, history [][]byte, x []byte) error
 
 	// IsSufficient checks whether the given history of auxiliary information for the given versionID is sufficient
 	// to start the epoch transition process.
-	IsSufficient(versionID common.VersionID, nodes NodeBLSMappings, history [][]byte) (bool, error)
+	IsSufficient(versionID common.VersionID, nodes NodePKMappings, history [][]byte) (bool, error)
 
 	// Generate generates an auxiliary information encoded as a byte slice based on the history of auxiliary information
 	// for the given versionID in the current epoch so far.
@@ -152,7 +155,7 @@ type AuxiliaryInfoGenVerifier interface {
 	// Otherwise, the versionID from previous blocks in the epoch should be used.
 	// If the application deems the given history to be sufficient for the epoch change, it can return a nil byte slice,
 	// in which case it will not be appended to the history.
-	Generate(versionID common.VersionID, nodes NodeBLSMappings, history [][]byte) ([]byte, error)
+	Generate(versionID common.VersionID, nodes NodePKMappings, history [][]byte) ([]byte, error)
 
 	// DefaultVersionID returns the default VersionID that should be used for epochs that don't have any any auxiliary information yet.
 	DefaultVersionID() common.VersionID
@@ -163,7 +166,7 @@ type StateMachine struct {
 	*Config
 	lock          sync.RWMutex
 	approvalStore *ApprovalStore
-	validators    map[avalanchego.NodeID]struct{}
+	validators    map[common.NodeID]struct{}
 
 	auxInfoStore *auxInfoStore
 }
@@ -180,9 +183,9 @@ type Config struct {
 	// GetTime returns the current time.
 	GetTime func() time.Time
 	// GetPChainHeightForProposing returns the latest known P-chain height to be used when building a block.
-	GetPChainHeightForProposing func() uint64
+	GetPChainHeightForProposing func() (uint64, error)
 	// GetPChainHeightForVerifying returns the latest known P-chain height to be used when verifying a block.
-	GetPChainHeightForVerifying func() uint64
+	GetPChainHeightForVerifying func() (uint64, error)
 	// BlockBuilder builds new VM blocks.
 	BlockBuilder BlockBuilder
 	// Logger is used for logging state machine operations.
@@ -203,9 +206,9 @@ type Config struct {
 	// It is used to determine the validator set of the first ever Simplex epoch.
 	LastNonSimplexBlockPChainHeight uint64
 	// LastNonSimplexInnerBlock is the inner block of the last block built by a non-Simplex proposer.
-	LastNonSimplexInnerBlock avalanchego.VMBlock
+	LastNonSimplexInnerBlock common.VMBlock
 	// GenesisValidatorSet is the validator set used for the genesis block.
-	GenesisValidatorSet NodeBLSMappings
+	GenesisValidatorSet NodePKMappings
 	// MyNodeID
 	MyNodeID common.NodeID
 	// Signer
@@ -246,7 +249,7 @@ func NewStateMachine(config *Config) (*StateMachine, error) {
 }
 
 // HandleAuxiliaryInfo processes auxiliary information received from a node.
-func (sm *StateMachine) HandleAuxiliaryInfo(info common.AuxiliaryInfo, from avalanchego.NodeID) {
+func (sm *StateMachine) HandleAuxiliaryInfo(info common.AuxiliaryInfo, from common.NodeID) {
 	sm.lock.Lock()
 	defer sm.lock.Unlock()
 
@@ -265,7 +268,7 @@ func (sm *StateMachine) HandleApproval(approval *common.ValidatorSetApproval) {
 
 	if approvalStore == nil {
 		sm.Logger.Debug("Approval store is not initialized, ignoring approval",
-			zap.String("nodeID", fmt.Sprintf("%x", approval.NodeID)),
+			zap.Stringer("nodeID", approval.NodeID),
 			zap.Uint64("pChainHeight", approval.PChainHeight))
 		return
 	}
@@ -292,9 +295,9 @@ func (sm *StateMachine) maybeInitApprovalStore(block StateMachineBlock) error {
 	sm.lock.Lock()
 	defer sm.lock.Unlock()
 
-	sm.validators = make(map[avalanchego.NodeID]struct{})
+	sm.validators = make(map[common.NodeID]struct{})
 	for _, vdr := range validators {
-		sm.validators[vdr.NodeID] = struct{}{}
+		sm.validators[vdr.NodeID.ToNodeID()] = struct{}{}
 	}
 
 	if sm.approvalStore == nil {
@@ -389,7 +392,7 @@ func (sm *StateMachine) WaitForPendingBlock(ctx context.Context, currentRoundMet
 	// so we initialize a blockBuildingDecider and listen while waiting for the VM.
 	// We return when either the VM signals that a block is ready to be built,
 	// or that the blockBuildingDecider detects that we should transition to a new epoch.
-	var currentValidatorSet NodeBLSMappings
+	var currentValidatorSet NodePKMappings
 	if lastBlock.Type() == BlockTypeSealing {
 		// We've moved to a new epoch, so the current validator set is the one the sealing block
 		// itself carries; getCurrentValidatorSet would instead look up the sealed (previous) epoch.
@@ -482,6 +485,18 @@ func (sm *StateMachine) VerifyBlock(ctx context.Context, block *StateMachineBloc
 		return errNilBlock
 	}
 
+	// A node ID is either a short ID or a long ID, never both, and at least one of them must be set.
+	if bvd := block.Metadata.SimplexEpochInfo.BlockValidationDescriptor; bvd != nil {
+		for _, node := range bvd.AggregatedMembership.Members {
+			if node.NodeID.ShortID != ids.ShortEmpty && node.NodeID.LongID != [32]byte{} {
+				return fmt.Errorf("%w: %s", errNodeIDWithShortAndLongID, node.NodeID.ToNodeID())
+			}
+			if node.NodeID.ShortID == ids.ShortEmpty && node.NodeID.LongID == [32]byte{} {
+				return fmt.Errorf("%w: %s", errNodeIDWithEmptyShortAndLongID, node.NodeID.ToNodeID())
+			}
+		}
+	}
+
 	pmd := block.Metadata.SimplexProtocolMetadata
 	seq := pmd.Seq
 
@@ -516,7 +531,10 @@ func (sm *StateMachine) verifyNonZeroBlock(ctx context.Context, block, prevBlock
 		return fmt.Errorf("failed to verify timestamp: %w", err)
 	}
 
-	currentPChainHeight := sm.GetPChainHeightForVerifying()
+	currentPChainHeight, err := sm.GetPChainHeightForVerifying()
+	if err != nil {
+		return fmt.Errorf("failed to get P-chain height for verifying: %w", err)
+	}
 	prevPChainHeight := prevBlockMD.PChainHeight
 	proposedPChainHeight := block.Metadata.PChainHeight
 
@@ -526,11 +544,11 @@ func (sm *StateMachine) verifyNonZeroBlock(ctx context.Context, block, prevBlock
 
 	switch currentState {
 	case stateBuildBlockNormalOp:
-		return sm.verifyNormalBlock(ctx, prevBlock, block, prevSeq)
+		return sm.verifyNormalBlock(ctx, prevBlock, block, prevSeq, currentPChainHeight)
 	case stateBuildCollectingApprovals:
 		return sm.verifyCollectingApprovalsBlock(ctx, prevBlock, block, prevSeq)
 	case stateBuildBlockEpochSealed:
-		return sm.verifyBlockEpochSealed(ctx, prevBlock, block, prevSeq)
+		return sm.verifyBlockEpochSealed(ctx, prevBlock, block, prevSeq, currentPChainHeight)
 	default:
 		return fmt.Errorf("%w: %d", errUnknownState, currentState)
 	}
@@ -578,7 +596,7 @@ func (sm *StateMachine) buildBlockNormalOp(ctx context.Context, parentBlock *Sta
 
 // buildBlockOrTransitionEpoch builds a block and decides whether to transition to a new epoch based on the P-chain height and validator set changes.
 func (sm *StateMachine) buildBlockOrTransitionEpoch(ctx context.Context, parentBlock *StateMachineBlock, simplexMetadata common.ProtocolMetadata, simplexBlacklist common.Blacklist, newSimplexEpochInfo SimplexEpochInfo) (*StateMachineBlock, error) {
-	var currentValidatorSet NodeBLSMappings
+	var currentValidatorSet NodePKMappings
 	var err error
 
 	if parentBlock.Type() != BlockTypeSealing {
@@ -598,9 +616,13 @@ func (sm *StateMachine) buildBlockOrTransitionEpoch(ctx context.Context, parentB
 	decisionToBuildBlock, err := blockBuildingDecider.shouldBuildBlock(ctx)
 	if err != nil {
 		if errors.Is(context.Cause(ctx), common.ErrShouldBuildEmptyBlock) {
+			pChainHeight, err := blockBuildingDecider.getPChainHeight()
+			if err != nil {
+				return nil, err
+			}
 			now := sm.GetTime()
 			icmEpochInfo := computeICMEpochInfo(parentBlock, sm.ComputeICMEpoch, now)
-			return wrapBlock(nil, newSimplexEpochInfo, blockBuildingDecider.getPChainHeight(), simplexMetadata, simplexBlacklist, now, parentBlock.Metadata.Timestamp, icmEpochInfo, nil), nil
+			return wrapBlock(nil, newSimplexEpochInfo, pChainHeight, simplexMetadata, simplexBlacklist, now, parentBlock.Metadata.Timestamp, icmEpochInfo, nil), nil
 		}
 		return nil, err
 	}
@@ -629,7 +651,7 @@ func (sm *StateMachine) buildBlockOrTransitionEpoch(ctx context.Context, parentB
 	now := sm.GetTime()
 	icmEpochInfo := computeICMEpochInfo(parentBlock, sm.ComputeICMEpoch, now)
 
-	var innerBlock avalanchego.VMBlock
+	var innerBlock common.VMBlock
 
 	if decisionToBuildBlock.buildInnerBlock {
 		innerBlock, err = sm.BlockBuilder.BuildBlock(ctx, icmEpochInfo.PChainEpochHeight)
@@ -675,7 +697,7 @@ func computeICMEpochInfo(parentBlock *StateMachineBlock, computeICMEpoch ICMEpoc
 func verifyAgainstExpected(
 	ctx context.Context,
 	parentBlock *StateMachineBlock,
-	innerBlock avalanchego.VMBlock,
+	innerBlock common.VMBlock,
 	expectedSimplexEpochInfo SimplexEpochInfo,
 	expectedEpoch uint64,
 	expectedPChainHeight uint64,
@@ -707,7 +729,7 @@ func verifyAgainstExpected(
 	return nil
 }
 
-func (sm *StateMachine) verifyNormalBlock(ctx context.Context, parentBlock *StateMachineBlock, nextBlock *StateMachineBlock, prevBlockSeq uint64) error {
+func (sm *StateMachine) verifyNormalBlock(ctx context.Context, parentBlock *StateMachineBlock, nextBlock *StateMachineBlock, prevBlockSeq uint64, currentPChainHeight uint64) error {
 	newSimplexEpochInfo := SimplexEpochInfo{
 		PChainReferenceHeight: parentBlock.Metadata.SimplexEpochInfo.PChainReferenceHeight,
 		PrevVMBlockSeq:        computePrevVMBlockSeq(parentBlock, prevBlockSeq),
@@ -719,7 +741,7 @@ func (sm *StateMachine) verifyNormalBlock(ctx context.Context, parentBlock *Stat
 
 	icmEpochInfo := computeICMEpochInfo(parentBlock, sm.ComputeICMEpoch, timestamp)
 
-	if err := sm.verifyNextPChainRefHeightNormal(parentBlock, nextBlock.Metadata.SimplexEpochInfo); err != nil {
+	if err := sm.verifyNextPChainRefHeightNormal(parentBlock, nextBlock.Metadata.SimplexEpochInfo, currentPChainHeight); err != nil {
 		return fmt.Errorf("failed to verify next P-chain reference height for normal block: %w", err)
 	}
 	newSimplexEpochInfo.NextPChainReferenceHeight = nextBlock.Metadata.SimplexEpochInfo.NextPChainReferenceHeight
@@ -740,7 +762,7 @@ func verifyPChainHeight(proposedPChainHeight uint64, currentPChainHeight uint64,
 	return nil
 }
 
-func (sm *StateMachine) verifyNextPChainRefHeightNormal(parentBlock *StateMachineBlock, next SimplexEpochInfo) error {
+func (sm *StateMachine) verifyNextPChainRefHeightNormal(parentBlock *StateMachineBlock, next SimplexEpochInfo, currentPChainHeight uint64) error {
 	prevMD := parentBlock.Metadata
 	prev := prevMD.SimplexEpochInfo
 	// Next P-chain height can only increase, not decrease.
@@ -772,10 +794,8 @@ func (sm *StateMachine) verifyNextPChainRefHeightNormal(parentBlock *StateMachin
 	}
 
 	// Make sure we have reached the next P-chain reference height, otherwise we won't be able to validate it.
-	pChainHeight := sm.GetPChainHeightForVerifying()
-
-	if pChainHeight < next.NextPChainReferenceHeight {
-		return fmt.Errorf("%w: target %d, current %d", errPChainHeightNotReached, next.NextPChainReferenceHeight, pChainHeight)
+	if currentPChainHeight < next.NextPChainReferenceHeight {
+		return fmt.Errorf("%w: target %d, current %d", errPChainHeightNotReached, next.NextPChainReferenceHeight, currentPChainHeight)
 	}
 
 	// It might be that this block is the first block that has set the next P-chain reference height for the epoch,
@@ -814,7 +834,7 @@ func (sm *StateMachine) verifyNextPChainRefHeightNormal(parentBlock *StateMachin
 // We cannot reuse verifyNextPChainRefHeightNormal here — the baseline
 // for the validator-set change check is the new epoch's PChainReferenceHeight, not the parent's,
 // as in verifyNextPChainRefHeightNormal.
-func (sm *StateMachine) verifyNextPChainRefHeightForNewEpoch(expectedEpochInfo SimplexEpochInfo, next SimplexEpochInfo, currentValidatorSet NodeBLSMappings) error {
+func (sm *StateMachine) verifyNextPChainRefHeightForNewEpoch(expectedEpochInfo SimplexEpochInfo, next SimplexEpochInfo, currentValidatorSet NodePKMappings, currentPChainHeight uint64) error {
 	// The first block of the epoch doesn't trigger an epoch change, we're all set.
 	if next.NextPChainReferenceHeight == 0 {
 		return nil
@@ -830,9 +850,8 @@ func (sm *StateMachine) verifyNextPChainRefHeightForNewEpoch(expectedEpochInfo S
 
 	// If we haven't reached this P-chain height yet, we cannot accept the next P-chain reference height,
 	// because there is no way of querying the validator set for the next P-chain reference height.
-	pChainHeight := sm.GetPChainHeightForVerifying()
-	if pChainHeight < next.NextPChainReferenceHeight {
-		return fmt.Errorf("%w: target %d, current %d", errPChainHeightNotReached, next.NextPChainReferenceHeight, pChainHeight)
+	if currentPChainHeight < next.NextPChainReferenceHeight {
+		return fmt.Errorf("%w: target %d, current %d", errPChainHeightNotReached, next.NextPChainReferenceHeight, currentPChainHeight)
 	}
 
 	newValidatorSet, err := sm.GetValidatorSet(next.NextPChainReferenceHeight)
@@ -848,18 +867,21 @@ func (sm *StateMachine) verifyNextPChainRefHeightForNewEpoch(expectedEpochInfo S
 	return nil
 }
 
-func (sm *StateMachine) createBlockBuildingDecider(currentValidatorSet NodeBLSMappings, parentPChainHeight uint64) blockBuildingDecider {
+func (sm *StateMachine) createBlockBuildingDecider(currentValidatorSet NodePKMappings, parentPChainHeight uint64) blockBuildingDecider {
 	blockBuildingDecider := blockBuildingDecider{
 		logger:                   sm.Logger,
 		maxBlockBuildingWaitTime: sm.MaxBlockBuildingWaitTime,
 		pChainListener:           sm.PChainProgressListener,
-		getPChainHeight: func() uint64 {
+		getPChainHeight: func() (uint64, error) {
+			h, err := sm.GetPChainHeightForProposing()
+			if err != nil {
+				return 0, fmt.Errorf("failed to get P-chain height for proposing: %w", err)
+			}
 			// We want to make sure the P-chain height we propose is at least as high as the parent block's P-chain height
-			h := sm.GetPChainHeightForProposing()
 			if parentPChainHeight > 0 && parentPChainHeight > h {
 				h = parentPChainHeight
 			}
-			return h
+			return h, nil
 		},
 		waitForPendingBlock: sm.BlockBuilder.WaitForPendingBlock,
 		hasValidatorSetChanged: func(pChainHeight uint64) (bool, error) {
@@ -914,7 +936,7 @@ func (sm *StateMachine) createBlockBuildingDecider(currentValidatorSet NodeBLSMa
 func (sm *StateMachine) buildBlockZero(parentBlock StateMachineBlock, simplexMetadata common.ProtocolMetadata, simplexBlacklist common.Blacklist) (*StateMachineBlock, error) {
 	pChainHeight := sm.LastNonSimplexBlockPChainHeight
 
-	var validatorSet NodeBLSMappings
+	var validatorSet NodePKMappings
 	if sm.LastNonSimplexInnerBlock.Height() == 0 {
 		validatorSet = sm.GenesisValidatorSet
 	} else {
@@ -986,7 +1008,7 @@ func (sm *StateMachine) verifyBlockZero(block *StateMachineBlock, prevBlock Stat
 		return fmt.Errorf("%w: got %d, expected %d", errInvalidProtocolMetadataEpoch, epoch, expectedEpoch)
 	}
 
-	var expectedValidatorSet NodeBLSMappings
+	var expectedValidatorSet NodePKMappings
 	if prevVMBlockSeq == 0 {
 		expectedValidatorSet = sm.GenesisValidatorSet
 	} else {
@@ -1174,7 +1196,7 @@ func (sm *StateMachine) verifyCollectingApprovalsBlock(ctx context.Context, pare
 	}
 
 	sigAggr := sm.SignatureAggregatorCreator(validators.Nodes())
-	approvals := avalanchego.BitmaskFromBytes(newApprovals.NodeIDs)
+	approvals := set.BitsFromBytes(newApprovals.NodeIDs)
 	canSeal := sigAggr.IsQuorum(validators.SelectSubset(approvals))
 
 	if canSeal {
@@ -1190,7 +1212,7 @@ func (sm *StateMachine) verifyCollectingApprovalsBlock(ctx context.Context, pare
 	return verifyAgainstExpected(ctx, parentBlock, nextBlock.InnerBlock, newSimplexEpochInfo, parentEpoch, nextBlock.Metadata.PChainHeight, nextBlock, timestamp, icmEpochInfo, expectedAuxInfo)
 }
 
-func (sm *StateMachine) verifyNextEpochApprovalsSignature(prevMD StateMachineMetadata, nextMD StateMachineMetadata, validators NodeBLSMappings, auxInfoDigest common.Digest) error {
+func (sm *StateMachine) verifyNextEpochApprovalsSignature(prevMD StateMachineMetadata, nextMD StateMachineMetadata, validators NodePKMappings, auxInfoDigest common.Digest) error {
 	prev := prevMD.SimplexEpochInfo
 	next := nextMD.SimplexEpochInfo
 
@@ -1240,8 +1262,8 @@ func SignApproval(signer common.Signer, nextPChainReferenceHeight uint64, auxInf
 	return sig, nil
 }
 
-func (sm *StateMachine) aggregatePubKeysForBitmask(nodeIDsBitmask []byte, validators NodeBLSMappings) ([]byte, error) {
-	approvingNodes := avalanchego.BitmaskFromBytes(nodeIDsBitmask)
+func (sm *StateMachine) aggregatePubKeysForBitmask(nodeIDsBitmask []byte, validators NodePKMappings) ([]byte, error) {
+	approvingNodes := set.BitsFromBytes(nodeIDsBitmask)
 
 	// Check that the bitmask is not wider than the number of validators, otherwise it would imply that some approving nodes are not in the validator set.
 	if bitLen := approvingNodes.BitLen(); bitLen > len(validators) {
@@ -1254,7 +1276,7 @@ func (sm *StateMachine) aggregatePubKeysForBitmask(nodeIDsBitmask []byte, valida
 		if !approvingNodes.Contains(i) {
 			continue
 		}
-		publicKeys = append(publicKeys, validators[i].BLSKey)
+		publicKeys = append(publicKeys, validators[i].PubKey)
 	}
 
 	aggPK, err := sm.KeyAggregator.AggregateKeys(publicKeys...)
@@ -1285,7 +1307,7 @@ func computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock *StateMachin
 	return newSimplexEpochInfo
 }
 
-func (sm *StateMachine) computeNewApprovals(parentBlock *StateMachineBlock, validators NodeBLSMappings, auxInfoDigest common.Digest) (*approvals, error) {
+func (sm *StateMachine) computeNewApprovals(parentBlock *StateMachineBlock, validators NodePKMappings, auxInfoDigest common.Digest) (*approvals, error) {
 	prevBlockNextPChainReferenceHeight := parentBlock.Metadata.SimplexEpochInfo.NextPChainReferenceHeight
 	sigAggr := sm.SignatureAggregatorCreator(validators.Nodes())
 
@@ -1309,7 +1331,7 @@ func (sm *StateMachine) computeNewApprovals(parentBlock *StateMachineBlock, vali
 	}
 
 	approvalsFromPeers = append(approvalsFromPeers, common.ValidatorSetApproval{
-		NodeID:        avalanchego.NodeID(sm.MyNodeID),
+		NodeID:        sm.MyNodeID,
 		PChainHeight:  prevBlockNextPChainReferenceHeight,
 		AuxInfoDigest: auxInfoDigest,
 		Signature:     sig,
@@ -1405,7 +1427,7 @@ func (sm *StateMachine) computeSimplexEpochInfoForSealingBlock(simplexEpochInfo 
 // The given block must not be a sealing block or a Telock, because the method is expected to be called on the parent block of a block,
 // and therefore the validator set of the block is determined by the sealing block, not what is returned from this function.
 // Calling this function on a Telock or a sealing block will return an error.
-func getCurrentValidatorSet(parentBlock *StateMachineBlock, getBlock BlockRetriever) (NodeBLSMappings, error) {
+func getCurrentValidatorSet(parentBlock *StateMachineBlock, getBlock BlockRetriever) (NodePKMappings, error) {
 	if parentBlock.Type() == BlockTypeSealing || parentBlock.Type() == BlockTypeTelock {
 		return nil, fmt.Errorf("getCurrentValidatorSet: did not expect block %d to be a sealing block or a Telock",
 			parentBlock.Metadata.SimplexProtocolMetadata.Seq)
@@ -1435,7 +1457,7 @@ func getCurrentValidatorSet(parentBlock *StateMachineBlock, getBlock BlockRetrie
 
 // wrapBlock creates a new StateMachineBlock by wrapping the VM block (if applicable) and adding the appropriate metadata.
 func wrapBlock(
-	innerBlock avalanchego.VMBlock,
+	innerBlock common.VMBlock,
 	newSimplexEpochInfo SimplexEpochInfo,
 	pChainHeight uint64,
 	simplexMetadata common.ProtocolMetadata,
@@ -1542,7 +1564,7 @@ func computeSimplexEpochInfoForTelock(parentBlock *StateMachineBlock, sealingBlo
 	return newSimplexEpochInfo
 }
 
-func (sm *StateMachine) verifyBlockEpochSealed(ctx context.Context, parentBlock *StateMachineBlock, nextBlock *StateMachineBlock, prevBlockSeq uint64) error {
+func (sm *StateMachine) verifyBlockEpochSealed(ctx context.Context, parentBlock *StateMachineBlock, nextBlock *StateMachineBlock, prevBlockSeq uint64, currentPChainHeight uint64) error {
 	isSealingBlockFinalized, sealingBlockSeq, sealingBlock, err := sm.areWeReadyToTransitionEpoch(parentBlock, prevBlockSeq)
 	if err != nil {
 		return err
@@ -1569,16 +1591,10 @@ func (sm *StateMachine) verifyBlockEpochSealed(ctx context.Context, parentBlock 
 	newSimplexEpochInfo = computeSimplexEpochInfoForNewEpoch(parentBlock, prevBlockSeq)
 
 	// The first block of the new epoch may itself transition again, so trust and validate
-	// the proposed pchain height and (optional) next pchain reference height, mirroring
+	// the (optional) next pchain reference height, mirroring
 	// what buildBlockOrTransitionEpoch does on the build side.
 	proposedPChainHeight := nextBlock.Metadata.PChainHeight
-	currentPChainHeight := sm.GetPChainHeightForVerifying()
-	prevPChainHeight := parentBlock.Metadata.PChainHeight
-	if err := verifyPChainHeight(proposedPChainHeight, currentPChainHeight, prevPChainHeight); err != nil {
-		return fmt.Errorf("failed to verify P-chain height: %w", err)
-	}
-
-	if err := sm.verifyNextPChainRefHeightForNewEpoch(newSimplexEpochInfo, nextBlock.Metadata.SimplexEpochInfo, currentValidatorSet); err != nil {
+	if err := sm.verifyNextPChainRefHeightForNewEpoch(newSimplexEpochInfo, nextBlock.Metadata.SimplexEpochInfo, currentValidatorSet, currentPChainHeight); err != nil {
 		return fmt.Errorf("failed to verify next P-chain reference height for new epoch block: %w", err)
 	}
 	newSimplexEpochInfo.NextPChainReferenceHeight = nextBlock.Metadata.SimplexEpochInfo.NextPChainReferenceHeight
@@ -1588,7 +1604,7 @@ func (sm *StateMachine) verifyBlockEpochSealed(ctx context.Context, parentBlock 
 
 // computeExpectedAuxInfoForApprovalCollection computes the expected AuxiliaryInfo that should be included in the proposed block
 // for approval collection, and returns the auxiliary info digest, and whether the auxiliary info history is ready for epoch transition.
-func (sm *StateMachine) computeExpectedAuxInfoForApprovalCollection(parentBlock *StateMachineBlock, nextBlock *StateMachineBlock, prevBlockSeq uint64, validators NodeBLSMappings) (*AuxiliaryInfoBatch, common.Digest, bool, error) {
+func (sm *StateMachine) computeExpectedAuxInfoForApprovalCollection(parentBlock *StateMachineBlock, nextBlock *StateMachineBlock, prevBlockSeq uint64, validators NodePKMappings) (*AuxiliaryInfoBatch, common.Digest, bool, error) {
 	nextMD := nextBlock.Metadata
 	prevMD := parentBlock.Metadata
 
@@ -1651,7 +1667,7 @@ func (sm *StateMachine) computeExpectedAuxInfoForApprovalCollection(parentBlock 
 }
 
 // buildAuxInfoBatch builds the AuxiliaryInfoBatch that should be included in the block being built.
-func (sm *StateMachine) buildAuxInfoBatch(history AuxInfoHistory, parentBlock *StateMachineBlock, validators NodeBLSMappings, shouldGenerate bool) (*AuxiliaryInfoBatch, error) {
+func (sm *StateMachine) buildAuxInfoBatch(history AuxInfoHistory, parentBlock *StateMachineBlock, validators NodePKMappings, shouldGenerate bool) (*AuxiliaryInfoBatch, error) {
 	var prevAuxInfoSeq uint64
 	if parentBlock.Metadata.AuxiliaryInfoBatch != nil {
 		prevAuxInfoSeq = history.LastSeq
@@ -1676,7 +1692,7 @@ func (sm *StateMachine) buildAuxInfoBatch(history AuxInfoHistory, parentBlock *S
 }
 
 // constructSimplexZeroBlockSimplexEpochInfo constructs the SimplexEpochInfo for the zero block, which is the first ever block built by Simplex.
-func constructSimplexZeroBlockSimplexEpochInfo(pChainHeight uint64, newValidatorSet NodeBLSMappings, prevVMBlockSeq uint64) SimplexEpochInfo {
+func constructSimplexZeroBlockSimplexEpochInfo(pChainHeight uint64, newValidatorSet NodePKMappings, prevVMBlockSeq uint64) SimplexEpochInfo {
 	newSimplexEpochInfo := SimplexEpochInfo{
 		PChainReferenceHeight: pChainHeight,
 		// We treat the zero block as a special case, and we encode in it the block validation descriptor,
@@ -1701,14 +1717,14 @@ func computeNewApprovals(
 	pChainHeight uint64,
 	auxInfoDigest common.Digest,
 	sigAggr common.SignatureAggregator,
-	validators NodeBLSMappings,
+	validators NodePKMappings,
 	logger common.Logger,
 ) (*approvals, error) {
 	if prevNextEpochApprovals == nil {
 		prevNextEpochApprovals = &NextEpochApprovals{}
 	}
 
-	oldApprovingNodes := avalanchego.BitmaskFromBytes(prevNextEpochApprovals.NodeIDs)
+	oldApprovingNodes := set.BitsFromBytes(prevNextEpochApprovals.NodeIDs)
 
 	nodeID2ValidatorIndex := validators.IndexByNodeID()
 
@@ -1741,19 +1757,19 @@ func computeNewApprovals(
 func computeNewApproverSignaturesAndSigners(
 	nextEpochApprovals *NextEpochApprovals,
 	approvalsFromPeers ValidatorSetApprovals,
-	oldApprovingNodes avalanchego.Bitmask,
-	nodeID2ValidatorIndex map[avalanchego.NodeID]int,
+	oldApprovingNodes set.Bits,
+	nodeID2ValidatorIndex map[common.NodeID]int,
 	sigAggr common.SignatureAggregator,
 	logger common.Logger,
-) ([]byte, avalanchego.Bitmask, error) {
+) ([]byte, set.Bits, error) {
 	if nextEpochApprovals == nil {
-		return nil, avalanchego.Bitmask{}, errEmptyNextEpochApprovals
+		return nil, set.Bits{}, errEmptyNextEpochApprovals
 	}
 	// Prepare the new signatures from the new approvals that haven't approved yet and that agree with our candidate auxiliary info digest and P-Chain height.
 	newSignatures := make([]common.SignatureBytes, 0, len(approvalsFromPeers)+1)
 
 	// We will overwrite the old approving nodes with the new approving nodes, by turning on the bits for the new approvers.
-	newApprovingNodes := oldApprovingNodes.Clone()
+	newApprovingNodes := set.BitsFromBytes(oldApprovingNodes.Bytes())
 
 	logger.Debug("Existing approving nodes bitmask before adding new approvals",
 		zap.Int("count", oldApprovingNodes.Len()))
@@ -1783,7 +1799,7 @@ func computeNewApproverSignaturesAndSigners(
 	// Finally, we aggregate all signatures together, to compute the new aggregated signature.
 	aggregatedSignature, err := sigAggr.AppendSignatures(existingSignature, newSignatures...)
 	if err != nil {
-		return nil, avalanchego.Bitmask{}, fmt.Errorf("failed to aggregate signatures: %w", err)
+		return nil, set.Bits{}, fmt.Errorf("failed to aggregate signatures: %w", err)
 	}
 
 	return aggregatedSignature, newApprovingNodes, nil
@@ -1791,9 +1807,9 @@ func computeNewApproverSignaturesAndSigners(
 
 // sanitizeApprovals filters out approvals that are not valid by checking if they agree with our candidate auxiliary info digest and P-Chain height,
 // and if they are from the validator set and haven't already been approved.
-func sanitizeApprovals(approvals ValidatorSetApprovals, pChainHeight uint64, auxInfoDigest common.Digest, nodeID2ValidatorIndex map[avalanchego.NodeID]int, oldApprovingNodes avalanchego.Bitmask, logger common.Logger) ValidatorSetApprovals {
+func sanitizeApprovals(approvals ValidatorSetApprovals, pChainHeight uint64, auxInfoDigest common.Digest, nodeID2ValidatorIndex map[common.NodeID]int, oldApprovingNodes set.Bits, logger common.Logger) ValidatorSetApprovals {
 	filter1 := approvalsThatAgreeWithPChainHeightAndAuxInfoDigest(pChainHeight, auxInfoDigest)
-	filter2 := approvalsThatAreInValidatorSetAndHaveNotAlreadyApproved(oldApprovingNodes.Clone(), nodeID2ValidatorIndex)
+	filter2 := approvalsThatAreInValidatorSetAndHaveNotAlreadyApproved(oldApprovingNodes, nodeID2ValidatorIndex)
 	return approvals.Filter(filter1, logger).Filter(filter2, logger).UniqueByNodeID()
 }
 
@@ -1803,7 +1819,7 @@ func approvalsThatAgreeWithPChainHeightAndAuxInfoDigest(pChainHeight uint64, aux
 		ok := approval.PChainHeight == pChainHeight && approval.AuxInfoDigest == auxInfoDigest
 		if !ok {
 			logger.Debug("Filtering out approval that does not agree with our P-Chain height or auxiliary info digest",
-				zap.String("nodeID", fmt.Sprintf("%x", approval.NodeID)),
+				zap.Stringer("nodeID", approval.NodeID),
 				zap.Uint64("approvalPChainHeight", approval.PChainHeight),
 				zap.Uint64("expectedPChainHeight", pChainHeight),
 				zap.Stringer("approvalAuxInfoSeqDigest", approval.AuxInfoDigest))
@@ -1812,12 +1828,12 @@ func approvalsThatAgreeWithPChainHeightAndAuxInfoDigest(pChainHeight uint64, aux
 	}
 }
 
-func approvalsThatAreInValidatorSetAndHaveNotAlreadyApproved(oldApprovingNodes avalanchego.Bitmask, nodeID2ValidatorIndex map[avalanchego.NodeID]int) func(approval common.ValidatorSetApproval, logger common.Logger) bool {
+func approvalsThatAreInValidatorSetAndHaveNotAlreadyApproved(oldApprovingNodes set.Bits, nodeID2ValidatorIndex map[common.NodeID]int) func(approval common.ValidatorSetApproval, logger common.Logger) bool {
 	return func(approval common.ValidatorSetApproval, logger common.Logger) bool {
 		approvingNodeIndexOfNewApprover, exists := nodeID2ValidatorIndex[approval.NodeID]
 		if !exists {
 			logger.Debug("Filtering out approval from node that is not in the validator set",
-				zap.String("nodeID", fmt.Sprintf("%x", approval.NodeID)))
+				zap.Stringer("nodeID", approval.NodeID))
 			// If the approving node is not in the validator set, we ignore this approval.
 			return false
 		}
@@ -1845,10 +1861,10 @@ func areNextEpochApprovalsSignersSupersetOfApprovalsOfPrevBlock(prev SimplexEpoc
 		return fmt.Errorf("%w: previous block has next epoch approvals but proposed block doesn't have next epoch approvals", errNextEpochApprovalsShrunk)
 	}
 	// Make sure that previous signers are still there.
-	prevSigners := avalanchego.BitmaskFromBytes(prev.NextEpochApprovals.NodeIDs)
-	nextSigners := avalanchego.BitmaskFromBytes(next.NextEpochApprovals.NodeIDs)
+	prevSigners := set.BitsFromBytes(prev.NextEpochApprovals.NodeIDs)
+	nextSigners := set.BitsFromBytes(next.NextEpochApprovals.NodeIDs)
 	// Remove all bits in nextSigners from prevSigners
-	prevSigners.Difference(&nextSigners)
+	prevSigners.Difference(nextSigners)
 	// If we have some bits left, it means there was a bit in prevSigners that wasn't in nextSigners
 	if prevSigners.Len() > 0 {
 		return errSignerSetShrunk

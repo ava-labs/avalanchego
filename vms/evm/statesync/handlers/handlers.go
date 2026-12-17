@@ -51,10 +51,14 @@ type Responder[Req, Resp proto.Message] interface {
 }
 
 // Fault logs a server-side failure and returns what the peer sees instead.
-func Fault(log logging.Logger, nodeID ids.NodeID, err error) *common.AppError {
+// The fields SHOULD identify the request, as a fault cannot be diagnosed
+// without knowing what was asked for.
+func Fault(log logging.Logger, nodeID ids.NodeID, err error, fields ...zap.Field) *common.AppError {
 	log.Error("sync handler fault",
-		zap.Stringer("nodeID", nodeID),
-		zap.Error(err),
+		append([]zap.Field{
+			zap.Stringer("nodeID", nodeID),
+			zap.Error(err),
+		}, fields...)...,
 	)
 	return p2p.ErrUnexpected
 }

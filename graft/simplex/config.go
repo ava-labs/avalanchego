@@ -7,7 +7,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/avalanchego"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 )
@@ -18,7 +17,7 @@ const DefaultWALGCInterval uint64 = 10_000
 type ParameterConfig struct {
 	// WALMaxSizeBytes is the maximum size, in bytes, that a write-ahead log may reach
 	// before it is closed and a new one is started. Zero selects the default.
-	WALMaxSizeBytes int
+	WALMaxSizeBytes uint64
 	// MaxNetworkDelay is the assumed upper bound on the network delay for messages to be delivered.
 	MaxNetworkDelay time.Duration
 	// MaxRoundWindow is the maximum number of rounds that can be stored in memory.
@@ -34,13 +33,13 @@ type ParameterConfig struct {
 
 // PlatformChain is an interface that abstracts the interaction with the P-chain.
 type PlatformChain interface {
-	GetValidatorSet(uint64) (metadata.NodeBLSMappings, error)
+	GetValidatorSet(pChainHeight uint64) (metadata.NodePKMappings, error)
 	// GenesisValidatorSet returns the first ever validator set for this network.
-	GenesisValidatorSet() metadata.NodeBLSMappings
+	GenesisValidatorSet() metadata.NodePKMappings
 	// GetMinimumHeight returns the minimum height of the block still in the proposal window.
-	GetMinimumHeight() uint64
+	GetMinimumHeight() (uint64, error)
 	// GetCurrentHeight returns the current height of the P-chain.
-	GetCurrentHeight() uint64
+	GetCurrentHeight() (uint64, error)
 	// WaitForProgress should block until either the context is cancelled, or the P-chain height has increased from the provided pChainHeight.
 	WaitForProgress(ctx context.Context, pChainHeight uint64) error
 	// LastNonSimplexBlockPChainHeight returns the P-chain height of the last non-simplex block in the chain.
@@ -59,14 +58,14 @@ type Sender interface {
 
 type VM interface {
 	// BuildBlock builds a block given the current context and the P-chain height.
-	BuildBlock(ctx context.Context, pChainHeight uint64) (avalanchego.VMBlock, error)
+	BuildBlock(ctx context.Context, pChainHeight uint64) (common.VMBlock, error)
 
 	// WaitForPendingBlock returns when either the given context is cancelled,
 	// or when the VM signals that a block should be built.
 	WaitForPendingBlock(ctx context.Context)
 
 	// ParseBlock parses the given block bytes into a VMBlock.
-	ParseBlock(context.Context, []byte) (avalanchego.VMBlock, error)
+	ParseBlock(context.Context, []byte) (common.VMBlock, error)
 }
 
 type Storage interface {

@@ -7,8 +7,9 @@ import (
 	"bytes"
 	"slices"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/avalanchego"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils/set"
 )
 
 //go:generate go run github.com/StephenButtolph/canoto/canoto encoding.go
@@ -85,7 +86,7 @@ type SimplexEpochInfo struct {
 	// It is set to the hash of the zero block in the first epoch, and in subsequent epochs it is set to be
 	// the hash of the sealing block of the previous epoch.
 	// This is used to be able to quickly fetch and verify the sealing blocks without having to retrieve the interleaving blocks,
-	// which allows to bootstrap the BLS keys of the validator set for each epoch before fully syncing the interleaving blocks.
+	// which allows to bootstrap the public keys of the validator set for each epoch before fully syncing the interleaving blocks.
 	PrevSealingBlockHash common.Digest `canoto:"fixed bytes,2"`
 	// NextPChainReferenceHeight is the P-Chain height that the StateMachine uses as a reference for the next epoch.
 	// When the NextPChainReferenceHeight is > 0, it means the StateMachine is on its way to transition to a new epoch
@@ -193,31 +194,31 @@ func (smm *StateMachineMetadata) NextState() state {
 	return stateBuildCollectingApprovals
 }
 
-type NodeBLSMapping struct {
-	NodeID avalanchego.NodeID `canoto:"fixed bytes,1"`
-	BLSKey []byte             `canoto:"bytes,2"`
-	Weight uint64             `canoto:"uint,3"`
+type NodePKMapping struct {
+	NodeID EncodedNodeID `canoto:"value,1"`
+	PubKey []byte        `canoto:"bytes,2"`
+	Weight uint64        `canoto:"uint,3"`
 
-	canotoData canotoData_NodeBLSMapping
+	canotoData canotoData_NodePKMapping
 }
 
-func (nbm *NodeBLSMapping) Clone() NodeBLSMapping {
-	var cloned NodeBLSMapping
-	copy(cloned.NodeID[:], nbm.NodeID[:])
-	cloned.BLSKey = make([]byte, len(nbm.BLSKey))
-	copy(cloned.BLSKey, nbm.BLSKey)
-	cloned.Weight = nbm.Weight
+func (nm *NodePKMapping) Clone() NodePKMapping {
+	var cloned NodePKMapping
+	cloned.NodeID = nm.NodeID.Clone()
+	cloned.PubKey = make([]byte, len(nm.PubKey))
+	copy(cloned.PubKey, nm.PubKey)
+	cloned.Weight = nm.Weight
 	return cloned
 }
 
-func (nbm *NodeBLSMapping) Equals(other *NodeBLSMapping) bool {
-	if !slices.Equal(nbm.NodeID[:], other.NodeID[:]) {
+func (nm *NodePKMapping) Equals(other *NodePKMapping) bool {
+	if !nm.NodeID.Equals(other.NodeID) {
 		return false
 	}
-	if !slices.Equal(nbm.BLSKey, other.BLSKey) {
+	if !slices.Equal(nm.PubKey, other.PubKey) {
 		return false
 	}
-	if nbm.Weight != other.Weight {
+	if nm.Weight != other.Weight {
 		return false
 	}
 	return true
@@ -233,7 +234,7 @@ func (bvd *BlockValidationDescriptor) Clone() *BlockValidationDescriptor {
 	if bvd == nil {
 		return nil
 	}
-	aggregatedMembership := make([]NodeBLSMapping, 0, len(bvd.AggregatedMembership.Members))
+	aggregatedMembership := make([]NodePKMapping, 0, len(bvd.AggregatedMembership.Members))
 	for i := range bvd.AggregatedMembership.Members {
 		aggregatedMembership = append(aggregatedMembership, bvd.AggregatedMembership.Members[i].Clone())
 	}
@@ -255,12 +256,12 @@ func (bvd *BlockValidationDescriptor) Equals(other *BlockValidationDescriptor) b
 }
 
 type AggregatedMembership struct {
-	Members []NodeBLSMapping `canoto:"repeated value,1"`
+	Members []NodePKMapping `canoto:"repeated value,1"`
 
 	canotoData canotoData_AggregatedMembership
 }
 
-func (c *AggregatedMembership) Equals(members []NodeBLSMapping) bool {
+func (c *AggregatedMembership) Equals(members []NodePKMapping) bool {
 	if len(c.Members) != len(members) {
 		return false
 	}
@@ -309,61 +310,61 @@ func (nea *NextEpochApprovals) Equals(other *NextEpochApprovals) bool {
 	return true
 }
 
-type NodeBLSMappings []NodeBLSMapping
+type NodePKMappings []NodePKMapping
 
-func (nbms NodeBLSMappings) Nodes() common.Nodes {
+func (nbms NodePKMappings) Nodes() common.Nodes {
 	nodeWeights := make(common.Nodes, len(nbms))
 	for i := range nbms {
 		nbm := &nbms[i]
 		nodeWeights[i] = common.Node{
-			Id:     nbm.NodeID[:],
+			Id:     nbm.NodeID.ToNodeID(),
 			Weight: nbm.Weight,
-			PK:     nbm.BLSKey[:],
+			PK:     nbm.PubKey[:],
 		}
 	}
 	return nodeWeights
 }
 
 // NodeIDs returns the NodeIDs of the mappings.
-func (nbms NodeBLSMappings) NodeIDs() []common.NodeID {
+func (nbms NodePKMappings) NodeIDs() []common.NodeID {
 	nodeIDs := make([]common.NodeID, len(nbms))
 	for i := range nbms {
-		nodeIDs[i] = nbms[i].NodeID[:]
+		nodeIDs[i] = nbms[i].NodeID.ToNodeID()
 	}
 	return nodeIDs
 }
 
 // IndexByNodeID returns a mapping from NodeID to the validator's index in the set,
 // which is the position used by approval bitmasks.
-func (nbms NodeBLSMappings) IndexByNodeID() map[avalanchego.NodeID]int {
-	result := make(map[avalanchego.NodeID]int, len(nbms))
+func (nbms NodePKMappings) IndexByNodeID() map[common.NodeID]int {
+	result := make(map[common.NodeID]int, len(nbms))
 	for i := range nbms {
-		result[nbms[i].NodeID] = i
+		result[nbms[i].NodeID.ToNodeID()] = i
 	}
 	return result
 }
 
-func (nbms NodeBLSMappings) SelectSubset(bitmask avalanchego.Bitmask) []common.NodeID {
+func (nbms NodePKMappings) SelectSubset(bitmask set.Bits) []common.NodeID {
 	nodeIDs := make([]common.NodeID, 0, len(nbms))
 	for i := range nbms {
 		if !bitmask.Contains(i) {
 			continue
 		}
-		nodeIDs = append(nodeIDs, nbms[i].NodeID[:])
+		nodeIDs = append(nodeIDs, nbms[i].NodeID.ToNodeID())
 	}
 
 	return nodeIDs
 }
 
-func (nbms NodeBLSMappings) Clone() NodeBLSMappings {
-	cloned := make(NodeBLSMappings, len(nbms))
+func (nbms NodePKMappings) Clone() NodePKMappings {
+	cloned := make(NodePKMappings, len(nbms))
 	for i := range nbms {
 		cloned[i] = nbms[i].Clone()
 	}
 	return cloned
 }
 
-func (nbms NodeBLSMappings) Equal(other NodeBLSMappings) bool {
+func (nbms NodePKMappings) Equal(other NodePKMappings) bool {
 	if len(nbms) != len(other) {
 		return false
 	}
@@ -371,12 +372,12 @@ func (nbms NodeBLSMappings) Equal(other NodeBLSMappings) bool {
 	nbmsClone := nbms.Clone()
 	otherClone := other.Clone()
 
-	slices.SortFunc(nbmsClone, func(a, b NodeBLSMapping) int {
-		return slices.Compare(a.NodeID[:], b.NodeID[:])
+	slices.SortFunc(nbmsClone, func(a, b NodePKMapping) int {
+		return a.NodeID.Compare(b.NodeID)
 	})
 
-	slices.SortFunc(otherClone, func(a, b NodeBLSMapping) int {
-		return slices.Compare(a.NodeID[:], b.NodeID[:])
+	slices.SortFunc(otherClone, func(a, b NodePKMapping) int {
+		return a.NodeID.Compare(b.NodeID)
 	})
 
 	for i := range nbmsClone {
@@ -400,7 +401,7 @@ func (vsa ValidatorSetApprovals) Filter(f func(common.ValidatorSetApproval, comm
 }
 
 func (vsa ValidatorSetApprovals) UniqueByNodeID() ValidatorSetApprovals {
-	seen := make(map[avalanchego.NodeID]struct{})
+	seen := make(map[common.NodeID]struct{})
 	result := make(ValidatorSetApprovals, 0, len(vsa))
 	for _, v := range vsa {
 		if _, exists := seen[v.NodeID]; !exists {
@@ -460,4 +461,46 @@ func (ai *AuxiliaryInfoBatch) Equal(a *AuxiliaryInfoBatch) bool {
 		}
 	}
 	return true
+}
+
+type EncodedNodeID struct {
+	ShortID ids.ShortID `canoto:"fixed bytes,1"`
+	LongID  [32]byte    `canoto:"fixed bytes,2"`
+
+	canotoData canotoData_EncodedNodeID
+}
+
+// NewEncodedNodeID converts a [common.NodeID] to its serializable form.
+func NewEncodedNodeID(nodeID common.NodeID) EncodedNodeID {
+	return EncodedNodeID{
+		ShortID: nodeID.ShortID,
+		LongID:  nodeID.LongID,
+	}
+}
+
+// ToNodeID converts the serializable form back to a [common.NodeID].
+func (nodeID *EncodedNodeID) ToNodeID() common.NodeID {
+	return common.NodeID{
+		ShortID: nodeID.ShortID,
+		LongID:  nodeID.LongID,
+	}
+}
+
+// Equals returns whether both IDs hold the same ShortID and LongID.
+// It must be used instead of == because == also compares the cached serialization data.
+func (nodeID *EncodedNodeID) Equals(other EncodedNodeID) bool {
+	return nodeID.ShortID == other.ShortID && nodeID.LongID == other.LongID
+}
+
+// Compare orders by LongID first and then by ShortID, like [common.NodeID.Compare].
+func (nodeID *EncodedNodeID) Compare(other EncodedNodeID) int {
+	return nodeID.ToNodeID().Compare(other.ToNodeID())
+}
+
+// Clone returns a copy of the EncodedNodeID without the cached serialization data.
+func (nodeID *EncodedNodeID) Clone() EncodedNodeID {
+	return EncodedNodeID{
+		ShortID: nodeID.ShortID,
+		LongID:  nodeID.LongID,
+	}
 }
