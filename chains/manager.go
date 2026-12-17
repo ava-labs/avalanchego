@@ -488,6 +488,15 @@ func (m *manager) buildChain(chainParams ChainParameters, sb subnets.Subnet) (*c
 		return nil, fmt.Errorf("error while creating chain data directory %w", err)
 	}
 
+	// MkdirAll may have created both [chainDataDir] and its parent, the root
+	// chain data directory. Sync the parent of each so that neither is lost in
+	// a crash, along with the chain's data.
+	for _, dir := range []string{chainDataDir, filepath.Dir(m.ChainDataDir)} {
+		if err := syncDir(dir); err != nil {
+			return nil, err
+		}
+	}
+
 	// Create the log and context of the chain
 	chainLog, err := m.LogFactory.MakeChain(primaryAlias)
 	if err != nil {
@@ -1625,4 +1634,17 @@ func getLastAcceptedHeight(vm block.ChainVM) (uint64, error) {
 	}
 
 	return lastBlock.Height(), nil
+}
+
+// syncDir flushes [dir]'s entries to persistent storage, so that directories
+// created in [dir] survive a crash.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("failed to open directory %q: %w", dir, err)
+	}
+	if err := errors.Join(d.Sync(), d.Close()); err != nil {
+		return fmt.Errorf("failed to sync directory %q: %w", dir, err)
+	}
+	return nil
 }
