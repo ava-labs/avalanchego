@@ -13,8 +13,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
+	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/snow/validators"
@@ -207,7 +207,7 @@ func (e *Engine) tick() {
 	}
 }
 
-func (e *Engine) Simplex(ctx context.Context, nodeID ids.NodeID, msg *p2p.Simplex) error {
+func (e *Engine) Simplex(ctx context.Context, nodeID ids.NodeID, msg *wire.Simplex) error {
 	simplexMsg, err := e.p2pToSimplexMessage(ctx, msg)
 	if err != nil {
 		e.logger.Debug("failed to convert p2p message to simplex message", zap.Error(err))
@@ -217,36 +217,36 @@ func (e *Engine) Simplex(ctx context.Context, nodeID ids.NodeID, msg *p2p.Simple
 	return e.epoch.HandleMessage(simplexMsg, simplexcommon.NodeIDFromAvalancheID(nodeID))
 }
 
-func (e *Engine) p2pToSimplexMessage(ctx context.Context, msg *p2p.Simplex) (*simplexcommon.Message, error) {
+func (e *Engine) p2pToSimplexMessage(ctx context.Context, msg *wire.Simplex) (*simplexcommon.Message, error) {
 	if msg == nil {
 		return nil, errNilField
 	}
 
 	switch {
-	case msg.GetBlockProposal() != nil:
-		return blockProposalFromP2P(ctx, msg.GetBlockProposal(), e.blockDeserializer)
-	case msg.GetEmptyNotarization() != nil:
-		return emptyNotarizationMessageFromP2P(msg.GetEmptyNotarization(), e.quorumDeserializer)
-	case msg.GetVote() != nil:
-		return voteFromP2P(msg.GetVote())
-	case msg.GetEmptyVote() != nil:
-		return emptyVoteFromP2P(msg.GetEmptyVote())
-	case msg.GetNotarization() != nil:
-		return notarizationMessageFromP2P(msg.GetNotarization(), e.quorumDeserializer)
-	case msg.GetFinalizeVote() != nil:
-		return finalizeVoteFromP2P(msg.GetFinalizeVote())
-	case msg.GetFinalization() != nil:
-		return finalizationMessageFromP2P(msg.GetFinalization(), e.quorumDeserializer)
-	case msg.GetReplicationRequest() != nil:
-		return replicationRequestFromP2P(msg.GetReplicationRequest()), nil
-	case msg.GetReplicationResponse() != nil:
-		return replicationResponseFromP2P(ctx, msg.GetReplicationResponse(), e.blockDeserializer, e.quorumDeserializer)
-	case msg.GetBlockDigestRequest() != nil:
-		return blockDigestRequestFromP2P(msg.GetBlockDigestRequest())
-	case msg.GetAuxiliaryInfo() != nil:
-		return auxiliaryInfoFromP2P(msg.GetAuxiliaryInfo()), nil
-	case msg.GetEpochTransitionApproval() != nil:
-		return epochTransitionApprovalFromP2P(msg.GetEpochTransitionApproval())
+	case msg.BlockProposal != nil:
+		return blockProposalFromP2P(ctx, msg.BlockProposal, e.blockDeserializer)
+	case msg.EmptyNotarization != nil:
+		return emptyNotarizationMessageFromP2P(msg.EmptyNotarization, e.quorumDeserializer)
+	case msg.Vote != nil:
+		return voteFromP2P(msg.Vote)
+	case msg.EmptyVote != nil:
+		return emptyVoteFromP2P(msg.EmptyVote)
+	case msg.Notarization != nil:
+		return notarizationMessageFromP2P(msg.Notarization, e.quorumDeserializer)
+	case msg.FinalizeVote != nil:
+		return finalizeVoteFromP2P(msg.FinalizeVote)
+	case msg.Finalization != nil:
+		return finalizationMessageFromP2P(msg.Finalization, e.quorumDeserializer)
+	case msg.ReplicationRequest != nil:
+		return replicationRequestFromP2P(msg.ReplicationRequest), nil
+	case msg.ReplicationResponse != nil:
+		return replicationResponseFromP2P(ctx, msg.ReplicationResponse, e.blockDeserializer, e.quorumDeserializer)
+	case msg.BlockDigestRequest != nil:
+		return blockDigestRequestFromP2P(msg.BlockDigestRequest), nil
+	case msg.AuxiliaryInfo != nil:
+		return auxiliaryInfoFromP2P(msg.AuxiliaryInfo), nil
+	case msg.EpochTransitionApproval != nil:
+		return epochTransitionApprovalFromP2P(msg.EpochTransitionApproval)
 	default:
 		return nil, errUnknownMessageType
 	}

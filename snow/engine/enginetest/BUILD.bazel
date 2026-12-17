@@ -14,8 +14,8 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//database",
+        "//graft/simplex/wire",
         "//ids",
-        "//proto/pb/p2p",
         "//snow",
         "//snow/engine/common",
         "//utils/set",
