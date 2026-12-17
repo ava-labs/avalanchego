@@ -29,7 +29,6 @@ go_library(
         "//graft/simplex/common",
         "//graft/simplex/simplex",
         "//graft/simplex/wal",
-        "//graft/simplex/wire",
         "//ids",
         "//message",
         "//proto/pb/p2p",
