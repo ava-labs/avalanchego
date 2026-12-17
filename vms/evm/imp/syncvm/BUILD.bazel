@@ -1,0 +1,31 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+load("//.bazel:defs.bzl", "go_test")
+
+go_library(
+    name = "syncvm",
+    srcs = ["acceptor.go"],
+    importpath = "github.com/ava-labs/avalanchego/vms/evm/imp/syncvm",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//database",
+        "//snow/engine/common",
+        "//snow/engine/snowman/block",
+        "//utils",
+        "//vms/evm/adaptor",
+    ],
+)
+
+go_test(
+    name = "syncvm_test",
+    srcs = ["acceptor_test.go"],
+    embed = [":syncvm"],
+    deps = [
+        "//database",
+        "//ids",
+        "//snow/engine/common",
+        "//snow/engine/snowman/block",
+        "//vms/evm/adaptor",
+        "//vms/evm/statesync",
+        "@com_github_stretchr_testify//require",
+    ],
+)
