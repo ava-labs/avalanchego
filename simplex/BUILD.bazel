@@ -19,6 +19,7 @@ go_library(
         "qc.go",
         "storage.canoto.go",
         "storage.go",
+        "wal.go",
     ],
     importpath = "github.com/ava-labs/avalanchego/simplex",
     visibility = ["//visibility:public"],
@@ -30,6 +31,7 @@ go_library(
         "//graft/simplex/common",
         "//graft/simplex/msm",
         "//graft/simplex/simplex",
+        "//graft/simplex/wal",
         "//ids",
         "//message",
         "//proto/pb/p2p",
@@ -64,6 +66,7 @@ go_test(
         "qc_test.go",
         "storage_test.go",
         "util_test.go",
+        "wal_test.go",
     ],
     embed = [":simplex"],
     deps = [
