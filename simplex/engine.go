@@ -73,18 +73,13 @@ func NewEngine(ctx context.Context, config *Config) (*Engine, error) {
 	return newEngineWithSignerVerifier(ctx, config, signer, verifier)
 }
 
-func newEngineWithSignerVerifier(ctx context.Context, config *Config, signer BLSSigner, verifier BLSVerifier) (*Engine, error) {
+func newEngineWithSignerVerifier(ctx context.Context, config *Config, _ BLSSigner, verifier BLSVerifier) (*Engine, error) {
 	if config.Params == nil {
 		return nil, errNilSimplexParameters
 	}
 
 	qcDeserializer := &QCDeserializer{
 		verifier: &verifier,
-	}
-
-	comm, err := NewComm(config)
-	if err != nil {
-		return nil, err
 	}
 
 	bt := newBlockTracker(config.VM)
@@ -111,40 +106,9 @@ func newEngineWithSignerVerifier(ctx context.Context, config *Config, signer BLS
 	// Initialize the blockTracker with the last block fetched from Storage.
 	bt.init(simplexBlock)
 
-	blockBuilder := &BlockBuilder{
-		vm:           config.VM,
-		blockTracker: bt,
-		log:          config.Log,
-	}
-
 	blockDeserializer := &blockDeserializer{
 		parser:       config.VM,
 		blockTracker: bt,
-	}
-
-	epochConfig := simplex.EpochConfig{
-		MaxProposalWait:    config.Params.MaxNetworkDelay,
-		MaxRebroadcastWait: config.Params.MaxRebroadcastWait,
-		QCDeserializer:     qcDeserializer,
-		Logger:             config.Log,
-		ID:                 simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID),
-		Signer:             &signer,
-		Verifier:           &verifier,
-		BlockDeserializer:  blockDeserializer,
-		SignatureAggregatorCreator: func([]simplexcommon.Node) simplexcommon.SignatureAggregator {
-			return &SignatureAggregator{verifier: &verifier}
-		},
-		Comm:               comm,
-		Storage:            storage,
-		WAL:                config.WAL,
-		BlockBuilder:       blockBuilder,
-		StartTime:          time.Now(),
-		ReplicationEnabled: true,
-	}
-
-	epoch, err := simplex.NewEpoch(epochConfig)
-	if err != nil {
-		return nil, err
 	}
 
 	return &Engine{
@@ -161,7 +125,6 @@ func newEngineWithSignerVerifier(ctx context.Context, config *Config, signer BLS
 		Connector:                   config.VM,
 		vm:                          config.VM,
 
-		epoch:              epoch,
 		blockDeserializer:  blockDeserializer,
 		quorumDeserializer: qcDeserializer,
 		logger:             config.Log,
