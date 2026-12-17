@@ -6,8 +6,8 @@ package subnets
 import (
 	"errors"
 
+	"github.com/ava-labs/avalanchego/graft/simplex"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/snow/consensus/simplex"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowball"
 	"github.com/ava-labs/avalanchego/utils/set"
 )
@@ -31,8 +31,8 @@ type Config struct {
 	// Deprecated: Use either SnowParameters or SimplexParameters instead.
 	ConsensusParameters *snowball.Parameters `json:"consensusParameters" yaml:"consensusParameters"`
 
-	SnowParameters    *snowball.Parameters `json:"snowParameters"    yaml:"snowParameters"`
-	SimplexParameters *simplex.Parameters  `json:"simplexParameters" yaml:"simplexParameters"`
+	SnowParameters    *snowball.Parameters     `json:"snowParameters"    yaml:"snowParameters"`
+	SimplexParameters *simplex.ParameterConfig `json:"simplexParameters" yaml:"simplexParameters"`
 
 	// ProposerNumHistoricalBlocks is the number of historical snowman++ blocks
 	// this node will index per chain. If set to 0, the node will index all

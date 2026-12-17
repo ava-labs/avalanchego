@@ -78,13 +78,12 @@ func TestCommBroadcast(t *testing.T) {
 
 	validators := config.Params.InitialValidators
 	expectedNodes := make([]ids.NodeID, 0, len(validators)-1)
-	for _, vldr := range validators {
-		avaID := vldr.NodeID
+	for _, vldr := range validators.NodeIDs() {
+		avaID, err := vldr.ToAvalancheID()
 		require.NoError(t, err)
 		comm.connected(avaID)
-		id, err := ourNodeID.ToAvalancheID()
-		require.NoError(t, err)
-		if vldr.NodeID.Compare(id) == 0 {
+
+		if vldr.Equals(ourNodeID) {
 			continue // we do not expect to send ourselves the message
 		}
 

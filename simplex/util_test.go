@@ -13,19 +13,21 @@ import (
 
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/database/memdb"
+	"github.com/ava-labs/avalanchego/graft/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/graft/simplex/wal"
+	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block/blocktest"
 	"github.com/ava-labs/avalanchego/snow/networking/sender/sendertest"
+	"github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/snow/validators/validatorstest"
 	"github.com/ava-labs/avalanchego/utils/constants"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls/signer/localsigner"
 	"github.com/ava-labs/avalanchego/utils/logging"
-
-	simplexparams "github.com/ava-labs/avalanchego/snow/consensus/simplex"
 )
 
 var (
@@ -62,56 +64,58 @@ func testNodeConfigWithKeyReuse(cfg *testNodeConfig) {
 type newBlockConfig struct {
 	// If prev is nil, newBlock will create the genesis block
 	prev *Block
-	// If round is 0, it will be set to one higher than the prev's round
-	round uint64
+}
+
+func newStateMachineBlock(prev *metadata.StateMachineBlock) metadata.StateMachineBlock {
+	if prev == nil {
+		// Genesis
+		return metadata.StateMachineBlock{
+			InnerBlock: newTestBlock(newBlockConfig{}),
+		}
+	}
+
+	prevBH := prev.Metadata.SimplexProtocolMetadata
+	prevDigest := prev.Digest()
+
+	return metadata.StateMachineBlock{
+		InnerBlock: newTestBlock(newBlockConfig{prev: prev.InnerBlock.(*Block)}),
+		Metadata: metadata.StateMachineMetadata{
+			SimplexProtocolMetadata: common.ProtocolMetadata{
+				Prev:  prevDigest,
+				Round: prevBH.Round + 1,
+				Seq:   prevBH.Seq + 1,
+			},
+		},
+	}
+}
+
+// metadataToBH returns the BlockHeader of a block with the given [md] and [digest].
+func metadataToBH(md metadata.StateMachineMetadata, digest common.Digest) common.BlockHeader {
+	return common.BlockHeader{
+		ProtocolMetadata: md.SimplexProtocolMetadata,
+		Digest:           digest,
+	}
 }
 
 func newTestBlock(config newBlockConfig) *Block {
+	// The genesis block
 	if config.prev == nil {
 		vm := newTestVM()
-		block := &Block{
-			blacklist: common.NewBlacklist(common.GenesisMaxBlacklistedRounds),
-			vmBlock: &wrappedBlock{
-				Block: snowmantest.Genesis,
-				vm:    vm,
-			},
-			metadata: genesisMetadata,
+		innerBlock := &wrappedBlock{
+			Block: snowmantest.Genesis,
+			vm:    vm,
 		}
-		bytes := block.Bytes()
-
-		digest := computeDigest(bytes)
-		block.digest = digest
-
 		bt := newBlockTracker(vm)
-		bt.init(block)
-		block.blockTracker = bt
-		return block
-	}
-	if config.round == 0 {
-		config.round = config.prev.metadata.Round + 1
+		return newBlock(innerBlock, bt)
 	}
 
-	vmBlock := snowmantest.BuildChild(config.prev.vmBlock.(*wrappedBlock).Block)
-	block := &Block{
-		vmBlock: &wrappedBlock{
-			Block: vmBlock,
-			vm:    config.prev.vmBlock.(*wrappedBlock).vm,
-		},
-		blockTracker: config.prev.blockTracker,
-		metadata: common.ProtocolMetadata{
-			Version: 1,
-			Epoch:   1,
-			Round:   config.round,
-			Seq:     vmBlock.Height(),
-			Prev:    config.prev.digest,
-		},
+	vmBlock := snowmantest.BuildChild(config.prev.Block.(*wrappedBlock).Block)
+	inner := &wrappedBlock{
+		Block: vmBlock,
+		vm:    config.prev.Block.(*wrappedBlock).vm,
 	}
 
-	bytes := block.Bytes()
-
-	digest := computeDigest(bytes)
-	block.digest = digest
-	return block
+	return newBlock(inner, config.prev.blockTracker)
 }
 
 func newEngineConfig(t *testing.T, numNodes uint64) *Config {
@@ -119,8 +123,7 @@ func newEngineConfig(t *testing.T, numNodes uint64) *Config {
 }
 
 type testNode struct {
-	simplexparams.ValidatorInfo
-	signFunc SignFunc
+	metadata.NodePKMappings
 }
 
 // newConfigsForQC builds a minimal set of configs sufficient for building a QC
@@ -136,14 +139,16 @@ func newConfigsForQC(t testing.TB) []*Config {
 
 	configs := make([]*Config, 0, numNodes)
 	for _, node := range testNodes {
+		nodeID, err := node.NodeID.ToNodeID().ToAvalancheID()
+		require.NoError(t, err)
+
 		configs = append(configs, &Config{
 			Ctx: SimplexChainContext{
-				NodeID:    node.NodeID,
+				NodeID:    nodeID,
 				ChainID:   chainID,
 				NetworkID: constants.UnitTestID,
 			},
-			SignBLS: node.signFunc,
-			Params:  chainParameters,
+			Params: chainParameters,
 		})
 	}
 	return configs
@@ -168,6 +173,7 @@ func newNetworkConfigsWithKeyReuse(t *testing.T, numNodes uint64, reuseKeys keyR
 		cfg.reuseKeys = reuseKeys
 	})
 	chainParameters := newSimplexChainParams(testNodes)
+	state := newTestValidatorState(t, testNodes)
 	configs := make([]*Config, 0, numNodes)
 
 	for _, node := range testNodes {
@@ -178,20 +184,25 @@ func newNetworkConfigsWithKeyReuse(t *testing.T, numNodes uint64, reuseKeys keyR
 			10*time.Second,
 		)
 		require.NoError(t, err)
+
+		nodeID, err := node.NodeID.ToNodeID().ToAvalancheID()
+		require.NoError(t, err)
+
 		config := &Config{
 			Ctx: SimplexChainContext{
-				NodeID:    node.NodeID,
+				NodeID:    nodeID,
 				ChainID:   chainID,
 				NetworkID: constants.UnitTestID,
 			},
-			Log:                logging.NoLog{},
-			Sender:             sender,
-			OutboundMsgBuilder: mc,
-			VM:                 newTestVM(),
-			DB:                 memdb.New(),
-			WAL:                wal.NewMemWAL(t),
-			SignBLS:            node.signFunc,
-			Params:             chainParameters,
+			Log:                  logging.NoLog{},
+			Sender:               sender,
+			OutboundMsgBuilder:   mc,
+			VM:                   newTestVM(),
+			DB:                   memdb.New(),
+			WalDirectory:         t.TempDir(),
+			Params:               chainParameters,
+			State:                state,
+			PChainProgressWaiter: noopProgressWaiter{},
 		}
 		configs = append(configs, config)
 	}
@@ -199,48 +210,75 @@ func newNetworkConfigsWithKeyReuse(t *testing.T, numNodes uint64, reuseKeys keyR
 	return configs
 }
 
-// newSimplexChainParams creates simplex chain parameters with the given nodes as initial validators.
-func newSimplexChainParams(nodes []*testNode) *simplexparams.Parameters {
-	params := &simplexparams.Parameters{
-		MaxNetworkDelay:    1 * time.Second,
-		MaxRebroadcastWait: 1 * time.Second,
+// newTestValidatorState returns a validator state at P-chain height 0 whose
+// validator set is [nodes] at every height.
+func newTestValidatorState(t *testing.T, nodes metadata.NodePKMappings) *validatorstest.State {
+	vdrs := make(map[ids.NodeID]*validators.GetValidatorOutput, len(nodes))
+	for _, node := range nodes {
+		nodeID, err := node.NodeID.ToNodeID().ToAvalancheID()
+		require.NoError(t, err)
+		pk, err := bls.PublicKeyFromCompressedBytes(node.PubKey)
+		require.NoError(t, err)
+		vdrs[nodeID] = &validators.GetValidatorOutput{
+			NodeID:    nodeID,
+			PublicKey: pk,
+			Weight:    node.Weight,
+		}
 	}
-	params.InitialValidators = make([]simplexparams.ValidatorInfo, len(nodes))
-	for i, node := range nodes {
-		params.InitialValidators[i] = node.ValidatorInfo
+
+	return &validatorstest.State{
+		T: t,
+		GetMinimumHeightF: func(context.Context) (uint64, error) {
+			return 0, nil
+		},
+		GetCurrentHeightF: func(context.Context) (uint64, error) {
+			return 0, nil
+		},
+		GetValidatorSetF: func(context.Context, uint64, ids.ID) (map[ids.NodeID]*validators.GetValidatorOutput, error) {
+			return vdrs, nil
+		},
 	}
-	return params
 }
 
-func generateTestNodes(t testing.TB, num uint64, opts ...testNodeConfigOption) []*testNode {
+// noopProgressWaiter returns as soon as the context is cancelled, since the
+// test P-chain never makes progress.
+type noopProgressWaiter struct{}
+
+func (noopProgressWaiter) WaitForProgress(ctx context.Context, _ uint64) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// newSimplexChainParams creates simplex chain parameters with [nodes] as the initial validators.
+func newSimplexChainParams(nodes metadata.NodePKMappings) simplex.ParameterConfig {
+	return simplex.ParameterConfig{
+		InitialValidators: nodes,
+		MaxNetworkDelay:   1 * time.Second,
+	}
+}
+
+func generateTestNodes(t testing.TB, num uint64, opts ...testNodeConfigOption) metadata.NodePKMappings {
 	var cfg testNodeConfig
 	for _, opt := range opts {
 		opt(&cfg)
 	}
 
-	nodes := make([]*testNode, num)
-	for i := uint64(0); i < num; i++ {
-		var ls *localsigner.LocalSigner
-		var err error
+	nodes := make(metadata.NodePKMappings, num)
+	for i := range nodes {
 		var pk []byte
-
 		if cfg.reuseKeys {
-			ls = cachedBLSKey
-			require.NotNil(t, ls, "cached BLS key is not available")
+			require.NotNil(t, cachedBLSKey, "cached BLS key is not available")
 			pk = cachedCompressedPK
 		} else {
-			ls, err = localsigner.New()
+			ls, err := localsigner.New()
 			require.NoError(t, err)
 			pk = ls.PublicKey().Compress()
 		}
 
-		nodeID := ids.GenerateTestNodeID()
-		nodes[i] = &testNode{
-			ValidatorInfo: simplexparams.ValidatorInfo{
-				NodeID:    nodeID,
-				PublicKey: pk,
-			},
-			signFunc: ls.Sign,
+		nodes[i] = metadata.NodePKMapping{
+			NodeID: metadata.NewEncodedNodeID(common.NodeIDFromAvalancheID(ids.GenerateTestNodeID())),
+			PubKey: pk,
+			Weight: 1,
 		}
 	}
 	return nodes
@@ -251,14 +289,14 @@ func generateTestNodes(t testing.TB, num uint64, opts ...testNodeConfigOption) [
 func newTestFinalization(t *testing.T, configs []*Config, bh common.BlockHeader) common.Finalization {
 	quorum := common.Quorum(len(configs))
 	finalizedVotes := make([]*common.FinalizeVote, 0, quorum)
+	crypto := &tmpCryptoOps{}
+	nodes := configs[0].Params.InitialValidators.Nodes()
 
 	for _, config := range configs[:quorum] {
 		vote := common.ToBeSignedFinalization{
 			BlockHeader: bh,
 		}
-		signer, _, err := NewBLSAuth(config)
-		require.NoError(t, err)
-		sig, err := vote.Sign(&signer)
+		sig, err := vote.Sign(crypto)
 		require.NoError(t, err)
 		finalizedVotes = append(finalizedVotes, &common.FinalizeVote{
 			Finalization: vote,
@@ -269,11 +307,7 @@ func newTestFinalization(t *testing.T, configs []*Config, bh common.BlockHeader)
 		})
 	}
 
-	_, verifier, err := NewBLSAuth(configs[0])
-	require.NoError(t, err)
-	sigAgg := &SignatureAggregator{verifier: &verifier}
-
-	finalization, err := common.NewFinalization(sigAgg, finalizedVotes)
+	finalization, err := common.NewFinalization(crypto.CreateSignatureAggregator(nodes), finalizedVotes)
 	require.NoError(t, err)
 	return finalization
 }

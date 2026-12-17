@@ -88,8 +88,6 @@ const (
 	StakingRPCSignerEndpointKey                          = "staking-rpc-signer-endpoint"
 	SybilProtectionEnabledKey                            = "sybil-protection-enabled"
 	SybilProtectionDisabledWeightKey                     = "sybil-protection-disabled-weight"
-	SimplexMaxNetworkDelayKey                            = "simplex-max-network-delay"
-	SimplexMaxRebroadcastWaitKey                         = "simplex-max-rebroadcast-wait"
 	NetworkInitialTimeoutKey                             = "network-initial-timeout"
 	NetworkMinimumTimeoutKey                             = "network-minimum-timeout"
 	NetworkMaximumTimeoutKey                             = "network-maximum-timeout"
