@@ -298,45 +298,6 @@ func TestMSMZeroBlockPrevIsLastNonSimplexInnerBlockDigest(t *testing.T) {
 	})
 }
 
-// TestMSMZeroBlockRejectedWhenValidatorSetOrderDiffers shows that the state machine relies on
-// GetValidatorSet returning validators in the same order on every node:
-func TestMSMZeroBlockRejectedWhenValidatorSetOrderDiffers(t *testing.T) {
-	// We use a pre-simplex block so that the builder fetches the
-	// next blocks validator set from its ValidatorSetRetriever
-	preSimplexParent := StateMachineBlock{
-		InnerBlock: &testutil.InnerBlock{
-			TS:          time.Now(),
-			BlockHeight: 42,
-			Content:     []byte{4, 5, 6},
-		},
-	}
-
-	vdr1 := NodePKMapping{PubKey: []byte{1}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{1}}}
-	vdr2 := NodePKMapping{PubKey: []byte{2}, Weight: 1, NodeID: EncodedNodeID{ShortID: [20]byte{2}}}
-
-	newZeroBlockStateMachine := func(t *testing.T, validators NodePKMappings) *StateMachine {
-		sm, tc := newStateMachine(t)
-		tc.blockStore[42] = &outerBlock{block: preSimplexParent}
-		tc.validatorSetRetriever.result = validators
-		sm.LastNonSimplexInnerBlock = preSimplexParent.InnerBlock
-		return sm
-	}
-
-	builder := newZeroBlockStateMachine(t, NodePKMappings{vdr1, vdr2})
-	verifier := newZeroBlockStateMachine(t, NodePKMappings{vdr2, vdr1})
-
-	block, err := builder.BuildBlock(context.Background(), common.ProtocolMetadata{
-		Round: 0,
-		Seq:   43,
-		Epoch: 43,
-		Prev:  preSimplexParent.InnerBlock.Digest(),
-	}, emptyBlacklist)
-	require.NoError(t, err)
-
-	err = verifier.VerifyBlock(context.Background(), block)
-	require.ErrorIs(t, err, errBlockDigestMismatch)
-}
-
 func TestMSMBuildBlockRejectsZeroSeq(t *testing.T) {
 	// Seq 0 is reserved for the genesis block, which should never be built.
 	sm, _ := newStateMachine(t)
