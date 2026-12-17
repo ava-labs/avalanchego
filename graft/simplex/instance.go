@@ -78,6 +78,10 @@ type Instance struct {
 
 func NewInstance(config Config) *Instance {
 	cs := NewCachedStorage(config.Storage, config.LastNonSimplexInnerBlock.Height())
+	config.PlatformChain = &ValidatorCache{
+		PlatformChain: config.PlatformChain,
+	}
+
 	// Non-validators have no block builder, so they pass a nil approval handler:
 	// they broadcast approvals but do not need to record their own locally.
 	transitionListener := newEpochTransitionListener(
@@ -90,12 +94,6 @@ func NewInstance(config Config) *Instance {
 		&NoopAuxiliaryInfoApp{}, // TODO: set this in the config
 		nil,
 	)
-
-	// Override the PlatformChain in the config with a ValidatorCache that wraps the original PlatformChain.
-	// This is done to avoid repeated calls to GetValidatorSet for the same height, which can be expensive.
-	config.PlatformChain = &ValidatorCache{
-		PlatformChain: config.PlatformChain,
-	}
 
 	if config.ParameterConfig.WALGCInterval == 0 {
 		config.ParameterConfig.WALGCInterval = DefaultWALGCInterval
