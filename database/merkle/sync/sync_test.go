@@ -582,6 +582,8 @@ func TestSyncerScoresProofSource(t *testing.T) {
 				)
 
 				require.ErrorIsf(t, syncer.Sync(ctx), tt.wantErr, "%T.Sync()", syncer)
+				// Sync can return before the peer is scored, so wait for it.
+				synctest.Wait()
 
 				tracked := tracker.TrackedPeers()
 				assert.Truef(t, tracked.Contains(nodeID), "%T.TrackedPeers()", tracker)
