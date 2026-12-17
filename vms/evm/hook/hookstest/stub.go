@@ -281,7 +281,7 @@ func (*Stub) AfterExecutingBlock(*types.Block, types.Receipts) error {
 // return true with a [Stub] implementation of [hook.Points].
 func ConvertToSynchronous(h *types.Header) {
 	e := getHeaderExtra(h)
-	e.settled = storedSettled{}
+	e.settled = nil
 	h.Extra = e.MarshalCanoto()
 }
 
