@@ -261,15 +261,20 @@ func newTestStorageWithGenesis(t *testing.T) *testStorage {
 func newTestStorageWithPreSimplexBlocks(t *testing.T, blocks ...*testInnerBlock) *testStorage {
 	s := newTestStorage()
 	for _, inner := range blocks {
-		block := &ParsedBlock{StateMachineBlock: metadata.StateMachineBlock{
+		smb := metadata.StateMachineBlock{
 			InnerBlock: inner,
 			Metadata: metadata.StateMachineMetadata{
 				SimplexProtocolMetadata: common.ProtocolMetadata{Seq: inner.Height()},
 			},
-		}}
-		require.NoError(t, s.Index(context.Background(), block, common.Finalization{}))
+		}
+		require.NoError(t, s.Index(context.Background(), smb, common.Finalization{}))
 	}
 	return s
+}
+
+func (m *testStorage) Index(ctx context.Context, block metadata.StateMachineBlock, certificate common.Finalization) error {
+	pb := &ParsedBlock{StateMachineBlock: block}
+	return m.InMemStorage.Index(ctx, pb, certificate)
 }
 
 func (m *testStorage) GetBlock(seq uint64) (metadata.StateMachineBlock, *common.Finalization, error) {
