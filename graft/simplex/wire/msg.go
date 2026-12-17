@@ -1,17 +1,7 @@
 // Copyright (C) 2019-2025, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
-// Package wire defines the Simplex messages that are sent between nodes as
-// canoto structs.
-//
-// This package does not depend on the Simplex consensus implementation.
-// Types that also exist there, such as [BlockHeader] and [AuxiliaryInfo], are
-// duplicated here and translated by the integration layer.
-//
-// The p2p envelope in network/wire carries [Simplex] as one of its messages, so
-// this package follows the rules documented there. In particular, the encoding
-// must match the Simplex messages in proto/p2p/p2p.proto for as long as nodes
-// still speak protobuf, so field and reserved numbers must match it.
+// Package wire defines the wire format of Simplex messages.
 package wire
 
 import (

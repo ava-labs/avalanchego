@@ -1,24 +1,10 @@
 // Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
-// Package wire defines the p2p wire messages as canoto structs.
+// Package wire defines the wire format of p2p messages.
 //
-// The encoding matches proto/p2p/p2p.proto for valid messages, so the field and
-// reserved numbers in this package must match it. Canoto accepts only one
-// canonical encoding, so it rejects these encodings that protobuf-go accepts:
-//   - unknown fields
-//   - out-of-order or duplicate fields
-//   - explicit zero values
-//   - unpacked repeated scalars
-//
-// A node that does not know a new field drops every message that has it. To add
-// a field, first add it to the schema on all nodes. Send it only after a
-// network upgrade activates.
-//
-// Chain IDs are []byte, not [ids.ID], because the P-Chain ID is all zeros and a
-// protobuf node sends it as 32 zero bytes. Canoto rejects an explicit zero in a
-// fixed-length field that is not repeated, so an [ids.ID] chain ID would drop
-// every P-Chain message from a protobuf node.
+// Chain IDs are defined as []byte rather than as [ids.ID] because the zero value
+// is meaningful and is used as [constants.PlatformChainID].
 package wire
 
 import (
@@ -109,7 +95,6 @@ type Message struct {
 	// Simplex messages.
 	Simplex *simplexwire.Simplex `canoto:"pointer,36,Message" json:",omitempty"`
 
-	// Do not use field numbers 1 and 37, because p2p.proto reserves them.
 	canotoData canotoData_Message
 }
 
@@ -136,7 +121,6 @@ type Ping struct {
 	// Uptime is the percentage on the primary network, from 0 to 100.
 	Uptime uint32 `canoto:"uint,1" json:",omitempty"`
 
-	// Do not use field number 2, because p2p.proto reserves it.
 	canotoData canotoData_Ping
 }
 
@@ -149,7 +133,6 @@ func (p *Ping) String() string {
 
 // Pong responds to a [Ping].
 type Pong struct {
-	// Do not use field numbers 1 and 2, because p2p.proto reserves them.
 	canotoData canotoData_Pong
 }
 
@@ -390,7 +373,6 @@ type GetAcceptedFrontier struct {
 	// Deadline is the request timeout in nanoseconds.
 	Deadline uint64 `canoto:"uint,3" json:",omitempty"`
 
-	// Do not use field number 4, because p2p.proto reserves it.
 	canotoData canotoData_GetAcceptedFrontier
 }
 
@@ -450,7 +432,6 @@ type GetAccepted struct {
 	Deadline     uint64   `canoto:"uint,3"                 json:",omitempty"`
 	ContainerIDs []ids.ID `canoto:"repeated fixed bytes,4" json:",omitempty"`
 
-	// Do not use field number 5, because p2p.proto reserves it.
 	canotoData canotoData_GetAccepted
 }
 
@@ -599,7 +580,6 @@ type Get struct {
 	Deadline    uint64 `canoto:"uint,3"        json:",omitempty"`
 	ContainerID ids.ID `canoto:"fixed bytes,4" json:",omitzero"`
 
-	// Do not use field number 5, because p2p.proto reserves it.
 	canotoData canotoData_Get
 }
 
@@ -660,7 +640,6 @@ type PushQuery struct {
 	Container       []byte `canoto:"bytes,4" json:",omitempty"`
 	RequestedHeight uint64 `canoto:"uint,6"  json:",omitempty"`
 
-	// Do not use field number 5, because p2p.proto reserves it.
 	canotoData canotoData_PushQuery
 }
 
@@ -695,7 +674,6 @@ type PullQuery struct {
 	ContainerID     ids.ID `canoto:"fixed bytes,4" json:",omitzero"`
 	RequestedHeight uint64 `canoto:"uint,6"        json:",omitempty"`
 
-	// Do not use field number 5, because p2p.proto reserves it.
 	canotoData canotoData_PullQuery
 }
 
