@@ -121,8 +121,8 @@ type KeyAggregator interface {
 }
 
 // ValidatorSetRetriever retrieves the validator set at a given P-chain height.
-// For a given [pChainHeight], it must return the NodePKMappings a consistent
-// order for every call on every node.
+// For a given [pChainHeight], it must return a consistent ordering of NodePKMappings
+// for every call on every node.
 type ValidatorSetRetriever func(pChainHeight uint64) (NodePKMappings, error)
 
 // BlockRetriever retrieves a block and its finalization status given the block's sequence number and expected digest.
