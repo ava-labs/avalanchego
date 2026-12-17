@@ -1221,7 +1221,7 @@ func TestTraceBlockMalformedHeaderForTxs(t *testing.T) {
 					{
 						name:    "default_tracer",
 						method:  "debug_traceBlock",
-						args:    []any{hexutil.Bytes(vector)},
+						args:    []any{vector},
 						want:    json.RawMessage{},
 						wantErr: tt.wantErr,
 					},
@@ -1229,7 +1229,7 @@ func TestTraceBlockMalformedHeaderForTxs(t *testing.T) {
 						name:   "js_tracer",
 						method: "debug_traceBlock",
 						args: []any{
-							hexutil.Bytes(vector),
+							vector,
 							tracers.TraceConfig{Tracer: new("opcountTracer")}, // arbitrary JS tracer
 						},
 						want:    json.RawMessage{},
