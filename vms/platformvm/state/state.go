@@ -1964,6 +1964,7 @@ func (s *State) loadActiveL1Validators() error {
 		}
 
 		s.activeL1Validators.put(l1Validator)
+		s.updateLocalL1ValidatorMetrics(l1Validator)
 	}
 
 	return nil
@@ -2302,6 +2303,7 @@ func (s *State) initValidatorSets() error {
 		if err := s.validators.AddStaker(subnetID, ids.EmptyNodeID, nil, ids.Empty, inactiveWeight); err != nil {
 			return err
 		}
+		s.initInactiveLocalL1ValidatorMetrics(subnetID)
 	}
 
 	// Load primary network and non-ACP77 validators
@@ -2336,6 +2338,27 @@ func (s *State) initValidatorSets() error {
 	}
 
 	return s.updateStakeMetrics()
+}
+
+// Active validators were handled by loadActiveL1Validators. Inactive weight is
+// aggregated under ids.EmptyNodeID, so check the registration index for the
+// local node before publishing a zero.
+func (s *State) initInactiveLocalL1ValidatorMetrics(subnetID ids.ID) {
+	if s.validators.GetWeight(subnetID, s.ctx.NodeID) != 0 {
+		return
+	}
+
+	registered, err := s.HasL1Validator(subnetID, s.ctx.NodeID)
+	if err != nil {
+		s.ctx.Log.Warn("failed to check local L1 validator registration",
+			zap.Stringer("subnetID", subnetID),
+			zap.Error(err),
+		)
+		return
+	}
+	if registered {
+		s.metrics.SetLocalL1ValidatorEndAccumulatedFee(subnetID, 0)
+	}
 }
 
 func (s *State) write(updateValidators bool, height uint64) error {
@@ -3060,6 +3083,19 @@ func (s *State) writeL1ValidatorDiff(
 	return nil
 }
 
+func (s *State) updateLocalL1ValidatorMetrics(vdr L1Validator) {
+	if vdr.NodeID != s.ctx.NodeID {
+		return
+	}
+
+	if vdr.isDeleted() {
+		s.metrics.DeleteLocalL1ValidatorEndAccumulatedFee(vdr.SubnetID)
+		return
+	}
+
+	s.metrics.SetLocalL1ValidatorEndAccumulatedFee(vdr.SubnetID, vdr.EndAccumulatedFee)
+}
+
 func (s *State) updateL1Validator(
 	prev *L1Validator,
 	next L1Validator,
@@ -3076,6 +3112,7 @@ func (s *State) updateL1Validator(
 			return err
 		}
 	}
+	s.updateLocalL1ValidatorMetrics(next)
 
 	var prevWeight uint64
 	if prev != nil {

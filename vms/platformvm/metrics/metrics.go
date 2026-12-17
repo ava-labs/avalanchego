@@ -67,6 +67,10 @@ type Metrics interface {
 	SetLocalDelegatedStake(uint64)
 	// Mark that this much stake is staked in the network.
 	SetTotalStake(uint64)
+	// Set the local L1 validator's end accumulated fee, or zero if inactive.
+	SetLocalL1ValidatorEndAccumulatedFee(subnetID ids.ID, endAccumulatedFee uint64)
+	// Remove the metric when the local L1 validator is removed.
+	DeleteLocalL1ValidatorEndAccumulatedFee(subnetID ids.ID)
 	// Mark when this node will unstake from the Primary Network.
 	SetTimeUntilUnstake(time.Duration)
 	// Mark when this node will unstake from a subnet.
@@ -131,6 +135,13 @@ func New(registerer prometheus.Registerer) (Metrics, error) {
 			Name: "accrued_validator_fees",
 			Help: "The total cost of running an active L1 validator since Etna activation",
 		}),
+		localL1ValidatorEndAccumulatedFee: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Name: "local_l1_validator_end_accumulated_fee",
+				Help: "Accrued validator fee threshold (in nAVAX) for this node's L1 validator. Zero if inactive. Omitted if not registered.",
+			},
+			[]string{"subnetID"},
+		),
 
 		validatorSetsCached: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "validator_sets_cached",
@@ -167,6 +178,7 @@ func New(registerer prometheus.Registerer) (Metrics, error) {
 		registerer.Register(m.excess),
 		registerer.Register(m.price),
 		registerer.Register(m.accruedValidatorFees),
+		registerer.Register(m.localL1ValidatorEndAccumulatedFee),
 
 		registerer.Register(m.validatorSetsCreated),
 		registerer.Register(m.validatorSetsCached),
@@ -189,12 +201,13 @@ type metrics struct {
 	localDelegatedStake    prometheus.Gauge
 	totalStake             prometheus.Gauge
 
-	gasConsumed          prometheus.Counter
-	gasCapacity          prometheus.Gauge
-	activeL1Validators   prometheus.Gauge
-	excess               *prometheus.GaugeVec
-	price                *prometheus.GaugeVec
-	accruedValidatorFees prometheus.Gauge
+	gasConsumed                       prometheus.Counter
+	gasCapacity                       prometheus.Gauge
+	activeL1Validators                prometheus.Gauge
+	excess                            *prometheus.GaugeVec
+	price                             *prometheus.GaugeVec
+	accruedValidatorFees              prometheus.Gauge
+	localL1ValidatorEndAccumulatedFee *prometheus.GaugeVec
 
 	// Validator set diff metrics
 	validatorSetsCached     prometheus.Counter
@@ -243,6 +256,14 @@ func (m *metrics) SetLocalDelegatedStake(s uint64) {
 
 func (m *metrics) SetTotalStake(s uint64) {
 	m.totalStake.Set(float64(s))
+}
+
+func (m *metrics) SetLocalL1ValidatorEndAccumulatedFee(subnetID ids.ID, endAccumulatedFee uint64) {
+	m.localL1ValidatorEndAccumulatedFee.WithLabelValues(subnetID.String()).Set(float64(endAccumulatedFee))
+}
+
+func (m *metrics) DeleteLocalL1ValidatorEndAccumulatedFee(subnetID ids.ID) {
+	m.localL1ValidatorEndAccumulatedFee.DeleteLabelValues(subnetID.String())
 }
 
 func (m *metrics) SetTimeUntilUnstake(timeUntilUnstake time.Duration) {

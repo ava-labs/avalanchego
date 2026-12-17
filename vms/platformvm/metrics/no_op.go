@@ -44,6 +44,10 @@ func (noopMetrics) SetLocalDelegatedStake(uint64) {}
 
 func (noopMetrics) SetTotalStake(uint64) {}
 
+func (noopMetrics) SetLocalL1ValidatorEndAccumulatedFee(ids.ID, uint64) {}
+
+func (noopMetrics) DeleteLocalL1ValidatorEndAccumulatedFee(ids.ID) {}
+
 func (noopMetrics) SetTimeUntilUnstake(time.Duration) {}
 
 func (noopMetrics) SetTimeUntilSubnetUnstake(ids.ID, time.Duration) {}
