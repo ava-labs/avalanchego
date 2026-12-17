@@ -21,6 +21,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/blocks"
 	"github.com/ava-labs/avalanchego/vms/evm/hook"
 	"github.com/ava-labs/avalanchego/vms/evm/network"
+	"github.com/ava-labs/avalanchego/vms/evm/saedb"
 	"github.com/ava-labs/avalanchego/vms/evm/types"
 
 	snowcommon "github.com/ava-labs/avalanchego/snow/engine/common"
@@ -61,6 +62,10 @@ func (vm *SinceGenesis[_]) Initialize(
 	appSender snowcommon.AppSender,
 ) error {
 	db := types.NewEthDB(avaDB)
+	// MUST be called before genesis is written to the trie database.
+	if err := saedb.PrepareDB(ctx, db, vm.config.DBConfig, snowCtx.ChainDataDir, snowCtx.Log); err != nil {
+		return fmt.Errorf("preparing database: %w", err)
+	}
 	tdbCfg := vm.config.DBConfig.TrieDBConfig(snowCtx.ChainDataDir, snowCtx.Log)
 	config, err := setupGenesis(db, tdbCfg, genesisBytes)
 	if err != nil {

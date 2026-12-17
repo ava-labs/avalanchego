@@ -38,6 +38,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/warp"
 	"github.com/ava-labs/avalanchego/vms/evm/network"
 	"github.com/ava-labs/avalanchego/vms/evm/sae"
+	"github.com/ava-labs/avalanchego/vms/evm/saedb"
 	"github.com/ava-labs/avalanchego/vms/evm/types"
 
 	apimetrics "github.com/ava-labs/avalanchego/api/metrics"
@@ -168,6 +169,11 @@ func (vm *VM) Initialize(
 
 	if err := genesis.verifyAndWriteBlock(ethDB); err != nil {
 		return fmt.Errorf("writing genesis block: %w", err)
+	}
+	// MUST be called before any trie database is opened, which includes state
+	// sync and writing the genesis state. This MAY migrate the state on disk.
+	if err := saedb.PrepareDB(ctx, ethDB, userConfig.SAEConfig(nil).DBConfig, snowCtx.ChainDataDir, snowCtx.Log); err != nil {
+		return fmt.Errorf("preparing database: %w", err)
 	}
 	if err := snowCtx.Metrics.Register(firewood.Scheme, ffi.Gatherer{}); err != nil {
 		return fmt.Errorf("registering firewood metrics: %w", err)

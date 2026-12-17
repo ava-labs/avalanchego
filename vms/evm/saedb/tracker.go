@@ -78,6 +78,10 @@ var (
 	errZeroCommitInterval = errors.New("commit interval must be non-zero")
 	errCacheTooLarge      = fmt.Errorf("cache size exceeds maximum of %d MiB", maxCacheMiB)
 	errUnknownScheme      = errors.New("unknown trie database scheme")
+
+	// ErrMigrateArchival is returned by [PrepareDB] if HashDB state would be
+	// migrated on a node that is, or has been, archival (non-pruning).
+	ErrMigrateArchival = errors.New("migrating from HashDB is not supported for archival (non-pruning) nodes; re-sync is required")
 )
 
 func (c Config) Verify() error {

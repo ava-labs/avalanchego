@@ -46,6 +46,7 @@ go_library(
         "//vms/evm/network",
         "//vms/evm/sae",
         "//vms/evm/sae/rpc",
+        "//vms/evm/saedb",
         "//vms/evm/types",
         "//x/blockdb",
         "@com_github_ava_labs_firewood_go_ffi//:ffi",

@@ -25,6 +25,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/imp/l1s/hookadaptor"
 	"github.com/ava-labs/avalanchego/vms/evm/network"
 	"github.com/ava-labs/avalanchego/vms/evm/sae"
+	"github.com/ava-labs/avalanchego/vms/evm/saedb"
 	"github.com/ava-labs/avalanchego/vms/evm/types"
 
 	avadb "github.com/ava-labs/avalanchego/database"
@@ -79,6 +80,10 @@ func (vm *VM) Initialize(
 	}
 
 	saeConfig := userConfig.SAEConfig(vm.now)
+	// MUST be called before genesis is written to the trie database.
+	if err := saedb.PrepareDB(ctx, ethDB, saeConfig.DBConfig, snowCtx.ChainDataDir, snowCtx.Log); err != nil {
+		return fmt.Errorf("preparing database: %w", err)
+	}
 	tdbConfig := saeConfig.DBConfig.TrieDBConfig(snowCtx.ChainDataDir, snowCtx.Log)
 	if err := genesis.setupTrieDB(ethDB, tdbConfig); err != nil {
 		return fmt.Errorf("setting up genesis trie: %w", err)

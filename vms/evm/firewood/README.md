@@ -96,3 +96,67 @@ For all these caveats, the only logical conclusion for compatibility is that the
 ### Relation to the snapshot
 
 The go-ethereum `snapshot.Tree` allows fast reads for HashDB by avoiding loading all intermediate merkle nodes into the trie by storing a flattened K/V layer. The `state.StateDB` allows configuring parallel prefetchers to load the data in asynchronously for faster hashing later. In Firewood, there is little benefit to this optimization due to the path-based storage scheme, and avoids the need to have a concurrent-safe trie, an iterator, and divorcing the storage trie from the account trie. Because these all complicate the implementation with no performance benefit, the snapshot is NOT supported with Firewood.
+
+## Migrating from HashDB
+
+A pruning node that already has HashDB state can switch to Firewood without re-syncing. Set `"state-scheme": "firewood"` and restart. The node migrates its state before it starts, which can take hours on mainnet.
+
+The migration is `saedb.PrepareDB` (`vms/evm/saedb/prepare.go` and `migrate.go`). Every harness calls it before anything opens the trie database, including before genesis is written:
+
+- `sae.SinceGenesis`, first in `Initialize`;
+- the C-Chain, right after the genesis block is written and before state sync or the trie database is set up.
+- L1s, right after the genesis block is written and before the trie database is set up.
+
+Because the migration runs first, the rest of startup sees an ordinary Firewood database. SAE recovery needs no migration-specific code.
+
+### What `PrepareDB` does
+
+| Scheme | State on disk | Action |
+|---|---|---|
+| hash | migration marker is *copied* or *done* | refuse to start (`ErrMigratedToFirewood`) |
+| hash | anything else | nothing |
+| firewood | marker is *done* | nothing |
+| firewood | marker is *copied* | resume deleting HashDB state |
+| firewood | no genesis block (fresh database) | nothing |
+| firewood | no HashDB state (no snapshot root and no genesis trie node) | nothing |
+| firewood | HashDB state and an archival config or `PruningDisabled` marker | refuse to start (`ErrMigrateArchival`) |
+| firewood | HashDB state and a non-empty Firewood database | refuse to start (`ErrFirewoodNotEmpty`) |
+| firewood | HashDB state, only genesis accepted | delete HashDB state; genesis is then written to Firewood as usual |
+| firewood | HashDB state, blocks accepted | copy, verify, then delete HashDB state |
+
+The copy works as follows:
+
+1. Find the state root to copy. In SAE, a header's `Root` is the state root that the block settles, and a pruning HashDB only commits settled roots. So walk the canonical headers down from the last-accepted block and take the first `Root` whose trie node is in HashDB. SAE recovery later finds the same root and re-executes the blocks after it.
+2. Load the snapshot at that root. If the snapshot doesn't match (e.g. after an unclean shutdown), it is regenerated **synchronously**. On mainnet this can take hours.
+3. Write every account (full RLP) and storage slot (RLP) from the snapshot into Firewood in batches. These are the same keys and values that the Firewood `TrieDB` writes.
+4. Close and reopen Firewood, then require its root to equal the HashDB root. On a mismatch the node fails to start and the HashDB state is untouched.
+5. Delete the snapshot (data and metadata) and every 32-byte key (HashDB trie nodes). Contract code and all other data are kept.
+
+### Conditions
+
+- **Only pruning nodes can migrate.** Only a single state is copied, so archival history can't be preserved. The migration refuses an archival config, and any database that was ever run without pruning (the `PruningDisabled` marker), even if `allow-missing-tries` was set.
+- **Existing Firewood state is never discarded.** If both HashDB state and a non-empty Firewood database exist, it isn't clear which is current, so the operator must delete one of them. The only exception is a partial copy from an interrupted migration.
+- **State sync doesn't interfere.** SAE only state-syncs a node that hasn't accepted any block beyond genesis. A node with only HashDB genesis state has that state deleted, and can then sync into Firewood as a fresh node would.
+- **Disk space.** Firewood and HashDB coexist until the copy is verified, so plan for roughly one extra copy of the state.
+
+### Crash safety and reverting
+
+Progress is recorded in the key-value database under `SAEFirewoodMigration`. The phases are: not started → copying → copied → done.
+
+- A crash before *copied* restarts the copy from an empty Firewood database. HashDB is untouched.
+- A crash after *copied* resumes deleting the HashDB state, which is idempotent.
+- Before *copied*, switching back to `"state-scheme": "hash"` is safe: the HashDB state is intact and the partial Firewood copy is redone on the next attempt.
+- From *copied* on, the hash scheme is refused (`ErrMigratedToFirewood`). Going back to HashDB requires re-syncing.
+
+### Additional testing required
+
+The unit tests cover small states, every row of the table above, interrupted phases, and end-to-end restarts through `sae.SinceGenesis`. Before production use, the following still needs to be done:
+
+- Full Fuji and mainnet migrations. Measure wall time, peak disk usage and memory. Tune `migrationBatchOps` and confirm that the Firewood root matches the HashDB root.
+- Kill (`SIGKILL`) the node during each phase: snapshot regeneration, copy, Firewood flush, and HashDB deletion. Check that every restart converges.
+- Run a migration after an unclean shutdown, which forces snapshot regeneration, and one with `snapshot-cache: 0`.
+- Measure how much space is reclaimed after deleting the trie nodes, and whether an explicit compaction is needed.
+- Audit older coreth databases under the C-Chain `ethdb` prefix to confirm that no key other than a HashDB trie node is exactly 32 bytes long.
+- Confirm on real databases that the header walk finds the root that recovery would otherwise use, including after an unclean shutdown where only an older commit is on disk.
+- After migration, spot-check state against a HashDB node via RPC (`eth_getBalance`, `eth_getStorageAt`, `eth_getCode`), and serve state sync to a peer.
+- Any new harness MUST call `saedb.PrepareDB` before writing genesis. Writing genesis to an empty Firewood database first would rewrite the head block markers.
