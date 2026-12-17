@@ -384,13 +384,14 @@ var (
 //
 // A synchronous (pre-SAE) block is traced with the base fee as supplied, which
 // is the real fee paid by its transactions. For Cancun-active blocks, missing
-// excess blob gas is treated as zero, yielding a blob base fee of 1 wei and
-// matching canonical chain behavior.
+// excess blob gas is treated as zero, yielding a blob base fee of 1 wei—this is
+// a useful default because no Avalanche EVM chains support blobs. Conversely, a
+// missing base fee would be suggestive of a possible error by the caller.
 //
 // Transaction types not accepted by consensus are also rejected by tracing.
-func (a *tracerAPI) TraceBlock(ctx context.Context, blob hexutil.Bytes, config *tracers.TraceConfig) ([]*tracers.TxTraceResult, error) {
+func (a *tracerAPI) TraceBlock(ctx context.Context, buf hexutil.Bytes, config *tracers.TraceConfig) ([]*tracers.TxTraceResult, error) {
 	block := new(types.Block)
-	if err := rlp.DecodeBytes(blob, block); err != nil {
+	if err := rlp.DecodeBytes(buf, block); err != nil {
 		return nil, fmt.Errorf("decoding block: %v", err)
 	}
 	if block.NumberU64() == 0 {
