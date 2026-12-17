@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/arr4n/shed/testerr"
@@ -52,6 +53,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/saetest/escrow"
 
 	saehookstest "github.com/ava-labs/avalanchego/vms/evm/hook/hookstest"
+	saeparams "github.com/ava-labs/avalanchego/vms/evm/params"
 	libevmhookstest "github.com/ava-labs/libevm/libevm/hookstest"
 )
 
@@ -1411,4 +1413,46 @@ func TestExecuteReturnsStateDBError(t *testing.T) {
 			require.ErrorIs(t, err, errAccountRead, "Execute()")
 		})
 	}
+}
+
+// TestSlowExecutionHealthCheck verifies that a slow executor reports a non-nil
+// health, but does not prevent new blocks from being accepted.
+func TestSlowExecutionHealthCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			slowHeight    = 1
+			executionTime = 2 * saeparams.MaxQueueWallTime
+		)
+		hooks := defaultHooks()
+		hooks.StartExecutingBlockFn = func(_ params.Rules, _ *state.StateDB, _ *types.Header, b *types.Block) error {
+			if b.NumberU64() == slowHeight {
+				time.Sleep(executionTime)
+			}
+			return nil
+		}
+		ctx, sut := newSUT(t, withHooks(hooks))
+		e, chain := sut.Executor, sut.chain
+
+		slow := chain.NewBlock(t, nil)
+		require.Equal(t, uint64(slowHeight), slow.Height(), "Bad test setup; height of slow block")
+		require.NoError(t, e.Enqueue(ctx, slow), "Enqueue()")
+
+		time.Sleep(saeparams.MaxQueueWallTime)
+		require.NoError(t, e.HealthCheck(), "HealthCheck() while executing for exactly the threshold")
+
+		time.Sleep(time.Nanosecond)
+		err := e.HealthCheck()
+		require.ErrorIs(t, err, errSlowExecution, "HealthCheck() while executing for longer than the threshold")
+		var unhealthy *Unhealthy
+		require.ErrorAsf(t, err, &unhealthy, "HealthCheck() error type")
+		require.Equalf(t, slow.Hash(), unhealthy.Block().Hash(), "%T.Block().Hash()", unhealthy)
+
+		// Slow execution MUST NOT stop blocks from being accepted.
+		queued := chain.NewBlock(t, nil)
+		require.NoError(t, e.Enqueue(ctx, queued), "Enqueue() while execution is slow")
+
+		require.NoErrorf(t, queued.WaitUntilExecuted(ctx), "%T.WaitUntilExecuted()", queued)
+		require.NoError(t, e.HealthCheck(), "HealthCheck() long after the queue is drained")
+		require.NoError(t, sut.Close(), "Close()")
+	})
 }
