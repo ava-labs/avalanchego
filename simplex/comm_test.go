@@ -4,15 +4,17 @@
 package simplex
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.uber.org/mock/gomock"
 
+	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
+	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/networking/sender/sendermock"
+	"github.com/ava-labs/avalanchego/snow/networking/sender/sendertest"
+	"github.com/ava-labs/avalanchego/subnets"
 	"github.com/ava-labs/avalanchego/utils/set"
 
 	simplexcommon "github.com/ava-labs/avalanchego/graft/simplex/common"
@@ -42,8 +44,7 @@ func TestCommSendMessage(t *testing.T) {
 
 	destinationNodeID := ids.GenerateTestNodeID()
 
-	comm, err := NewComm(config)
-	require.NoError(t, err)
+	comm := NewComm(config.Log, config.Ctx, config.Sender, config.OutboundMsgBuilder)
 
 	vote, err := newVote(config.Ctx.ChainID, testSimplexMessage.VoteMessage)
 	require.NoError(t, err)
@@ -52,8 +53,14 @@ func TestCommSendMessage(t *testing.T) {
 	expectedSendConfig := common.SendConfig{
 		NodeIDs: set.Of(destinationNodeID),
 	}
-	sender := config.Sender.(*sendermock.ExternalSender)
-	sender.EXPECT().Send(outboundMsg, expectedSendConfig, comm.subnetID, gomock.Any())
+	sender := config.Sender.(*sendertest.External)
+	sender.SendF = func(msg *message.OutboundMessage, c common.SendConfig, subnetID ids.ID, allower subnets.Allower) set.Set[ids.NodeID] {
+		require.Equal(t, outboundMsg, msg)
+		require.Equal(t, expectedSendConfig, c)
+		require.Equal(t, config.Ctx.SubnetID, subnetID)
+		require.Equal(t, subnets.NoOpAllower, allower)
+		return nil
+	}
 
 	comm.Send(&testSimplexMessage, simplexcommon.NodeIDFromAvalancheID(destinationNodeID))
 }
@@ -62,40 +69,71 @@ func TestCommSendMessage(t *testing.T) {
 // not including the sending node.
 func TestCommBroadcast(t *testing.T) {
 	config := newEngineConfig(t, 3)
-	sender := config.Sender.(*sendermock.ExternalSender)
-
-	comm, err := NewComm(config)
-	require.NoError(t, err)
+	ourNodeID := simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID)
+	comm := NewComm(config.Log, config.Ctx, config.Sender, config.OutboundMsgBuilder)
 	vote, err := newVote(config.Ctx.ChainID, testSimplexMessage.VoteMessage)
 	require.NoError(t, err)
 	outboundMsg, err := config.OutboundMsgBuilder.SimplexMessage(vote)
 	require.NoError(t, err)
-	nodes := make([]ids.NodeID, 0, len(comm.Validators()))
-	for _, node := range comm.Validators() {
-		if node.Id.Equals(simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID)) {
-			continue // skip the sending node
+
+	validators := config.Params.InitialValidators
+	expectedNodes := make([]ids.NodeID, 0, len(validators)-1)
+	for _, vldr := range validators {
+		avaID := vldr.NodeID
+		require.NoError(t, err)
+		comm.connected(avaID)
+		id, err := ourNodeID.ToAvalancheID()
+		require.NoError(t, err)
+		if vldr.NodeID.Compare(id) == 0 {
+			continue // we do not expect to send ourselves the message
 		}
-		nodes = append(nodes, ids.NodeID(node.Id.ShortID))
+
+		expectedNodes = append(expectedNodes, avaID)
 	}
 
 	expectedSendConfig := common.SendConfig{
-		NodeIDs: set.Of(nodes...),
+		NodeIDs: set.Of(expectedNodes...),
 	}
 
-	sender.EXPECT().Send(outboundMsg, expectedSendConfig, comm.subnetID, gomock.Any())
-
+	sender := config.Sender.(*sendertest.External)
+	sender.SendF = func(msg *message.OutboundMessage, c common.SendConfig, subnetID ids.ID, allower subnets.Allower) set.Set[ids.NodeID] {
+		require.Equal(t, outboundMsg, msg)
+		require.Equal(t, expectedSendConfig, c)
+		require.Equal(t, config.Ctx.SubnetID, subnetID)
+		require.Equal(t, subnets.NoOpAllower, allower)
+		return nil
+	}
 	comm.Broadcast(&testSimplexMessage)
+
+	// Disconnect peers one at a time. After each disconnect, Broadcast
+	// should send only to the peers that are still connected.
+	for i, node := range expectedNodes[:len(expectedNodes)-1] {
+		comm.disconnected(node)
+		expectedSendConfig = common.SendConfig{
+			NodeIDs: set.Of(expectedNodes[i+1:]...),
+		}
+		comm.Broadcast(&testSimplexMessage)
+	}
 }
 
-func TestCommFailsWithoutCurrentNode(t *testing.T) {
+// TestCommBroadcastConcurrentPeerChanges tests that Broadcast can be called
+// while peers are concurrently connecting and disconnecting.
+func TestCommBroadcastConcurrentPeerChanges(t *testing.T) {
 	config := newEngineConfig(t, 3)
+	comm := NewComm(config.Log, config.Ctx, config.Sender, config.OutboundMsgBuilder)
+	disconnectingNode := ids.GenerateTestNodeID()
+	comm.connected(disconnectingNode)
 
-	// set the curNode to a different nodeID than the one in the config
-	vdrs := generateTestNodes(t, 3)
-	config.Params = newSimplexChainParams(vdrs)
-
-	_, err := NewComm(config)
-	require.ErrorIs(t, err, errNodeNotFound)
+	newNode := ids.GenerateTestNodeID()
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		comm.connected(newNode)
+	})
+	wg.Go(func() {
+		comm.disconnected(disconnectingNode)
+	})
+	comm.Broadcast(&testSimplexMessage)
+	wg.Wait()
 }
 
 func TestSimplexMessageReplicationResponse(t *testing.T) {
@@ -109,10 +147,7 @@ func TestSimplexMessageReplicationResponse(t *testing.T) {
 			resp: &simplexcommon.VerifiedReplicationResponse{
 				Data: []simplexcommon.VerifiedQuorumRound{
 					{
-						VerifiedBlock: &Block{
-							metadata: simplexcommon.ProtocolMetadata{},
-							vmBlock:  snowmantest.Genesis,
-						},
+						VerifiedBlock: testutil.NewTestBlock(simplexcommon.ProtocolMetadata{}, simplexcommon.Blacklist{}),
 					},
 				},
 				LatestRound: nil,
@@ -130,10 +165,7 @@ func TestSimplexMessageReplicationResponse(t *testing.T) {
 			resp: &simplexcommon.VerifiedReplicationResponse{
 				Data: []simplexcommon.VerifiedQuorumRound{},
 				LatestRound: &simplexcommon.VerifiedQuorumRound{
-					VerifiedBlock: &Block{
-						metadata: simplexcommon.ProtocolMetadata{},
-						vmBlock:  snowmantest.Genesis,
-					},
+					VerifiedBlock: testutil.NewTestBlock(simplexcommon.ProtocolMetadata{}, simplexcommon.Blacklist{}),
 				},
 			},
 		},
@@ -150,12 +182,11 @@ func TestSimplexMessageReplicationResponse(t *testing.T) {
 // is not sent with a truncated signer.
 func TestSimplexMessageRejectsLongSigner(t *testing.T) {
 	config := newEngineConfig(t, 1)
-	comm, err := NewComm(config)
-	require.NoError(t, err)
+	comm := NewComm(config.Log, config.Ctx, config.Sender, config.OutboundMsgBuilder)
 
 	vote := *testSimplexMessage.VoteMessage
 	vote.Signature.Signer.LongID = [32]byte{1}
 
-	_, err = comm.simplexMessageToOutboundMessage(&simplexcommon.Message{VoteMessage: &vote})
+	_, err := comm.simplexMessageToOutboundMessage(&simplexcommon.Message{VoteMessage: &vote})
 	require.ErrorIs(t, err, errInvalidSigner)
 }
