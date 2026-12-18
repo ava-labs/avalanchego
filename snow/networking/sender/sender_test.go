@@ -858,7 +858,8 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 						require.Equal(ctx.SubnetID, subnetID)
 						numSent++
 						return set.Of(successNodeID)
-					}}
+					},
+				}
 				timeoutManager      = newTimeoutManager(t, benchlist.NewNoBenchlist(), deadline)
 				testInternalHandler = &testInternalHandler{}
 				nodeIDs             = set.Of(successNodeID, failedNodeID, ctx.NodeID)
