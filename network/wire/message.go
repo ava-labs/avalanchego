@@ -26,6 +26,10 @@ import (
 // Unmarshal decodes b into m. Unlike [Message.UnmarshalCanoto], it limits the
 // memory and the nesting depth that decoding can use, so it is safe for
 // bytes from a peer.
+//
+// Unmarshal skips fields that m does not define, so a peer can add fields in
+// an upgrade. A message type that m does not define decodes to a [Message]
+// with no field set.
 func Unmarshal(b []byte, m *Message) error {
 	const (
 		// memoryLimit applies to each call, so a compressed message gets the
@@ -43,9 +47,10 @@ func Unmarshal(b []byte, m *Message) error {
 	)
 
 	_, err := m.UnmarshalCanotoFrom(canoto.Reader{
-		B:               b,
-		MemoryRemaining: memoryLimit,
-		DepthLimit:      depthLimit,
+		B:                  b,
+		AllowUnknownFields: true,
+		MemoryRemaining:    memoryLimit,
+		DepthLimit:         depthLimit,
 	})
 
 	return err
