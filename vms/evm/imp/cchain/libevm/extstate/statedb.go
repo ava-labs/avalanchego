@@ -42,6 +42,11 @@ func WithTempRegisteredExtras(lock libevm.ExtrasLock, fn func() error) error {
 	return state.WithTempRegisteredExtras(lock, partitionStateKeysHook{}, fn)
 }
 
+// TransformStateKey moves key into the contract storage partition.
+func TransformStateKey(addr common.Address, key common.Hash) common.Hash {
+	return partitionStateKeysHook{}.TransformStateKey(addr, key)
+}
+
 type partitionStateKeysHook struct{}
 
 // TransformStateKey moves key into the contract storage partition.
