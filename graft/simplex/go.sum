@@ -1,5 +1,5 @@
-github.com/StephenButtolph/canoto v0.20.0 h1:EDPMZaIkZek3mAHwwLj0Hyp/+GxPzedlpuXHuNOb4aM=
-github.com/StephenButtolph/canoto v0.20.0/go.mod h1:01RsiQp1gnV1eJ6LwygP6buPCLUoAz7jKadQSB0FI0o=
+github.com/StephenButtolph/canoto v1.1.0 h1:4a+fs8xkbJj6/o4RNJzmxAg2iHMZXKhDmURruLeyAyY=
+github.com/StephenButtolph/canoto v1.1.0/go.mod h1:qm6rhCsvXve6AOTzF/JTgVVeojOcHQlb8CLUyAdk8Vc=
 github.com/google/renameio/v2 v2.0.0 h1:UifI23ZTGY8Tt29JbYFiuyIU3eX+RNFtUwefq9qAhxg=
 github.com/google/renameio/v2 v2.0.0/go.mod h1:BtmJXm5YlszgC+TD4HOEEUFgkJP3nLxehU6hfe7jRt4=
 github.com/gorilla/rpc v1.2.0 h1:WvvdC2lNeT1SP32zrIce5l0ECBfbAlmrmSBsuc57wfk=
