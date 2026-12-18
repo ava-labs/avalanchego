@@ -7,7 +7,6 @@ go_library(
     visibility = ["//visibility:private"],
     deps = [
         "//api/info",
-        "//ids",
         "//indexer",
         "//vms/proposervm/block",
         "//wallet/chain/x/builder",

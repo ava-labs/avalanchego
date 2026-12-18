@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/api/info"
-	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/indexer"
 	"github.com/ava-labs/avalanchego/vms/proposervm/block"
 	"github.com/ava-labs/avalanchego/wallet/chain/x/builder"
@@ -21,12 +20,16 @@ import (
 func main() {
 	var (
 		uri       = primary.LocalAPIURI
-		xChainID  = ids.FromStringOrPanic("2eNy1mUFdmaxXNj1eQHUe7Np4gju9sJsEtWQ4MX3ToiNKuADed")
 		client    = indexer.NewClient(uri + "/ext/index/X/block")
 		ctx       = context.Background()
 		nextIndex uint64
 	)
-	upgrades, err := info.NewClient(uri).Upgrades(ctx)
+	infoClient := info.NewClient(uri)
+	xChainID, err := infoClient.GetBlockchainID(ctx, "X")
+	if err != nil {
+		log.Fatalf("failed to fetch X-Chain ID: %s\n", err)
+	}
+	upgrades, err := infoClient.Upgrades(ctx)
 	if err != nil {
 		log.Fatalf("failed to fetch upgrades: %s\n", err)
 	}
