@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"math/rand"
 	"testing"
 	"testing/synctest"
@@ -606,13 +607,18 @@ func closeMidSync[R, C any](s *Syncer[R, C]) {
 	s.close()
 }
 
-func TestCalculateBackoffIsMonotonic(t *testing.T) {
-	prev := time.Duration(0)
-	for attempt := range 1000 {
-		got := calculateBackoff(attempt)
-		require.GreaterOrEqualf(t, got, prev, "calculateBackoff(%d)", attempt)
-		require.LessOrEqualf(t, got, maxRetryWait, "calculateBackoff(%d)", attempt)
-		prev = got
-	}
-	require.Equal(t, maxRetryWait, prev, "calculateBackoff(999)")
+func FuzzCalculateBackoffIsMonotonic(f *testing.F) {
+	require.Equal(f, maxRetryWait, calculateBackoff(math.MaxInt), "calculateBackoff(math.MaxInt)")
+
+	f.Add(0, 1)
+	f.Add(-1, 0)
+	f.Add(67, 68)
+	f.Add(math.MinInt, math.MaxInt)
+	f.Fuzz(func(t *testing.T, a, b int) {
+		lo, hi := min(a, b), max(a, b)
+		gotLo, gotHi := calculateBackoff(lo), calculateBackoff(hi)
+		require.GreaterOrEqualf(t, gotLo, time.Duration(0), "calculateBackoff(%d)", lo)
+		require.LessOrEqualf(t, gotLo, gotHi, "calculateBackoff(%d) <= calculateBackoff(%d)", lo, hi)
+		require.LessOrEqualf(t, gotHi, maxRetryWait, "calculateBackoff(%d)", hi)
+	})
 }

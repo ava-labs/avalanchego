@@ -945,7 +945,7 @@ func midPoint(startMaybe, endMaybe maybe.Maybe[[]byte]) maybe.Maybe[[]byte] {
 }
 
 func calculateBackoff(attempt int) time.Duration {
-	if attempt == 0 {
+	if attempt <= 0 {
 		return 0
 	}
 
