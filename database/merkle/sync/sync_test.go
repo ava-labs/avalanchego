@@ -605,3 +605,14 @@ func closeMidSync[R, C any](s *Syncer[R, C]) {
 
 	s.close()
 }
+
+func TestCalculateBackoffIsMonotonic(t *testing.T) {
+	prev := time.Duration(0)
+	for attempt := range 1000 {
+		got := calculateBackoff(attempt)
+		require.GreaterOrEqualf(t, got, prev, "calculateBackoff(%d)", attempt)
+		require.LessOrEqualf(t, got, maxRetryWait, "calculateBackoff(%d)", attempt)
+		prev = got
+	}
+	require.Equal(t, maxRetryWait, prev, "calculateBackoff(999)")
+}

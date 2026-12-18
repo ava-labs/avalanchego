@@ -949,8 +949,7 @@ func calculateBackoff(attempt int) time.Duration {
 		return 0
 	}
 
-	return min(
-		initialRetryWait*time.Duration(math.Pow(retryWaitFactor, float64(attempt))),
-		maxRetryWait,
-	)
+	// Capped as a float, because the uncapped wait overflows [time.Duration].
+	wait := float64(initialRetryWait) * math.Pow(retryWaitFactor, float64(attempt))
+	return time.Duration(min(wait, float64(maxRetryWait)))
 }
