@@ -15,7 +15,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/engine/common/commonmock"
+	"github.com/ava-labs/avalanchego/snow/engine/enginetest"
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/snow/validators/validatorstest"
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -58,7 +58,7 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 		name           string
 		mempool        mempool.Mempool[*txs.Tx]
 		txVerifierFunc func(*gomock.Controller) TxVerifier
-		appSenderFunc  func(*gomock.Controller) common.AppSender
+		expectGossip   bool
 		tx             *txs.Tx
 		expectedErr    error
 	}
@@ -189,13 +189,9 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 				txVerifier.EXPECT().VerifyTx(gomock.Any()).Return(nil)
 				return txVerifier
 			},
-			appSenderFunc: func(ctrl *gomock.Controller) common.AppSender {
-				appSender := commonmock.NewSender(ctrl)
-				appSender.EXPECT().SendAppGossip(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
-				return appSender
-			},
-			tx:          &txs.Tx{Unsigned: &txs.BaseTx{}},
-			expectedErr: nil,
+			expectGossip: true,
+			tx:           &txs.Tx{Unsigned: &txs.BaseTx{}},
+			expectedErr:  nil,
 		},
 	}
 
@@ -220,11 +216,14 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 				txVerifierFunc = tt.txVerifierFunc
 			}
 
-			appSenderFunc := func(ctrl *gomock.Controller) common.AppSender {
-				return commonmock.NewSender(ctrl)
-			}
-			if tt.appSenderFunc != nil {
-				appSenderFunc = tt.appSenderFunc
+			appSender := &enginetest.Sender{T: t}
+			appSender.Default(true)
+			var gossiped bool
+			if tt.expectGossip {
+				appSender.SendAppGossipF = func(context.Context, common.SendConfig, []byte) error {
+					gossiped = true
+					return nil
+				}
 			}
 
 			n, err := New(
@@ -242,7 +241,7 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 				parser,
 				txVerifierFunc(ctrl),
 				tt.mempool,
-				appSenderFunc(ctrl),
+				appSender,
 				prometheus.NewRegistry(),
 				testConfig,
 			)
@@ -251,16 +250,17 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 			require.ErrorIs(err, tt.expectedErr)
 
 			require.NoError(n.txPushGossiper.Gossip(t.Context()))
+			require.Equal(tt.expectGossip, gossiped)
 		})
 	}
 }
 
 func TestNetworkIssueTxFromRPCWithoutVerification(t *testing.T) {
 	type test struct {
-		name          string
-		mempool       mempool.Mempool[*txs.Tx]
-		appSenderFunc func(*gomock.Controller) common.AppSender
-		expectedErr   error
+		name         string
+		mempool      mempool.Mempool[*txs.Tx]
+		expectGossip bool
+		expectedErr  error
 	}
 
 	tests := []test{
@@ -271,12 +271,8 @@ func TestNetworkIssueTxFromRPCWithoutVerification(t *testing.T) {
 				require.NoError(t, err)
 				return mempool
 			}(),
-			appSenderFunc: func(ctrl *gomock.Controller) common.AppSender {
-				appSender := commonmock.NewSender(ctrl)
-				appSender.EXPECT().SendAppGossip(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
-				return appSender
-			},
-			expectedErr: nil,
+			expectGossip: true,
+			expectedErr:  nil,
 		},
 	}
 
@@ -294,11 +290,14 @@ func TestNetworkIssueTxFromRPCWithoutVerification(t *testing.T) {
 			)
 			require.NoError(err)
 
-			appSenderFunc := func(ctrl *gomock.Controller) common.AppSender {
-				return commonmock.NewSender(ctrl)
-			}
-			if tt.appSenderFunc != nil {
-				appSenderFunc = tt.appSenderFunc
+			appSender := &enginetest.Sender{T: t}
+			appSender.Default(true)
+			var gossiped bool
+			if tt.expectGossip {
+				appSender.SendAppGossipF = func(context.Context, common.SendConfig, []byte) error {
+					gossiped = true
+					return nil
+				}
 			}
 
 			n, err := New(
@@ -316,7 +315,7 @@ func TestNetworkIssueTxFromRPCWithoutVerification(t *testing.T) {
 				parser,
 				executormock.NewManager(ctrl), // Should never verify a tx
 				tt.mempool,
-				appSenderFunc(ctrl),
+				appSender,
 				prometheus.NewRegistry(),
 				testConfig,
 			)
@@ -325,6 +324,7 @@ func TestNetworkIssueTxFromRPCWithoutVerification(t *testing.T) {
 			require.ErrorIs(err, tt.expectedErr)
 
 			require.NoError(n.txPushGossiper.Gossip(t.Context()))
+			require.Equal(tt.expectGossip, gossiped)
 		})
 	}
 }

@@ -4,17 +4,17 @@
 package network
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/mock/gomock"
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/engine/common/commonmock"
+	"github.com/ava-labs/avalanchego/snow/engine/enginetest"
 	"github.com/ava-labs/avalanchego/snow/snowtest"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
 	"github.com/ava-labs/avalanchego/vms/components/gas"
@@ -59,12 +59,12 @@ func (t testTxVerifier) VerifyTx(*platform.Tx) error {
 
 func TestNetworkIssueTxFromRPC(t *testing.T) {
 	type test struct {
-		name          string
-		mempool       *pmempool.Mempool
-		txVerifier    testTxVerifier
-		appSenderFunc func(*gomock.Controller) common.AppSender
-		tx            *platform.Tx
-		expectedErr   error
+		name         string
+		mempool      *pmempool.Mempool
+		txVerifier   testTxVerifier
+		expectGossip bool
+		tx           *platform.Tx
+		expectedErr  error
 	}
 
 	tests := []test{
@@ -97,9 +97,6 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 				}))
 				return mempool
 			}(),
-			appSenderFunc: func(ctrl *gomock.Controller) common.AppSender {
-				return commonmock.NewSender(ctrl)
-			},
 			tx: &platform.Tx{
 				Unsigned: &platform.BaseTx{
 					BaseTx: avax.BaseTx{
@@ -132,10 +129,6 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 				mempool.MarkDropped(ids.Empty, errTest)
 				return mempool
 			}(),
-			appSenderFunc: func(ctrl *gomock.Controller) common.AppSender {
-				// Shouldn't gossip the tx
-				return commonmock.NewSender(ctrl)
-			},
 			tx: &platform.Tx{
 				Unsigned: &platform.BaseTx{
 					BaseTx: avax.BaseTx{
@@ -168,10 +161,6 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 				return mempool
 			}(),
 			txVerifier: testTxVerifier{err: errTest},
-			appSenderFunc: func(ctrl *gomock.Controller) common.AppSender {
-				// Shouldn't gossip the tx
-				return commonmock.NewSender(ctrl)
-			},
 			tx: &platform.Tx{
 				Unsigned: &platform.BaseTx{
 					BaseTx: avax.BaseTx{
@@ -222,10 +211,6 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 				require.NoError(t, mempool.Add(tx))
 				return mempool
 			}(),
-			appSenderFunc: func(ctrl *gomock.Controller) common.AppSender {
-				// Shouldn't gossip the tx
-				return commonmock.NewSender(ctrl)
-			},
 			tx: func() *platform.Tx {
 				tx := &platform.Tx{
 					Unsigned: &platform.BaseTx{
@@ -262,10 +247,6 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 
 				return m
 			}(),
-			appSenderFunc: func(ctrl *gomock.Controller) common.AppSender {
-				// Shouldn't gossip the tx
-				return commonmock.NewSender(ctrl)
-			},
 			tx: func() *platform.Tx {
 				return &platform.Tx{
 					Unsigned: &platform.BaseTx{
@@ -299,11 +280,7 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 				require.NoError(t, err)
 				return mempool
 			}(),
-			appSenderFunc: func(ctrl *gomock.Controller) common.AppSender {
-				appSender := commonmock.NewSender(ctrl)
-				appSender.EXPECT().SendAppGossip(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
-				return appSender
-			},
+			expectGossip: true,
 			tx: &platform.Tx{
 				Unsigned: &platform.BaseTx{
 					BaseTx: avax.BaseTx{
@@ -327,7 +304,16 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require := require.New(t)
-			ctrl := gomock.NewController(t)
+
+			appSender := &enginetest.Sender{T: t}
+			appSender.Default(true)
+			var gossiped bool
+			if tt.expectGossip {
+				appSender.SendAppGossipF = func(context.Context, common.SendConfig, []byte) error {
+					gossiped = true
+					return nil
+				}
+			}
 
 			snowCtx := snowtest.Context(t, ids.Empty)
 			n, err := New(
@@ -338,7 +324,7 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 				tt.txVerifier,
 				tt.mempool,
 				false,
-				tt.appSenderFunc(ctrl),
+				appSender,
 				nil,
 				nil,
 				nil,
@@ -351,6 +337,7 @@ func TestNetworkIssueTxFromRPC(t *testing.T) {
 			require.ErrorIs(err, tt.expectedErr)
 
 			require.NoError(n.txPushGossiper.Gossip(t.Context()))
+			require.Equal(tt.expectGossip, gossiped)
 		})
 	}
 }
