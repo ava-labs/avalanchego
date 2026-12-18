@@ -41,8 +41,6 @@ type ParameterConfig struct {
 	// Changing it takes effect gradually, as each block may only move the value recorded in the chain by a single orbit.
 	// Defaults to DefaultMaxBlacklistedRounds
 	MaxBlacklistedRounds uint16 `json:"maxBlacklistedRounds" yaml:"maxBlacklistedRounds"`
-	// LastNonSimplexBlock is the height of the last non simplex block. If the network started with simplex consensus this should be 0, or empty.
-	LastNonSimplexBlock uint64 `json:"lastNonSimplexBlock" yaml:"lastNonSimplexBlock"`
 }
 
 func (p ParameterConfig) Verify() error {
