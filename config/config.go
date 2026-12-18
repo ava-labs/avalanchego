@@ -25,7 +25,6 @@ import (
 	"github.com/ava-labs/avalanchego/network"
 	"github.com/ava-labs/avalanchego/network/dialer"
 	"github.com/ava-labs/avalanchego/network/throttling"
-	"github.com/ava-labs/avalanchego/snow/consensus/simplex"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowball"
 	"github.com/ava-labs/avalanchego/snow/networking/benchlist"
 	"github.com/ava-labs/avalanchego/snow/networking/router"
@@ -175,17 +174,6 @@ func applySnowballParameterDefaults(config *snowball.Parameters, v *viper.Viper)
 	}
 }
 
-// applySimplexDefaults sets the default values for any unset fields in the
-// simplex.Parameters.
-func applySimplexDefaults(config *simplex.Parameters, v *viper.Viper) {
-	if config.MaxNetworkDelay == 0 {
-		config.MaxNetworkDelay = v.GetDuration(SimplexMaxNetworkDelayKey)
-	}
-	if config.MaxRebroadcastWait == 0 {
-		config.MaxRebroadcastWait = v.GetDuration(SimplexMaxRebroadcastWaitKey)
-	}
-}
-
 func resolveConsensusMode(config *subnets.Config) consensusMode {
 	switch {
 	case config.SimplexParameters != nil:
@@ -203,7 +191,7 @@ func resolveConsensusMode(config *subnets.Config) consensusMode {
 func applySubnetConfigDefaults(config *subnets.Config, v *viper.Viper) {
 	switch resolveConsensusMode(config) {
 	case modeSimplex:
-		applySimplexDefaults(config.SimplexParameters, v)
+		// Simplex defaults are applied by the simplex package.
 	case modeSnow:
 		applySnowballParameterDefaults(config.SnowParameters, v)
 	case modeSnowFromDeprecated:
