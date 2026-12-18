@@ -5,7 +5,6 @@ package subnets
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -63,9 +62,7 @@ func TestValidParameters(t *testing.T) {
 			name: "valid simplex parameters",
 			s: Config{
 				SimplexParameters: &simplex.Parameters{
-					MaxNetworkDelay:    1 * time.Second,
-					MaxRebroadcastWait: 1 * time.Second,
-					InitialValidators:  []simplex.ValidatorInfo{{NodeID: ids.GenerateTestNodeID(), PublicKey: []byte{0x01}}},
+					InitialValidators: []simplex.ValidatorInfo{{NodeID: ids.GenerateTestNodeID(), PublicKey: []byte{0x01}, Weight: 1}},
 				},
 				ValidatorOnly: false,
 			},
@@ -79,10 +76,7 @@ func TestValidParameters(t *testing.T) {
 		{
 			name: "invalid simplex parameters",
 			s: Config{
-				SimplexParameters: &simplex.Parameters{
-					MaxNetworkDelay:    -1,
-					MaxRebroadcastWait: -10,
-				},
+				SimplexParameters: &simplex.Parameters{},
 			},
 			expectedErr: simplex.ErrInvalidParameters,
 		},

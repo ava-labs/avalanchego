@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/ava-labs/avalanchego/graft/simplex"
 )
 
 func TestParametersVerify(t *testing.T) {
@@ -21,45 +23,34 @@ func TestParametersVerify(t *testing.T) {
 		{
 			name: "valid",
 			params: Parameters{
-				MaxNetworkDelay:    time.Second,
-				MaxRebroadcastWait: time.Second,
-				InitialValidators:  validValidators,
+				ParameterConfig: simplex.ParameterConfig{
+					MaxNetworkDelay: time.Second,
+				},
+				InitialValidators: validValidators,
 			},
 			expectedError: nil,
 		},
 		{
-			name: "zero MaxNetworkDelay",
+			name: "invalid ParameterConfig",
 			params: Parameters{
-				MaxNetworkDelay:    0,
-				MaxRebroadcastWait: time.Second,
-				InitialValidators:  validValidators,
+				ParameterConfig: simplex.ParameterConfig{
+					MaxNetworkDelay: -time.Second,
+				},
+				InitialValidators: validValidators,
 			},
-			expectedError: ErrInvalidParameters,
-		},
-		{
-			name: "zero MaxRebroadcastWait",
-			params: Parameters{
-				MaxNetworkDelay:    time.Second,
-				MaxRebroadcastWait: 0,
-				InitialValidators:  validValidators,
-			},
-			expectedError: ErrInvalidParameters,
+			expectedError: simplex.ErrInvalidParameters,
 		},
 		{
 			name: "empty InitialValidators",
 			params: Parameters{
-				MaxNetworkDelay:    time.Second,
-				MaxRebroadcastWait: time.Second,
-				InitialValidators:  []ValidatorInfo{},
+				InitialValidators: []ValidatorInfo{},
 			},
 			expectedError: ErrInvalidParameters,
 		},
 		{
 			name: "nil InitialValidators",
 			params: Parameters{
-				MaxNetworkDelay:    time.Second,
-				MaxRebroadcastWait: time.Second,
-				InitialValidators:  nil,
+				InitialValidators: nil,
 			},
 			expectedError: ErrInvalidParameters,
 		},

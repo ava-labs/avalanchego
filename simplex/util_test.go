@@ -201,10 +201,8 @@ func newNetworkConfigsWithKeyReuse(t *testing.T, numNodes uint64, reuseKeys keyR
 
 // newSimplexChainParams creates simplex chain parameters with the given nodes as initial validators.
 func newSimplexChainParams(nodes []*testNode) *simplexparams.Parameters {
-	params := &simplexparams.Parameters{
-		MaxNetworkDelay:    1 * time.Second,
-		MaxRebroadcastWait: 1 * time.Second,
-	}
+	params := &simplexparams.Parameters{}
+	params.MaxNetworkDelay = 1 * time.Second
 	params.InitialValidators = make([]simplexparams.ValidatorInfo, len(nodes))
 	for i, node := range nodes {
 		params.InitialValidators[i] = node.ValidatorInfo
