@@ -7,6 +7,7 @@ go_library(
         "asn1.go",
         "certificate.go",
         "parse.go",
+        "sign.go",
         "tls.go",
         "verify.go",
     ],
@@ -24,6 +25,7 @@ go_test(
     name = "staking_test",
     srcs = [
         "parse_test.go",
+        "sign_test.go",
         "tls_test.go",
         "verify_test.go",
     ],

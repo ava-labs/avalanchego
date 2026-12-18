@@ -6,6 +6,11 @@ package network
 import (
 	"context"
 	"crypto"
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"math/big"
 	"net/netip"
 	"sync"
 	"testing"
@@ -160,18 +165,59 @@ func newDefaultResourceTracker() tracker.ResourceTracker {
 	return tracker
 }
 
+// newTestTLSCerts returns count newly generated staking certificates.
+func newTestTLSCerts(t *testing.T, count int) []*tls.Certificate {
+	tlsCerts := make([]*tls.Certificate, count)
+	for i := range tlsCerts {
+		tlsCert, err := staking.NewTLSCert()
+		require.NoError(t, err)
+		tlsCerts[i] = tlsCert
+	}
+	return tlsCerts
+}
+
+// newMLDSATLSCert returns a staking certificate self-signed by a newly
+// generated ML-DSA key with the given parameters.
+func newMLDSATLSCert(t *testing.T, params mldsa.Parameters) *tls.Certificate {
+	key, err := mldsa.GenerateKey(params)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(0),
+		NotBefore:             time.Date(2000, time.January, 0, 0, 0, 0, 0, time.UTC),
+		NotAfter:              time.Now().AddDate(100, 0, 0),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+	}
+	certBytes, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
+	require.NoError(t, err)
+
+	leaf, err := x509.ParseCertificate(certBytes)
+	require.NoError(t, err)
+
+	return &tls.Certificate{
+		Certificate: [][]byte{certBytes},
+		PrivateKey:  key,
+		Leaf:        leaf,
+	}
+}
+
 func newTestNetwork(t *testing.T, count int, baseConfig Config) (*testDialer, []*testListener, []ids.NodeID, []*Config) {
+	return newTestNetworkWithTLSCerts(t, newTestTLSCerts(t, count), baseConfig)
+}
+
+// newTestNetworkWithTLSCerts returns the configs for one node per certificate
+// in tlsCerts, each using that certificate as its staking key.
+func newTestNetworkWithTLSCerts(t *testing.T, tlsCerts []*tls.Certificate, baseConfig Config) (*testDialer, []*testListener, []ids.NodeID, []*Config) {
 	var (
+		count     = len(tlsCerts)
 		dialer    = newTestDialer()
 		listeners = make([]*testListener, count)
 		nodeIDs   = make([]ids.NodeID, count)
 		configs   = make([]*Config, count)
 	)
-	for i := 0; i < count; i++ {
+	for i, tlsCert := range tlsCerts {
 		ip, listener := dialer.NewListener()
-
-		tlsCert, err := staking.NewTLSCert()
-		require.NoError(t, err)
 
 		cert, err := staking.ParseCertificate(tlsCert.Leaf.Raw)
 		require.NoError(t, err)
@@ -216,9 +262,21 @@ func newFullyConnectedTestNetworkWithConfig(
 	handlers []router.InboundHandler,
 	baseConfig Config,
 ) ([]ids.NodeID, []*network, *errgroup.Group) {
+	return newFullyConnectedTestNetworkWithTLSCerts(t, handlers, newTestTLSCerts(t, len(handlers)), baseConfig)
+}
+
+// newFullyConnectedTestNetworkWithTLSCerts starts one node per handler, where
+// handlers[i] uses tlsCerts[i] as its staking key, and returns once every node
+// is connected to every other node.
+func newFullyConnectedTestNetworkWithTLSCerts(
+	t *testing.T,
+	handlers []router.InboundHandler,
+	tlsCerts []*tls.Certificate,
+	baseConfig Config,
+) ([]ids.NodeID, []*network, *errgroup.Group) {
 	require := require.New(t)
 
-	dialer, listeners, nodeIDs, configs := newTestNetwork(t, len(handlers), baseConfig)
+	dialer, listeners, nodeIDs, configs := newTestNetworkWithTLSCerts(t, tlsCerts, baseConfig)
 
 	var (
 		networks = make([]*network, len(configs))
@@ -310,6 +368,27 @@ func newFullyConnectedTestNetworkWithConfig(
 func TestNewNetwork(t *testing.T) {
 	require := require.New(t)
 	_, networks, eg := newFullyConnectedTestNetwork(t, []router.InboundHandler{nil, nil, nil})
+	for _, net := range networks {
+		net.StartClose()
+	}
+	require.NoError(eg.Wait())
+}
+
+// Nodes with ML-DSA-87 staking keys, which have the largest supported
+// certificates, MUST become fully connected. Nodes other than the first only
+// learn of each other through peer-list gossip.
+func TestNewNetworkMLDSA(t *testing.T) {
+	require := require.New(t)
+	_, networks, eg := newFullyConnectedTestNetworkWithTLSCerts(
+		t,
+		[]router.InboundHandler{nil, nil, nil},
+		[]*tls.Certificate{
+			newMLDSATLSCert(t, mldsa.MLDSA87()),
+			newMLDSATLSCert(t, mldsa.MLDSA87()),
+			newMLDSATLSCert(t, mldsa.MLDSA87()),
+		},
+		defaultConfig,
+	)
 	for _, net := range networks {
 		net.StartClose()
 	}

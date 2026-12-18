@@ -40,7 +40,6 @@ go_test(
         "//staking",
         "//upgrade",
         "//upgrade/upgradetest",
-        "//utils/hashing",
         "//utils/units",
         "//utils/wrappers",
         "@com_github_stretchr_testify//require",

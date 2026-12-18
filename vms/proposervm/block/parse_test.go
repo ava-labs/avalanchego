@@ -23,7 +23,6 @@ import (
 	"github.com/ava-labs/avalanchego/staking"
 	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/upgrade/upgradetest"
-	"github.com/ava-labs/avalanchego/utils/hashing"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
 )
 
@@ -325,39 +324,6 @@ func createPaddedCertificate(
 	return certBytes
 }
 
-// buildMLDSABlock returns the bytes of a block signed by sk and carrying cert.
-func buildMLDSABlock(
-	t *testing.T,
-	timestamp time.Time,
-	cert *staking.Certificate,
-	chainID ids.ID,
-	sk *mldsa.PrivateKey,
-) []byte {
-	t.Helper()
-
-	parentID := ids.ID{1}
-	unsignedBlock, err := BuildUnsigned(parentID, timestamp, 2, Epoch{}, []byte{3})
-	require.NoError(t, err)
-
-	block := unsignedBlock.(*statelessBlock)
-	block.StatelessBlock.Certificate = cert.Raw
-
-	var blockIntf Block = block
-	unsignedBytesWithEmptySignature, err := Codec.Marshal(CodecVersion, &blockIntf)
-	require.NoError(t, err)
-
-	unsignedBytes := unsignedBytesWithEmptySignature[:len(unsignedBytesWithEmptySignature)-wrappers.IntLen]
-	header, err := BuildHeader(chainID, parentID, hashing.ComputeHash256Array(unsignedBytes))
-	require.NoError(t, err)
-
-	block.Signature, err = sk.Sign(rand.Reader, header.Bytes(), nil)
-	require.NoError(t, err)
-
-	blockBytes, err := Codec.Marshal(CodecVersion, &blockIntf)
-	require.NoError(t, err)
-	return blockBytes
-}
-
 // Before Igloo, a block's certificate MUST be at most 2 KiB and MUST NOT have
 // an ML-DSA key.
 func TestParseIglooCertificates(t *testing.T) {
@@ -400,13 +366,17 @@ func TestParseIglooCertificates(t *testing.T) {
 	// reject it.
 	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
 	require.NoError(t, err)
-	mldsaBlockBytes := buildMLDSABlock(
-		t,
+	mldsaBlock, err := Build(
+		ids.ID{1},
 		timestamp,
+		2,
+		Epoch{},
 		newPaddedCertificate(t, mldsaKey.PublicKey(), maxPreIglooCertificateLen),
+		[]byte{3},
 		chainID,
 		mldsaKey,
 	)
+	require.NoError(t, err)
 
 	tests := []struct {
 		name        string
@@ -434,13 +404,13 @@ func TestParseIglooCertificates(t *testing.T) {
 		},
 		{
 			name:        "ML-DSA certificate before Igloo",
-			blockBytes:  mldsaBlockBytes,
+			blockBytes:  mldsaBlock.Bytes(),
 			upgrades:    preIgloo,
 			expectedErr: errMLDSANotActivated,
 		},
 		{
 			name:        "ML-DSA certificate after Igloo",
-			blockBytes:  mldsaBlockBytes,
+			blockBytes:  mldsaBlock.Bytes(),
 			upgrades:    igloo,
 			expectedErr: nil,
 		},
