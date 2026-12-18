@@ -5,6 +5,8 @@ package simplex
 
 import (
 	"errors"
+	"math/rand/v2"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -114,4 +116,46 @@ func TestValidatorCacheConcurrentAccessReturnsRequestedHeight(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestValidatorCacheSortsByNodeID(t *testing.T) {
+	const numValidators = 12
+
+	vdrs := make(metadata.NodePKMappings, numValidators)
+	for i := range vdrs {
+		id := byte(i + 1)
+		vdrs[i] = metadata.NodePKMapping{
+			NodeID: metadata.NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{id}}),
+			PubKey: []byte{id},
+			Weight: uint64(id),
+		}
+	}
+
+	sorted := vdrs.Clone()
+	slices.SortFunc(sorted, func(a, b metadata.NodePKMapping) int {
+		return a.NodeID.Compare(b.NodeID)
+	})
+
+	vc := &ValidatorCache{
+		PlatformChain: &unsortedChain{PlatformChain: newTestPChain(vdrs)},
+	}
+
+	for _, height := range []uint64{1, 1, 2, 3, 3, 4, 4, 5, 5} {
+		set, err := vc.GetValidatorSet(height)
+		require.NoError(t, err)
+		require.Equal(t, sorted, set)
+	}
+}
+
+type unsortedChain struct {
+	PlatformChain
+}
+
+func (c *unsortedChain) GetValidatorSet(h uint64) (metadata.NodePKMappings, error) {
+	vdrs, _ := c.PlatformChain.GetValidatorSet(h)
+	result := make(metadata.NodePKMappings, len(vdrs))
+	for i, vdr := range rand.Perm(len(vdrs)) {
+		result[i] = vdrs[vdr]
+	}
+	return result, nil
 }
