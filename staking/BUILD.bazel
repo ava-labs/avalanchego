@@ -24,6 +24,7 @@ go_library(
 go_test(
     name = "staking_test",
     srcs = [
+        "certificate_test.go",
         "parse_test.go",
         "sign_test.go",
         "tls_test.go",

@@ -705,7 +705,7 @@ func (n *network) track(ip *ips.ClaimedIPPort, trackAllSubnets bool) error {
 		n.peerConfig.Log.Verbo("certificate not allowed before Igloo",
 			zap.Stringer("nodeID", ip.NodeID),
 			zap.Stringer("peerIP", ip.AddrPort),
-			zap.Int("certLen", len(ip.Cert.Raw)),
+			zap.String("keyType", ip.Cert.KeyType()),
 			zap.Time("iglooTime", n.config.UpgradeConfig.IglooTime),
 			zap.Error(err),
 		)
@@ -1071,7 +1071,7 @@ func (n *network) upgrade(conn net.Conn, upgrader peer.Upgrader, isIngress bool)
 			zap.Bool("isIngress", isIngress),
 			zap.Stringer("nodeID", nodeID),
 			zap.Stringer("peerIP", tlsConn.RemoteAddr()),
-			zap.Int("certLen", len(cert.Raw)),
+			zap.String("keyType", cert.KeyType()),
 			zap.Time("iglooTime", n.config.UpgradeConfig.IglooTime),
 			zap.Error(err),
 		)
