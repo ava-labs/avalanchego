@@ -14,6 +14,8 @@
 
 ### Fixes
 
+- Fixed C-Chain `eth_call` returning error code `-32000` and no `data` for a revert without revert data. It now returns error code `3` and `data` `0x`, as it does for a revert with revert data.
+
 ## [v1.15.4](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.4)
 
 ### APIs

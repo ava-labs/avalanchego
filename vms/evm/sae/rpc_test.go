@@ -2010,7 +2010,9 @@ func TestResponseHeaders(t *testing.T) {
 	const (
 		balanceOfGas = "23675"
 		revertGas    = "21035"
-		batchGas     = "44710" // balanceOfGas + revertGas
+		// Less than revertGas because there is no calldata to pay for or copy.
+		revertWithoutDataGas = "21013"
+		batchGas             = "44710" // balanceOfGas + revertGas
 
 		batchWithErrorsGas = "65745" // balanceOfGas + 2*revertGas
 	)
@@ -2045,6 +2047,12 @@ func TestResponseHeaders(t *testing.T) {
 			name:           "eth_call_revert",
 			body:           newReq("eth_call", revert, latest),
 			wantGas:        []string{revertGas},
+			wantErrorCodes: []string{"3;count=1"},
+		},
+		{
+			name:           "eth_call_revert_without_data",
+			body:           newReq("eth_call", ethapi.TransactionArgs{To: &echoReverter}, latest),
+			wantGas:        []string{revertWithoutDataGas},
 			wantErrorCodes: []string{"3;count=1"},
 		},
 		{

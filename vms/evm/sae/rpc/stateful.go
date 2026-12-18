@@ -271,6 +271,22 @@ func (b *backend) StateAtTransaction(ctx context.Context, ethB *types.Block, txI
 	return msg, result.BlockCtx, stateDB, noopRelease, nil
 }
 
+// Call overrides [ethapi.BlockChainAPI.Call] to return an [ethapi.RevertError]
+// for every revert, including one without revert data, and to record the gas
+// used for [GasUsedHeader]. The interceptor needs the request's context, so it
+// is set on a [ethapi.BlockChainAPI] built for each call.
+func (b *blockChainAPI) Call(ctx context.Context, args ethapi.TransactionArgs, blockNrOrHash *rpc.BlockNumberOrHash, overrides *ethapi.StateOverride, blockOverrides *ethapi.BlockOverrides) (hexutil.Bytes, error) {
+	intercept := func(r *core.ExecutionResult) error {
+		addGas(ctx, r.UsedGas)
+		if errors.Is(r.Err, vm.ErrExecutionReverted) {
+			return ethapi.NewRevertError(slices.Clone(r.ReturnData))
+		}
+		return nil
+	}
+	api := ethapi.NewBlockChainAPI(b.b, ethapi.WithDefaultCallOptions(ethapi.WithCallResultInterceptor(intercept)))
+	return api.Call(ctx, args, blockNrOrHash, overrides, blockOverrides)
+}
+
 // EstimateGas returns at least the gas limit that the mempool requires for a
 // transaction of this size, which can exceed the gas used by execution.
 func (b *blockChainAPI) EstimateGas(ctx context.Context, args ethapi.TransactionArgs, blockNrOrHash *rpc.BlockNumberOrHash, overrides *ethapi.StateOverride) (hexutil.Uint64, error) {
