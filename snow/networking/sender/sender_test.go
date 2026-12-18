@@ -26,7 +26,6 @@ import (
 	"github.com/ava-labs/avalanchego/snow/networking/benchlist"
 	"github.com/ava-labs/avalanchego/snow/networking/handler"
 	"github.com/ava-labs/avalanchego/snow/networking/router"
-	"github.com/ava-labs/avalanchego/snow/networking/sender/sendermock"
 	"github.com/ava-labs/avalanchego/snow/networking/sender/sendertest"
 	"github.com/ava-labs/avalanchego/snow/networking/timeout"
 	"github.com/ava-labs/avalanchego/snow/networking/tracker"
@@ -712,13 +711,12 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 	ctx := snowtest.ConsensusContext(snowCtx)
 
 	type test struct {
-		name                    string
-		failedMsgF              func(nodeID ids.NodeID) *message.InboundMessage
-		assertMsgToMyself       func(require *require.Assertions, msg *message.InboundMessage)
-		expectedResponseOp      message.Op
-		setMsgCreatorExpect     func(msgCreator *messagemock.OutboundMsgBuilder)
-		setExternalSenderExpect func(externalSender *sendermock.ExternalSender)
-		sendF                   func(require *require.Assertions, sender common.Sender, nodeIDs set.Set[ids.NodeID])
+		name                string
+		failedMsgF          func(nodeID ids.NodeID) *message.InboundMessage
+		assertMsgToMyself   func(require *require.Assertions, msg *message.InboundMessage)
+		expectedResponseOp  message.Op
+		setMsgCreatorExpect func(msgCreator *messagemock.OutboundMsgBuilder)
+		sendF               func(require *require.Assertions, sender common.Sender, nodeIDs set.Set[ids.NodeID])
 	}
 
 	tests := []test{
@@ -745,17 +743,6 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 					requestID,
 					deadline,
 				).Return(nil, nil)
-			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
-				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
-					common.SendConfig{
-						// Note [myNodeID] is not in this set
-						NodeIDs: set.Of(successNodeID, failedNodeID),
-					},
-					ctx.SubnetID, // Subnet ID
-					gomock.Any(),
-				).Return(set.Of(successNodeID))
 			},
 			sendF: func(_ *require.Assertions, sender common.Sender, nodeIDs set.Set[ids.NodeID]) {
 				sender.SendGetStateSummaryFrontier(
@@ -791,17 +778,6 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 					heights,
 				).Return(nil, nil)
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
-				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
-					common.SendConfig{
-						// Note [myNodeID] is not in this set
-						NodeIDs: set.Of(successNodeID, failedNodeID),
-					},
-					ctx.SubnetID, // Subnet ID
-					gomock.Any(),
-				).Return(set.Of(successNodeID))
-			},
 			sendF: func(_ *require.Assertions, sender common.Sender, nodeIDs set.Set[ids.NodeID]) {
 				sender.SendGetAcceptedStateSummary(t.Context(), nodeIDs, requestID, heights)
 			},
@@ -829,17 +805,6 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 					requestID,
 					deadline,
 				).Return(nil, nil)
-			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
-				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
-					common.SendConfig{
-						// Note [myNodeID] is not in this set
-						NodeIDs: set.Of(successNodeID, failedNodeID),
-					},
-					ctx.SubnetID, // Subnet ID
-					gomock.Any(),
-				).Return(set.Of(successNodeID))
 			},
 			sendF: func(_ *require.Assertions, sender common.Sender, nodeIDs set.Set[ids.NodeID]) {
 				sender.SendGetAcceptedFrontier(t.Context(), nodeIDs, requestID)
@@ -870,17 +835,6 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 					containerIDs,
 				).Return(nil, nil)
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
-				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
-					common.SendConfig{
-						// Note [myNodeID] is not in this set
-						NodeIDs: set.Of(successNodeID, failedNodeID),
-					},
-					ctx.SubnetID, // Subnet ID
-					gomock.Any(),
-				).Return(set.Of(successNodeID))
-			},
 			sendF: func(_ *require.Assertions, sender common.Sender, nodeIDs set.Set[ids.NodeID]) {
 				sender.SendGetAccepted(t.Context(), nodeIDs, requestID, containerIDs)
 			},
@@ -893,8 +847,18 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 			ctrl := gomock.NewController(t)
 
 			var (
-				msgCreator          = messagemock.NewOutboundMsgBuilder(ctrl)
-				externalSender      = sendermock.NewExternalSender(ctrl)
+				numSent        = 0
+				msgCreator     = messagemock.NewOutboundMsgBuilder(ctrl)
+				externalSender = &sendertest.External{
+					TB:       t,
+					CantSend: true,
+					SendF: func(_ *message.OutboundMessage, config common.SendConfig, subnetID ids.ID, _ subnets.Allower) set.Set[ids.NodeID] {
+						// Note [myNodeID] is not in this set
+						require.Equal(common.SendConfig{NodeIDs: set.Of(successNodeID, failedNodeID)}, config)
+						require.Equal(ctx.SubnetID, subnetID)
+						numSent++
+						return set.Of(successNodeID)
+					}}
 				timeoutManager      = newTimeoutManager(t, benchlist.NewNoBenchlist(), deadline)
 				testInternalHandler = &testInternalHandler{}
 				nodeIDs             = set.Of(successNodeID, failedNodeID, ctx.NodeID)
@@ -921,11 +885,8 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 			// Make sure we're making the correct outbound message.
 			tt.setMsgCreatorExpect(msgCreator)
 
-			// Make sure we're sending the message
-			tt.setExternalSenderExpect(externalSender)
-
 			tt.sendF(require, sender, nodeIDsCopy)
-
+			require.Equal(1, numSent)
 			// Verify requests were registered with the router
 			require.Len(testInternalHandler.requests, len(nodeIDs))
 			for range nodeIDs {
@@ -961,11 +922,10 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 	ctx := snowtest.ConsensusContext(snowCtx)
 
 	type test struct {
-		name                    string
-		assertMsgToMyself       func(require *require.Assertions, msg *message.InboundMessage)
-		setMsgCreatorExpect     func(msgCreator *messagemock.OutboundMsgBuilder)
-		setExternalSenderExpect func(externalSender *sendermock.ExternalSender)
-		sendF                   func(require *require.Assertions, sender common.Sender, nodeID ids.NodeID)
+		name                string
+		assertMsgToMyself   func(require *require.Assertions, msg *message.InboundMessage)
+		setMsgCreatorExpect func(msgCreator *messagemock.OutboundMsgBuilder)
+		sendF               func(require *require.Assertions, sender common.Sender, nodeID ids.NodeID)
 	}
 
 	tests := []test{
@@ -984,16 +944,6 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 				require.Equal(ctx.ChainID[:], innerMsg.ChainId)
 				require.Equal(requestID, innerMsg.RequestId)
 				require.Equal(summary, innerMsg.Summary)
-			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
-				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
-					common.SendConfig{
-						NodeIDs: set.Of(destinationNodeID),
-					},
-					ctx.SubnetID, // Subnet ID
-					gomock.Any(),
-				).Return(nil)
 			},
 			sendF: func(_ *require.Assertions, sender common.Sender, nodeID ids.NodeID) {
 				sender.SendStateSummaryFrontier(t.Context(), nodeID, requestID, summary)
@@ -1017,16 +967,6 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 					require.Equal(summaryID[:], innerMsg.SummaryIds[i])
 				}
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
-				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
-					common.SendConfig{
-						NodeIDs: set.Of(destinationNodeID),
-					},
-					ctx.SubnetID, // Subnet ID
-					gomock.Any(),
-				).Return(nil)
-			},
 			sendF: func(_ *require.Assertions, sender common.Sender, nodeID ids.NodeID) {
 				sender.SendAcceptedStateSummary(t.Context(), nodeID, requestID, summaryIDs)
 			},
@@ -1046,16 +986,6 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 				require.Equal(ctx.ChainID[:], innerMsg.ChainId)
 				require.Equal(requestID, innerMsg.RequestId)
 				require.Equal(summaryIDs[0][:], innerMsg.ContainerId)
-			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
-				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
-					common.SendConfig{
-						NodeIDs: set.Of(destinationNodeID),
-					},
-					ctx.SubnetID, // Subnet ID
-					gomock.Any(),
-				).Return(nil)
 			},
 			sendF: func(_ *require.Assertions, sender common.Sender, nodeID ids.NodeID) {
 				sender.SendAcceptedFrontier(t.Context(), nodeID, requestID, summaryIDs[0])
@@ -1079,16 +1009,6 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 					require.Equal(summaryID[:], innerMsg.ContainerIds[i])
 				}
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
-				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
-					common.SendConfig{
-						NodeIDs: set.Of(destinationNodeID),
-					},
-					ctx.SubnetID, // Subnet ID
-					gomock.Any(),
-				).Return(nil)
-			},
 			sendF: func(_ *require.Assertions, sender common.Sender, nodeID ids.NodeID) {
 				sender.SendAccepted(t.Context(), nodeID, requestID, summaryIDs)
 			},
@@ -1102,7 +1022,7 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 
 			var (
 				msgCreator          = messagemock.NewOutboundMsgBuilder(ctrl)
-				externalSender      = sendermock.NewExternalSender(ctrl)
+				externalSender      = &sendertest.External{TB: t, CantSend: true}
 				timeoutManager      = newTimeoutManager(t, benchlist.NewNoBenchlist(), deadline)
 				testInternalHandler = &testInternalHandler{}
 			)
@@ -1133,9 +1053,16 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 			tt.setMsgCreatorExpect(msgCreator)
 
 			// Make sure we're sending the message
-			tt.setExternalSenderExpect(externalSender)
+			numSent := 0
+			externalSender.SendF = func(_ *message.OutboundMessage, config common.SendConfig, subnetID ids.ID, _ subnets.Allower) set.Set[ids.NodeID] {
+				require.Equal(common.SendConfig{NodeIDs: set.Of(destinationNodeID)}, config)
+				require.Equal(ctx.SubnetID, subnetID)
+				numSent++
+				return nil
+			}
 
 			tt.sendF(require, sender, destinationNodeID)
+			require.Equal(1, numSent)
 		})
 	}
 }
@@ -1158,7 +1085,6 @@ func TestSender_Single_Request(t *testing.T) {
 		assertMsg               func(require *require.Assertions, msg *message.InboundMessage)
 		expectedResponseOp      message.Op
 		setMsgCreatorExpect     func(msgCreator *messagemock.OutboundMsgBuilder)
-		setExternalSenderExpect func(externalSender *sendermock.ExternalSender, sentTo set.Set[ids.NodeID])
 		sendF                   func(require *require.Assertions, sender common.Sender, nodeID ids.NodeID)
 		expectedEngineType      p2ppb.EngineType
 	}
@@ -1192,16 +1118,6 @@ func TestSender_Single_Request(t *testing.T) {
 					engineType,
 				).Return(nil, nil)
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, sentTo set.Set[ids.NodeID]) {
-				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
-					common.SendConfig{
-						NodeIDs: set.Of(destinationNodeID),
-					},
-					ctx.SubnetID,
-					gomock.Any(),
-				).Return(sentTo)
-			},
 			sendF: func(_ *require.Assertions, sender common.Sender, nodeID ids.NodeID) {
 				sender.SendGetAncestors(t.Context(), nodeID, requestID, containerID)
 			},
@@ -1232,16 +1148,6 @@ func TestSender_Single_Request(t *testing.T) {
 					containerID,
 				).Return(nil, nil)
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, sentTo set.Set[ids.NodeID]) {
-				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
-					common.SendConfig{
-						NodeIDs: set.Of(destinationNodeID),
-					},
-					ctx.SubnetID,
-					gomock.Any(),
-				).Return(sentTo)
-			},
 			sendF: func(_ *require.Assertions, sender common.Sender, nodeID ids.NodeID) {
 				sender.SendGet(t.Context(), nodeID, requestID, containerID)
 			},
@@ -1255,7 +1161,7 @@ func TestSender_Single_Request(t *testing.T) {
 
 			var (
 				msgCreator          = messagemock.NewOutboundMsgBuilder(ctrl)
-				externalSender      = sendermock.NewExternalSender(ctrl)
+				externalSender      = &sendertest.External{TB: t, CantSend: true}
 				bl                  = &testBenchlist{Manager: benchlist.NewNoBenchlist()}
 				timeoutManager      = newTimeoutManager(t, bl, deadline)
 				testInternalHandler = &testInternalHandler{}
@@ -1303,9 +1209,14 @@ func TestSender_Single_Request(t *testing.T) {
 
 				// Make sure we're expecting the correct outbound message.
 				tt.setMsgCreatorExpect(msgCreator)
-
+				numSent := 0
 				// Make sure we're sending the message to the benched node
-				tt.setExternalSenderExpect(externalSender, set.Set[ids.NodeID]{})
+				externalSender.SendF = func(_ *message.OutboundMessage, config common.SendConfig, subnetID ids.ID, _ subnets.Allower) set.Set[ids.NodeID] {
+					numSent++
+					require.Equal(common.SendConfig{NodeIDs: set.Of(destinationNodeID)}, config)
+					require.Equal(ctx.SubnetID, subnetID)
+					return set.Set[ids.NodeID]{}
+				}
 
 				tt.sendF(require, sender, destinationNodeID)
 
@@ -1314,6 +1225,7 @@ func TestSender_Single_Request(t *testing.T) {
 				require.Equal(tt.expectedResponseOp, req.op)
 				require.Equal(tt.failedMsgF(destinationNodeID).Op, req.failedMsg.Op)
 				require.Equal(tt.expectedEngineType, req.engineType)
+				require.Equal(1, numSent)
 
 				tt.assertMsg(require, testInternalHandler.popInternalMessage(t))
 			}
@@ -1325,8 +1237,14 @@ func TestSender_Single_Request(t *testing.T) {
 				// Make sure we're making the correct outbound message.
 				tt.setMsgCreatorExpect(msgCreator)
 
+				numSent := 0
 				// Make sure we're sending the message
-				tt.setExternalSenderExpect(externalSender, set.Set[ids.NodeID]{})
+				externalSender.SendF = func(_ *message.OutboundMessage, config common.SendConfig, subnetID ids.ID, _ subnets.Allower) set.Set[ids.NodeID] {
+					numSent++
+					require.Equal(common.SendConfig{NodeIDs: set.Of(destinationNodeID)}, config)
+					require.Equal(ctx.SubnetID, subnetID)
+					return set.Set[ids.NodeID]{}
+				}
 
 				tt.sendF(require, sender, destinationNodeID)
 
@@ -1335,6 +1253,7 @@ func TestSender_Single_Request(t *testing.T) {
 				require.Equal(tt.expectedResponseOp, req.op)
 				require.Equal(tt.failedMsgF(destinationNodeID).Op, req.failedMsg.Op)
 				require.Equal(tt.expectedEngineType, req.engineType)
+				require.Equal(1, numSent)
 
 				tt.assertMsg(require, testInternalHandler.popInternalMessage(t))
 			}

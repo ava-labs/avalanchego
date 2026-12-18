@@ -49,7 +49,7 @@ go_test(
         "//ids",
         "//proto/pb/platformvm",
         "//snow/engine/common",
-        "//snow/engine/common/commonmock",
+        "//snow/engine/enginetest",
         "//snow/snowtest",
         "//utils",
         "//utils/constants",
@@ -74,6 +74,5 @@ go_test(
         "@org_golang_google_protobuf//proto",
         "@org_golang_x_exp//rand",
         "@org_uber_go_goleak//:goleak",
-        "@org_uber_go_mock//gomock",
     ],
 )
