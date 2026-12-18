@@ -88,9 +88,13 @@ go_test(
     embed = [":node"],
     deps = [
         "//config",
+        "//config/node",
         "//ids",
         "//message",
         "//snow/validators",
+        "//staking",
+        "//upgrade",
+        "//upgrade/upgradetest",
         "//utils/constants",
         "//utils/logging",
         "//version",

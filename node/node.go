@@ -135,6 +135,13 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("invalid staking certificate: %w", err)
 	}
+	// Peers reject certificates that are not allowed before Igloo, so such a
+	// node could not participate in the network.
+	if !config.UpgradeConfig.IsIglooActivated(time.Now()) {
+		if err := staking.ValidatePreIglooCertificate(stakingCert); err != nil {
+			return nil, fmt.Errorf("staking certificate is not allowed until Igloo activates at %s: %w", config.UpgradeConfig.IglooTime, err)
+		}
+	}
 
 	n := &Node{
 		Log:              logger,
