@@ -4,6 +4,7 @@
 package simplex
 
 import (
+	"slices"
 	"sync"
 
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
@@ -39,8 +40,14 @@ func (vc *ValidatorCache) GetValidatorSet(height uint64) (metadata.NodePKMapping
 		return nil, err
 	}
 
-	vc.cachedHeight = height
-	vc.cachedResult = result
+	// Sort a copy, since the result belongs to the wrapped PlatformChain.
+	sorted := result.Clone()
+	slices.SortFunc(sorted, func(a, b metadata.NodePKMapping) int {
+		return a.NodeID.Compare(b.NodeID)
+	})
 
-	return result.Clone(), nil
+	vc.cachedHeight = height
+	vc.cachedResult = sorted
+
+	return sorted.Clone(), nil
 }
