@@ -6,6 +6,7 @@ package peer_test
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
@@ -20,115 +21,167 @@ import (
 )
 
 func TestValidateCertificate(t *testing.T) {
-	for _, testCase := range []struct {
-		description string
-		input       func(t *testing.T) tls.ConnectionState
-		expectedErr error
+	rsa2048, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	rsa3072, err := rsa.GenerateKey(rand.Reader, 3072)
+	require.NoError(t, err)
+	rsa4096, err := rsa.GenerateKey(rand.Reader, 4096)
+	require.NoError(t, err)
+
+	p256, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	require.NoError(t, err)
+
+	ed25519PK, ed25519SK, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	mldsa44, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	mldsa65, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(t, err)
+	mldsa87, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	require.NoError(t, err)
+
+	tests := []struct {
+		name  string
+		state tls.ConnectionState
+		want  error
 	}{
 		{
-			description: "Valid TLS cert",
-			input: func(t *testing.T) tls.ConnectionState {
-				key, err := rsa.GenerateKey(rand.Reader, 2048)
-				require.NoError(t, err)
-				x509Cert := makeCert(t, key, &key.PublicKey)
-				return tls.ConnectionState{PeerCertificates: []*x509.Certificate{x509Cert}}
+			name: "rsa2048",
+			state: tls.ConnectionState{
+				PeerCertificates: []*x509.Certificate{
+					makeCert(t, rsa2048, &rsa2048.PublicKey),
+				},
 			},
 		},
 		{
-			description: "No TLS certs given",
-			input: func(*testing.T) tls.ConnectionState {
-				return tls.ConnectionState{}
+			name: "rsa3072",
+			state: tls.ConnectionState{
+				PeerCertificates: []*x509.Certificate{
+					makeCert(t, rsa3072, &rsa3072.PublicKey),
+				},
 			},
-			expectedErr: peer.ErrNoCertsSent,
+			want: staking.ErrUnsupportedRSAModulusBitLen,
 		},
 		{
-			description: "Empty certificate given by peer",
-			input: func(*testing.T) tls.ConnectionState {
-				return tls.ConnectionState{PeerCertificates: []*x509.Certificate{nil}}
-			},
-			expectedErr: peer.ErrEmptyCert,
-		},
-		{
-			description: "nil RSA key",
-			input: func(t *testing.T) tls.ConnectionState {
-				key, err := rsa.GenerateKey(rand.Reader, 2048)
-				require.NoError(t, err)
-
-				x509CertWithNilPK := makeCert(t, key, &key.PublicKey)
-				x509CertWithNilPK.PublicKey = (*rsa.PublicKey)(nil)
-				return tls.ConnectionState{PeerCertificates: []*x509.Certificate{x509CertWithNilPK}}
-			},
-			expectedErr: staking.ErrInvalidRSAPublicKey,
-		},
-		{
-			description: "No public key in the cert given",
-			input: func(t *testing.T) tls.ConnectionState {
-				key, err := rsa.GenerateKey(rand.Reader, 2048)
-				require.NoError(t, err)
-
-				x509CertWithNoPK := makeCert(t, key, &key.PublicKey)
-				x509CertWithNoPK.PublicKey = nil
-				return tls.ConnectionState{PeerCertificates: []*x509.Certificate{x509CertWithNoPK}}
-			},
-			expectedErr: peer.ErrUnsupportedKeyType,
-		},
-		{
-			description: "EC cert",
-			input: func(t *testing.T) tls.ConnectionState {
-				ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-				require.NoError(t, err)
-
-				ecCert := makeCert(t, ecKey, &ecKey.PublicKey)
-
-				require.NoError(t, err)
-				return tls.ConnectionState{PeerCertificates: []*x509.Certificate{ecCert}}
+			name: "rsa4096",
+			state: tls.ConnectionState{
+				PeerCertificates: []*x509.Certificate{
+					makeCert(t, rsa4096, &rsa4096.PublicKey),
+				},
 			},
 		},
 		{
-			description: "EC cert with empty key",
-			expectedErr: peer.ErrEmptyPublicKey,
-			input: func(t *testing.T) tls.ConnectionState {
-				ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-				require.NoError(t, err)
-
-				ecCert := makeCert(t, ecKey, &ecKey.PublicKey)
-				ecCert.PublicKey = (*ecdsa.PublicKey)(nil)
-
-				return tls.ConnectionState{PeerCertificates: []*x509.Certificate{ecCert}}
+			name: "p256",
+			state: tls.ConnectionState{
+				PeerCertificates: []*x509.Certificate{
+					makeCert(t, p256, &p256.PublicKey),
+				},
 			},
 		},
 		{
-			description: "EC cert with P384 curve",
-			expectedErr: peer.ErrCurveMismatch,
-			input: func(t *testing.T) tls.ConnectionState {
-				ecKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-				require.NoError(t, err)
-
-				ecCert := makeCert(t, ecKey, &ecKey.PublicKey)
-
-				return tls.ConnectionState{PeerCertificates: []*x509.Certificate{ecCert}}
+			name: "p384",
+			state: tls.ConnectionState{
+				PeerCertificates: []*x509.Certificate{
+					makeCert(t, p384, &p384.PublicKey),
+				},
+			},
+			want: peer.ErrCurveMismatch,
+		},
+		{
+			name: "ed25519",
+			state: tls.ConnectionState{
+				PeerCertificates: []*x509.Certificate{
+					makeCert(t, ed25519SK, ed25519PK),
+				},
+			},
+			want: peer.ErrUnsupportedKeyType,
+		},
+		{
+			name: "mldsa44",
+			state: tls.ConnectionState{
+				PeerCertificates: []*x509.Certificate{
+					makeCert(t, mldsa44, mldsa44.PublicKey()),
+				},
 			},
 		},
 		{
-			description: "EC cert with ed25519 key not supported",
-			expectedErr: peer.ErrUnsupportedKeyType,
-			input: func(t *testing.T) tls.ConnectionState {
-				pub, priv, err := ed25519.GenerateKey(rand.Reader)
-				require.NoError(t, err)
-
-				basicCert := basicCert()
-				certBytes, err := x509.CreateCertificate(rand.Reader, basicCert, basicCert, pub, priv)
-				require.NoError(t, err)
-
-				ecCert, err := x509.ParseCertificate(certBytes)
-				require.NoError(t, err)
-
-				return tls.ConnectionState{PeerCertificates: []*x509.Certificate{ecCert}}
+			name: "mldsa65",
+			state: tls.ConnectionState{
+				PeerCertificates: []*x509.Certificate{
+					makeCert(t, mldsa65, mldsa65.PublicKey()),
+				},
 			},
 		},
-	} {
-		t.Run(testCase.description, func(t *testing.T) {
-			require.Equal(t, testCase.expectedErr, peer.ValidateCertificate(testCase.input(t)))
+		{
+			name: "mldsa87",
+			state: tls.ConnectionState{
+				PeerCertificates: []*x509.Certificate{
+					makeCert(t, mldsa87, mldsa87.PublicKey()),
+				},
+			},
+		},
+		{
+			name:  "no_certs",
+			state: tls.ConnectionState{},
+			want:  peer.ErrNoCertsSent,
+		},
+		{
+			name: "nil_cert",
+			state: tls.ConnectionState{
+				PeerCertificates: []*x509.Certificate{nil},
+			},
+			want: peer.ErrEmptyCert,
+		},
+		{
+			name: "nil_public_key",
+			state: func() tls.ConnectionState {
+				cert := makeCert(t, rsa2048, &rsa2048.PublicKey)
+				cert.PublicKey = nil
+				return tls.ConnectionState{
+					PeerCertificates: []*x509.Certificate{cert},
+				}
+			}(),
+			want: peer.ErrUnsupportedKeyType,
+		},
+		{
+			name: "typed_nil_public_key_rsa",
+			state: func() tls.ConnectionState {
+				cert := makeCert(t, rsa2048, &rsa2048.PublicKey)
+				cert.PublicKey = (*rsa.PublicKey)(nil)
+				return tls.ConnectionState{
+					PeerCertificates: []*x509.Certificate{cert},
+				}
+			}(),
+			want: staking.ErrInvalidRSAPublicKey,
+		},
+		{
+			name: "typed_nil_public_key_ecdsa",
+			state: func() tls.ConnectionState {
+				cert := makeCert(t, p256, &p256.PublicKey)
+				cert.PublicKey = (*ecdsa.PublicKey)(nil)
+				return tls.ConnectionState{
+					PeerCertificates: []*x509.Certificate{cert},
+				}
+			}(),
+			want: peer.ErrEmptyPublicKey,
+		},
+		{
+			name: "typed_nil_public_key_mldsa",
+			state: func() tls.ConnectionState {
+				cert := makeCert(t, mldsa44, mldsa44.PublicKey())
+				cert.PublicKey = (*mldsa.PublicKey)(nil)
+				return tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
+			}(),
+			want: peer.ErrEmptyPublicKey,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := peer.ValidateCertificate(test.state)
+			require.ErrorIs(t, err, test.want)
 		})
 	}
 }

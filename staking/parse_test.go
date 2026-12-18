@@ -4,10 +4,14 @@
 package staking
 
 import (
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
+	"encoding/asn1"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -17,9 +21,62 @@ import (
 //go:embed large_rsa_key.cert
 var largeRSAKeyCert []byte
 
+// newMLDSACertificate returns a DER encoded staking certificate self-signed by
+// sk.
+func newMLDSACertificate(t *testing.T, sk *mldsa.PrivateKey) []byte {
+	t.Helper()
+
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(0),
+		NotBefore:             time.Date(2000, time.January, 0, 0, 0, 0, 0, time.UTC),
+		NotAfter:              time.Now().AddDate(100, 0, 0),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+	}
+	certBytes, err := x509.CreateCertificate(rand.Reader, template, template, sk.PublicKey(), sk)
+	require.NoError(t, err)
+	return certBytes
+}
+
 func TestParseCheckLargeCert(t *testing.T) {
 	_, err := ParseCertificate(largeRSAKeyCert)
+	require.ErrorIs(t, err, ErrUnsupportedRSAModulusBitLen)
+}
+
+func TestParseCertificateTooLarge(t *testing.T) {
+	_, err := ParseCertificate(make([]byte, MaxCertificateLen+1))
 	require.ErrorIs(t, err, ErrCertificateTooLarge)
+}
+
+func TestParseCertificateMLDSA(t *testing.T) {
+	for _, params := range mldsaParameters {
+		t.Run(params.String(), func(t *testing.T) {
+			sk, err := mldsa.GenerateKey(params)
+			require.NoError(t, err)
+
+			certBytes := newMLDSACertificate(t, sk)
+			cert, err := ParseCertificate(certBytes)
+			require.NoError(t, err)
+			require.Equal(t, certBytes, cert.Raw)
+			require.True(t, sk.PublicKey().Equal(cert.PublicKey))
+		})
+	}
+}
+
+// The public key encoding MUST match the parameters named by the OID.
+func TestParsePublicKeyMLDSAParametersMismatch(t *testing.T) {
+	sk, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(t, err)
+
+	pkBytes := sk.PublicKey().Bytes()
+	_, err = parsePublicKey(
+		oidPublicKeyMLDSA44,
+		asn1.BitString{
+			Bytes:     pkBytes,
+			BitLength: 8 * len(pkBytes),
+		},
+	)
+	require.ErrorIs(t, err, ErrInvalidMLDSAPublicKey)
 }
 
 func BenchmarkParse(b *testing.B) {

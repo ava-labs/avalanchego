@@ -5,7 +5,14 @@ package block
 
 import (
 	"crypto"
+	"crypto/ed25519"
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
+	"math/big"
 	"testing"
 	"time"
 
@@ -14,6 +21,8 @@ import (
 	"github.com/ava-labs/avalanchego/codec"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/staking"
+	"github.com/ava-labs/avalanchego/upgrade"
+	"github.com/ava-labs/avalanchego/upgrade/upgradetest"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
 )
 
@@ -87,7 +96,7 @@ func TestParseBlocks(t *testing.T) {
 		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			results := ParseBlocks(testCase.input, chainID)
+			results := ParseBlocks(testCase.input, chainID, upgradetest.GetConfig(upgrade.Latest))
 			for i := range testCase.output {
 				if testCase.output[i].Block == nil {
 					require.Nil(t, results[i].Block)
@@ -225,7 +234,7 @@ func TestParse(t *testing.T) {
 			require.NoError(err)
 			equal(require, test.block, parsedBlockWithoutVerification)
 
-			parsedBlock, err := Parse(blockBytes, test.chainID)
+			parsedBlock, err := Parse(blockBytes, test.chainID, upgradetest.GetConfig(upgrade.Latest))
 			require.ErrorIs(err, test.expectedErr)
 			if test.expectedErr == nil {
 				equal(require, test.block, parsedBlock)
@@ -264,8 +273,152 @@ func TestParseBytes(t *testing.T) {
 			bytes, err := hex.DecodeString(test.hex)
 			require.NoError(err)
 
-			_, err = Parse(bytes, chainID)
+			_, err = Parse(bytes, chainID, upgradetest.GetConfig(upgrade.Latest))
 			require.ErrorIs(err, test.expectedErr)
+		})
+	}
+}
+
+// newPaddedCertificate returns a staking certificate for pub whose encoding is
+// exactly size bytes.
+func newPaddedCertificate(t *testing.T, pub crypto.PublicKey, size int) *staking.Certificate {
+	t.Helper()
+
+	// Ed25519 signatures have a fixed length, so the encoding grows exactly
+	// with the padding.
+	_, issuer, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	paddingLen := size / 2
+	certBytes := createPaddedCertificate(t, pub, issuer, paddingLen)
+	paddingLen += size - len(certBytes)
+	certBytes = createPaddedCertificate(t, pub, issuer, paddingLen)
+	require.Len(t, certBytes, size)
+
+	cert, err := staking.ParseCertificate(certBytes)
+	require.NoError(t, err)
+	return cert
+}
+
+// createPaddedCertificate returns a DER encoded certificate for pub, signed by
+// issuer, with an extension of paddingLen zero bytes.
+func createPaddedCertificate(
+	t *testing.T,
+	pub crypto.PublicKey,
+	issuer crypto.Signer,
+	paddingLen int,
+) []byte {
+	t.Helper()
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		ExtraExtensions: []pkix.Extension{
+			{
+				Id:    asn1.ObjectIdentifier{1, 2, 3},
+				Value: make([]byte, paddingLen),
+			},
+		},
+	}
+	certBytes, err := x509.CreateCertificate(rand.Reader, template, template, pub, issuer)
+	require.NoError(t, err)
+	return certBytes
+}
+
+// Before Igloo, a block's certificate MUST be at most 2 KiB and MUST NOT have
+// an ML-DSA key.
+func TestParseIglooCertificates(t *testing.T) {
+	var (
+		timestamp = upgrade.InitiallyActiveTime
+		chainID   = ids.ID{4}
+		preIgloo  = upgradetest.GetConfig(upgrade.Helicon)
+		igloo     = upgradetest.GetConfig(upgrade.Igloo)
+	)
+
+	ecdsaCert, err := staking.NewTLSCert()
+	require.NoError(t, err)
+	ecdsaKey := ecdsaCert.PrivateKey.(crypto.Signer)
+
+	maxLenBlock, err := Build(
+		ids.ID{1},
+		timestamp,
+		2,
+		Epoch{},
+		newPaddedCertificate(t, ecdsaKey.Public(), staking.MaxPreIglooCertificateLen),
+		[]byte{3},
+		chainID,
+		ecdsaKey,
+	)
+	require.NoError(t, err)
+
+	tooLargeBlock, err := Build(
+		ids.ID{1},
+		timestamp,
+		2,
+		Epoch{},
+		newPaddedCertificate(t, ecdsaKey.Public(), staking.MaxPreIglooCertificateLen+1),
+		[]byte{3},
+		chainID,
+		ecdsaKey,
+	)
+	require.NoError(t, err)
+
+	// The certificate fits the pre-Igloo size limit, so only the key type can
+	// reject it.
+	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	mldsaBlock, err := Build(
+		ids.ID{1},
+		timestamp,
+		2,
+		Epoch{},
+		newPaddedCertificate(t, mldsaKey.PublicKey(), staking.MaxPreIglooCertificateLen),
+		[]byte{3},
+		chainID,
+		mldsaKey,
+	)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name        string
+		blockBytes  []byte
+		upgrades    upgrade.Config
+		expectedErr error
+	}{
+		{
+			name:        "max length certificate before Igloo",
+			blockBytes:  maxLenBlock.Bytes(),
+			upgrades:    preIgloo,
+			expectedErr: nil,
+		},
+		{
+			name:        "too large certificate before Igloo",
+			blockBytes:  tooLargeBlock.Bytes(),
+			upgrades:    preIgloo,
+			expectedErr: staking.ErrPreIglooCertificateTooLarge,
+		},
+		{
+			name:        "too large certificate after Igloo",
+			blockBytes:  tooLargeBlock.Bytes(),
+			upgrades:    igloo,
+			expectedErr: nil,
+		},
+		{
+			name:        "ML-DSA certificate before Igloo",
+			blockBytes:  mldsaBlock.Bytes(),
+			upgrades:    preIgloo,
+			expectedErr: staking.ErrMLDSANotActivated,
+		},
+		{
+			name:        "ML-DSA certificate after Igloo",
+			blockBytes:  mldsaBlock.Bytes(),
+			upgrades:    igloo,
+			expectedErr: nil,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := Parse(test.blockBytes, chainID, test.upgrades)
+			require.ErrorIs(t, err, test.expectedErr)
 		})
 	}
 }
