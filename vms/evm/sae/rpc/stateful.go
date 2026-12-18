@@ -287,18 +287,10 @@ func (b *blockChainAPI) Call(ctx context.Context, args ethapi.TransactionArgs, b
 	return api.Call(ctx, args, blockNrOrHash, overrides, blockOverrides)
 }
 
-// EstimateGas overrides [ethapi.BlockChainAPI.EstimateGas] to return an
-// [ethapi.RevertError] for every revert, including one without revert data. It
-// returns at least the gas limit that the mempool requires for a transaction of
-// this size, which can exceed the gas used by execution.
+// EstimateGas returns at least the gas limit that the mempool requires for a
+// transaction of this size, which can exceed the gas used by execution.
 func (b *blockChainAPI) EstimateGas(ctx context.Context, args ethapi.TransactionArgs, blockNrOrHash *rpc.BlockNumberOrHash, overrides *ethapi.StateOverride) (hexutil.Uint64, error) {
 	used, err := b.BlockChainAPI.EstimateGas(ctx, args, blockNrOrHash, overrides)
-	// A revert with data is already an [ethapi.RevertError], which carries the
-	// data, so only a revert without data is converted.
-	var withData *ethapi.RevertError
-	if errors.Is(err, vm.ErrExecutionReverted) && !errors.As(err, &withData) {
-		return 0, ethapi.NewRevertError(nil)
-	}
 	if err != nil {
 		return 0, err
 	}
