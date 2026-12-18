@@ -6,10 +6,9 @@ go_library(
     importpath = "github.com/ava-labs/avalanchego/indexer/examples/x-chain-blocks",
     visibility = ["//visibility:private"],
     deps = [
+        "//api/info",
         "//ids",
         "//indexer",
-        "//upgrade",
-        "//utils/constants",
         "//vms/proposervm/block",
         "//wallet/chain/x/builder",
         "//wallet/subnet/primary",
