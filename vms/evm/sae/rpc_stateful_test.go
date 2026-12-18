@@ -986,6 +986,66 @@ func TestStatefulRPCsLatestOnly(t *testing.T) {
 	})
 }
 
+// TestRevertError tests that eth_call and eth_estimateGas report a revert with
+// the revert error code and the revert data, even if there is no revert data.
+func TestRevertError(t *testing.T) {
+	echoReverter := common.Address{'e', 'c', 'h', 'o'}
+	ctx, sut := newSUT(t, 1, options.Func[sutConfig](func(c *sutConfig) {
+		c.genesis.Alloc[echoReverter] = types.Account{
+			// Reverts with its calldata as the revert data.
+			Code: saetest.Ops(
+				vm.CALLDATASIZE, vm.PUSH0, vm.PUSH0, vm.CALLDATACOPY, // https://www.evm.codes/#37
+				vm.CALLDATASIZE, vm.PUSH0, vm.REVERT,
+			),
+			Balance: new(big.Int),
+		}
+	}))
+
+	// revertErrCode is the JSON-RPC error code for execution reverts, matching the
+	// value returned by [ethapi.RevertError.ErrorCode].
+	const revertErrCode = 3
+
+	type revertError interface {
+		rpc.Error
+		rpc.DataError
+	}
+
+	tests := []struct {
+		name     string
+		calldata hexutil.Bytes
+		wantData string
+	}{
+		{
+			name:     "without_data",
+			calldata: nil,
+			wantData: "0x",
+		},
+		{
+			name:     "with_data",
+			calldata: hexutil.Bytes{42},
+			wantData: "0x2a",
+		},
+	}
+
+	for _, method := range []string{"eth_call", "eth_estimateGas"} {
+		for _, tt := range tests {
+			t.Run(method+"/"+tt.name, func(t *testing.T) {
+				args := ethapi.TransactionArgs{
+					To:   &echoReverter,
+					Data: &tt.calldata,
+				}
+				err := sut.CallContext(ctx, new(json.RawMessage), method, args)
+
+				var got revertError
+				require.ErrorAsf(t, err, &got, "%T.CallContext(%q)", sut, method)
+				require.Equalf(t, revertErrCode, got.ErrorCode(), "%s error code", method)
+				require.Equalf(t, vm.ErrExecutionReverted.Error(), got.Error(), "%s error message", method)
+				require.Equalf(t, tt.wantData, got.ErrorData(), "%s error data", method)
+			})
+		}
+	}
+}
+
 // TestSizeMinimumGas tests that gas limits recommended by RPCs satisfy the
 // mempool's size-based minimum, even when execution uses less gas.
 func TestSizeMinimumGas(t *testing.T) {

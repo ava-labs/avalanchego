@@ -25,6 +25,9 @@ base fee and no post-execution state root. RPCs that need state (`eth_call`,
 headers carrying the executed base fee and post-execution root, mimicking a
 synchronous chain.
 
+`eth_call` and `eth_estimateGas` report every revert with error code `3` and the
+revert data in `data`, which is `0x` if the contract reverted without data.
+
 `tracerAPI` serves the tracing endpoints of the `debug` namespace. It routes
 each endpoint to a `tracers.API` built on the layer that supplies the state that
 endpoint expects.
