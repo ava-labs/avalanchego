@@ -29,6 +29,7 @@ import (
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/networking/router"
 	"github.com/ava-labs/avalanchego/snow/networking/sender"
+	"github.com/ava-labs/avalanchego/staking"
 	"github.com/ava-labs/avalanchego/subnets"
 	"github.com/ava-labs/avalanchego/utils/bloom"
 	"github.com/ava-labs/avalanchego/utils/constants"
@@ -696,6 +697,21 @@ func (n *network) ManuallyTrack(nodeID ids.NodeID, ip netip.AddrPort) {
 }
 
 func (n *network) track(ip *ips.ClaimedIPPort, trackAllSubnets bool) error {
+	// Nodes without Igloo support disconnect from peers that gossip some
+	// certificates, so this node MUST NOT learn of, and therefore gossip, them
+	// before Igloo. Skipping, rather than erroring, keeps peers whose clocks
+	// already passed Igloo connected.
+	if err := n.validateCertificate(ip.Cert); err != nil {
+		n.peerConfig.Log.Verbo("certificate not allowed before Igloo",
+			zap.Stringer("nodeID", ip.NodeID),
+			zap.Stringer("peerIP", ip.AddrPort),
+			zap.Int("certLen", len(ip.Cert.Raw)),
+			zap.Time("iglooTime", n.config.UpgradeConfig.IglooTime),
+			zap.Error(err),
+		)
+		return nil
+	}
+
 	// To avoid signature verification when the IP isn't needed, we
 	// optimistically filter out IPs. This can result in us not tracking an IP
 	// that we otherwise would have. This case can only happen if the node
@@ -1012,6 +1028,15 @@ func (n *network) dial(nodeID ids.NodeID, ip *trackedIP) {
 	}()
 }
 
+// validateCertificate returns an error if cert is not allowed at the current
+// time.
+func (n *network) validateCertificate(cert *staking.Certificate) error {
+	if n.config.UpgradeConfig.IsIglooActivated(n.peerConfig.Clock.Time()) {
+		return nil
+	}
+	return staking.ValidatePreIglooCertificate(cert)
+}
+
 // upgrade the provided connection, which may be an inbound connection or an
 // outbound connection, with the provided [upgrader].
 //
@@ -1034,6 +1059,20 @@ func (n *network) upgrade(conn net.Conn, upgrader peer.Upgrader, isIngress bool)
 	if err != nil {
 		_ = conn.Close()
 		n.peerConfig.Log.Verbo("failed to upgrade connection",
+			zap.Error(err),
+		)
+		return err
+	}
+
+	if err := n.validateCertificate(cert); err != nil {
+		_ = tlsConn.Close()
+		n.metrics.tlsConnRejected.Inc()
+		n.peerConfig.Log.Verbo("certificate not allowed before Igloo",
+			zap.Bool("isIngress", isIngress),
+			zap.Stringer("nodeID", nodeID),
+			zap.Stringer("peerIP", tlsConn.RemoteAddr()),
+			zap.Int("certLen", len(cert.Raw)),
+			zap.Time("iglooTime", n.config.UpgradeConfig.IglooTime),
 			zap.Error(err),
 		)
 		return err

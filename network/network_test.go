@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"math/big"
+	"net"
 	"net/netip"
 	"sync"
 	"testing"
@@ -33,6 +34,7 @@ import (
 	"github.com/ava-labs/avalanchego/staking"
 	"github.com/ava-labs/avalanchego/subnets"
 	"github.com/ava-labs/avalanchego/upgrade"
+	"github.com/ava-labs/avalanchego/upgrade/upgradetest"
 	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/bloom"
 	"github.com/ava-labs/avalanchego/utils/constants"
@@ -374,11 +376,14 @@ func TestNewNetwork(t *testing.T) {
 	require.NoError(eg.Wait())
 }
 
-// Nodes with ML-DSA-87 staking keys, which have the largest supported
-// certificates, MUST become fully connected. Nodes other than the first only
-// learn of each other through peer-list gossip.
+// After Igloo, nodes with ML-DSA-87 staking keys, which have the largest
+// supported certificates, MUST become fully connected. Nodes other than the
+// first only learn of each other through peer-list gossip.
 func TestNewNetworkMLDSA(t *testing.T) {
 	require := require.New(t)
+
+	config := defaultConfig
+	config.UpgradeConfig = upgradetest.GetConfig(upgrade.Igloo)
 	_, networks, eg := newFullyConnectedTestNetworkWithTLSCerts(
 		t,
 		[]router.InboundHandler{nil, nil, nil},
@@ -387,7 +392,7 @@ func TestNewNetworkMLDSA(t *testing.T) {
 			newMLDSATLSCert(t, mldsa.MLDSA87()),
 			newMLDSATLSCert(t, mldsa.MLDSA87()),
 		},
-		defaultConfig,
+		config,
 	)
 	for _, net := range networks {
 		net.StartClose()
@@ -650,6 +655,101 @@ func TestTrackVerifiesSignatures(t *testing.T) {
 
 	network.peersLock.RLock()
 	require.Empty(network.trackedIPs)
+	network.peersLock.RUnlock()
+
+	for _, net := range networks {
+		net.StartClose()
+	}
+	require.NoError(eg.Wait())
+}
+
+// certUpgrader is an [peer.Upgrader] that completes every upgrade as the
+// holder of cert.
+type certUpgrader struct {
+	cert *staking.Certificate
+}
+
+func (u certUpgrader) Upgrade(conn net.Conn) (ids.NodeID, net.Conn, *staking.Certificate, error) {
+	return ids.NodeIDFromCert(u.cert), conn, u.cert, nil
+}
+
+// Before Igloo, connections from peers with ML-DSA certificates MUST be
+// rejected.
+func TestUpgradeRejectsPreIglooCertificates(t *testing.T) {
+	require := require.New(t)
+
+	config := defaultConfig
+	config.UpgradeConfig = upgradetest.GetConfig(upgrade.Helicon)
+	_, networks, eg := newFullyConnectedTestNetworkWithConfig(t, []router.InboundHandler{nil}, config)
+	network := networks[0]
+
+	mldsaCert, err := staking.ParseCertificate(newMLDSATLSCert(t, mldsa.MLDSA44()).Leaf.Raw)
+	require.NoError(err)
+
+	// Every ML-DSA certificate exceeds the pre-Igloo size limit.
+	conn, _ := net.Pipe()
+	err = network.upgrade(conn, certUpgrader{cert: mldsaCert}, true)
+	require.ErrorIs(err, staking.ErrPreIglooCertificateTooLarge)
+
+	for _, net := range networks {
+		net.StartClose()
+	}
+	require.NoError(eg.Wait())
+}
+
+// newClaimedIPPort returns addrPort claimed and signed by the holder of tlsCert.
+func newClaimedIPPort(t *testing.T, tlsCert *tls.Certificate, addrPort netip.AddrPort) *ips.ClaimedIPPort {
+	t.Helper()
+
+	blsKey, err := localsigner.New()
+	require.NoError(t, err)
+
+	unsignedIP := peer.UnsignedIP{
+		AddrPort:  addrPort,
+		Timestamp: 1000,
+	}
+	signedIP, err := unsignedIP.Sign(tlsCert.PrivateKey.(crypto.Signer), blsKey)
+	require.NoError(t, err)
+
+	cert, err := staking.ParseCertificate(tlsCert.Leaf.Raw)
+	require.NoError(t, err)
+
+	return ips.NewClaimedIPPort(
+		cert,
+		addrPort,
+		unsignedIP.Timestamp,
+		signedIP.TLSSignature,
+	)
+}
+
+// Before Igloo, gossiped IPs of validators with ML-DSA certificates MUST NOT be
+// tracked, and MUST NOT prevent tracking the other gossiped IPs.
+func TestTrackSkipsPreIglooCertificates(t *testing.T) {
+	require := require.New(t)
+
+	config := defaultConfig
+	config.UpgradeConfig = upgradetest.GetConfig(upgrade.Helicon)
+	_, networks, eg := newFullyConnectedTestNetworkWithConfig(t, []router.InboundHandler{nil}, config)
+	network := networks[0]
+
+	ecdsaTLSCert, err := staking.NewTLSCert()
+	require.NoError(err)
+	ecdsaIP := newClaimedIPPort(t, ecdsaTLSCert, netip.MustParseAddrPort("123.132.123.123:10000"))
+
+	mldsaIP := newClaimedIPPort(t, newMLDSATLSCert(t, mldsa.MLDSA44()), netip.MustParseAddrPort("123.132.123.124:10000"))
+
+	claimedIPs := []*ips.ClaimedIPPort{
+		mldsaIP,
+		ecdsaIP,
+	}
+	for _, ip := range claimedIPs {
+		require.NoError(network.config.Validators.AddStaker(constants.PrimaryNetworkID, ip.NodeID, nil, ids.Empty, 1))
+	}
+	require.NoError(network.Track(claimedIPs))
+
+	network.peersLock.RLock()
+	require.Contains(network.trackedIPs, ecdsaIP.NodeID)
+	require.NotContains(network.trackedIPs, mldsaIP.NodeID)
 	network.peersLock.RUnlock()
 
 	for _, net := range networks {

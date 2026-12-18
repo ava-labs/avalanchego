@@ -23,6 +23,9 @@ import (
 
 const (
 	MaxCertificateLen = 8 * units.KiB
+	// MaxPreIglooCertificateLen is the largest certificate allowed before
+	// Igloo.
+	MaxPreIglooCertificateLen = 2 * units.KiB
 
 	allowedRSASmallModulusLen     = 2048
 	allowedRSALargeModulusLen     = 4096
@@ -31,6 +34,8 @@ const (
 
 var (
 	ErrCertificateTooLarge                   = fmt.Errorf("staking: certificate length is greater than %d", MaxCertificateLen)
+	ErrPreIglooCertificateTooLarge           = fmt.Errorf("staking: certificate length is greater than %d before Igloo", MaxPreIglooCertificateLen)
+	ErrMLDSANotActivated                     = errors.New("staking: ML-DSA is not allowed before Igloo")
 	ErrMalformedCertificate                  = errors.New("staking: malformed certificate")
 	ErrMalformedTBSCertificate               = errors.New("staking: malformed tbs certificate")
 	ErrMalformedVersion                      = errors.New("staking: malformed version")
@@ -171,6 +176,19 @@ func parseMLDSAPublicKey(params mldsa.Parameters, der []byte) (crypto.PublicKey,
 		return nil, fmt.Errorf("%w: %w", ErrInvalidMLDSAPublicKey, err)
 	}
 	return pub, nil
+}
+
+// ValidatePreIglooCertificate returns an error if cert is not allowed before
+// Igloo. Nodes without Igloo support reject certificates larger than
+// [MaxPreIglooCertificateLen] and certificates with ML-DSA keys.
+func ValidatePreIglooCertificate(cert *Certificate) error {
+	if len(cert.Raw) > MaxPreIglooCertificateLen {
+		return fmt.Errorf("%w: %d", ErrPreIglooCertificateTooLarge, len(cert.Raw))
+	}
+	if _, ok := cert.PublicKey.(*mldsa.PublicKey); ok {
+		return ErrMLDSANotActivated
+	}
+	return nil
 }
 
 // ValidateRSAPublicKeyIsWellFormed validates the given RSA public key

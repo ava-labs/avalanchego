@@ -4,7 +4,6 @@
 package block
 
 import (
-	"crypto/mldsa"
 	"errors"
 	"fmt"
 	"time"
@@ -13,13 +12,8 @@ import (
 	"github.com/ava-labs/avalanchego/staking"
 	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/utils/hashing"
-	"github.com/ava-labs/avalanchego/utils/units"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
 )
-
-// maxPreIglooCertificateLen is the largest certificate allowed in a block
-// timestamped before Igloo.
-const maxPreIglooCertificateLen = 2 * units.KiB
 
 var (
 	_ SignedBlock = (*statelessBlock)(nil)
@@ -28,8 +22,6 @@ var (
 	errUnexpectedSignature = errors.New("signature provided when none was expected")
 	errInvalidCertificate  = errors.New("invalid certificate")
 	errZeroEpoch           = errors.New("epoch must be provided after granite")
-	errCertificateTooLarge = errors.New("certificate too large")
-	errMLDSANotActivated   = errors.New("ML-DSA not activated")
 )
 
 type Block interface {
@@ -123,14 +115,11 @@ func (m *statelessBlockMetadata) verify(
 		return nil
 	}
 
-	// Igloo allows larger certificates and ML-DSA keys. Nodes without Igloo
-	// support reject both, so earlier blocks MUST NOT use them.
+	// Nodes without Igloo support reject some certificates, so earlier blocks
+	// MUST NOT use them.
 	if !upgrades.IsIglooActivated(m.timestamp) {
-		if len(b.Certificate) > maxPreIglooCertificateLen {
-			return fmt.Errorf("%w: %d > %d", errCertificateTooLarge, len(b.Certificate), maxPreIglooCertificateLen)
-		}
-		if _, ok := m.cert.PublicKey.(*mldsa.PublicKey); ok {
-			return errMLDSANotActivated
+		if err := staking.ValidatePreIglooCertificate(m.cert); err != nil {
+			return err
 		}
 	}
 
