@@ -7,6 +7,7 @@ go_library(
     visibility = ["//visibility:private"],
     deps = [
         "//indexer",
+        "//upgrade",
         "//utils/constants",
         "//vms/platformvm/platform",
         "//vms/proposervm/block",

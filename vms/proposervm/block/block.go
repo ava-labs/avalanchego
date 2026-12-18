@@ -4,15 +4,22 @@
 package block
 
 import (
+	"crypto/mldsa"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/staking"
+	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/utils/hashing"
+	"github.com/ava-labs/avalanchego/utils/units"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
 )
+
+// maxPreIglooCertificateLen is the largest certificate allowed in a block
+// timestamped before Igloo.
+const maxPreIglooCertificateLen = 2 * units.KiB
 
 var (
 	_ SignedBlock = (*statelessBlock)(nil)
@@ -21,6 +28,8 @@ var (
 	errUnexpectedSignature = errors.New("signature provided when none was expected")
 	errInvalidCertificate  = errors.New("invalid certificate")
 	errZeroEpoch           = errors.New("epoch must be provided after granite")
+	errCertificateTooLarge = errors.New("certificate too large")
+	errMLDSANotActivated   = errors.New("ML-DSA not activated")
 )
 
 type Block interface {
@@ -30,7 +39,7 @@ type Block interface {
 	Bytes() []byte
 
 	initialize(bytes []byte) error
-	verify(chainID ids.ID) error
+	verify(chainID ids.ID, upgrades upgrade.Config) error
 }
 
 type SignedBlock interface {
@@ -105,12 +114,24 @@ func (m *statelessBlockMetadata) verify(
 	b *statelessUnsignedBlock,
 	sig []byte,
 	chainID ids.ID,
+	upgrades upgrade.Config,
 ) error {
 	if len(b.Certificate) == 0 {
 		if len(sig) > 0 {
 			return errUnexpectedSignature
 		}
 		return nil
+	}
+
+	// Igloo allows larger certificates and ML-DSA keys. Nodes without Igloo
+	// support reject both, so earlier blocks MUST NOT use them.
+	if !upgrades.IsIglooActivated(m.timestamp) {
+		if len(b.Certificate) > maxPreIglooCertificateLen {
+			return fmt.Errorf("%w: %d > %d", errCertificateTooLarge, len(b.Certificate), maxPreIglooCertificateLen)
+		}
+		if _, ok := m.cert.PublicKey.(*mldsa.PublicKey); ok {
+			return errMLDSANotActivated
+		}
 	}
 
 	header, err := BuildHeader(chainID, b.ParentID, m.id)
@@ -168,8 +189,8 @@ func (b *statelessBlock) initialize(bytes []byte) error {
 	return b.statelessBlockMetadata.initialize(&b.StatelessBlock, b.Signature, bytes)
 }
 
-func (b *statelessBlock) verify(chainID ids.ID) error {
-	return b.statelessBlockMetadata.verify(&b.StatelessBlock, b.Signature, chainID)
+func (b *statelessBlock) verify(chainID ids.ID, upgrades upgrade.Config) error {
+	return b.statelessBlockMetadata.verify(&b.StatelessBlock, b.Signature, chainID, upgrades)
 }
 
 func (b *statelessBlock) PChainHeight() uint64 {
@@ -200,9 +221,9 @@ func (b *statelessGraniteBlock) initialize(bytes []byte) error {
 	return b.statelessBlockMetadata.initialize(&b.StatelessGraniteBlock.StatelessBlock, b.Signature, bytes)
 }
 
-func (b *statelessGraniteBlock) verify(chainID ids.ID) error {
+func (b *statelessGraniteBlock) verify(chainID ids.ID, upgrades upgrade.Config) error {
 	if b.StatelessGraniteBlock.Epoch == (Epoch{}) {
 		return errZeroEpoch
 	}
-	return b.statelessBlockMetadata.verify(&b.StatelessGraniteBlock.StatelessBlock, b.Signature, chainID)
+	return b.statelessBlockMetadata.verify(&b.StatelessGraniteBlock.StatelessBlock, b.Signature, chainID, upgrades)
 }

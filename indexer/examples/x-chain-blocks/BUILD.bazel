@@ -8,6 +8,8 @@ go_library(
     deps = [
         "//ids",
         "//indexer",
+        "//upgrade",
+        "//utils/constants",
         "//vms/proposervm/block",
         "//wallet/chain/x/builder",
         "//wallet/subnet/primary",
