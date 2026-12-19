@@ -5,6 +5,7 @@ package cchain
 
 import (
 	"testing"
+	"time"
 
 	"github.com/arr4n/shed/testerr"
 	"github.com/ava-labs/libevm/common"
@@ -20,6 +21,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/logging/loggingtest"
 	"github.com/ava-labs/avalanchego/vms/components/gas"
 	"github.com/ava-labs/avalanchego/vms/evm/firewood"
+	"github.com/ava-labs/avalanchego/vms/evm/imp/vmconfig"
 	"github.com/ava-labs/avalanchego/vms/evm/saedb"
 )
 
@@ -57,6 +59,14 @@ func TestParseConfig(t *testing.T) {
 			name: "block_building/gas_target",
 			json: `{"gas-target":1000}`,
 			want: with(func(c *config) { c.GasTarget = new(gas.Gas(1000)) }),
+		},
+		{
+			name: "block_building/external_builder",
+			json: `{"block-builder-address":"127.0.0.1:9660","block-builder-timeout":"150ms"}`,
+			want: with(func(c *config) {
+				c.BlockBuilderAddress = "127.0.0.1:9660"
+				c.BlockBuilderTimeout = vmconfig.Duration{Duration: 150 * time.Millisecond}
+			}),
 		},
 
 		// State & trie

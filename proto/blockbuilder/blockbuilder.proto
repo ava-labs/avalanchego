@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package blockbuilder;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/ava-labs/avalanchego/proto/pb/blockbuilder";
+
+// BlockBuilder proposes the leading transactions of the blocks that a node
+// builds. The node is the client.
+//
+// ref. https://pkg.go.dev/github.com/ava-labs/avalanchego/vms/evm/sae#ExternalBuilder
+service BlockBuilder {
+  // Build is a stream that the node keeps open for as long as it is connected
+  // to the builder.
+  rpc Build(stream NodeMessage) returns (stream BuilderMessage);
+}
+
+message NodeMessage {
+  oneof message {
+    Prepare prepare = 1;
+    Request request = 2;
+  }
+}
+
+// Prepare describes the block that the node would build if it built one now.
+// It is sent whenever the node's preferred block changes, so the builder can
+// start working before the node builds.
+message Prepare {
+  Header header = 1;
+}
+
+// Request tells the builder that the node is building the block with the
+// provided header. The node waits for a final Proposal until the deadline,
+// after which it uses the latest Proposal for the header's parent, if any.
+message Request {
+  Header header = 1;
+  google.protobuf.Timestamp deadline = 2;
+}
+
+// Header holds the fields of the block being built that a builder needs.
+message Header {
+  bytes parent_hash = 1;
+  uint64 number = 2;
+  // Block time, in Unix seconds.
+  uint64 time = 3;
+  // Worst-case gas limit against which transactions are validated.
+  uint64 gas_limit = 4;
+  // Worst-case base fee against which transactions are validated, as a
+  // big-endian unsigned integer.
+  bytes base_fee = 5;
+  // Post-execution state root of the last block that the block settles.
+  bytes root = 6;
+}
+
+message BuilderMessage {
+  oneof message {
+    Proposal proposal = 1;
+  }
+}
+
+// Proposal is the builder's choice of leading transactions for a block on the
+// provided parent. A later Proposal for the same parent replaces earlier ones.
+message Proposal {
+  bytes parent_hash = 1;
+  // Binary-encoded transactions, in order.
+  repeated bytes txs = 2;
+  // Final is set when the builder won't improve on the Proposal, so the node
+  // can stop waiting for it.
+  bool final = 3;
+}

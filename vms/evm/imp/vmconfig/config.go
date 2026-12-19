@@ -29,16 +29,16 @@ import (
 	"github.com/ava-labs/avalanchego/vms/platformvm/warp"
 )
 
-// duration is a [time.Duration] that JSON-unmarshals from a duration string
+// Duration is a [time.Duration] that JSON-unmarshals from a duration string
 // parsed by [time.ParseDuration] (e.g. "10s", "2h45m"). Valid units are "ns",
 // "us", "ms", "s", "m" and "h".
-type duration struct {
+type Duration struct {
 	time.Duration
 }
 
-var _ json.Marshaler = (*duration)(nil)
+var _ json.Marshaler = (*Duration)(nil)
 
-func (d *duration) UnmarshalJSON(b []byte) error {
+func (d *Duration) UnmarshalJSON(b []byte) error {
 	var s string
 	if err := json.Unmarshal(b, &s); err != nil {
 		return err
@@ -52,7 +52,7 @@ func (d *duration) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (d duration) MarshalJSON() ([]byte, error) {
+func (d Duration) MarshalJSON() ([]byte, error) {
 	return json.Marshal(d.String())
 }
 
@@ -90,7 +90,7 @@ type Config struct {
 	BatchRequestLimit uint64 `json:"batch-request-limit"`
 	// APIMaxDuration limits how long each call to the /rpc and /ws endpoints
 	// runs. Non-positive values result in no limit. Defaults to no limit.
-	APIMaxDuration duration `json:"api-max-duration"`
+	APIMaxDuration Duration `json:"api-max-duration"`
 	// MaxBlocksPerRequest is the maximum block range (inclusive) that can be
 	// used in an eth_getLogs request.
 	MaxBlocksPerRequest          uint64 `json:"api-max-blocks-per-request"`

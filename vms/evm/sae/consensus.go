@@ -30,6 +30,9 @@ func (vm *VM) SetPreference(ctx context.Context, id ids.ID, _ *block.Context) er
 		return err
 	}
 	vm.preference.Store(b)
+	if vm.preparer != nil {
+		vm.preparer.set(b)
+	}
 	return nil
 }
 

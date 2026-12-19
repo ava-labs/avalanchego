@@ -177,7 +177,7 @@ func TestParse(t *testing.T) {
 		{
 			name: "api/api_max_duration",
 			json: `{"api-max-duration":"1m"}`,
-			want: with(func(c *testConfig) { c.APIMaxDuration = duration{time.Minute} }),
+			want: with(func(c *testConfig) { c.APIMaxDuration = Duration{time.Minute} }),
 		},
 		{
 			name:    "api/api_max_duration_number",
@@ -282,7 +282,7 @@ func TestParse(t *testing.T) {
 				AllowUnprotectedTxs:          true,
 				MaxBlocksPerRequest:          2000,
 				BatchRequestLimit:            50,
-				APIMaxDuration:               duration{30 * time.Second},
+				APIMaxDuration:               Duration{30 * time.Second},
 				ResolvePendingToLastExecuted: false,
 				StateSyncEnabled:             true,
 				WarpOffChainMessages:         []hexutil.Bytes{{0x12, 0x34}},
