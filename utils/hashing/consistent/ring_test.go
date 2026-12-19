@@ -445,3 +445,36 @@ func setupTest(t *testing.T, virtualNodes int) (Ring, *hashingmock.Hasher) {
 		Degree:       2,
 	}), hasher
 }
+
+func TestRemoveReturnsTrueWhenEarlierVirtualNodeDeleted(t *testing.T) {
+	require := require.New(t)
+	ring, hasher := setupTest(t, 2)
+
+	foo := testKey{
+		key:  "foo",
+		hash: 0,
+	}
+
+	gomock.InOrder(
+		hasher.EXPECT().Hash(getHashKey(node1.ConsistentHashKey(), 0)).Return(uint64(0)).Times(1),
+		hasher.EXPECT().Hash(getHashKey(node1.ConsistentHashKey(), 1)).Return(uint64(1)).Times(1),
+
+		hasher.EXPECT().Hash(getHashKey(node2.ConsistentHashKey(), 0)).Return(uint64(2)).Times(1),
+		hasher.EXPECT().Hash(getHashKey(node2.ConsistentHashKey(), 1)).Return(uint64(1)).Times(1),
+
+		hasher.EXPECT().Hash(getHashKey(node2.ConsistentHashKey(), 0)).Return(uint64(2)).Times(1),
+		hasher.EXPECT().Hash(getHashKey(node2.ConsistentHashKey(), 1)).Return(uint64(1)).Times(1),
+
+		hasher.EXPECT().Hash(getHashKey(node1.ConsistentHashKey(), 0)).Return(uint64(0)).Times(1),
+		hasher.EXPECT().Hash(getHashKey(node1.ConsistentHashKey(), 1)).Return(uint64(1)).Times(1),
+	)
+
+	ring.Add(node1)
+	ring.Add(node2)
+	require.True(ring.Remove(node2))
+
+	require.True(ring.Remove(node1))
+
+	_, err := ring.Get(foo)
+	require.ErrorIs(err, errEmptyRing)
+}
