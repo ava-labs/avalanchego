@@ -158,3 +158,7 @@ func (w *warpVerifier) verify(message []byte) error {
 		WarpQuorumDenominator,
 	)
 }
+
+func (*warpVerifier) SetAutoRenewedValidatorOwnerTx(*platform.SetAutoRenewedValidatorOwnerTx) error {
+	return nil
+}
