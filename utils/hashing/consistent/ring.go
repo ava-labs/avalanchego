@@ -261,7 +261,9 @@ func (h *hashRing) remove(key Hashable) bool {
 		item := ringItem{
 			hash: virtualNodeHash,
 		}
-		_, removed = h.ring.Delete(item)
+		if _, ok := h.ring.Delete(item); ok {
+			removed = true
+		}
 	}
 	return removed
 }
