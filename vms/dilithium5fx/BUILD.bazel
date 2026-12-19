@@ -1,0 +1,59 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+load("//.bazel:defs.bzl", "go_test")
+
+go_library(
+    name = "dilithium5fx",
+    srcs = [
+        "credential.go",
+        "factory.go",
+        "fx.go",
+        "input.go",
+        "output_owners.go",
+        "transfer_input.go",
+        "transfer_output.go",
+        "tx.go",
+        "vm.go",
+    ],
+    importpath = "github.com/ava-labs/avalanchego/vms/dilithium5fx",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//codec",
+        "//ids",
+        "//snow",
+        "//utils",
+        "//utils/constants",
+        "//utils/crypto/dilithium5",
+        "//utils/formatting",
+        "//utils/formatting/address",
+        "//utils/hashing",
+        "//utils/logging",
+        "//utils/math",
+        "//utils/set",
+        "//utils/timer/mockable",
+        "//vms/components/verify",
+        "//vms/fx",
+    ],
+)
+
+go_test(
+    name = "dilithium5fx_test",
+    srcs = [
+        "factory_test.go",
+        "fx_test.go",
+        "input_test.go",
+        "output_owners_test.go",
+        "transfer_input_test.go",
+        "transfer_output_test.go",
+    ],
+    embed = [":dilithium5fx"],
+    deps = [
+        "//codec",
+        "//codec/linearcodec",
+        "//ids",
+        "//utils/cb58",
+        "//utils/crypto/dilithium5",
+        "//utils/logging",
+        "//vms/components/verify",
+        "@com_github_stretchr_testify//require",
+    ],
+)

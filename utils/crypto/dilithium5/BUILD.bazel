@@ -1,0 +1,25 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+load("//.bazel:defs.bzl", "go_test")
+
+go_library(
+    name = "dilithium5",
+    srcs = ["dilithium5.go"],
+    importpath = "github.com/ava-labs/avalanchego/utils/crypto/dilithium5",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//ids",
+        "//utils/hashing",
+        "@com_github_cloudflare_circl//sign/dilithium/mode5",
+    ],
+)
+
+go_test(
+    name = "dilithium5_test",
+    srcs = ["dilithium5_benchmark_test.go"],
+    embed = [":dilithium5"],
+    deps = [
+        "//utils",
+        "//utils/hashing",
+        "@com_github_stretchr_testify//require",
+    ],
+)
