@@ -19,6 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
 
+	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/utils/unwind"
 	"github.com/ava-labs/avalanchego/vms/evm/blocks"
@@ -112,6 +113,52 @@ func (rec *recovery) lastCommittedBlock() (_ *blocks.Block, retErr error) {
 	}
 }
 
+// reexecutesSnapshot returns whether executing the accepted blocks after
+// lastCommitted reaches the state held by the persisted snapshot.
+//
+// The snapshot and the committed state advance independently. A crash, or a
+// shutdown while settlement lags far behind execution, can therefore leave the
+// snapshot at a later block. It is still correct for that block, so it only
+// needs regenerating, which may take hours, if no such block is found.
+func (rec *recovery) reexecutesSnapshot(lastCommitted *blocks.Block) bool {
+	if rec.config.DBConfig.SnapshotCacheMiB == 0 {
+		return false
+	}
+	snapshotRoot := rawdb.ReadSnapshotRoot(rec.db)
+	if snapshotRoot == (common.Hash{}) || snapshotRoot == lastCommitted.PostExecutionStateRoot() {
+		return false
+	}
+	lastAccepted := rawdb.ReadHeaderNumber(rec.db, rawdb.ReadHeadFastBlockHash(rec.db))
+	if lastAccepted == nil {
+		return false // no block after the genesis has been accepted
+	}
+
+	for height := lastCommitted.Height() + 1; height <= *lastAccepted; height++ {
+		root, err := blocks.ReadPostExecutionStateRoot(rec.xdb, height)
+		switch {
+		case errors.Is(err, database.ErrNotFound):
+			// Synchronous blocks never have results, and accepted blocks don't
+			// until they are executed.
+		case err != nil:
+			// Nothing else in recovery needs these results, as execution
+			// replaces them, so they MUST NOT stop the VM from starting.
+			rec.snowCtx.Log.Warn("reading execution results to find snapshot",
+				zap.Uint64("height", height),
+				zap.Error(err),
+			)
+			return false
+		case root == snapshotRoot:
+			rec.snowCtx.Log.Info("keeping snapshot ahead of last committed state",
+				zap.Stringer("snapshot_root", snapshotRoot),
+				zap.Uint64("snapshot_height", height),
+				zap.Uint64("last_committed_height", lastCommitted.Height()),
+			)
+			return true
+		}
+	}
+	return false
+}
+
 // recoverExecutor returns an [saexec.Executor] that is ready to execute any
 // child of the last-known accepted block, and a map of all consensus-critical
 // blocks.
@@ -144,12 +191,17 @@ func recoverExecutor(
 	}
 	lastCommittedRoot := lastCommitted.PostExecutionStateRoot()
 
+	var trackerOpts []saedb.TrackerOption
+	if rec.reexecutesSnapshot(lastCommitted) {
+		trackerOpts = append(trackerOpts, saedb.WithSnapshotAhead())
+	}
 	tracker, err := saedb.NewTracker(
 		rec.db,
 		rec.config.DBConfig,
 		lastCommittedRoot,
 		rec.snowCtx.ChainDataDir,
 		rec.snowCtx.Log,
+		trackerOpts...,
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("saedb.NewTracker(...): %w", err)
