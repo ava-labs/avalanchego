@@ -14,6 +14,8 @@
 
 ### Fixes
 
+- Fixed C-Chain state sync with Firewood failing, which makes the node exit, when every peer disconnects during the sync. The sync now waits for a peer to reconnect.
+
 ## [v1.15.4](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.4)
 
 ### APIs
