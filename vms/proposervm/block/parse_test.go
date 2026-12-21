@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/hex"
+	"io"
 	"math/big"
 	"testing"
 	"time"
@@ -443,4 +444,68 @@ func TestParseHeader(t *testing.T) {
 	require.NoError(err)
 
 	equalHeader(require, builtHeader, parsedHeader)
+}
+
+// contextSigner signs with an ML-DSA key bound to context, ignoring the
+// context requested by the caller.
+type contextSigner struct {
+	*mldsa.PrivateKey
+	context string
+}
+
+func (s contextSigner) Sign(rand io.Reader, msg []byte, _ crypto.SignerOpts) ([]byte, error) {
+	return s.PrivateKey.Sign(rand, msg, &mldsa.Options{Context: s.context})
+}
+
+// ML-DSA block signatures MUST be bound to the "avalanche/block/v1" context.
+func TestParseMLDSASignatureContext(t *testing.T) {
+	chainID := ids.ID{4}
+
+	key, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+	}
+	certBytes, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
+	require.NoError(t, err)
+	cert, err := staking.ParseCertificate(certBytes)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name        string
+		context     string
+		expectedErr error
+	}{
+		{
+			name:        "block context",
+			context:     "avalanche/block/v1",
+			expectedErr: nil,
+		},
+		{
+			name:        "IP claim context",
+			context:     "avalanche/ip-claim/v1",
+			expectedErr: staking.ErrMLDSAVerificationFailure,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			block, err := Build(
+				ids.ID{1},
+				upgrade.InitiallyActiveTime,
+				2,
+				Epoch{},
+				cert,
+				[]byte{3},
+				chainID,
+				contextSigner{
+					PrivateKey: key,
+					context:    test.context,
+				},
+			)
+			require.NoError(t, err)
+
+			_, err = Parse(block.Bytes(), chainID, upgradetest.GetConfig(upgrade.Igloo))
+			require.ErrorIs(t, err, test.expectedErr)
+		})
+	}
 }

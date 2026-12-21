@@ -133,6 +133,7 @@ func (m *statelessBlockMetadata) verify(
 		m.cert,
 		headerBytes,
 		sig,
+		staking.BlockContext,
 	)
 }
 

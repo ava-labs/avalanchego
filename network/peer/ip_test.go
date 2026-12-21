@@ -5,6 +5,8 @@ package peer
 
 import (
 	"crypto"
+	"crypto/mldsa"
+	"io"
 	"net/netip"
 	"testing"
 	"time"
@@ -15,6 +17,17 @@ import (
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls/signer/localsigner"
 )
+
+// contextSigner signs with an ML-DSA key bound to context, ignoring the
+// context requested by the caller.
+type contextSigner struct {
+	*mldsa.PrivateKey
+	context string
+}
+
+func (s contextSigner) Sign(rand io.Reader, msg []byte, _ crypto.SignerOpts) ([]byte, error) {
+	return s.PrivateKey.Sign(rand, msg, &mldsa.Options{Context: s.context})
+}
 
 func TestSignedIpVerify(t *testing.T) {
 	tlsCert1, err := staking.NewTLSCert()
@@ -29,6 +42,12 @@ func TestSignedIpVerify(t *testing.T) {
 	require.NoError(t, err)
 	cert2, err := staking.ParseCertificate(tlsCert2.Leaf.Raw)
 	require.NoError(t, err)
+
+	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	mldsaCert := &staking.Certificate{
+		PublicKey: mldsaKey.PublicKey(),
+	}
 
 	now := time.Now()
 	addrPort := netip.AddrPortFrom(
@@ -89,6 +108,36 @@ func TestSignedIpVerify(t *testing.T) {
 			blsSigner:    blsKey1,
 			expectedCert: cert2, // note this isn't cert1
 			ip: UnsignedIP{
+				Timestamp: uint64(now.Unix()),
+			},
+			maxTimestamp: now,
+			expectedErr:  errInvalidTLSSignature,
+		},
+		{
+			name: "ML-DSA with IP claim context",
+			tlsSigner: contextSigner{
+				PrivateKey: mldsaKey,
+				context:    "avalanche/ip-claim/v1",
+			},
+			blsSigner:    blsKey1,
+			expectedCert: mldsaCert,
+			ip: UnsignedIP{
+				AddrPort:  addrPort,
+				Timestamp: uint64(now.Unix()),
+			},
+			maxTimestamp: now,
+			expectedErr:  nil,
+		},
+		{
+			name: "ML-DSA with block context",
+			tlsSigner: contextSigner{
+				PrivateKey: mldsaKey,
+				context:    "avalanche/block/v1",
+			},
+			blsSigner:    blsKey1,
+			expectedCert: mldsaCert,
+			ip: UnsignedIP{
+				AddrPort:  addrPort,
 				Timestamp: uint64(now.Unix()),
 			},
 			maxTimestamp: now,

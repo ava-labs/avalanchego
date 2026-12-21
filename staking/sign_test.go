@@ -72,9 +72,9 @@ func TestSign(t *testing.T) {
 			require.NoError(t, err)
 
 			msg := []byte("msg")
-			signature, err := Sign(test.signer, msg)
+			signature, err := Sign(test.signer, msg, IPClaimContext)
 			require.NoError(t, err)
-			require.NoError(t, CheckSignature(cert, msg, signature))
+			require.NoError(t, CheckSignature(cert, msg, signature, IPClaimContext))
 		})
 	}
 }

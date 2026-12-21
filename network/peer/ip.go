@@ -32,7 +32,7 @@ type UnsignedIP struct {
 // Sign this IP with the provided signer and return the signed IP.
 func (ip *UnsignedIP) Sign(tlsSigner crypto.Signer, blsSigner bls.Signer) (*SignedIP, error) {
 	ipBytes := ip.bytes()
-	tlsSignature, err := staking.Sign(tlsSigner, ipBytes)
+	tlsSignature, err := staking.Sign(tlsSigner, ipBytes, staking.IPClaimContext)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +85,7 @@ func (ip *SignedIP) Verify(
 		cert,
 		ip.UnsignedIP.bytes(),
 		ip.TLSSignature,
+		staking.IPClaimContext,
 	); err != nil {
 		return fmt.Errorf("%w: %w", errInvalidTLSSignature, err)
 	}

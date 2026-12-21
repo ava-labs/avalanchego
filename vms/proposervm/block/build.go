@@ -110,7 +110,7 @@ func Build(
 		return nil, err
 	}
 
-	*signature, err = staking.Sign(key, header.Bytes())
+	*signature, err = staking.Sign(key, header.Bytes(), staking.BlockContext)
 	if err != nil {
 		return nil, err
 	}

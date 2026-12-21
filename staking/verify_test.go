@@ -24,14 +24,18 @@ func TestCheckSignatureMLDSA(t *testing.T) {
 			cert, err := ParseCertificate(newMLDSACertificate(t, sk))
 			require.NoError(t, err)
 
-			signature, err := sk.Sign(rand.Reader, msg, nil)
+			signature, err := sk.Sign(rand.Reader, msg, &mldsa.Options{Context: IPClaimContext})
 			require.NoError(t, err)
-			require.NoError(t, CheckSignature(cert, msg, signature))
+			require.NoError(t, CheckSignature(cert, msg, signature, IPClaimContext))
+
+			// The signature is bound to its context.
+			err = CheckSignature(cert, msg, signature, BlockContext)
+			require.ErrorIs(t, err, ErrMLDSAVerificationFailure)
 
 			// Unlike RSA and ECDSA, ML-DSA signs msg without pre-hashing.
-			hashSignature, err := sk.Sign(rand.Reader, hashing.ComputeHash256(msg), nil)
+			hashSignature, err := sk.Sign(rand.Reader, hashing.ComputeHash256(msg), &mldsa.Options{Context: IPClaimContext})
 			require.NoError(t, err)
-			err = CheckSignature(cert, msg, hashSignature)
+			err = CheckSignature(cert, msg, hashSignature, IPClaimContext)
 			require.ErrorIs(t, err, ErrMLDSAVerificationFailure)
 		})
 	}
@@ -71,7 +75,7 @@ func BenchmarkVerify(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		err := CheckSignature(cert, msg, signature)
+		err := CheckSignature(cert, msg, signature, IPClaimContext)
 		require.NoError(b, err)
 	}
 }
