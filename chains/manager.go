@@ -1646,7 +1646,7 @@ func getLastAcceptedHeight(vm block.ChainVM) (uint64, error) {
 // syncDir flushes [dir]'s entries to persistent storage, so that directories
 // created in [dir] survive a crash.
 func syncDir(dir string) error {
-	d, err := os.Open(dir)
+	d, err := os.Open(filepath.Clean(dir))
 	if err != nil {
 		return fmt.Errorf("failed to open directory %q: %w", dir, err)
 	}
