@@ -9,6 +9,7 @@ go_library(
     deps = [
         "//ids",
         "//snow/consensus/snowman",
+        "//snow/engine/snowman/block",
         "@org_golang_x_exp//maps",
     ],
 )
@@ -19,6 +20,7 @@ go_test(
     embed = [":tree"],
     deps = [
         "//snow/consensus/snowman/snowmantest",
+        "//snow/engine/snowman/block",
         "//snow/snowtest",
         "@com_github_stretchr_testify//require",
     ],

@@ -837,54 +837,22 @@ func (vm *VM) acceptPostForkBlock(blk PostForkBlock) error {
 
 func (vm *VM) verifyAndRecordInnerBlk(ctx context.Context, blockCtx *block.Context, postFork PostForkBlock) error {
 	innerBlk := postFork.getInnerBlk()
-	postForkID := postFork.ID()
-	originalInnerBlock, previouslyVerified := vm.Tree.Get(innerBlk)
+	// Invariant: If inner block verification passes, this function must
+	//            return nil. This maintains the inner block's invariant that
+	//            successful verification will eventually result in accepted or
+	//            rejected being called.
+	originalInnerBlk, previouslyVerified, err := vm.Tree.Verify(ctx, innerBlk, blockCtx)
 	if previouslyVerified {
-		innerBlk = originalInnerBlock
 		// We must update all of the mappings from postFork -> innerBlock to
-		// now point to originalInnerBlock.
-		postFork.setInnerBlk(originalInnerBlock)
-		vm.innerBlkCache.Put(postForkID, originalInnerBlock)
-	}
-
-	var (
-		shouldVerifyWithCtx = blockCtx != nil
-		blkWithCtx          block.WithVerifyContext
-		err                 error
-	)
-	if shouldVerifyWithCtx {
-		blkWithCtx, shouldVerifyWithCtx = innerBlk.(block.WithVerifyContext)
-		if shouldVerifyWithCtx {
-			shouldVerifyWithCtx, err = blkWithCtx.ShouldVerifyWithContext(ctx)
-			if err != nil {
-				return err
-			}
-		}
-	}
-
-	// Invariant: If either [Verify] or [VerifyWithContext] returns nil, this
-	//            function must return nil. This maintains the inner block's
-	//            invariant that successful verification will eventually result
-	//            in accepted or rejected being called.
-	if shouldVerifyWithCtx {
-		// This block needs to know the P-Chain height during verification.
-		// Note that [VerifyWithContext] with context may be called multiple
-		// times with multiple contexts.
-		err = blkWithCtx.VerifyWithContext(ctx, blockCtx)
-	} else if !previouslyVerified {
-		// This isn't a [block.WithVerifyContext] so we only call [Verify] once.
-		err = innerBlk.Verify(ctx)
+		// now point to originalInnerBlk.
+		postFork.setInnerBlk(originalInnerBlk)
+		vm.innerBlkCache.Put(postFork.ID(), originalInnerBlk)
 	}
 	if err != nil {
 		return err
 	}
 
-	// Since verification passed, we should ensure the inner block tree is
-	// populated.
-	if !previouslyVerified {
-		vm.Tree.Add(innerBlk)
-	}
-	vm.verifiedBlocks[postForkID] = postFork
+	vm.verifiedBlocks[postFork.ID()] = postFork
 	return nil
 }
 

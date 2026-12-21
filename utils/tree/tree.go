@@ -10,6 +10,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
+	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 )
 
 // Tree handles the propagation of block acceptance and rejection to inner
@@ -36,6 +37,24 @@ type Tree interface {
 	// Get returns the block that was added to this tree whose parent and ID
 	// match the provided block. If non-exists, then false will be returned.
 	Get(snowman.Block) (snowman.Block, bool)
+
+	// Verify verifies the provided block and adds it to the tree.
+	//
+	// If an equivalent block was previously added to the tree, that block is
+	// verified instead of the provided one. The returned block is the block
+	// held by the tree, which callers must use in place of the provided block.
+	// It is returned even if verification fails.
+	//
+	// If [blockCtx] is non-nil and the block implements
+	// [block.WithVerifyContext] and requests it, the block is verified with
+	// [blockCtx], even if it was previously verified. Otherwise, Verify is
+	// called on the block only if it was not previously verified.
+	//
+	// The returned bool reports whether the block was previously verified.
+	//
+	// Invariant: If verification passes, the block is in the tree, so Accept
+	// or Reject will eventually be called on it.
+	Verify(ctx context.Context, blk snowman.Block, blockCtx *block.Context) (snowman.Block, bool, error)
 
 	// Accept marks the provided block as accepted and rejects every conflicting
 	// block.
@@ -70,6 +89,43 @@ func (t *tree) Get(blk snowman.Block) (snowman.Block, bool) {
 	blkID := blk.ID()
 	originalBlk, exists := children[blkID]
 	return originalBlk, exists
+}
+
+func (t *tree) Verify(ctx context.Context, blk snowman.Block, blockCtx *block.Context) (snowman.Block, bool, error) {
+	if originalBlk, exists := t.Get(blk); exists {
+		return originalBlk, true, verify(ctx, originalBlk, blockCtx, true)
+	}
+
+	if err := verify(ctx, blk, blockCtx, false); err != nil {
+		return blk, false, err
+	}
+
+	t.Add(blk)
+	return blk, false, nil
+}
+
+// verify calls [block.WithVerifyContext.VerifyWithContext] on [blk] if
+// [blockCtx] is non-nil and [blk] requests it. Otherwise, it calls
+// [snowman.Block.Verify] if [blk] was not [previouslyVerified].
+func verify(ctx context.Context, blk snowman.Block, blockCtx *block.Context, previouslyVerified bool) error {
+	if blockCtx != nil {
+		if blkWithCtx, ok := blk.(block.WithVerifyContext); ok {
+			shouldVerifyWithCtx, err := blkWithCtx.ShouldVerifyWithContext(ctx)
+			if err != nil {
+				return err
+			}
+			if shouldVerifyWithCtx {
+				// VerifyWithContext may be called multiple times with
+				// different contexts.
+				return blkWithCtx.VerifyWithContext(ctx, blockCtx)
+			}
+		}
+	}
+
+	if previouslyVerified {
+		return nil
+	}
+	return blk.Verify(ctx)
 }
 
 func (t *tree) Accept(ctx context.Context, blk snowman.Block) error {

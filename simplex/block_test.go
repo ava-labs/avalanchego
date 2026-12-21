@@ -77,17 +77,18 @@ func TestVerifyParentAccepted(t *testing.T) {
 
 	err := seq1Block.Verify(ctx, pChainHeight)
 	require.NoError(t, err)
-	require.NoError(t, seq1Block.blockTracker.indexBlock(ctx, seq1Block.Digest()))
+	require.NoError(t, seq1Block.blockTracker.indexBlock(ctx, seq1Block.Block))
 	require.Equal(t, snowtest.Accepted, seq1Block.Block.(*wrappedBlock).Decidable.Status)
 
 	// Verify the second block with the first block as its parent
 	err = seq2Block.Verify(ctx, pChainHeight)
 	require.NoError(t, err)
-	require.NoError(t, seq2Block.blockTracker.indexBlock(ctx, seq2Block.Digest()))
+	require.NoError(t, seq2Block.blockTracker.indexBlock(ctx, seq2Block.Block))
 	require.Equal(t, snowtest.Accepted, seq2Block.Block.(*wrappedBlock).Decidable.Status)
 
 	// ensure tracker cleans up the block
-	require.NotContains(t, genesis.blockTracker.simplexDigestsToBlock, ids.ID(seq1Block.Digest()))
+	_, exists := genesis.blockTracker.tree.Get(seq1Block.Block)
+	require.False(t, exists)
 }
 
 func TestVerifyBlockRejectsSiblings(t *testing.T) {
@@ -112,11 +113,14 @@ func TestVerifyBlockRejectsSiblings(t *testing.T) {
 	require.NoError(t, err)
 
 	// When the we index the second block, the first block should be rejected
-	require.NoError(t, genesis.blockTracker.indexBlock(ctx, genesisChild1.Digest()))
+	require.NoError(t, genesis.blockTracker.indexBlock(ctx, genesisChild1.Block))
 	require.Equal(t, snowtest.Rejected, genesisChild0.Block.(*wrappedBlock).Decidable.Status)
 	require.Equal(t, snowtest.Accepted, genesisChild1.Block.(*wrappedBlock).Decidable.Status)
 
-	_, exists := genesis.blockTracker.getBlockByDigest(genesis.Digest())
+	// ensure tracker cleans up both blocks
+	_, exists := genesis.blockTracker.tree.Get(genesisChild0.Block)
+	require.False(t, exists)
+	_, exists = genesis.blockTracker.tree.Get(genesisChild1.Block)
 	require.False(t, exists)
 }
 
@@ -124,8 +128,42 @@ func TestIndexBlockDigestNotFound(t *testing.T) {
 	ctx := t.Context()
 
 	genesis := newTestBlock(newBlockConfig{})
+	unverified := newTestBlock(newBlockConfig{
+		prev: genesis,
+	})
 
-	unknownDigest := ids.GenerateTestID()
-	err := genesis.blockTracker.indexBlock(ctx, unknownDigest)
+	err := genesis.blockTracker.indexBlock(ctx, unverified.Block)
 	require.ErrorIs(t, err, errDigestNotFound)
+}
+
+// TestVerifyAndIndexDuplicateBlock tests that when the same inner block is
+// parsed more than once, only the first instance is verified and accepted.
+func TestVerifyAndIndexDuplicateBlock(t *testing.T) {
+	ctx := t.Context()
+
+	genesis := newTestBlock(newBlockConfig{})
+	b := newTestBlock(newBlockConfig{
+		prev: genesis,
+	})
+	original := b.Block.(*wrappedBlock)
+
+	// A separate instance of the same inner block, as if it were parsed again.
+	innerCopy := *original.Block
+	duplicate := newBlock(&wrappedBlock{
+		Block: &innerCopy,
+		vm:    original.vm,
+	}, b.blockTracker)
+	duplicate.Block.(*wrappedBlock).VerifyV = errors.New("should not be called")
+
+	require.NoError(t, b.Verify(ctx, pChainHeight))
+	require.NoError(t, duplicate.Verify(ctx, pChainHeight))
+	require.Same(t, original, duplicate.Block)
+
+	// Indexing a different instance accepts the one that was verified.
+	require.NoError(t, b.blockTracker.indexBlock(ctx, &wrappedBlock{
+		Block: &innerCopy,
+		vm:    original.vm,
+	}))
+	require.Equal(t, snowtest.Accepted, original.Decidable.Status)
+	require.Equal(t, snowtest.Undecided, innerCopy.Decidable.Status)
 }
