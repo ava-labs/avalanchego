@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/ava-labs/avalanchego/chains"
 	"github.com/ava-labs/avalanchego/config"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/p2p"
 	"github.com/ava-labs/avalanchego/tests"
 	"github.com/ava-labs/avalanchego/tests/fixture/e2e"
 	"github.com/ava-labs/avalanchego/tests/fixture/tmpnet"
@@ -78,8 +80,7 @@ const (
 	// defaultSyncSampleInterval is how often the harness polls the bootstrap
 	// node while waiting for it to become healthy. Only the
 	// --restart-during-sync trigger depends on catching a sync in progress
-	// within one interval; the sync duration comes from the VM's own
-	// started/finished timestamp metrics and is exact regardless.
+	// within one interval.
 	defaultSyncSampleInterval = 100 * time.Millisecond
 )
 
@@ -104,32 +105,41 @@ var (
 	schemeConfig stateSchemeConfig
 )
 
-// Metrics registered by the C-Chain's state sync handlers (vms/evm/statesync and
-// database/merkle/sync, wired in vms/evm/statesync) under the statesync
-// namespace. The lifecycle gauges, recorded by the summary handler around the
-// sync it launches, are how this harness observes a sync: that one started,
-// what summary it targeted, whether it is still running, and when and how it
-// ended. The request counters prove that the validators served code and block
-// backfill requests.
+// Metrics every node already reports, through which this harness observes a
+// state sync. The C-Chain's p2p network counts the messages it handles per
+// sync protocol, and the snowman engine counts the blocks it accepts.
 const (
-	syncInProgressMetric    = "avalanche_evm_statesync_in_progress"
-	syncSummaryHeightMetric = "avalanche_evm_statesync_summary_height"
-	syncStartedMetric       = "avalanche_evm_statesync_started_timestamp"
-	syncFinishedMetric      = "avalanche_evm_statesync_finished_timestamp"
-	syncFailedMetric        = "avalanche_evm_statesync_failed"
+	p2pMsgCountMetric = "avalanche_evm_p2p_network_msg_count"
+	// A node counts requestOp for each request it serves and responseOp for
+	// each of its own requests that a peer answered.
+	requestOp  = "app_request"
+	responseOp = "app_response"
 
-	codeRequestCountMetric  = "avalanche_evm_statesync_code_request_count"
-	blockRequestCountMetric = "avalanche_evm_statesync_block_request_count"
+	engineMsgCountMetric = "avalanche_handler_messages"
+	// The first message of snowman bootstrapping, which follows state sync.
+	acceptedFrontierOp = "accepted_frontier"
+
+	lastAcceptedHeightMetric = "avalanche_snowman_last_accepted_height"
+	bootstrapAcceptedMetric  = "avalanche_snowman_bs_accepted"
+	consensusAcceptedMetric  = "avalanche_snowman_blks_accepted_count"
 )
 
 // chainMetricLabels selects the C-Chain's series from a node's metrics.
 var chainMetricLabels = prometheus.Labels{"chain": blockchainID}
 
+// msgCountLabels selects the [p2pMsgCountMetric] series counting op messages
+// of the sync protocol served at handlerID.
+func msgCountLabels(handlerID uint64, op string) prometheus.Labels {
+	return prometheus.Labels{
+		"chain":     blockchainID,
+		"handlerID": strconv.FormatUint(handlerID, 10),
+		"op":        op,
+	}
+}
+
 // syncObservation is what the harness measured directly while waiting for the
 // bootstrap node: when it started the node and when the node first reported
-// healthy. Everything about the sync itself is read from the VM's lifecycle
-// metrics (see [readSyncLifecycle]) rather than sampled, so it needs no
-// observation here.
+// healthy.
 type syncObservation struct {
 	nodeStartedAt time.Time
 	healthyAt     time.Time
@@ -141,82 +151,57 @@ func (o syncObservation) bootstrapDuration() time.Duration {
 	return o.healthyAt.Sub(o.nodeStartedAt)
 }
 
-// syncLifecycle is the sync lifecycle read from a node's metrics: the gauges
-// named by [syncInProgressMetric] and its siblings, recorded by the SAE
-// C-Chain's summary handler around the sync it launches.
-type syncLifecycle struct {
-	inProgress    bool
-	summaryHeight uint64
-	// startedSeconds and finishedSeconds are unix seconds, 0 until the sync
-	// reaches the corresponding transition. They are the VM's own timestamps,
-	// so the duration they span is exact rather than bounded by a poller's
-	// sampling interval.
-	startedSeconds  float64
-	finishedSeconds float64
-	failed          bool
-}
-
-// syncDuration reports how long the sync took, and whether it ran to an end at
-// all.
-func (l syncLifecycle) syncDuration() (time.Duration, bool) {
-	if l.startedSeconds == 0 || l.finishedSeconds == 0 {
-		return 0, false
-	}
-	return time.Duration((l.finishedSeconds - l.startedSeconds) * float64(time.Second)), true
-}
-
-// readSyncLifecycle reads the sync lifecycle gauges from a node's metrics. ok
-// is false when the gauges are absent, meaning the C-Chain has not (yet)
-// initialized.
-func readSyncLifecycle(ctx context.Context, node *tmpnet.Node) (syncLifecycle, bool, error) {
+// isStateSyncing reports whether node is mid state sync: peers have answered
+// its state requests and its engine has not yet moved on to bootstrapping.
+func isStateSyncing(ctx context.Context, node *tmpnet.Node) (bool, error) {
 	nodeMetrics, err := tests.GetNodeMetrics(ctx, node.URI)
 	if err != nil {
-		return syncLifecycle{}, false, err
+		return false, err
 	}
-	inProgress, ok := tests.GetMetricValue(nodeMetrics, syncInProgressMetric, chainMetricLabels)
-	if !ok {
-		return syncLifecycle{}, false, nil
-	}
+	stateResponses, _ := tests.GetMetricValue(nodeMetrics, p2pMsgCountMetric, msgCountLabels(schemeConfig.stateHandlerID, responseOp))
+	frontiers, _ := tests.GetMetricValue(nodeMetrics, engineMsgCountMetric, prometheus.Labels{"chain": blockchainID, "op": acceptedFrontierOp})
+	return stateResponses > 0 && frontiers == 0, nil
+}
 
-	// The remaining gauges register together with in_progress, so a missing
-	// one is a bug rather than an early read.
-	values := make(map[string]float64, 4)
-	for _, name := range []string{syncSummaryHeightMetric, syncStartedMetric, syncFinishedMetric, syncFailedMetric} {
-		value, ok := tests.GetMetricValue(nodeMetrics, name, chainMetricLabels)
-		if !ok {
-			return syncLifecycle{}, false, fmt.Errorf("node %s reports %q but not %q", node.NodeID, syncInProgressMetric, name)
-		}
-		values[name] = value
+// readSyncedHeight returns the height node's engine started from: the height of
+// the summary it state synced to, or 0 if it bootstrapped from genesis. The
+// engine reports its last accepted height once it finishes bootstrapping;
+// every block above the starting height was accepted either by bootstrapping
+// or by consensus.
+func readSyncedHeight(ctx context.Context, node *tmpnet.Node) (uint64, error) {
+	nodeMetrics, err := tests.GetNodeMetrics(ctx, node.URI)
+	if err != nil {
+		return 0, err
 	}
-	return syncLifecycle{
-		inProgress:      inProgress != 0,
-		summaryHeight:   uint64(values[syncSummaryHeightMetric]),
-		startedSeconds:  values[syncStartedMetric],
-		finishedSeconds: values[syncFinishedMetric],
-		failed:          values[syncFailedMetric] != 0,
-	}, true, nil
+	lastAccepted, ok := tests.GetMetricValue(nodeMetrics, lastAcceptedHeightMetric, chainMetricLabels)
+	if !ok {
+		return 0, fmt.Errorf("node %s does not report %q", node.NodeID, lastAcceptedHeightMetric)
+	}
+	bootstrapAccepted, _ := tests.GetMetricValue(nodeMetrics, bootstrapAcceptedMetric, chainMetricLabels)
+	consensusAccepted, _ := tests.GetMetricValue(nodeMetrics, consensusAcceptedMetric, chainMetricLabels)
+	accepted := bootstrapAccepted + consensusAccepted
+	if accepted > lastAccepted {
+		// The metrics are not updated atomically.
+		return 0, fmt.Errorf("node %s reports %v accepted blocks but height %v", node.NodeID, accepted, lastAccepted)
+	}
+	return uint64(lastAccepted - accepted), nil
 }
 
 // stateSchemeConfig captures everything that differs between the state schemes
 // this harness supports: the chain configuration the nodes must run with, and
-// the metrics proving the scheme's sync path was exercised.
+// the sync protocol proving the scheme's sync path was exercised.
 type stateSchemeConfig struct {
 	// chainConfig is the scheme-specific C-Chain configuration applied to both
 	// the serving nodes and the bootstrap node.
 	chainConfig tmpnet.ConfigMap
-	// bootstrapRequestMetric is a bootstrap-node metric proving that the
-	// scheme's state requests were made.
-	bootstrapRequestMetric string
-	// servingRequestMetrics are validator metrics proving that the scheme's
-	// state requests were served. Code and block serving evidence is checked
-	// for every scheme and so is not repeated here.
-	servingRequestMetrics []string
+	// stateHandlerID is the p2p handler of the scheme's state sync protocol.
+	// Messages counted under it prove the scheme's sync path was exercised.
+	stateHandlerID uint64
 }
 
 // newStateSchemeConfig returns the configuration for the requested state
 // scheme. The C-Chain syncs hash as HashDB leaves over vms/evm/statesync and
-// firewood as range proofs over database/merkle/sync; both register their
-// metrics under the statesync namespace (see vms/evm/statesync).
+// firewood as range proofs over database/merkle/sync.
 func newStateSchemeConfig(scheme string) (stateSchemeConfig, error) {
 	switch scheme {
 	case firewood.Scheme:
@@ -228,10 +213,7 @@ func newStateSchemeConfig(scheme string) (stateSchemeConfig, error) {
 				// after it is committed.
 				"state-history": defaultStateHistory,
 			},
-			bootstrapRequestMetric: "avalanche_evm_syncer_firewood_sync_requests_made",
-			// The proof handler reports the proofs it generated as a histogram;
-			// its sample count is the number of served requests.
-			servingRequestMetrics: []string{"avalanche_evm_statesync_sync_proof_generation_seconds"},
+			stateHandlerID: p2p.FirewoodProofHandlerID,
 		}, nil
 	case rawdb.HashScheme:
 		return stateSchemeConfig{
@@ -240,8 +222,7 @@ func newStateSchemeConfig(scheme string) (stateSchemeConfig, error) {
 				// can answer leafs requests from their snapshots.
 				"state-scheme": rawdb.HashScheme,
 			},
-			bootstrapRequestMetric: "avalanche_evm_statesync_sync_state_trie_leaves_requested",
-			servingRequestMetrics:  []string{"avalanche_evm_statesync_leafs_request_count"},
+			stateHandlerID: p2p.EVMLeafRequestHandlerID,
 		}, nil
 	default:
 		return stateSchemeConfig{}, fmt.Errorf(
@@ -330,7 +311,7 @@ func init() {
 		&restartDuringSync,
 		"restart-during-sync",
 		false,
-		"stop and restart the bootstrap node the first time its health reports an in-progress state sync, validating recovery from an interrupted sync",
+		"stop and restart the bootstrap node the first time its metrics show a state sync in progress, validating recovery from an interrupted sync",
 	)
 
 	flag.Parse()
@@ -411,8 +392,8 @@ func main() {
 	if bootstrapNode != nil {
 		bootstrapClient := newWSClient(tc, []*tmpnet.Node{bootstrapNode})
 		validatePostBootstrapState(tc, bootstrapClient, snapshot, contracts)
-		syncEvidence := validateMerkleSyncEvidence(tc, validatorNodes(network), bootstrapNode, expectedSummaryHeight)
-		reportStateSyncDuration(tc, syncObservation, syncEvidence)
+		syncedHeight := validateMerkleSyncEvidence(tc, validatorNodes(network), bootstrapNode, expectedSummaryHeight)
+		reportBootstrapDuration(tc, syncObservation, syncedHeight)
 
 		// The bootstrap node stays up to serve this scenario: a second fresh
 		// node is pinned to state sync from it alone, proving a node that
@@ -982,14 +963,14 @@ func checkChainedBootstrap(
 
 	observation, err := awaitBootstrapNode(tc, network, node, nodeStartedAt)
 	require.NoError(err, "awaitBootstrapNode()")
-	syncEvidence := validateMerkleSyncEvidence(tc, []*tmpnet.Node{sourceNode}, node, expectedSummaryHeight)
-	reportStateSyncDuration(tc, observation, syncEvidence)
+	syncedHeight := validateMerkleSyncEvidence(tc, []*tmpnet.Node{sourceNode}, node, expectedSummaryHeight)
+	reportBootstrapDuration(tc, observation, syncedHeight)
 	return node
 }
 
 // awaitBootstrapNode blocks until the bootstrap node reports healthy, sampling
-// the C-Chain's sync lifecycle metrics as it goes so that --restart-during-sync
-// can catch the sync in progress. It mirrors [tmpnet.Node.WaitForHealthy],
+// its metrics as it goes so that --restart-during-sync can catch the sync in
+// progress. It mirrors [tmpnet.Node.WaitForHealthy],
 // which cannot be used here because it allows no work between samples.
 func awaitBootstrapNode(tc tests.TestContext, network *tmpnet.Network, node *tmpnet.Node, nodeStartedAt time.Time) (syncObservation, error) {
 	ctx := tc.DefaultContext()
@@ -1001,14 +982,10 @@ func awaitBootstrapNode(tc tests.TestContext, network *tmpnet.Network, node *tmp
 	restarted := !restartDuringSync
 	for {
 		if !restarted {
-			// A metrics read that errors or predates the chain's
-			// initialization is not terminal; the node may simply not be
-			// serving yet.
-			if lifecycle, ok, err := readSyncLifecycle(ctx, node); err == nil && ok && lifecycle.inProgress {
-				tc.Log().Info("restarting bootstrap node mid-sync",
-					zap.Stringer("nodeID", node.NodeID),
-					zap.Uint64("summaryHeight", lifecycle.summaryHeight),
-				)
+			// A metrics read that errors is not terminal; the node may simply
+			// not be serving yet.
+			if syncing, err := isStateSyncing(ctx, node); err == nil && syncing {
+				tc.Log().Info("restarting bootstrap node mid-sync", zap.Stringer("nodeID", node.NodeID))
 				if err := node.Stop(ctx); err != nil {
 					return observation, fmt.Errorf("stopping node %s mid-sync: %w", node.NodeID, err)
 				}
@@ -1149,81 +1126,66 @@ func issueAtomicExportTx(
 }
 
 // validateMerkleSyncEvidence blocks until the bootstrap node reports the
-// expected sync evidence, and returns the sync lifecycle that satisfied it.
-func validateMerkleSyncEvidence(tc tests.TestContext, servingNodes []*tmpnet.Node, bootstrapNode *tmpnet.Node, expectedSummaryHeight uint64) syncLifecycle {
+// expected sync evidence, and returns the height of the summary it synced to.
+func validateMerkleSyncEvidence(tc tests.TestContext, servingNodes []*tmpnet.Node, bootstrapNode *tmpnet.Node, expectedSummaryHeight uint64) uint64 {
 	require := require.New(tc)
 
 	deadline := time.Now().Add(e2e.DefaultTimeout)
 	var lastErr error
 	for time.Now().Before(deadline) {
-		var lifecycle syncLifecycle
-		lifecycle, lastErr = checkMerkleSyncEvidence(tc, servingNodes, bootstrapNode, expectedSummaryHeight)
+		var syncedHeight uint64
+		syncedHeight, lastErr = checkMerkleSyncEvidence(tc, servingNodes, bootstrapNode, expectedSummaryHeight)
 		if lastErr == nil {
-			return lifecycle
+			return syncedHeight
 		}
 		time.Sleep(defaultPollingDelay)
 	}
 	require.NoError(lastErr)
-	return syncLifecycle{} // unreachable: the require above ends the test
+	return 0 // unreachable: the require above ends the test
 }
 
 // checkMerkleSyncEvidence checks that bootstrapNode state synced and that
-// servingNodes served its requests.
-func checkMerkleSyncEvidence(tc tests.TestContext, servingNodes []*tmpnet.Node, bootstrapNode *tmpnet.Node, expectedSummaryHeight uint64) (syncLifecycle, error) {
+// servingNodes served its requests. It returns the height of the summary that
+// bootstrapNode synced to.
+func checkMerkleSyncEvidence(tc tests.TestContext, servingNodes []*tmpnet.Node, bootstrapNode *tmpnet.Node, expectedSummaryHeight uint64) (uint64, error) {
 	if err := checkSyncMetrics(tc, servingNodes, bootstrapNode); err != nil {
-		return syncLifecycle{}, err
+		return 0, err
 	}
 
 	if err := checkBootstrapReady(tc, bootstrapNode); err != nil {
-		return syncLifecycle{}, err
+		return 0, err
 	}
 
-	lifecycle, ok, err := readSyncLifecycle(tc.DefaultContext(), bootstrapNode)
+	syncedHeight, err := readSyncedHeight(tc.DefaultContext(), bootstrapNode)
 	if err != nil {
-		return syncLifecycle{}, err
+		return 0, err
 	}
-	if !ok {
-		return syncLifecycle{}, errors.New("expected the bootstrap node to report the sync lifecycle metrics")
-	}
-	tc.Log().Info("read bootstrap node sync lifecycle metrics",
-		zap.Bool("inProgress", lifecycle.inProgress),
-		zap.Uint64("summaryHeight", lifecycle.summaryHeight),
-		zap.Float64("startedSeconds", lifecycle.startedSeconds),
-		zap.Float64("finishedSeconds", lifecycle.finishedSeconds),
-		zap.Bool("failed", lifecycle.failed),
-	)
+	tc.Log().Info("read bootstrap node synced height", zap.Uint64("syncedHeight", syncedHeight))
 
-	// A started, finished, and unfailed sync rules out the paths that would
-	// otherwise leave the harness validating a plain bootstrap: sync disabled,
-	// no summary offered, the summary declined, or the sync failed.
-	if lifecycle.failed {
-		return syncLifecycle{}, errors.New("expected bootstrap node state sync to succeed, but it failed")
-	}
-	if lifecycle.startedSeconds == 0 {
-		return syncLifecycle{}, errors.New("expected bootstrap node to start a state sync, but none was started")
-	}
-	if lifecycle.inProgress || lifecycle.finishedSeconds == 0 {
-		return syncLifecycle{}, errors.New("expected bootstrap node state sync to have finished")
-	}
+	// A healthy node whose engine started from the refreshed boundary rules out
+	// the paths that would otherwise leave the harness validating a plain
+	// bootstrap, which starts from genesis: sync disabled, no summary offered,
+	// the summary declined, or the sync failed.
+	//
 	// At or above, rather than equal: the serving nodes offer the highest commit
 	// boundary they have accepted, which can be past the boundary the harness
 	// forced if the chain kept building. Anything at or above that boundary
 	// still rules out a summary predating the serving restart.
-	if lifecycle.summaryHeight < expectedSummaryHeight {
-		return syncLifecycle{}, fmt.Errorf(
+	if syncedHeight < expectedSummaryHeight {
+		return 0, fmt.Errorf(
 			"expected bootstrap node to sync a summary at or above the refreshed boundary %d, got %d",
 			expectedSummaryHeight,
-			lifecycle.summaryHeight,
+			syncedHeight,
 		)
 	}
-	if lifecycle.summaryHeight%stateSyncCommitInterval != 0 {
-		return syncLifecycle{}, fmt.Errorf(
+	if syncedHeight%stateSyncCommitInterval != 0 {
+		return 0, fmt.Errorf(
 			"expected the synced summary height %d to be a multiple of the commit interval %d",
-			lifecycle.summaryHeight,
+			syncedHeight,
 			stateSyncCommitInterval,
 		)
 	}
-	return lifecycle, nil
+	return syncedHeight, nil
 }
 
 // validatorNodes returns the network's persistent nodes: the validators that
@@ -1238,20 +1200,16 @@ func validatorNodes(network *tmpnet.Network) []*tmpnet.Node {
 	return nodes
 }
 
-// checkSyncMetrics checks that bootstrapNode made the scheme's state requests
-// and that servingNodes, between them, served the state, code, and block
-// requests.
+// checkSyncMetrics checks that peers answered bootstrapNode's state requests
+// and that servingNodes, between them, served state, code, and block requests.
 func checkSyncMetrics(tc tests.TestContext, servingNodes []*tmpnet.Node, bootstrapNode *tmpnet.Node) error {
 	bootstrapMetrics, err := tests.GetNodeMetrics(tc.DefaultContext(), bootstrapNode.URI)
 	if err != nil {
 		return err
 	}
-	stateRequests, ok := tests.GetMetricValue(bootstrapMetrics, schemeConfig.bootstrapRequestMetric, prometheus.Labels{"chain": blockchainID})
-	if !ok {
-		return fmt.Errorf("expected bootstrap node state sync metric %q", schemeConfig.bootstrapRequestMetric)
-	}
-	if stateRequests <= 0 {
-		return fmt.Errorf("expected bootstrap node to make state sync requests reported by %q", schemeConfig.bootstrapRequestMetric)
+	stateResponses, _ := tests.GetMetricValue(bootstrapMetrics, p2pMsgCountMetric, msgCountLabels(schemeConfig.stateHandlerID, responseOp))
+	if stateResponses <= 0 {
+		return errors.New("expected bootstrap node to receive responses to its state sync requests")
 	}
 
 	servingURIs := make([]string, 0, len(servingNodes))
@@ -1262,15 +1220,16 @@ func checkSyncMetrics(tc tests.TestContext, servingNodes []*tmpnet.Node, bootstr
 	if err != nil {
 		return err
 	}
-	if sumMetric(servingMetrics, codeRequestCountMetric, prometheus.Labels{"chain": blockchainID}) <= 0 {
-		return errors.New("expected the serving nodes to serve code sync requests")
-	}
-	if sumMetric(servingMetrics, blockRequestCountMetric, prometheus.Labels{"chain": blockchainID}) <= 0 {
-		return errors.New("expected the serving nodes to serve block backfill requests")
-	}
-	for _, metricName := range schemeConfig.servingRequestMetrics {
-		if sumMetric(servingMetrics, metricName, prometheus.Labels{"chain": blockchainID}) <= 0 {
-			return fmt.Errorf("expected the serving nodes to serve state sync requests reported by %q", metricName)
+	for _, protocol := range []struct {
+		name      string
+		handlerID uint64
+	}{
+		{"state", schemeConfig.stateHandlerID},
+		{"code", p2p.EVMCodeRequestHandlerID},
+		{"block", p2p.EVMBlockRequestHandlerID},
+	} {
+		if sumMetric(servingMetrics, p2pMsgCountMetric, msgCountLabels(protocol.handlerID, requestOp)) <= 0 {
+			return fmt.Errorf("expected the serving nodes to serve %s sync requests", protocol.name)
 		}
 	}
 	return nil
@@ -1280,7 +1239,7 @@ func checkSyncMetrics(tc tests.TestContext, servingNodes []*tmpnet.Node, bootstr
 // covers the chain's engine having reached normal operation. The VM-level
 // state and scheme details previously read from the health API are gone: the
 // SAE VM reports no health details, and the scheme's sync path is proven by
-// the scheme-specific request metrics in checkSyncMetrics.
+// the scheme's state sync protocol in checkSyncMetrics.
 func checkBootstrapReady(tc tests.TestContext, bootstrapNode *tmpnet.Node) error {
 	reply, err := tmpnet.CheckNodeHealth(tc.DefaultContext(), bootstrapNode.URI)
 	if err != nil {
@@ -1292,30 +1251,14 @@ func checkBootstrapReady(tc tests.TestContext, bootstrapNode *tmpnet.Node) error
 	return nil
 }
 
-// reportStateSyncDuration reports how long the bootstrap node's state sync
-// took. The sync duration spans the VM's own started/finished timestamps and
-// is exact; the bootstrap duration is measured by the harness and covers node
-// startup and post-sync bootstrapping as well as the sync.
-func reportStateSyncDuration(tc tests.TestContext, observation syncObservation, lifecycle syncLifecycle) {
-	fields := []zap.Field{
+// reportBootstrapDuration reports how long the bootstrap node took to become
+// healthy, which covers node startup and post-sync bootstrapping as well as
+// the sync.
+func reportBootstrapDuration(tc tests.TestContext, observation syncObservation, syncedHeight uint64) {
+	tc.Log().Info("measured bootstrap duration",
 		zap.String("stateScheme", stateScheme),
-		zap.Uint64("summaryHeight", lifecycle.summaryHeight),
+		zap.Uint64("syncedHeight", syncedHeight),
 		zap.Duration("bootstrapDuration", observation.bootstrapDuration()),
-	}
-
-	stateSyncDuration, ok := lifecycle.syncDuration()
-	if !ok {
-		tc.Log().Warn("the sync lifecycle was not reported, so the state sync duration could not be measured",
-			fields...,
-		)
-		return
-	}
-	tc.Log().Info("measured state sync duration from the VM's own timestamps",
-		append(fields,
-			zap.Duration("stateSyncDuration", stateSyncDuration),
-			zap.Float64("startedSeconds", lifecycle.startedSeconds),
-			zap.Float64("finishedSeconds", lifecycle.finishedSeconds),
-		)...,
 	)
 }
 

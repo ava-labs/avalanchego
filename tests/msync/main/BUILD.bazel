@@ -9,6 +9,7 @@ go_library(
         "//chains",
         "//config",
         "//ids",
+        "//network/p2p",
         "//tests",
         "//tests/fixture/e2e",
         "//tests/fixture/tmpnet",

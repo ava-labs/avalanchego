@@ -100,60 +100,64 @@ The harness verifies:
 The C-Chain (`vms/evm/imp/cchain`) implements state sync in `vms/evm/imp/cchain/statesync`, over the SAE
 handler in `vms/evm/statesync`. It syncs both schemes: `hash` as HashDB leaves over `vms/evm/statesync`,
 and `firewood` as range proofs over `database/merkle/sync`, committed straight into the Firewood
-database the VM then opens. Both register their request metrics under the `statesync` namespace, and
-`newStateSchemeConfig` selects the evidence by scheme:
+database the VM then opens.
 
-| Scheme | Requesting side (bootstrap node) | Serving side (validators) |
-|---|---|---|
-| `hash` | `avalanche_evm_statesync_sync_state_trie_leaves_requested` | `avalanche_evm_statesync_leafs_request_count` |
-| `firewood` | `avalanche_evm_syncer_firewood_sync_requests_made` | `avalanche_evm_statesync_sync_proof_generation_seconds` |
+The harness observes the sync only through metrics every node already reports on `/ext/metrics`.
 
-The Firewood proof handler reports the proofs it generated as a histogram, so the harness reads its
-sample count as the number of served requests. Code and block serving evidence
-(`avalanche_evm_statesync_code_request_count`, `avalanche_evm_statesync_block_request_count`) is the
-same for both schemes.
-
-### Sync lifecycle metrics
-Sync-path evidence comes from the bootstrap node's `/ext/metrics`, where the C-Chain's summary
-handler (`vms/evm/statesync`) reports the sync's lifecycle as gauges, labeled with the chain:
+**Requests.** The C-Chain's p2p network counts the messages it handles per sync protocol:
 
 ```text
-avalanche_evm_statesync_in_progress{chain="C"}         0
-avalanche_evm_statesync_summary_height{chain="C"}      320
-avalanche_evm_statesync_started_timestamp{chain="C"}   1.7e+09
-avalanche_evm_statesync_finished_timestamp{chain="C"}  1.7e+09
-avalanche_evm_statesync_failed{chain="C"}              0
+avalanche_evm_p2p_network_msg_count{chain="C",handlerID="3",op="app_response"} 31
 ```
+
+A node counts `app_request` for each request it serves and `app_response` for each of its own
+requests that a peer answered. `handlerID` is the protocol's `network/p2p` handler ID:
+
+| Protocol | Handler ID |
+|---|---|
+| `firewood` state (range proofs) | `p2p.FirewoodProofHandlerID` |
+| `hash` state (leaves) | `p2p.EVMLeafRequestHandlerID` |
+| code | `p2p.EVMCodeRequestHandlerID` |
+| block backfill | `p2p.EVMBlockRequestHandlerID` |
+
+The harness asserts that the bootstrap node received state responses over the requested scheme's
+protocol (`newStateSchemeConfig` selects it), and that the serving nodes, between them, served
+state, code and block requests.
+
+**Synced height.** The snowman engine reports the blocks it accepts:
+
+```text
+avalanche_snowman_last_accepted_height{chain="C"}  320
+avalanche_snowman_bs_accepted{chain="C"}           0
+avalanche_snowman_blks_accepted_count{chain="C"}   0
+```
+
+Every block above the height the engine started from was accepted either by bootstrapping
+(`bs_accepted`) or by consensus (`blks_accepted_count`), so the starting height is
+`last_accepted_height - bs_accepted - blks_accepted_count`. That is the height of the summary the
+node state synced to, or 0 if it bootstrapped from genesis.
 
 The harness asserts that:
 - the node reports healthy, so it finished the whole bootstrap path
-- `started_timestamp` and `finished_timestamp` are set, `in_progress` is 0 and `failed` is 0, which
-  simultaneously rules out the disabled, never-offered, declined and failed outcomes that would
+- the synced height is at or above the refreshed summary height the harness forced before starting
+  the bootstrap node, and is a multiple of the commit interval. This proves *which* summary was
+  synced, and rules out the disabled, never-offered, declined and failed outcomes that would
   otherwise leave the harness validating a plain bootstrap
-- `summary_height` is at or above the refreshed summary height the harness forced before starting the
-  bootstrap node, which proves *which* summary was synced
-- the scheme-specific request metrics (see above) prove the sync exercised the requested scheme's
-  storage backend
+
+`--restart-during-sync` treats a sync as in progress once the node has received state responses and
+until its engine handles its first `accepted_frontier` message
+(`avalanche_handler_messages{chain="C",op="accepted_frontier"}`), which opens the bootstrapping that
+follows state sync.
 
 This replaces the earlier approaches of grepping `logs/C.log` for syncer names and of decoding the
-VM's health details: the metrics API is uniform across chains and pollable at any frequency, and the
-VM is still the authority on its own state. `logs/C.log` remains the place to look when diagnosing a
-failure.
+VM's health details: the metrics API is uniform across chains and pollable at any frequency.
+`logs/C.log` remains the place to look when diagnosing a failure.
 
-The producer of these gauges is `lifecycleMetrics` in `vms/evm/statesync/metrics.go`, recorded by
-the C-Chain summary handler (`vms/evm/imp/cchain/statesync`) around the sync it launches. The harness
-re-declares the metric names it expects rather than importing them, so a rename fails this test
-loudly.
+### Reported duration
 
-### Reported durations
-
-The harness reports two durations:
-
-- `stateSyncDuration` — the difference between the sync's own `started_timestamp` and
-  `finished_timestamp` gauges. This is the sync itself, excluding node startup and the bootstrapping
-  that follows it, timed by the VM and therefore exact.
-- `bootstrapDuration` — from starting the node to it first reporting healthy, measured directly by
-  the harness. This covers everything.
+The harness reports `bootstrapDuration`: from starting the node to it first reporting healthy,
+measured directly by the harness. This covers node startup and the bootstrapping that follows the
+sync as well as the sync itself.
 
 ## Configuration knobs
 
@@ -198,12 +202,10 @@ Two C-Chain behaviours the harness has to accommodate:
   (`awaitDeployed`) instead of using `bind.WaitDeployed`.
 
 Maintenance note:
-- this harness relies on the specific metric names described above
-- the lifecycle assertions are a structured proof of which summary was synced and how the sync
-  ended; the request-metric assertions remain heuristic evidence that code sync and block backfill
-  were exercised
-- if tmpnet or the C-Chain sync metrics change, the evidence checks in this harness may need to be
-  updated even when the underlying bootstrap behavior is still correct
+- this harness relies on the specific metric names described above, and re-declares them rather than
+  importing them, so a rename fails this test loudly
+- if tmpnet, the p2p network metrics or the snowman engine metrics change, the evidence checks in
+  this harness may need to be updated even when the underlying bootstrap behavior is still correct
 
 ### Chained state sync
 
