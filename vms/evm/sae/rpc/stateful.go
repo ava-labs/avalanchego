@@ -279,7 +279,7 @@ func (b *blockChainAPI) Call(ctx context.Context, args ethapi.TransactionArgs, b
 	intercept := func(r *core.ExecutionResult) error {
 		addGas(ctx, r.UsedGas)
 		if errors.Is(r.Err, vm.ErrExecutionReverted) {
-			return ethapi.NewRevertError(slices.Clone(r.ReturnData))
+			return ethapi.NewRevertError(r.ReturnData)
 		}
 		return nil
 	}
