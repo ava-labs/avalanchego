@@ -184,6 +184,8 @@ var (
 // ValidatePreIglooCertificate returns an error if cert is not allowed before
 // Igloo. Nodes without Igloo support reject certificates larger than
 // [MaxPreIglooCertificateLen] and certificates with ML-DSA keys.
+//
+// TODO: Remove this function once Igloo is activated on all networks.
 func ValidatePreIglooCertificate(cert *Certificate) error {
 	if len(cert.Raw) > MaxPreIglooCertificateLen {
 		return fmt.Errorf("%w: %d", ErrPreIglooCertificateTooLarge, len(cert.Raw))
