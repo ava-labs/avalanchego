@@ -23,9 +23,6 @@ import (
 
 const (
 	MaxCertificateLen = 8 * units.KiB
-	// MaxPreIglooCertificateLen is the largest certificate allowed before
-	// Igloo.
-	MaxPreIglooCertificateLen = 2 * units.KiB
 
 	allowedRSASmallModulusLen     = 2048
 	allowedRSALargeModulusLen     = 4096
@@ -177,6 +174,9 @@ func parseMLDSAPublicKey(params mldsa.Parameters, der []byte) (crypto.PublicKey,
 	}
 	return pub, nil
 }
+
+// MaxPreIglooCertificateLen is the largest certificate allowed before Igloo.
+const MaxPreIglooCertificateLen = 2 * units.KiB
 
 // ValidatePreIglooCertificate returns an error if cert is not allowed before
 // Igloo. Nodes without Igloo support reject certificates larger than
