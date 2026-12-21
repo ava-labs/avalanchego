@@ -4,8 +4,8 @@
 package chains
 
 import (
-	"fmt"
 	"math"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -25,7 +25,7 @@ func TestStartupWeight(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		t.Run(fmt.Sprintf("%d", test.bootstrapWeight), func(t *testing.T) {
+		t.Run(strconv.FormatUint(test.bootstrapWeight, 10), func(t *testing.T) {
 			require.Equal(t, test.want, startupWeight(test.bootstrapWeight))
 		})
 	}
