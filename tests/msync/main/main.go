@@ -1008,6 +1008,9 @@ func awaitBootstrapNode(tc tests.TestContext, network *tmpnet.Network, node *tmp
 				zap.Error(err),
 			)
 		case reply.Healthy:
+			if !restarted {
+				return observation, fmt.Errorf("node %s became healthy before --restart-during-sync caught its state sync", node.NodeID)
+			}
 			observation.healthyAt = time.Now()
 			return observation, nil
 		}

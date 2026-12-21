@@ -147,7 +147,8 @@ The harness asserts that:
 `--restart-during-sync` treats a sync as in progress once the node has received state responses and
 until its engine handles its first `accepted_frontier` message
 (`avalanche_handler_messages{chain="C",op="accepted_frontier"}`), which opens the bootstrapping that
-follows state sync.
+follows state sync. The run fails if the node becomes healthy without the harness having caught a
+sync to interrupt.
 
 This replaces the earlier approaches of grepping `logs/C.log` for syncer names and of decoding the
 VM's health details: the metrics API is uniform across chains and pollable at any frequency.
