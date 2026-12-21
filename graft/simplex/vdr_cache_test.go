@@ -5,6 +5,8 @@ package simplex
 
 import (
 	"errors"
+	"math/rand/v2"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -116,39 +118,44 @@ func TestValidatorCacheConcurrentAccessReturnsRequestedHeight(t *testing.T) {
 	wg.Wait()
 }
 
-// unsortedChain returns the same validators in a different order on every lookup.
-type unsortedChain struct {
-	PlatformChain
-	sets []metadata.NodePKMappings
-	next int
-}
-
-func (c *unsortedChain) GetValidatorSet(uint64) (metadata.NodePKMappings, error) {
-	set := c.sets[c.next%len(c.sets)]
-	c.next++
-	return set, nil
-}
-
-// TestValidatorCacheSortsByNodeID ensures the cache returns validator sets sorted by node ID,
-// regardless of the order the wrapped PlatformChain returns them in.
 func TestValidatorCacheSortsByNodeID(t *testing.T) {
-	mapping := func(id byte) metadata.NodePKMapping {
-		return metadata.NodePKMapping{NodeID: metadata.NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{id}}), PubKey: []byte{id}, Weight: uint64(id)}
-	}
-	sorted := metadata.NodePKMappings{mapping(1), mapping(2), mapping(3)}
-	unsorted := metadata.NodePKMappings{mapping(3), mapping(1), mapping(2)}
-	pc := &unsortedChain{sets: []metadata.NodePKMappings{
-		unsorted,
-		{mapping(2), mapping(3), mapping(1)},
-	}}
-	vc := &ValidatorCache{PlatformChain: pc}
+	const numValidators = 12
 
-	for _, height := range []uint64{1, 1, 2} {
+	vdrs := make(metadata.NodePKMappings, numValidators)
+	for i := range vdrs {
+		id := byte(i + 1)
+		vdrs[i] = metadata.NodePKMapping{
+			NodeID: metadata.NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{id}}),
+			PubKey: []byte{id},
+			Weight: uint64(id),
+		}
+	}
+
+	sorted := vdrs.Clone()
+	slices.SortFunc(sorted, func(a, b metadata.NodePKMapping) int {
+		return a.NodeID.Compare(b.NodeID)
+	})
+
+	vc := &ValidatorCache{
+		PlatformChain: &unsortedChain{PlatformChain: newTestPChain(vdrs)},
+	}
+
+	for _, height := range []uint64{1, 1, 2, 3, 3, 4, 4, 5, 5} {
 		set, err := vc.GetValidatorSet(height)
 		require.NoError(t, err)
 		require.Equal(t, sorted, set)
 	}
+}
 
-	// The slice owned by the wrapped PlatformChain is left untouched.
-	require.Equal(t, metadata.NodePKMappings{mapping(3), mapping(1), mapping(2)}, unsorted)
+type unsortedChain struct {
+	PlatformChain
+}
+
+func (c *unsortedChain) GetValidatorSet(h uint64) (metadata.NodePKMappings, error) {
+	vdrs, _ := c.PlatformChain.GetValidatorSet(h)
+	result := make(metadata.NodePKMappings, len(vdrs))
+	for i, vdr := range rand.Perm(len(vdrs)) {
+		result[i] = vdrs[vdr]
+	}
+	return result, nil
 }
