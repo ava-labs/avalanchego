@@ -11,23 +11,21 @@ import (
 	"github.com/ava-labs/avalanchego/utils/compression"
 )
 
-var _ Creator = (*creator)(nil)
-
-type Creator interface {
-	OutboundMsgBuilder
-	InboundMsgBuilder
+// Creator builds outbound messages and parses inbound messages.
+type Creator struct {
+	compressionType compression.Type
+	builder         *msgBuilder
 }
 
-type creator struct {
-	OutboundMsgBuilder
-	InboundMsgBuilder
-}
-
+// NewCreator returns a [Creator] that registers its metrics with metrics.
+//
+// compressionType applies only to the message types that support compression.
+// maxMessageTimeout is the upper limit on the deadline of a parsed message.
 func NewCreator(
 	metrics prometheus.Registerer,
 	compressionType compression.Type,
 	maxMessageTimeout time.Duration,
-) (Creator, error) {
+) (*Creator, error) {
 	builder, err := newMsgBuilder(
 		metrics,
 		maxMessageTimeout,
@@ -36,8 +34,8 @@ func NewCreator(
 		return nil, err
 	}
 
-	return &creator{
-		OutboundMsgBuilder: newOutboundBuilder(compressionType, builder),
-		InboundMsgBuilder:  newInboundBuilder(builder),
+	return &Creator{
+		compressionType: compressionType,
+		builder:         builder,
 	}, nil
 }

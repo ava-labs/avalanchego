@@ -198,12 +198,12 @@ type ManagerConfig struct {
 	TxAcceptorGroup           snow.AcceptorGroup
 	VertexAcceptorGroup       snow.AcceptorGroup
 	DB                        database.Database
-	MsgCreator                message.OutboundMsgBuilder // message creator, shared with network
-	Router                    router.Router              // Routes incoming messages to the appropriate chain
-	Net                       network.Network            // Sends consensus messages to other validators
-	Validators                validators.Manager         // Validators validating on this chain
-	NodeID                    ids.NodeID                 // The ID of this node
-	NetworkID                 uint32                     // ID of the network this node is connected to
+	MsgCreator                *message.Creator   // message creator, shared with network
+	Router                    router.Router      // Routes incoming messages to the appropriate chain
+	Net                       network.Network    // Sends consensus messages to other validators
+	Validators                validators.Manager // Validators validating on this chain
+	NodeID                    ids.NodeID         // The ID of this node
+	NetworkID                 uint32             // ID of the network this node is connected to
 	PartialSyncPrimaryNetwork bool
 	Server                    server.Server // Handles HTTP API calls
 	AtomicMemory              *atomic.Memory

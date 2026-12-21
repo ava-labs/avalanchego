@@ -27,7 +27,7 @@ type Config struct {
 	WriteBufferSize int
 	Clock           mockable.Clock
 	Metrics         *Metrics
-	MessageCreator  message.Creator
+	MessageCreator  *message.Creator
 
 	Log                  logging.Logger
 	InboundMsgThrottler  throttling.InboundMsgThrottler

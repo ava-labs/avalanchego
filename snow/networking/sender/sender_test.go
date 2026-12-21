@@ -716,7 +716,7 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 		failedMsgF              func(nodeID ids.NodeID) *message.InboundMessage
 		assertMsgToMyself       func(require *require.Assertions, msg *message.InboundMessage)
 		expectedResponseOp      message.Op
-		outboundMsgF            func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error)
+		outboundMsgF            func(msgCreator *message.Creator) (*message.OutboundMessage, error)
 		setExternalSenderExpect func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage)
 		sendF                   func(require *require.Assertions, sender common.Sender, nodeIDs set.Set[ids.NodeID])
 	}
@@ -739,7 +739,7 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				require.Equal(uint64(deadline), innerMsg.Deadline)
 			},
 			expectedResponseOp: message.StateSummaryFrontierOp,
-			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+			outboundMsgF: func(msgCreator *message.Creator) (*message.OutboundMessage, error) {
 				return msgCreator.GetStateSummaryFrontier(
 					ctx.ChainID,
 					requestID,
@@ -783,7 +783,7 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				require.Equal(heights, innerMsg.Heights)
 			},
 			expectedResponseOp: message.AcceptedStateSummaryOp,
-			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+			outboundMsgF: func(msgCreator *message.Creator) (*message.OutboundMessage, error) {
 				return msgCreator.GetAcceptedStateSummary(
 					ctx.ChainID,
 					requestID,
@@ -823,7 +823,7 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				require.Equal(uint64(deadline), innerMsg.Deadline)
 			},
 			expectedResponseOp: message.AcceptedFrontierOp,
-			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+			outboundMsgF: func(msgCreator *message.Creator) (*message.OutboundMessage, error) {
 				return msgCreator.GetAcceptedFrontier(
 					ctx.ChainID,
 					requestID,
@@ -862,7 +862,7 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				require.Equal(uint64(deadline), innerMsg.Deadline)
 			},
 			expectedResponseOp: message.AcceptedOp,
-			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+			outboundMsgF: func(msgCreator *message.Creator) (*message.OutboundMessage, error) {
 				return msgCreator.GetAccepted(
 					ctx.ChainID,
 					requestID,
@@ -969,7 +969,7 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 	type test struct {
 		name                    string
 		assertMsgToMyself       func(require *require.Assertions, msg *message.InboundMessage)
-		outboundMsgF            func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error)
+		outboundMsgF            func(msgCreator *message.Creator) (*message.OutboundMessage, error)
 		setExternalSenderExpect func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage)
 		sendF                   func(require *require.Assertions, sender common.Sender, nodeID ids.NodeID)
 	}
@@ -977,7 +977,7 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 	tests := []test{
 		{
 			name: "StateSummaryFrontier",
-			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+			outboundMsgF: func(msgCreator *message.Creator) (*message.OutboundMessage, error) {
 				return msgCreator.StateSummaryFrontier(
 					ctx.ChainID,
 					requestID,
@@ -1007,7 +1007,7 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 		},
 		{
 			name: "AcceptedStateSummary",
-			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+			outboundMsgF: func(msgCreator *message.Creator) (*message.OutboundMessage, error) {
 				return msgCreator.AcceptedStateSummary(
 					ctx.ChainID,
 					requestID,
@@ -1039,7 +1039,7 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 		},
 		{
 			name: "AcceptedFrontier",
-			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+			outboundMsgF: func(msgCreator *message.Creator) (*message.OutboundMessage, error) {
 				return msgCreator.AcceptedFrontier(
 					ctx.ChainID,
 					requestID,
@@ -1069,7 +1069,7 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 		},
 		{
 			name: "Accepted",
-			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+			outboundMsgF: func(msgCreator *message.Creator) (*message.OutboundMessage, error) {
 				return msgCreator.Accepted(
 					ctx.ChainID,
 					requestID,
@@ -1169,7 +1169,7 @@ func TestSender_Single_Request(t *testing.T) {
 		shouldFailMessageToSelf bool
 		assertMsg               func(require *require.Assertions, msg *message.InboundMessage)
 		expectedResponseOp      message.Op
-		outboundMsgF            func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error)
+		outboundMsgF            func(msgCreator *message.Creator) (*message.OutboundMessage, error)
 		setExternalSenderExpect func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage, sentTo set.Set[ids.NodeID])
 		sendF                   func(require *require.Assertions, sender common.Sender, nodeID ids.NodeID)
 		expectedEngineType      p2ppb.EngineType
@@ -1195,7 +1195,7 @@ func TestSender_Single_Request(t *testing.T) {
 				require.Equal(engineType, innerMsg.EngineType)
 			},
 			expectedResponseOp: message.AncestorsOp,
-			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+			outboundMsgF: func(msgCreator *message.Creator) (*message.OutboundMessage, error) {
 				return msgCreator.GetAncestors(
 					ctx.ChainID,
 					requestID,
@@ -1236,7 +1236,7 @@ func TestSender_Single_Request(t *testing.T) {
 				require.Equal(requestID, innerMsg.RequestID)
 			},
 			expectedResponseOp: message.PutOp,
-			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+			outboundMsgF: func(msgCreator *message.Creator) (*message.OutboundMessage, error) {
 				return msgCreator.Get(
 					ctx.ChainID,
 					requestID,

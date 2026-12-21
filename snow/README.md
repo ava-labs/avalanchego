@@ -28,9 +28,9 @@ Each blockchain on Avalanche has several components: the virtual machine, databa
 
 ### [Outbound Messages](https://github.com/ava-labs/avalanchego/blob/master/message/outbound_msg_builder.go)
 
-The `OutboundMsgBuilder` interface specifies methods that build messages of type `OutboundMessage`. Nodes communicate to other nodes by sending `OutboundMessage` messages.
+The `Creator` type has methods that build messages of type `OutboundMessage`. Nodes communicate to other nodes by sending `OutboundMessage` messages.
 
-All messaging functions in `OutboundMsgBuilder` can be categorized as follows:
+All messaging functions in `Creator` can be categorized as follows:
 
 - **Handshake**
   - Nodes need to be on a certain version before they can be accepted into the network.
