@@ -81,7 +81,7 @@ const (
 	// node while waiting for it to become healthy. Only the
 	// --restart-during-sync trigger depends on catching a sync in progress
 	// within one interval.
-	defaultSyncSampleInterval = 100 * time.Millisecond
+	defaultSyncSampleInterval = 5 * time.Millisecond
 )
 
 var (
