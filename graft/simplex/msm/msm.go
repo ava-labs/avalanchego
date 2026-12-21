@@ -94,6 +94,7 @@ var (
 	errTimestampTooFarInFuture           = errors.New("invalid timestamp: proposed timestamp is too far in the future compared to current time")
 	errAuxInfoBlockRetrieval             = errors.New("failed to retrieve block while collecting auxiliary info")
 	errAuxInfoIllegalAppend              = errors.New("proposed auxiliary info is not a legal append to the history")
+	errAuxInfoAppendAfterReady           = errors.New("proposed auxiliary info extends a history that is already sufficient")
 	errNodeIDWithShortAndLongID          = errors.New("node ID has both a short ID and a long ID")
 	errNodeIDWithEmptyShortAndLongID     = errors.New("node ID has both an empty short ID and an empty long ID")
 
@@ -1639,6 +1640,17 @@ func (sm *StateMachine) computeExpectedAuxInfoForApprovalCollection(parentBlock 
 		}
 	}
 
+	// We check sufficiency on the on-chain history rather than legalHistory to match
+	// the builder, which checks sufficiency before collecting new info.
+	auxInfoReady, err := sm.AuxiliaryInfoApp.IsSufficient(auxInfoHistory.OldestVersionID, validators, auxInfoHistory.Data)
+	if err != nil {
+		return nil, common.Digest{}, false, fmt.Errorf("failed to check if auxiliary info history is final for application %d: %w", auxInfoHistory.OldestVersionID, err)
+	}
+
+	if auxInfoReady && len(proposedAuxInfos) > 0 {
+		return nil, common.Digest{}, false, fmt.Errorf("%w for application %d", errAuxInfoAppendAfterReady, auxInfoHistory.OldestVersionID)
+	}
+
 	// go through all the collected data and return whether proposed datum are legal,
 	// checking each datum against the history including the datums before it in the batch
 	legalHistory := auxInfoHistory.Data
@@ -1651,13 +1663,6 @@ func (sm *StateMachine) computeExpectedAuxInfoForApprovalCollection(parentBlock 
 		}
 
 		legalHistory = append(legalHistory, info.Data)
-	}
-
-	// We check sufficiency on the on-chain history rather than legalHistory to match
-	// the builder, which checks sufficiency before collecting new info.
-	auxInfoReady, err := sm.AuxiliaryInfoApp.IsSufficient(auxInfoHistory.OldestVersionID, validators, auxInfoHistory.Data)
-	if err != nil {
-		return nil, common.Digest{}, false, fmt.Errorf("failed to check if auxiliary info history is final for application %d: %w", auxInfoHistory.OldestVersionID, err)
 	}
 
 	var digest common.Digest

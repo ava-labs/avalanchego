@@ -2053,6 +2053,68 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 	requireAuxInfo(&AuxiliaryInfoBatch{PrevAuxInfoSeq: parentSeq + 2}, block5.Metadata.AuxiliaryInfoBatch)
 }
 
+// TestVerifyCollectingApprovalsRejectsAuxInfoAfterReady ensures that once the auxiliary info history is sufficient,
+// a block cannot append to it, even if the append is legal on its own.
+// Otherwise, the digest that approvals are signed over could change while approvals are being collected.
+func TestVerifyCollectingApprovalsRejectsAuxInfoAfterReady(t *testing.T) {
+	const (
+		pChainRefHeight     = uint64(100)
+		nextPChainRefHeight = uint64(200)
+		parentSeq           = uint64(10)
+	)
+
+	sm, tc := newStateMachine(t)
+	sm.GetPChainHeightForProposing = func() (uint64, error) { return nextPChainRefHeight, nil }
+	sm.GetPChainHeightForVerifying = func() (uint64, error) { return nextPChainRefHeight, nil }
+
+	validators := NodePKMappings{
+		{NodeID: NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
+		{NodeID: NewEncodedNodeID(ShortID(187)), PubKey: []byte{2}, Weight: 1},
+		{NodeID: NewEncodedNodeID(ShortID(204)), PubKey: []byte{3}, Weight: 1},
+	}
+	tc.validatorSetRetriever.result = validators
+
+	parent := StateMachineBlock{
+		InnerBlock: &testutil.InnerBlock{TS: time.Now(), BlockHeight: 1, Content: []byte{0xAA}},
+		Metadata: StateMachineMetadata{
+			PChainHeight: nextPChainRefHeight,
+			SimplexProtocolMetadata: common.ProtocolMetadata{
+				Seq: parentSeq, Round: 5, Epoch: 1,
+			},
+			SimplexEpochInfo: SimplexEpochInfo{
+				PChainReferenceHeight:     pChainRefHeight,
+				NextPChainReferenceHeight: nextPChainRefHeight,
+				PrevVMBlockSeq:            parentSeq - 1,
+			},
+		},
+	}
+	tc.blockStore[parentSeq] = &outerBlock{block: parent}
+	require.NoError(t, sm.OnBlockIndex(parent))
+
+	build := func(seq uint64, prev StateMachineBlock) *StateMachineBlock {
+		tc.blockBuilder.Block = &testutil.InnerBlock{TS: time.Now(), BlockHeight: seq, Content: []byte{byte(seq)}}
+		md := common.ProtocolMetadata{Seq: seq, Round: seq, Epoch: 1, Prev: prev.Digest()}
+		block, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
+		require.NoError(t, err)
+		return block
+	}
+
+	// block1 includes two votes, which makes the history sufficient for the default threshold of 2.
+	sm.HandleAuxiliaryInfo(common.AuxiliaryInfo{Version: 1, Data: []byte("vote-1")}, validators[1].NodeID.ToNodeID())
+	sm.HandleAuxiliaryInfo(common.AuxiliaryInfo{Version: 1, Data: []byte("vote-2")}, validators[2].NodeID.ToNodeID())
+	block1 := build(parentSeq+1, parent)
+	require.Len(t, block1.Metadata.AuxiliaryInfoBatch.data, 2)
+	require.NoError(t, sm.VerifyBlock(context.Background(), block1))
+	tc.blockStore[parentSeq+1] = &outerBlock{block: *block1}
+
+	// block2 is built honestly, so it verifies, but appending a third vote to it must be rejected.
+	block2 := build(parentSeq+2, *block1)
+	require.NoError(t, sm.VerifyBlock(context.Background(), block2))
+
+	block2.Metadata.AuxiliaryInfoBatch.data = []common.AuxiliaryInfo{{Version: 1, Data: []byte("vote-3")}}
+	require.ErrorIs(t, sm.VerifyBlock(context.Background(), block2), errAuxInfoAppendAfterReady)
+}
+
 // TestVerifyCollectingApprovalsRejectsIllegalAuxInfoBatch ensures the verifier must validate
 // each proposed datum against the history including the datums before it in the batch.
 // Each duplicate vote is a legal append on its own, but the second becomes illegal once the first is appended.
