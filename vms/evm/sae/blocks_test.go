@@ -31,10 +31,10 @@ func TestIsAcceptedBlock(t *testing.T) {
 	accepted := sut.runConsensusLoopOnPreference(t, parent, newTx())
 	require.Equal(t, sibling.Height(), accepted.Height(), "sibling and accepted heights")
 	require.NotEqual(t, sibling.ID(), accepted.ID(), "sibling and accepted IDs")
-	verified := sut.createAndVerifyBlock(t, accepted, newTx())
+	acceptedChild := sut.createAndVerifyBlock(t, accepted, newTx())
 
 	require.NoError(t, sut.rawVM.IsAcceptedBlock(ctx, accepted.ID()), "IsAcceptedBlock(accepted)")
 	require.ErrorIs(t, sut.rawVM.IsAcceptedBlock(ctx, sibling.ID()), errConflictingBlock, "IsAcceptedBlock(sibling of accepted)")
-	require.ErrorIs(t, sut.rawVM.IsAcceptedBlock(ctx, verified.ID()), database.ErrNotFound, "IsAcceptedBlock(verified only)")
+	require.ErrorIs(t, sut.rawVM.IsAcceptedBlock(ctx, acceptedChild.ID()), database.ErrNotFound, "IsAcceptedBlock(verified child of accepted)")
 	require.ErrorIs(t, sut.rawVM.IsAcceptedBlock(ctx, ids.GenerateTestID()), database.ErrNotFound, "IsAcceptedBlock(unknown)")
 }
