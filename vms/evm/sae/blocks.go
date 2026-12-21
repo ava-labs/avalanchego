@@ -217,8 +217,8 @@ func (vm *VM) IsAcceptedBlock(ctx context.Context, blkID ids.ID) error {
 	if err != nil {
 		return fmt.Errorf("getting block: %w", err)
 	}
-	// Processing, non-canonical, blocks can be returned from GetBlock, so we
-	// MUST verify that the block is canonical for its height.
+	// GetBlock can return processing (non-canonical) blocks, so we MUST verify
+	// that the block is canonical for its height.
 	height := b.Height()
 	acceptedID, err := vm.GetBlockIDAtHeight(ctx, height)
 	if err != nil {
