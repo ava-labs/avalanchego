@@ -5,6 +5,7 @@ package simplex
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -165,7 +166,11 @@ func (cs *CachedStorage) Index(ctx context.Context, block common.VerifiedBlock, 
 	cs.lock.Lock()
 	defer cs.lock.Unlock()
 
-	err := cs.Storage.Index(ctx, block, certificate)
+	parsed, ok := block.(*ParsedBlock)
+	if !ok {
+		return errors.New("Wrong block type expected when indexing")
+	}
+	err := cs.Storage.Index(ctx, parsed.StateMachineBlock, certificate)
 
 	if err == nil {
 		// We delete the block from the cache after it has been indexed because now that it is persisted,

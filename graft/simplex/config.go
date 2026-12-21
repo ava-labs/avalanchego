@@ -78,7 +78,7 @@ type Storage interface {
 	NumBlocks() uint64
 
 	// Index indexes the given block and finalization in the storage.
-	Index(ctx context.Context, block common.VerifiedBlock, certificate common.Finalization) error
+	Index(ctx context.Context, block metadata.StateMachineBlock, certificate common.Finalization) error
 }
 
 type CryptoOps interface {

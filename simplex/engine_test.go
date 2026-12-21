@@ -291,7 +291,7 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 	require.NoError(t, err)
 
 	config.VM.(*wrappedVM).ParseBlockF = func(_ context.Context, _ []byte) (snowman.Block, error) { //nolint:unparam
-		return newTestBlock(newBlockConfig{round: 1}).vmBlock, nil
+		return newTestBlock(newBlockConfig{}).Block, nil
 	}
 
 	require.NoError(t, engine.Start(ctx, 1))
