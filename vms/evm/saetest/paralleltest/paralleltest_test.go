@@ -69,7 +69,7 @@ func (*handler) Prefetch(_ libevm.StateReader, tx parallel.IndexedTx, _ struct{}
 	return tx.Hash()
 }
 
-func (*handler) Process(_ libevm.StateReader, _ parallel.IndexedTx, _ struct{}, txHash common.Hash) *txHashEchoer {
+func (*handler) Process(_ vm.StateDB, _ parallel.IndexedTx, _ struct{}, txHash common.Hash) *txHashEchoer {
 	return &txHashEchoer{hash: txHash}
 }
 
