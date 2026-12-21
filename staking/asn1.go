@@ -60,8 +60,8 @@ func init() {
 	}
 
 	// A node without ML-DSA would reject certificates that the rest of the
-	// network accepts. Builds against the FIPS 140-3 Go Cryptographic Module
-	// v1.0.0 lack ML-DSA.
+	// network accepts. Building with GOFIPS140=v1.0.0 selects a frozen crypto
+	// module that predates ML-DSA.
 	for _, params := range mldsaParameters {
 		if _, err := mldsa.NewPublicKey(params, make([]byte, params.PublicKeySize())); err != nil {
 			panic(fmt.Sprintf("required signature scheme %q is not available: %v", params, err))
