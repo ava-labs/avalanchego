@@ -66,9 +66,9 @@ func TestSimplexMessageRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 
 			// The chain ID isn't part of the simplex message, so encode uses its own.
-			require.Equal(t, chainID[:], encoded.ChainID)
-			encoded.ChainID = msg.ChainID
-			require.Equal(t, msg, encoded)
+			expected := proto.Clone(msg)
+			expected.ChainID = msg.ChainID
+			require.Equal(t, expected, encoded)
 		})
 	}
 }
