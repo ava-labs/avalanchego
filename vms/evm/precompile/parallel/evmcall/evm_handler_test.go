@@ -15,55 +15,12 @@ import (
 	"github.com/ava-labs/libevm/core/vm"
 	"github.com/ava-labs/libevm/crypto"
 	"github.com/ava-labs/libevm/params"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	parallel "github.com/ava-labs/libevm/libevm/precompiles/parallel"
 )
-
-func makeEVMRequestTupleForTest(
-	precompile common.Address,
-	target common.Address,
-	input []byte,
-	gasLimit uint64,
-	reader common.Address,
-) types.AccessTuple {
-	chunkCount := (len(input) + 31) / 32
-	keys := make([]common.Hash, 2+chunkCount)
-
-	// store the 20 byte target address
-	copy(keys[0][0:20], target[:])
-
-	// store the calldata length
-	binary.BigEndian.PutUint64(keys[0][20:28], uint64(len(input)))
-
-	// Split the big-endian gas limit across the end of keys[0]
-	// and the beginning of keys[1].
-	var gasLimitBytes [8]byte
-	binary.BigEndian.PutUint64(gasLimitBytes[:], gasLimit)
-	copy(keys[0][28:32], gasLimitBytes[:4])
-	copy(keys[1][0:4], gasLimitBytes[4:])
-
-	// store reader
-	// The remaining keys[1][24:32] bytes stay zero as padding.
-	copy(keys[1][4:24], reader[:])
-
-	// store the calldata in 32 byte chunk. the final key remain zero padded
-
-	for i := 0; i < chunkCount; i++ {
-		start := i * 32
-		end := start + 32
-
-		if end > len(input) {
-			end = len(input)
-		}
-		copy(keys[2+i][:], input[start:end])
-	}
-
-	return types.AccessTuple{
-		Address:     precompile,
-		StorageKeys: keys,
-	}
-}
 
 func indexedTxWithAccessListForTest(accessList types.AccessList) parallel.IndexedTx {
 	return parallel.IndexedTx{
@@ -83,15 +40,20 @@ func TestParseEVMRequests_DataChunkBoundaries(t *testing.T) {
 			for i := range input {
 				input[i] = byte(i + 1)
 			}
-			tuple := makeEVMRequestTupleForTest(precompile, target, input, gasLimit, reader)
+			tuple := NewRequestTuple(precompile, target, input, gasLimit, reader)
 			tx := indexedTxWithAccessListForTest(types.AccessList{tuple})
 
 			got, ok := parseEVMRequests(tx, precompile, 4)
 			require.True(t, ok)
-			require.Len(t, got, 1)
-			require.Equal(t, target, got[0].target)
-			require.Equal(t, input, got[0].input)
-			require.Equal(t, gasLimit, got[0].gasLimit)
+			want := evmRequests{{
+				target:   target,
+				input:    input,
+				gasLimit: gasLimit,
+				reader:   reader,
+			}}
+			if diff := cmp.Diff(want, got, cmp.AllowUnexported(evmRequest{})); diff != "" {
+				t.Errorf("parseEVMRequests(...) diff (-want +got):\n%s", diff)
+			}
 		})
 	}
 }
@@ -99,28 +61,66 @@ func TestParseEVMRequests_DataChunkBoundaries(t *testing.T) {
 func TestParseEVMRequests_MultipleRequestsAndUnrelatedTuple(t *testing.T) {
 	precompile := common.Address{0x10}
 	otherAddress := common.Address{0x11}
-	firstTarget := common.Address{0x20}
-	secondTarget := common.Address{0x21}
-	firstInput := []byte{0xaa, 0xbb}
-	secondInput := []byte{0xcc}
 	gasLimit := uint64(100_000)
 	reader := common.Address{0x40}
 
+	wantRequests := []struct {
+		name   string
+		target common.Address
+		input  []byte
+	}{
+		{
+			name:   "first request",
+			target: common.Address{0x20},
+			input:  []byte{0xaa, 0xbb},
+		},
+		{
+			name:   "second request",
+			target: common.Address{0x21},
+			input:  []byte{0xcc},
+		},
+	}
+
 	accessList := types.AccessList{
-		makeEVMRequestTupleForTest(precompile, firstTarget, firstInput, gasLimit, reader),
-		makeEVMRequestTupleForTest(otherAddress, common.Address{0x30}, []byte{0xdd}, gasLimit, reader),
-		makeEVMRequestTupleForTest(precompile, secondTarget, secondInput, gasLimit, reader),
+		NewRequestTuple(
+			precompile,
+			wantRequests[0].target,
+			wantRequests[0].input,
+			gasLimit,
+			reader,
+		),
+		NewRequestTuple(
+			otherAddress,
+			common.Address{0x30},
+			[]byte{0xdd},
+			gasLimit,
+			reader,
+		),
+		NewRequestTuple(
+			precompile,
+			wantRequests[1].target,
+			wantRequests[1].input,
+			gasLimit,
+			reader,
+		),
 	}
 
 	tx := indexedTxWithAccessListForTest(accessList)
 
 	got, ok := parseEVMRequests(tx, precompile, 2)
 	require.True(t, ok)
-	require.Len(t, got, 2)
-	require.Equal(t, firstTarget, got[0].target)
-	require.Equal(t, firstInput, got[0].input)
-	require.Equal(t, secondTarget, got[1].target)
-	require.Equal(t, secondInput, got[1].input)
+	require.Len(t, got, len(wantRequests))
+
+	for i, want := range wantRequests {
+		t.Run(want.name, func(t *testing.T) {
+			if diff := cmp.Diff(want.target, got[i].target); diff != "" {
+				t.Errorf("target mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(want.input, got[i].input); diff != "" {
+				t.Errorf("input mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
 }
 
 func TestParseEVMRequests_RejectsMalformedRequests(t *testing.T) {
@@ -130,7 +130,7 @@ func TestParseEVMRequests_RejectsMalformedRequests(t *testing.T) {
 	reader := common.Address{0x30}
 
 	makeValidRequest := func(address common.Address, input []byte, gasLimit uint64, reader common.Address) types.AccessTuple {
-		return makeEVMRequestTupleForTest(address, target, input, gasLimit, reader)
+		return NewRequestTuple(address, target, input, gasLimit, reader)
 	}
 
 	noHandlerTuple := makeValidRequest(otherAddress, nil, 100_000, reader)
@@ -237,8 +237,8 @@ func TestEVMHandler_ScheduleAcceptsAndCachesRequests(t *testing.T) {
 	reader := common.Address{0x30}
 
 	accessList := types.AccessList{
-		makeEVMRequestTupleForTest(precompile, firstTarget, []byte{0xaa}, 100, reader),
-		makeEVMRequestTupleForTest(precompile, secondTarget, []byte{0xbb}, 200, reader),
+		NewRequestTuple(precompile, firstTarget, []byte{0xaa}, 100, reader),
+		NewRequestTuple(precompile, secondTarget, []byte{0xbb}, 200, reader),
 	}
 	tx := indexedTxWithAccessListForTest(accessList)
 
@@ -252,22 +252,31 @@ func TestEVMHandler_ScheduleAcceptsAndCachesRequests(t *testing.T) {
 	got, ok := handler.Schedule(tx, vm.BlockContext{})
 
 	require.True(t, ok)
-	require.Equal(t, parallel.Schedule{
+	assert.Equal(t, parallel.Schedule{
 		Priority: 7,
 		Gas:      300,
 	}, got)
 
-	cached, exists := handler.requestsByTxHash[tx.Hash()]
-	require.True(t, exists)
-	require.Len(t, cached, 2)
-	require.Equal(t, firstTarget, cached[0].target)
-	require.Equal(t, []byte{0xaa}, cached[0].input)
-	require.Equal(t, uint64(100), cached[0].gasLimit)
-	require.Equal(t, reader, cached[0].reader)
-	require.Equal(t, secondTarget, cached[1].target)
-	require.Equal(t, []byte{0xbb}, cached[1].input)
-	require.Equal(t, uint64(200), cached[1].gasLimit)
-	require.Equal(t, reader, cached[1].reader)
+	cached, ok := handler.requestsByTxHash[tx.Hash()]
+	require.True(t, ok)
+	want := evmRequests{
+		{
+			target:   firstTarget,
+			input:    []byte{0xaa},
+			gasLimit: 100,
+			reader:   reader,
+		},
+		{
+			target:   secondTarget,
+			input:    []byte{0xbb},
+			gasLimit: 200,
+			reader:   reader,
+		},
+	}
+
+	if diff := cmp.Diff(want, cached, cmp.AllowUnexported(evmRequest{})); diff != "" {
+		t.Errorf("cached requests diff (-want +got):\n%s", diff)
+	}
 }
 
 func TestEVMHandler_ScheduleRejectsInvalidGas(t *testing.T) {
@@ -302,7 +311,7 @@ func TestEVMHandler_ScheduleRejectsInvalidGas(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			accessList := make(types.AccessList, len(tt.gasLimits))
 			for i, gasLimit := range tt.gasLimits {
-				accessList[i] = makeEVMRequestTupleForTest(
+				accessList[i] = NewRequestTuple(
 					precompile,
 					target,
 					nil,
@@ -615,7 +624,7 @@ func newEVMHandlerProcessTestEnv(
 
 	accessList := make(types.AccessList, requestCount)
 	for i := range accessList {
-		accessList[i] = makeEVMRequestTupleForTest(
+		accessList[i] = NewRequestTuple(
 			precompile,
 			target,
 			nil,
@@ -740,33 +749,33 @@ func TestNewRequestTuple(t *testing.T) {
 				reader,
 			)
 
-			require.Equal(t, precompile, tuple.Address)
+			assert.Equal(t, precompile, tuple.Address)
 
 			chunkCount := (length + calldataChunkSize - 1) / calldataChunkSize
 			require.Len(t, tuple.StorageKeys, 2+chunkCount)
 
 			keys := tuple.StorageKeys
-			require.Equal(t, target, common.BytesToAddress(keys[0][0:20]))
-			require.Equal(t, uint64(length), binary.BigEndian.Uint64(keys[0][20:28]))
+			assert.Equal(t, target, common.BytesToAddress(keys[0][0:20]))
+			assert.Equal(t, uint64(length), binary.BigEndian.Uint64(keys[0][20:28]))
 
 			var encodedGasLimit [8]byte
 			copy(encodedGasLimit[0:4], keys[0][28:32])
 			copy(encodedGasLimit[4:8], keys[1][0:4])
-			require.Equal(t, gasLimit, binary.BigEndian.Uint64(encodedGasLimit[:]))
+			assert.Equal(t, gasLimit, binary.BigEndian.Uint64(encodedGasLimit[:]))
 
-			require.Equal(t, reader, common.BytesToAddress(keys[1][4:24]))
-			require.Equal(t, make([]byte, 8), keys[1][24:32])
+			assert.Equal(t, reader, common.BytesToAddress(keys[1][4:24]))
+			assert.Equal(t, make([]byte, 8), keys[1][24:32])
 
 			gotInput := make([]byte, 0, len(keys[2:])*calldataChunkSize)
 			for _, key := range keys[2:] {
 				gotInput = append(gotInput, key[:]...)
 			}
 			gotInput = gotInput[:length]
-			require.Equal(t, input, gotInput)
+			assert.Equal(t, input, gotInput)
 
 			if remainder := length % calldataChunkSize; remainder != 0 {
 				lastKey := keys[len(keys)-1]
-				require.Equal(t, make([]byte, calldataChunkSize-remainder), lastKey[remainder:])
+				assert.Equal(t, make([]byte, calldataChunkSize-remainder), lastKey[remainder:])
 			}
 		})
 	}
