@@ -49,7 +49,7 @@ func NewEthBlock(tb testing.TB, parent *types.Block, txs types.Transactions, opt
 		},
 	}
 	props = options.ApplyTo(props, opts...)
-	block, err := hookstest.BuildBlock(props.header, nil, txs, nil, props.ops, hook.Settled{Height: 1})
+	block, err := hookstest.BuildBlock(props.header, nil, txs, nil, props.ops, &hook.Settled{Height: 1})
 	require.NoError(tb, err, "hookstest.BuildBlock()")
 	return block
 }

@@ -6,86 +6,54 @@ package simplex
 import (
 	"errors"
 	"fmt"
+	"sync"
 
 	"go.uber.org/zap"
 
+	"github.com/ava-labs/avalanchego/graft/simplex"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/networking/sender"
 	"github.com/ava-labs/avalanchego/subnets"
+	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/set"
 
 	simplexcommon "github.com/ava-labs/avalanchego/graft/simplex/common"
 )
 
 var (
-	_               simplexcommon.Communication = (*Comm)(nil)
-	errNodeNotFound                             = errors.New("node not found in the validator list")
+	_               simplex.Broadcaster = (*comm)(nil)
+	_               simplex.Sender      = (*comm)(nil)
+	errNodeNotFound                     = errors.New("node not found in the validator list")
 )
 
-type Comm struct {
-	logger   simplexcommon.Logger
-	subnetID ids.ID
-	chainID  ids.ID
-	// broadcastNodes are the nodes that should receive broadcast messages
-	broadcastNodes set.Set[ids.NodeID]
-	// allNodes are the IDs of all the nodes in the subnet
-	allNodes simplexcommon.Nodes
+type comm struct {
+	logger simplexcommon.Logger
+	ctx    SimplexChainContext
+
+	// connectedNodes are the nodes that should receive broadcast messages(all nodes connected to us)
+	connectedNodes set.Set[ids.NodeID]
+
+	lock sync.Mutex
 
 	// sender is used to send messages to other nodes
 	sender     sender.ExternalSender
 	msgBuilder message.OutboundMsgBuilder
 }
 
-func NewComm(config *Config) (*Comm, error) {
-	broadcastNodes := set.NewSet[ids.NodeID](len(config.Params.InitialValidators) - 1)
-	allNodes := make([]simplexcommon.Node, 0, len(config.Params.InitialValidators))
-
-	includesOurNodeID := false
-	// grab all the nodes that are validators for the subnet
-	for _, vd := range config.Params.InitialValidators {
-		node := simplexcommon.Node{
-			Id:     vd.NodeID[:],
-			PK:     vd.PublicKey,
-			Weight: uint64(1), // TODO: set equal weights for now
-		}
-
-		allNodes = append(allNodes, node)
-		if vd.NodeID == config.Ctx.NodeID {
-			includesOurNodeID = true
-			continue // skip our own node ID
-		}
-
-		broadcastNodes.Add(vd.NodeID)
+func NewComm(log logging.Logger, simplexContext SimplexChainContext, sender sender.ExternalSender, msgBuilder message.OutboundMsgBuilder) *comm {
+	return &comm{
+		ctx:            simplexContext,
+		connectedNodes: set.NewSet[ids.NodeID](0),
+		logger:         log,
+		sender:         sender,
+		msgBuilder:     msgBuilder,
 	}
-
-	if !includesOurNodeID {
-		config.Log.Warn("Our node is not a validator for the subnet",
-			zap.Stringer("nodeID", config.Ctx.NodeID),
-			zap.Stringer("chainID", config.Ctx.ChainID),
-			zap.Stringer("subnetID", config.Ctx.SubnetID),
-		)
-		return nil, fmt.Errorf("our %w: %s", errNodeNotFound, config.Ctx.NodeID)
-	}
-
-	return &Comm{
-		subnetID:       config.Ctx.SubnetID,
-		broadcastNodes: broadcastNodes,
-		allNodes:       allNodes,
-		logger:         config.Log,
-		sender:         config.Sender,
-		msgBuilder:     config.OutboundMsgBuilder,
-		chainID:        config.Ctx.ChainID,
-	}, nil
 }
 
-func (c *Comm) Validators() simplexcommon.Nodes {
-	return c.allNodes
-}
-
-func (c *Comm) Send(msg *simplexcommon.Message, destination simplexcommon.NodeID) {
+func (c *comm) Send(msg *simplexcommon.Message, destination simplexcommon.NodeID) {
 	outboundMsg, err := c.simplexMessageToOutboundMessage(msg)
 	if err != nil {
 		c.logger.Error("Failed creating message", zap.Error(err))
@@ -97,49 +65,82 @@ func (c *Comm) Send(msg *simplexcommon.Message, destination simplexcommon.NodeID
 		return
 	}
 
-	dest, err := ids.ToNodeID(destination)
+	dest, err := destination.ToAvalancheID()
 	if err != nil {
 		c.logger.Error("Failed to convert destination NodeID", zap.Error(err))
 		return
 	}
 
-	c.sender.Send(outboundMsg, common.SendConfig{NodeIDs: set.Of(dest)}, c.subnetID, subnets.NoOpAllower)
+	c.sender.Send(outboundMsg, common.SendConfig{NodeIDs: set.Of(dest)}, c.ctx.SubnetID, subnets.NoOpAllower)
 }
 
-func (c *Comm) Broadcast(msg *simplexcommon.Message) {
+func (c *comm) Broadcast(msg *simplexcommon.Message) {
+	c.lock.Lock()
+	nodes := c.connectedNodes.List()
+	c.lock.Unlock()
+
 	outboundMsg, err := c.simplexMessageToOutboundMessage(msg)
 	if err != nil {
 		c.logger.Error("Failed creating message", zap.Error(err))
 		return
 	}
 
-	c.sender.Send(outboundMsg, common.SendConfig{NodeIDs: c.broadcastNodes}, c.subnetID, subnets.NoOpAllower)
+	c.sender.Send(outboundMsg, common.SendConfig{NodeIDs: set.Of(nodes...)}, c.ctx.SubnetID, subnets.NoOpAllower)
 }
 
-func (c *Comm) simplexMessageToOutboundMessage(msg *simplexcommon.Message) (*message.OutboundMessage, error) {
-	var simplexMsg *p2p.Simplex
-	switch {
-	case msg.VerifiedBlockMessage != nil:
-		simplexMsg = newBlockProposal(c.chainID, msg.VerifiedBlockMessage)
-	case msg.VoteMessage != nil:
-		simplexMsg = newVote(c.chainID, msg.VoteMessage)
-	case msg.EmptyVoteMessage != nil:
-		simplexMsg = newEmptyVote(c.chainID, msg.EmptyVoteMessage)
-	case msg.FinalizeVote != nil:
-		simplexMsg = newFinalizeVote(c.chainID, msg.FinalizeVote)
-	case msg.Notarization != nil:
-		simplexMsg = newNotarization(c.chainID, msg.Notarization)
-	case msg.EmptyNotarization != nil:
-		simplexMsg = newEmptyNotarization(c.chainID, msg.EmptyNotarization)
-	case msg.Finalization != nil:
-		simplexMsg = newFinalization(c.chainID, msg.Finalization)
-	case msg.ReplicationRequest != nil:
-		simplexMsg = newReplicationRequest(c.chainID, msg.ReplicationRequest)
-	case msg.VerifiedReplicationResponse != nil:
-		simplexMsg = newReplicationResponse(c.chainID, msg.VerifiedReplicationResponse)
-	default:
-		return nil, fmt.Errorf("unknown message type: %+v", msg)
+func (c *comm) simplexMessageToOutboundMessage(msg *simplexcommon.Message) (*message.OutboundMessage, error) {
+	simplexMsg, err := simplexMessageToP2P(c.ctx.ChainID, msg)
+	if err != nil {
+		return nil, err
 	}
 
 	return c.msgBuilder.SimplexMessage(simplexMsg)
+}
+
+func simplexMessageToP2P(chainID ids.ID, msg *simplexcommon.Message) (*p2p.Simplex, error) {
+	switch {
+	case msg.VerifiedBlockMessage != nil:
+		return newBlockProposal(chainID, msg.VerifiedBlockMessage)
+	case msg.VoteMessage != nil:
+		return newVote(chainID, msg.VoteMessage)
+	case msg.EmptyVoteMessage != nil:
+		return newEmptyVote(chainID, msg.EmptyVoteMessage)
+	case msg.FinalizeVote != nil:
+		return newFinalizeVote(chainID, msg.FinalizeVote)
+	case msg.Notarization != nil:
+		return newNotarization(chainID, msg.Notarization), nil
+	case msg.EmptyNotarization != nil:
+		return newEmptyNotarization(chainID, msg.EmptyNotarization), nil
+	case msg.Finalization != nil:
+		return newFinalization(chainID, msg.Finalization), nil
+	case msg.ReplicationRequest != nil:
+		return newReplicationRequest(chainID, msg.ReplicationRequest), nil
+	case msg.VerifiedReplicationResponse != nil:
+		return newReplicationResponse(chainID, msg.VerifiedReplicationResponse), nil
+	case msg.BlockDigestRequest != nil:
+		return newBlockDigestRequest(chainID, msg.BlockDigestRequest), nil
+	case msg.AuxiliaryInfo != nil:
+		return newAuxiliaryInfo(chainID, msg.AuxiliaryInfo), nil
+	case msg.EpochTransitionApproval != nil:
+		return newEpochTransitionApproval(chainID, msg.EpochTransitionApproval)
+	default:
+		return nil, fmt.Errorf("unknown message type: %+v", msg)
+	}
+}
+
+func (c *comm) connected(nodeID ids.NodeID) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	if c.ctx.NodeID == nodeID {
+		return
+	}
+	c.connectedNodes.Add(nodeID)
+}
+
+func (c *comm) disconnected(nodeID ids.NodeID) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	c.connectedNodes.Remove(nodeID)
 }

@@ -698,7 +698,7 @@ func TestPreForkBlock_BuildBlockWithContext(t *testing.T) {
 
 	// Should call BuildBlock since proposervm is not activated
 	innerBlk.EXPECT().Timestamp().Return(time.Time{})
-	vm.Upgrades.ApricotPhase4Time = upgrade.UnscheduledActivationTime
+	vm.ctx.NetworkUpgrades.ApricotPhase4Time = upgrade.UnscheduledActivationTime
 
 	gotChild, err = blk.buildChild(t.Context())
 	require.NoError(err)

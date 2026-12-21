@@ -5,12 +5,16 @@ package simplex
 
 import (
 	"errors"
+	"math/rand/v2"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/avalanchego"
+	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
+	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
+	"github.com/ava-labs/avalanchego/ids"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +27,7 @@ type fetchCountingChain struct {
 	err     error
 }
 
-func (c *fetchCountingChain) GetValidatorSet(height uint64) (metadata.NodeBLSMappings, error) {
+func (c *fetchCountingChain) GetValidatorSet(height uint64) (metadata.NodePKMappings, error) {
 	c.fetches.Add(1)
 	if c.err != nil {
 		return nil, c.err
@@ -31,8 +35,8 @@ func (c *fetchCountingChain) GetValidatorSet(height uint64) (metadata.NodeBLSMap
 	return validatorSetForHeight(height), nil
 }
 
-func validatorSetForHeight(height uint64) metadata.NodeBLSMappings {
-	return metadata.NodeBLSMappings{{NodeID: avalanchego.NodeID{byte(height)}, BLSKey: []byte{byte(height)}, Weight: height}}
+func validatorSetForHeight(height uint64) metadata.NodePKMappings {
+	return metadata.NodePKMappings{{NodeID: metadata.NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{byte(height)}}), PubKey: []byte{byte(height)}, Weight: height}}
 }
 
 func newTestValidatorCache() (*ValidatorCache, *fetchCountingChain) {
@@ -85,7 +89,7 @@ func TestValidatorCacheReturnedSliceIsIsolated(t *testing.T) {
 		set, err := vc.GetValidatorSet(4)
 		require.NoError(t, err)
 		set[0].Weight = 12345
-		set[0].NodeID = avalanchego.NodeID{0xFF}
+		set[0].NodeID = metadata.NewEncodedNodeID(ShortID(255))
 
 		again, err := vc.GetValidatorSet(4)
 		require.NoError(t, err)
@@ -112,4 +116,46 @@ func TestValidatorCacheConcurrentAccessReturnsRequestedHeight(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestValidatorCacheSortsByNodeID(t *testing.T) {
+	const numValidators = 12
+
+	vdrs := make(metadata.NodePKMappings, numValidators)
+	for i := range vdrs {
+		id := byte(i + 1)
+		vdrs[i] = metadata.NodePKMapping{
+			NodeID: metadata.NewEncodedNodeID(common.NodeID{ShortID: ids.ShortID{id}}),
+			PubKey: []byte{id},
+			Weight: uint64(id),
+		}
+	}
+
+	sorted := vdrs.Clone()
+	slices.SortFunc(sorted, func(a, b metadata.NodePKMapping) int {
+		return a.NodeID.Compare(b.NodeID)
+	})
+
+	vc := &ValidatorCache{
+		PlatformChain: &unsortedChain{PlatformChain: newTestPChain(vdrs)},
+	}
+
+	for _, height := range []uint64{1, 1, 2, 3, 3, 4, 4, 5, 5} {
+		set, err := vc.GetValidatorSet(height)
+		require.NoError(t, err)
+		require.Equal(t, sorted, set)
+	}
+}
+
+type unsortedChain struct {
+	PlatformChain
+}
+
+func (c *unsortedChain) GetValidatorSet(h uint64) (metadata.NodePKMappings, error) {
+	vdrs, _ := c.PlatformChain.GetValidatorSet(h)
+	result := make(metadata.NodePKMappings, len(vdrs))
+	for i, vdr := range rand.Perm(len(vdrs)) {
+		result[i] = vdrs[vdr]
+	}
+	return result, nil
 }

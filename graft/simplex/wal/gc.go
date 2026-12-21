@@ -33,14 +33,14 @@ type DeletableWAL interface {
 
 type garbageCollectedWAL struct {
 	round uint64
-	size  int
+	size  uint64
 	DeletableWAL
 }
 
 type GarbageCollectedWAL struct {
 	wals       []garbageCollectedWAL
 	createWAL  Creator
-	maxWalSize int
+	maxWalSize uint64
 	reader     Reader
 }
 
@@ -48,7 +48,7 @@ type GarbageCollectedWAL struct {
 // It takes in a list of existing WALs to load, a Creator to create new WALs,
 // a Reader to read the round of entries, and a maximum WAL size.
 // A new WAL is created when the given maximum WAL size of a WAL is reached.
-func NewGarbageCollectedWAL(WALs []DeletableWAL, creator Creator, reader Reader, maxWALSize int) (*GarbageCollectedWAL, error) {
+func NewGarbageCollectedWAL(WALs []DeletableWAL, creator Creator, reader Reader, maxWALSize uint64) (*GarbageCollectedWAL, error) {
 	wals := make([]garbageCollectedWAL, 0, len(WALs))
 	for _, wal := range WALs {
 		wal, err := loadGarbageCollectedWAL(wal, reader)
@@ -77,7 +77,7 @@ func loadGarbageCollectedWAL(wal DeletableWAL, reader Reader) (garbageCollectedW
 	}
 
 	var highestRound uint64
-	var size int
+	var size uint64
 
 	for _, entry := range entries {
 		size += recordSize(entry)

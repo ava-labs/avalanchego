@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ava-labs/avalanchego/graft/simplex/avalanchego"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/graft/simplex/nonvalidator"
@@ -30,7 +29,7 @@ const (
 type Config struct {
 	// LastNonSimplexInnerBlock is the last non-simplex inner block that was persisted to storage.
 	// This is used to determine the current epoch and validator set.
-	LastNonSimplexInnerBlock avalanchego.VMBlock
+	LastNonSimplexInnerBlock common.VMBlock
 	// ParameterConfig is the configuration for the simplex instance.
 	ParameterConfig ParameterConfig
 	// PlatformChain is the interface to the P-chain.
@@ -79,24 +78,22 @@ type Instance struct {
 
 func NewInstance(config Config) *Instance {
 	cs := NewCachedStorage(config.Storage, config.LastNonSimplexInnerBlock.Height())
+	config.PlatformChain = &ValidatorCache{
+		PlatformChain: config.PlatformChain,
+	}
+
 	// Non-validators have no block builder, so they pass a nil approval handler:
 	// they broadcast approvals but do not need to record their own locally.
 	transitionListener := newEpochTransitionListener(
 		config.Logger,
 		config.Sender,
-		avalanchego.NodeID(config.ID),
+		config.ID,
 		config.PlatformChain.GetValidatorSet,
 		cs.RetrieveBlock,
 		config.CryptoOps,
 		&NoopAuxiliaryInfoApp{}, // TODO: set this in the config
 		nil,
 	)
-
-	// Override the PlatformChain in the config with a ValidatorCache that wraps the original PlatformChain.
-	// This is done to avoid repeated calls to GetValidatorSet for the same height, which can be expensive.
-	config.PlatformChain = &ValidatorCache{
-		PlatformChain: config.PlatformChain,
-	}
 
 	if config.ParameterConfig.WALGCInterval == 0 {
 		config.ParameterConfig.WALGCInterval = DefaultWALGCInterval
@@ -420,12 +417,12 @@ func (i *Instance) handleMessageForEpoch(msg *common.Message, from common.NodeID
 				zap.Stringer("From", from))
 			return nil
 		}
-		i.msm.HandleAuxiliaryInfo(*msg.AuxiliaryInfo, avalanchego.NodeID(from))
+		i.msm.HandleAuxiliaryInfo(*msg.AuxiliaryInfo, from)
 	case msg.EpochTransitionApproval != nil:
-		if !from.Equals(msg.EpochTransitionApproval.NodeID[:]) {
+		if !from.Equals(msg.EpochTransitionApproval.NodeID) {
 			i.Config.Logger.Debug("Dropping approval not sent by its signer",
 				zap.Stringer("from", from),
-				zap.Stringer("signer", common.NodeID(msg.EpochTransitionApproval.NodeID[:])))
+				zap.Stringer("signer", msg.EpochTransitionApproval.NodeID))
 			return nil
 		}
 		i.msm.HandleApproval(msg.EpochTransitionApproval)
