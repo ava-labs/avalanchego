@@ -35,7 +35,7 @@ func newCacheDB(db *Database, size uint16) *cacheDB {
 
 func (c *cacheDB) Get(height BlockHeight) (BlockData, error) {
 	if c.closed.Load() {
-		c.db.log.Error("Failed Get: database closed", zap.Uint64("height", height))
+		c.db.log.Debug("Failed Get: database closed", zap.Uint64("height", height))
 		return nil, database.ErrClosed
 	}
 
@@ -52,7 +52,7 @@ func (c *cacheDB) Get(height BlockHeight) (BlockData, error) {
 
 func (c *cacheDB) Put(height BlockHeight, data BlockData) error {
 	if c.closed.Load() {
-		c.db.log.Error("Failed Put: database closed", zap.Uint64("height", height))
+		c.db.log.Debug("Failed Put: database closed", zap.Uint64("height", height))
 		return database.ErrClosed
 	}
 
@@ -66,7 +66,7 @@ func (c *cacheDB) Put(height BlockHeight, data BlockData) error {
 
 func (c *cacheDB) Has(height BlockHeight) (bool, error) {
 	if c.closed.Load() {
-		c.db.log.Error("Failed Has: database closed", zap.Uint64("height", height))
+		c.db.log.Debug("Failed Has: database closed", zap.Uint64("height", height))
 		return false, database.ErrClosed
 	}
 
