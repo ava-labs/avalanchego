@@ -75,7 +75,10 @@ go_library(
 
 go_test(
     name = "chains_test",
-    srcs = ["subnets_test.go"],
+    srcs = [
+        "manager_test.go",
+        "subnets_test.go",
+    ],
     embed = [":chains"],
     deps = [
         "//ids",
