@@ -491,7 +491,7 @@ func (m *manager) buildChain(chainParams ChainParameters, sb subnets.Subnet) (*c
 	// MkdirAll may have created both [chainDataDir] and its parent, the root
 	// chain data directory. Sync the parent of each so that neither is lost in
 	// a crash, along with the chain's data.
-	for _, dir := range []string{chainDataDir, m.ChainDataDir} {
+	for _, dir := range []string{filepath.Dir(m.ChainDataDir), m.ChainDataDir} {
 		if err := syncDir(dir); err != nil {
 			return nil, err
 		}
