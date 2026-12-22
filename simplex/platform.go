@@ -25,10 +25,11 @@ type PChainProgressWaiter interface {
 
 // PlatformChain exposes the P-chain state of a subnet to Simplex.
 type PlatformChain struct {
+	PChainProgressWaiter
+
 	subnetID            ids.ID
 	state               validators.State
 	genesisValidatorSet metadata.NodePKMappings
-	progressWaiter      PChainProgressWaiter
 }
 
 func newPlatformChain(
@@ -38,10 +39,10 @@ func newPlatformChain(
 	progressWaiter PChainProgressWaiter,
 ) *PlatformChain {
 	return &PlatformChain{
-		subnetID:            subnetID,
-		state:               state,
-		genesisValidatorSet: genesisValidatorSet,
-		progressWaiter:      progressWaiter,
+		PChainProgressWaiter: progressWaiter,
+		subnetID:             subnetID,
+		state:                state,
+		genesisValidatorSet:  genesisValidatorSet,
 	}
 }
 
@@ -84,11 +85,6 @@ func (p *PlatformChain) GetValidatorSet(pChainHeight uint64) (metadata.NodePKMap
 	}
 
 	return mappings, nil
-}
-
-// WaitForProgress blocks until either [ctx] is cancelled, or the P-chain height has increased from [pChainHeight].
-func (p *PlatformChain) WaitForProgress(ctx context.Context, pChainHeight uint64) error {
-	return p.progressWaiter.WaitForProgress(ctx, pChainHeight)
 }
 
 func validatorOutputToMapping(vdr *validators.GetValidatorOutput) metadata.NodePKMapping {
