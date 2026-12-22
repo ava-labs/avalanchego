@@ -28,6 +28,7 @@ require (
 	github.com/DataDog/zstd v1.5.2 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/StephenButtolph/canoto v1.1.0 // indirect
+	github.com/ava-labs/avalanchego/graft/simplex v1.15.5 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bits-and-blooms/bitset v1.20.0 // indirect
 	github.com/btcsuite/btcd/btcec/v2 v2.3.5 // indirect
@@ -104,4 +105,7 @@ require (
 	gopkg.in/natefinch/lumberjack.v2 v2.0.0 // indirect
 )
 
-replace github.com/ava-labs/avalanchego => ../../
+replace (
+	github.com/ava-labs/avalanchego => ../../
+	github.com/ava-labs/avalanchego/graft/simplex => ../simplex
+)

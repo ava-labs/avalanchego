@@ -5,6 +5,7 @@ package peer
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -19,7 +20,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/staking"
 	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/bloom"
@@ -33,9 +34,6 @@ import (
 )
 
 const (
-	// maxBloomSaltLen restricts the allowed size of the bloom salt to prevent
-	// excessively expensive bloom filter contains checks.
-	maxBloomSaltLen = 32
 	// maxNumTrackedSubnets limits how many subnets a peer can track to prevent
 	// excessive memory usage.
 	maxNumTrackedSubnets = 16
@@ -716,23 +714,23 @@ func (p *Peer) shouldDisconnect() bool {
 
 func (p *Peer) handle(msg *message.InboundMessage, arrivalTime time.Time) {
 	switch m := msg.Message.(type) { // Network-related message types
-	case *p2p.Ping:
+	case *wire.Ping:
 		p.handlePing(m)
 		msg.OnFinishedHandling()
 		return
-	case *p2p.Pong:
+	case *wire.Pong:
 		p.handlePong(m)
 		msg.OnFinishedHandling()
 		return
-	case *p2p.Handshake:
+	case *wire.Handshake:
 		p.handleHandshake(m, arrivalTime)
 		msg.OnFinishedHandling()
 		return
-	case *p2p.GetPeerList:
+	case *wire.GetPeerList:
 		p.handleGetPeerList(m)
 		msg.OnFinishedHandling()
 		return
-	case *p2p.PeerList:
+	case *wire.PeerList:
 		p.handlePeerList(m)
 		msg.OnFinishedHandling()
 		return
@@ -751,7 +749,7 @@ func (p *Peer) handle(msg *message.InboundMessage, arrivalTime time.Time) {
 	p.Router.HandleInbound(context.Background(), msg)
 }
 
-func (p *Peer) handlePing(msg *p2p.Ping) {
+func (p *Peer) handlePing(msg *wire.Ping) {
 	if msg.Uptime > 100 {
 		p.Log.Debug(malformedMessageLog,
 			zap.Stringer("nodeID", p.id),
@@ -795,7 +793,7 @@ func (p *Peer) getUptime() uint32 {
 	return primaryUptimePercent
 }
 
-func (p *Peer) handlePong(*p2p.Pong) {
+func (p *Peer) handlePong(*wire.Pong) {
 	pingSent := atomic.SwapInt64(&p.lastPingSent, 0)
 	if pingSent == 0 {
 		p.Log.Debug(malformedMessageLog,
@@ -813,7 +811,7 @@ func (p *Peer) handlePong(*p2p.Pong) {
 	p.Metrics.RTTSum.Add(float64(elapsed))
 }
 
-func (p *Peer) handleHandshake(msg *p2p.Handshake, arrivalTime time.Time) {
+func (p *Peer) handleHandshake(msg *wire.Handshake, arrivalTime time.Time) {
 	if p.gotHandshake.Get() {
 		p.Log.Debug(malformedMessageLog,
 			zap.Stringer("nodeID", p.id),
@@ -824,12 +822,12 @@ func (p *Peer) handleHandshake(msg *p2p.Handshake, arrivalTime time.Time) {
 		return
 	}
 
-	if msg.NetworkId != p.NetworkID {
+	if msg.NetworkID != p.NetworkID {
 		p.Log.Debug(malformedMessageLog,
 			zap.Stringer("nodeID", p.id),
 			zap.Stringer("messageOp", message.HandshakeOp),
 			zap.String("field", "networkID"),
-			zap.Uint32("peerNetworkID", msg.NetworkId),
+			zap.Uint32("peerNetworkID", msg.NetworkID),
 			zap.Uint32("ourNetworkID", p.NetworkID),
 		)
 		p.StartClose()
@@ -863,10 +861,10 @@ func (p *Peer) handleHandshake(msg *p2p.Handshake, arrivalTime time.Time) {
 	}
 
 	p.version = &version.Application{
-		Name:  msg.Client.GetName(),
-		Major: int(msg.Client.GetMajor()),
-		Minor: int(msg.Client.GetMinor()),
-		Patch: int(msg.Client.GetPatch()),
+		Name:  msg.Client.Name,
+		Major: int(msg.Client.Major),
+		Minor: int(msg.Client.Minor),
+		Patch: int(msg.Client.Patch),
 	}
 
 	if myVersion := p.VersionCompatibility.Current; myVersion.Compare(p.version) < 0 {
@@ -896,27 +894,14 @@ func (p *Peer) handleHandshake(msg *p2p.Handshake, arrivalTime time.Time) {
 	}
 
 	p.trackedSubnets.Add(constants.PrimaryNetworkID)
-	for _, subnetIDBytes := range msg.TrackedSubnets {
-		subnetID, err := ids.ToID(subnetIDBytes)
-		if err != nil {
-			p.Log.Debug(malformedMessageLog,
-				zap.Stringer("nodeID", p.id),
-				zap.Stringer("messageOp", message.HandshakeOp),
-				zap.String("field", "trackedSubnets"),
-				zap.Error(err),
-			)
-			p.StartClose()
-			return
-		}
-		p.trackedSubnets.Add(subnetID)
-	}
+	p.trackedSubnets.Add(msg.TrackedSubnets...)
 
-	for _, acp := range msg.SupportedAcps {
+	for _, acp := range msg.SupportedACPs {
 		if constants.CurrentACPs.Contains(acp) {
 			p.supportedACPs.Add(acp)
 		}
 	}
-	for _, acp := range msg.ObjectedAcps {
+	for _, acp := range msg.ObjectedACPs {
 		if constants.CurrentACPs.Contains(acp) {
 			p.objectedACPs.Add(acp)
 		}
@@ -934,50 +919,31 @@ func (p *Peer) handleHandshake(msg *p2p.Handshake, arrivalTime time.Time) {
 		return
 	}
 
-	var (
-		knownPeers = bloom.EmptyFilter
-		salt       []byte
-	)
-	if msg.KnownPeers != nil {
-		var err error
-		knownPeers, err = bloom.Parse(msg.KnownPeers.Filter)
-		if err != nil {
-			p.Log.Debug(malformedMessageLog,
-				zap.Stringer("nodeID", p.id),
-				zap.Stringer("messageOp", message.HandshakeOp),
-				zap.String("field", "knownPeers.filter"),
-				zap.Error(err),
-			)
-			p.StartClose()
-			return
-		}
-
-		salt = msg.KnownPeers.Salt
-		if saltLen := len(salt); saltLen > maxBloomSaltLen {
-			p.Log.Debug(malformedMessageLog,
-				zap.Stringer("nodeID", p.id),
-				zap.Stringer("messageOp", message.HandshakeOp),
-				zap.String("field", "knownPeers.salt"),
-				zap.Int("saltLen", saltLen),
-			)
-			p.StartClose()
-			return
-		}
-	}
-
-	addr, ok := ips.AddrFromSlice(msg.IpAddr)
-	if !ok {
+	knownPeers, err := bloom.Parse(msg.KnownPeers.Filter)
+	if err != nil {
 		p.Log.Debug(malformedMessageLog,
 			zap.Stringer("nodeID", p.id),
 			zap.Stringer("messageOp", message.HandshakeOp),
-			zap.String("field", "ip"),
-			zap.Int("ipLen", len(msg.IpAddr)),
+			zap.String("field", "knownPeers.filter"),
+			zap.Error(err),
 		)
 		p.StartClose()
 		return
 	}
 
-	port := uint16(msg.IpPort)
+	addr, ok := ips.AddrFromSlice(msg.IPAddr)
+	if !ok {
+		p.Log.Debug(malformedMessageLog,
+			zap.Stringer("nodeID", p.id),
+			zap.Stringer("messageOp", message.HandshakeOp),
+			zap.String("field", "ip"),
+			zap.Int("ipLen", len(msg.IPAddr)),
+		)
+		p.StartClose()
+		return
+	}
+
+	port := uint16(msg.IPPort)
 	if port == 0 {
 		p.Log.Debug(malformedMessageLog,
 			zap.Stringer("nodeID", p.id),
@@ -995,9 +961,9 @@ func (p *Peer) handleHandshake(msg *p2p.Handshake, arrivalTime time.Time) {
 				addr,
 				port,
 			),
-			Timestamp: msg.IpSigningTime,
+			Timestamp: msg.IPSigningTime,
 		},
-		TLSSignature: msg.IpNodeIdSig,
+		TLSSignature: msg.IPNodeIDSig,
 	}
 	maxTimestamp := localTime.Add(p.MaxClockDifference)
 	if err := p.ip.Verify(p.cert, maxTimestamp); err != nil {
@@ -1018,7 +984,7 @@ func (p *Peer) handleHandshake(msg *p2p.Handshake, arrivalTime time.Time) {
 		return
 	}
 
-	signature, err := bls.SignatureFromBytes(msg.IpBlsSig)
+	signature, err := bls.SignatureFromBytes(msg.IPBLSSig[:])
 	if err != nil {
 		p.Log.Debug(malformedMessageLog,
 			zap.Stringer("nodeID", p.id),
@@ -1031,7 +997,9 @@ func (p *Peer) handleHandshake(msg *p2p.Handshake, arrivalTime time.Time) {
 	}
 
 	p.ip.BLSSignature = signature
-	p.ip.BLSSignatureBytes = msg.IpBlsSig
+	// msg.IPBLSSig[:] points into msg, so storing it directly would keep all of
+	// msg in memory while the connection is open.
+	p.ip.BLSSignatureBytes = bytes.Clone(msg.IPBLSSig[:])
 
 	// If the peer is running an incompatible version or has an invalid BLS
 	// signature, disconnect from them prior to marking the handshake as
@@ -1043,7 +1011,7 @@ func (p *Peer) handleHandshake(msg *p2p.Handshake, arrivalTime time.Time) {
 
 	p.gotHandshake.Set(true)
 
-	peerIPs := p.Network.Peers(p.id, p.trackedSubnets, msg.AllSubnets, knownPeers, salt)
+	peerIPs := p.Network.Peers(p.id, p.trackedSubnets, msg.AllSubnets, knownPeers, msg.KnownPeers.Salt[:])
 
 	// We bypass throttling here to ensure that the handshake message is
 	// acknowledged correctly.
@@ -1070,7 +1038,7 @@ func (p *Peer) handleHandshake(msg *p2p.Handshake, arrivalTime time.Time) {
 	}
 }
 
-func (p *Peer) handleGetPeerList(msg *p2p.GetPeerList) {
+func (p *Peer) handleGetPeerList(msg *wire.GetPeerList) {
 	if !p.finishedHandshake.Get() {
 		p.Log.Debug(malformedMessageLog,
 			zap.Stringer("nodeID", p.id),
@@ -1080,8 +1048,7 @@ func (p *Peer) handleGetPeerList(msg *p2p.GetPeerList) {
 		return
 	}
 
-	knownPeersMsg := msg.GetKnownPeers()
-	filter, err := bloom.Parse(knownPeersMsg.GetFilter())
+	filter, err := bloom.Parse(msg.KnownPeers.Filter)
 	if err != nil {
 		p.Log.Debug(malformedMessageLog,
 			zap.Stringer("nodeID", p.id),
@@ -1093,19 +1060,7 @@ func (p *Peer) handleGetPeerList(msg *p2p.GetPeerList) {
 		return
 	}
 
-	salt := knownPeersMsg.GetSalt()
-	if saltLen := len(salt); saltLen > maxBloomSaltLen {
-		p.Log.Debug(malformedMessageLog,
-			zap.Stringer("nodeID", p.id),
-			zap.Stringer("messageOp", message.GetPeerListOp),
-			zap.String("field", "knownPeers.salt"),
-			zap.Int("saltLen", saltLen),
-		)
-		p.StartClose()
-		return
-	}
-
-	peerIPs := p.Network.Peers(p.id, p.trackedSubnets, msg.AllSubnets, filter, salt)
+	peerIPs := p.Network.Peers(p.id, p.trackedSubnets, msg.AllSubnets, filter, msg.KnownPeers.Salt[:])
 	if len(peerIPs) == 0 {
 		p.Log.Debug("skipping sending of empty peer list",
 			zap.Stringer("nodeID", p.id),
@@ -1128,7 +1083,7 @@ func (p *Peer) handleGetPeerList(msg *p2p.GetPeerList) {
 	p.Send(p.onClosingCtx, peerListMsg)
 }
 
-func (p *Peer) handlePeerList(msg *p2p.PeerList) {
+func (p *Peer) handlePeerList(msg *wire.PeerList) {
 	if !p.finishedHandshake.Get() {
 		if !p.gotHandshake.Get() {
 			return
@@ -1139,8 +1094,8 @@ func (p *Peer) handlePeerList(msg *p2p.PeerList) {
 		close(p.onFinishHandshake)
 	}
 
-	discoveredIPs := make([]*ips.ClaimedIPPort, len(msg.ClaimedIpPorts)) // the peers this peer told us about
-	for i, claimedIPPort := range msg.ClaimedIpPorts {
+	discoveredIPs := make([]*ips.ClaimedIPPort, len(msg.ClaimedIPPorts)) // the peers this peer told us about
+	for i, claimedIPPort := range msg.ClaimedIPPorts {
 		tlsCert, err := staking.ParseCertificate(claimedIPPort.X509Certificate)
 		if err != nil {
 			p.Log.Debug(malformedMessageLog,
@@ -1153,19 +1108,19 @@ func (p *Peer) handlePeerList(msg *p2p.PeerList) {
 			return
 		}
 
-		addr, ok := ips.AddrFromSlice(claimedIPPort.IpAddr)
+		addr, ok := ips.AddrFromSlice(claimedIPPort.IPAddr)
 		if !ok {
 			p.Log.Debug(malformedMessageLog,
 				zap.Stringer("nodeID", p.id),
 				zap.Stringer("messageOp", message.PeerListOp),
 				zap.String("field", "ip"),
-				zap.Int("ipLen", len(claimedIPPort.IpAddr)),
+				zap.Int("ipLen", len(claimedIPPort.IPAddr)),
 			)
 			p.StartClose()
 			return
 		}
 
-		port := uint16(claimedIPPort.IpPort)
+		port := uint16(claimedIPPort.IPPort)
 		if port == 0 {
 			p.Log.Debug(malformedMessageLog,
 				zap.Stringer("nodeID", p.id),

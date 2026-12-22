@@ -7,11 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 )
 
 var (
@@ -20,7 +19,7 @@ var (
 	errInvalidSigner       = errors.New("invalid signer")
 )
 
-func emptyNotarizationMessageFromP2P(emptyNotarization *p2p.EmptyNotarization, qcDeserializer *QCDeserializer) (*common.Message, error) {
+func emptyNotarizationMessageFromP2P(emptyNotarization *wire.EmptyNotarization, qcDeserializer *QCDeserializer) (*common.Message, error) {
 	notarization, err := emptyNotarizationFromP2P(emptyNotarization, qcDeserializer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert empty notarization: %w", err)
@@ -31,7 +30,7 @@ func emptyNotarizationMessageFromP2P(emptyNotarization *p2p.EmptyNotarization, q
 	}, nil
 }
 
-func notarizationMessageFromP2P(notarization *p2p.QuorumCertificate, qcDeserializer *QCDeserializer) (*common.Message, error) {
+func notarizationMessageFromP2P(notarization *wire.QuorumCertificate, qcDeserializer *QCDeserializer) (*common.Message, error) {
 	note, err := notarizationFromP2P(notarization, qcDeserializer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert notarization: %w", err)
@@ -42,7 +41,7 @@ func notarizationMessageFromP2P(notarization *p2p.QuorumCertificate, qcDeseriali
 	}, nil
 }
 
-func finalizationMessageFromP2P(finalization *p2p.QuorumCertificate, qcDeserializer *QCDeserializer) (*common.Message, error) {
+func finalizationMessageFromP2P(finalization *wire.QuorumCertificate, qcDeserializer *QCDeserializer) (*common.Message, error) {
 	finalizationMsg, err := finalizationFromP2P(finalization, qcDeserializer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert finalization: %w", err)
@@ -53,7 +52,7 @@ func finalizationMessageFromP2P(finalization *p2p.QuorumCertificate, qcDeseriali
 	}, nil
 }
 
-func blockProposalFromP2P(ctx context.Context, blockProposal *p2p.BlockProposal, deserializer *blockDeserializer) (*common.Message, error) {
+func blockProposalFromP2P(ctx context.Context, blockProposal *wire.BlockProposal, deserializer *blockDeserializer) (*common.Message, error) {
 	if len(blockProposal.Block) == 0 {
 		return nil, errNilField
 	}
@@ -76,8 +75,8 @@ func blockProposalFromP2P(ctx context.Context, blockProposal *p2p.BlockProposal,
 	}, nil
 }
 
-func voteFromP2P(vote *p2p.Vote) (*common.Message, error) {
-	simplexVote, err := p2pVoteToSimplexVote(vote)
+func voteFromP2P(vote *wire.Vote) (*common.Message, error) {
+	simplexVote, err := p2pVoteToSimplexVote(*vote)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert p2p vote to simplex vote: %w", err)
 	}
@@ -86,12 +85,7 @@ func voteFromP2P(vote *p2p.Vote) (*common.Message, error) {
 	}, nil
 }
 
-func emptyVoteFromP2P(emptyVote *p2p.EmptyVote) (*common.Message, error) {
-	vote, err := emptyVoteMetadataFromP2P(emptyVote.Metadata)
-	if err != nil {
-		return nil, err
-	}
-
+func emptyVoteFromP2P(emptyVote *wire.EmptyVote) (*common.Message, error) {
 	sig, err := p2pSignatureToSimplexSignature(emptyVote.Signature)
 	if err != nil {
 		return nil, err
@@ -100,19 +94,14 @@ func emptyVoteFromP2P(emptyVote *p2p.EmptyVote) (*common.Message, error) {
 	return &common.Message{
 		EmptyVoteMessage: &common.EmptyVote{
 			Vote: common.ToBeSignedEmptyVote{
-				EmptyVoteMetadata: vote,
+				EmptyVoteMetadata: emptyVoteMetadataFromP2P(emptyVote.Metadata),
 			},
 			Signature: sig,
 		},
 	}, nil
 }
 
-func finalizeVoteFromP2P(finalizeVote *p2p.Vote) (*common.Message, error) {
-	bh, err := p2pBlockHeaderToSimplexBlockHeader(finalizeVote.BlockHeader)
-	if err != nil {
-		return nil, err
-	}
-
+func finalizeVoteFromP2P(finalizeVote *wire.Vote) (*common.Message, error) {
 	sig, err := p2pSignatureToSimplexSignature(finalizeVote.Signature)
 	if err != nil {
 		return nil, err
@@ -121,14 +110,14 @@ func finalizeVoteFromP2P(finalizeVote *p2p.Vote) (*common.Message, error) {
 	return &common.Message{
 		FinalizeVote: &common.FinalizeVote{
 			Finalization: common.ToBeSignedFinalization{
-				BlockHeader: bh,
+				BlockHeader: p2pBlockHeaderToSimplexBlockHeader(finalizeVote.BlockHeader),
 			},
 			Signature: sig,
 		},
 	}, nil
 }
 
-func replicationRequestFromP2P(replicationRequest *p2p.ReplicationRequest) *common.Message {
+func replicationRequestFromP2P(replicationRequest *wire.ReplicationRequest) *common.Message {
 	return &common.Message{
 		ReplicationRequest: &common.ReplicationRequest{
 			Seqs:               replicationRequest.Seqs,
@@ -139,7 +128,7 @@ func replicationRequestFromP2P(replicationRequest *p2p.ReplicationRequest) *comm
 	}
 }
 
-func replicationResponseFromP2P(ctx context.Context, replicationResponse *p2p.ReplicationResponse, blockDeserializer *blockDeserializer, qcDeserializer *QCDeserializer) (*common.Message, error) {
+func replicationResponseFromP2P(ctx context.Context, replicationResponse *wire.ReplicationResponse, blockDeserializer *blockDeserializer, qcDeserializer *QCDeserializer) (*common.Message, error) {
 	latestRound, err := maybeQuorumRoundFromP2P(ctx, replicationResponse.LatestRound, blockDeserializer, qcDeserializer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert latest round: %w", err)
@@ -151,8 +140,8 @@ func replicationResponseFromP2P(ctx context.Context, replicationResponse *p2p.Re
 	}
 
 	data := make([]common.QuorumRound, 0, len(replicationResponse.Data))
-	for _, qr := range replicationResponse.Data {
-		converted, err := quorumRoundFromP2P(ctx, qr, blockDeserializer, qcDeserializer)
+	for i := range replicationResponse.Data {
+		converted, err := quorumRoundFromP2P(ctx, replicationResponse.Data[i], blockDeserializer, qcDeserializer)
 		if err != nil {
 			return nil, err
 		}
@@ -168,21 +157,16 @@ func replicationResponseFromP2P(ctx context.Context, replicationResponse *p2p.Re
 	}, nil
 }
 
-func blockDigestRequestFromP2P(blockDigestRequest *p2p.BlockDigestRequest) (*common.Message, error) {
-	digest, err := digestFromP2P(blockDigestRequest.Digest)
-	if err != nil {
-		return nil, fmt.Errorf("failed to convert digest: %w", err)
-	}
-
+func blockDigestRequestFromP2P(blockDigestRequest *wire.BlockDigestRequest) *common.Message {
 	return &common.Message{
 		BlockDigestRequest: &common.BlockDigestRequest{
 			Seq:    blockDigestRequest.Seq,
-			Digest: digest,
+			Digest: common.Digest(blockDigestRequest.Digest),
 		},
-	}, nil
+	}
 }
 
-func auxiliaryInfoFromP2P(auxInfo *p2p.AuxiliaryInfo) *common.Message {
+func auxiliaryInfoFromP2P(auxInfo *wire.AuxiliaryInfo) *common.Message {
 	return &common.Message{
 		AuxiliaryInfo: &common.AuxiliaryInfo{
 			Epoch:   auxInfo.Epoch,
@@ -192,8 +176,8 @@ func auxiliaryInfoFromP2P(auxInfo *p2p.AuxiliaryInfo) *common.Message {
 	}
 }
 
-func epochTransitionApprovalFromP2P(approval *p2p.ValidatorSetApproval) (*common.Message, error) {
-	nodeID, err := ids.ToNodeID(approval.NodeId)
+func epochTransitionApprovalFromP2P(approval *wire.ValidatorSetApproval) (*common.Message, error) {
+	nodeID, err := ids.ToNodeID(approval.NodeID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errInvalidSigner, err)
 	}
@@ -214,16 +198,7 @@ func epochTransitionApprovalFromP2P(approval *p2p.ValidatorSetApproval) (*common
 }
 
 // HELPERS -----------------
-func p2pVoteToSimplexVote(p2pVote *p2p.Vote) (common.Vote, error) {
-	if p2pVote == nil {
-		return common.Vote{}, errNilField
-	}
-
-	bh, err := p2pBlockHeaderToSimplexBlockHeader(p2pVote.BlockHeader)
-	if err != nil {
-		return common.Vote{}, err
-	}
-
+func p2pVoteToSimplexVote(p2pVote wire.Vote) (common.Vote, error) {
 	signature, err := p2pSignatureToSimplexSignature(p2pVote.Signature)
 	if err != nil {
 		return common.Vote{}, err
@@ -231,7 +206,7 @@ func p2pVoteToSimplexVote(p2pVote *p2p.Vote) (common.Vote, error) {
 
 	v := common.Vote{
 		Vote: common.ToBeSignedVote{
-			BlockHeader: bh,
+			BlockHeader: p2pBlockHeaderToSimplexBlockHeader(p2pVote.BlockHeader),
 		},
 		Signature: signature,
 	}
@@ -239,11 +214,7 @@ func p2pVoteToSimplexVote(p2pVote *p2p.Vote) (common.Vote, error) {
 	return v, nil
 }
 
-func p2pSignatureToSimplexSignature(p2pSig *p2p.Signature) (common.Signature, error) {
-	if p2pSig == nil {
-		return common.Signature{}, errNilField
-	}
-
+func p2pSignatureToSimplexSignature(p2pSig wire.Signature) (common.Signature, error) {
 	nodeID, err := ids.ToNodeID(p2pSig.Signer)
 	if err != nil {
 		return common.Signature{}, fmt.Errorf("%w: %w", errInvalidSigner, err)
@@ -255,58 +226,25 @@ func p2pSignatureToSimplexSignature(p2pSig *p2p.Signature) (common.Signature, er
 	}, nil
 }
 
-func p2pBlockHeaderToSimplexBlockHeader(p2pHeader *p2p.BlockHeader) (common.BlockHeader, error) {
-	if p2pHeader == nil {
-		return common.BlockHeader{}, errNilField
-	}
-
-	md, err := p2pMetadataToSimplexMetadata(p2pHeader.Metadata)
-	if err != nil {
-		return common.BlockHeader{}, fmt.Errorf("failed to convert previous metadata: %w", err)
-	}
-
-	digest, err := digestFromP2P(p2pHeader.Digest)
-	if err != nil {
-		return common.BlockHeader{}, fmt.Errorf("failed to convert digest: %w", err)
-	}
-
+func p2pBlockHeaderToSimplexBlockHeader(p2pHeader wire.BlockHeader) common.BlockHeader {
+	md := p2pHeader.ProtocolMetadata
 	return common.BlockHeader{
-		ProtocolMetadata: md,
-		Digest:           digest,
-	}, nil
+		ProtocolMetadata: common.ProtocolMetadata{
+			Version: md.Version,
+			Epoch:   md.Epoch,
+			Round:   md.Round,
+			Seq:     md.Seq,
+			Prev:    common.Digest(md.Prev),
+		},
+		Digest: common.Digest(p2pHeader.Digest),
+	}
 }
 
-func p2pMetadataToSimplexMetadata(p2pMetadata *p2p.ProtocolMetadata) (common.ProtocolMetadata, error) {
-	if p2pMetadata == nil {
-		return common.ProtocolMetadata{}, errNilField
-	}
-
-	if p2pMetadata.Version > math.MaxUint8 {
-		return common.ProtocolMetadata{}, fmt.Errorf("version %d exceeds maximum value %d", p2pMetadata.Version, math.MaxUint8)
-	}
-	prev, err := digestFromP2P(p2pMetadata.Prev)
-	if err != nil {
-		return common.ProtocolMetadata{}, err
-	}
-
-	return common.ProtocolMetadata{
-		Version: uint8(p2pMetadata.Version),
-		Epoch:   p2pMetadata.Epoch,
-		Round:   p2pMetadata.Round,
-		Seq:     p2pMetadata.Seq,
-		Prev:    prev,
-	}, nil
-}
-
-func emptyVoteMetadataFromP2P(emptyVote *p2p.EmptyVoteMetadata) (common.EmptyVoteMetadata, error) {
-	if emptyVote == nil {
-		return common.EmptyVoteMetadata{}, errNilField
-	}
-
+func emptyVoteMetadataFromP2P(emptyVote wire.EmptyVoteMetadata) common.EmptyVoteMetadata {
 	return common.EmptyVoteMetadata{
 		Round: emptyVote.Round,
 		Epoch: emptyVote.Epoch,
-	}, nil
+	}
 }
 
 func digestFromP2P(p2pDigest []byte) (common.Digest, error) {
@@ -332,12 +270,7 @@ func quorumCertificateFromP2P(qcBytes []byte, qcDeserializer *QCDeserializer) (c
 	return simplexQC, nil
 }
 
-func notarizationFromP2P(notarization *p2p.QuorumCertificate, qcDeserializer *QCDeserializer) (*common.Notarization, error) {
-	bh, err := p2pBlockHeaderToSimplexBlockHeader(notarization.BlockHeader)
-	if err != nil {
-		return nil, err
-	}
-
+func notarizationFromP2P(notarization *wire.QuorumCertificate, qcDeserializer *QCDeserializer) (*common.Notarization, error) {
 	qc, err := quorumCertificateFromP2P(notarization.QuorumCertificate, qcDeserializer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert quorum certificate: %w", err)
@@ -345,20 +278,15 @@ func notarizationFromP2P(notarization *p2p.QuorumCertificate, qcDeserializer *QC
 
 	return &common.Notarization{
 		Vote: common.ToBeSignedVote{
-			BlockHeader: bh,
+			BlockHeader: p2pBlockHeaderToSimplexBlockHeader(notarization.BlockHeader),
 		},
 		QC: qc,
 	}, nil
 }
 
-func emptyNotarizationFromP2P(emptyNotarization *p2p.EmptyNotarization, qcDeserializer *QCDeserializer) (*common.EmptyNotarization, error) {
+func emptyNotarizationFromP2P(emptyNotarization *wire.EmptyNotarization, qcDeserializer *QCDeserializer) (*common.EmptyNotarization, error) {
 	if emptyNotarization == nil {
 		return nil, errNilField
-	}
-
-	md, err := emptyVoteMetadataFromP2P(emptyNotarization.Metadata)
-	if err != nil {
-		return nil, fmt.Errorf("failed to convert metadata: %w", err)
 	}
 
 	qc, err := quorumCertificateFromP2P(emptyNotarization.QuorumCertificate, qcDeserializer)
@@ -368,18 +296,13 @@ func emptyNotarizationFromP2P(emptyNotarization *p2p.EmptyNotarization, qcDeseri
 
 	return &common.EmptyNotarization{
 		Vote: common.ToBeSignedEmptyVote{
-			EmptyVoteMetadata: md,
+			EmptyVoteMetadata: emptyVoteMetadataFromP2P(emptyNotarization.Metadata),
 		},
 		QC: qc,
 	}, nil
 }
 
-func finalizationFromP2P(finalization *p2p.QuorumCertificate, qcDeserializer *QCDeserializer) (*common.Finalization, error) {
-	bh, err := p2pBlockHeaderToSimplexBlockHeader(finalization.BlockHeader)
-	if err != nil {
-		return nil, err
-	}
-
+func finalizationFromP2P(finalization *wire.QuorumCertificate, qcDeserializer *QCDeserializer) (*common.Finalization, error) {
 	qc, err := quorumCertificateFromP2P(finalization.QuorumCertificate, qcDeserializer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert quorum certificate: %w", err)
@@ -387,26 +310,26 @@ func finalizationFromP2P(finalization *p2p.QuorumCertificate, qcDeserializer *QC
 
 	return &common.Finalization{
 		Finalization: common.ToBeSignedFinalization{
-			BlockHeader: bh,
+			BlockHeader: p2pBlockHeaderToSimplexBlockHeader(finalization.BlockHeader),
 		},
 		QC: qc,
 	}, nil
 }
 
-// maybeQuorumRoundFromP2P is equivalent to quorumRoundFromP2P, but does not
-// error when [qr] is nil.
-func maybeQuorumRoundFromP2P(ctx context.Context, qr *p2p.QuorumRound, blockDeserializer *blockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
+// maybeQuorumRoundFromP2P returns nil if qr is nil.
+func maybeQuorumRoundFromP2P(ctx context.Context, qr *wire.QuorumRound, blockDeserializer *blockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
 	if qr == nil {
 		return nil, nil
 	}
-	return quorumRoundFromP2P(ctx, qr, blockDeserializer, qcDeserializer)
+	return quorumRoundFromP2P(ctx, *qr, blockDeserializer, qcDeserializer)
 }
 
-func quorumRoundFromP2P(ctx context.Context, qr *p2p.QuorumRound, blockDeserializer *blockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
-	if qr == nil {
-		return nil, errNilField
-	}
-
+func quorumRoundFromP2P(
+	ctx context.Context,
+	qr wire.QuorumRound,
+	blockDeserializer *blockDeserializer,
+	qcDeserializer *QCDeserializer,
+) (*common.QuorumRound, error) {
 	var block common.Block
 	if qr.Block != nil {
 		dBlock, err := blockDeserializer.DeserializeBlock(ctx, qr.Block)

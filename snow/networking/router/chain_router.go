@@ -16,7 +16,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow/networking/benchlist"
 	"github.com/ava-labs/avalanchego/snow/networking/handler"
 	"github.com/ava-labs/avalanchego/snow/networking/timeout"
@@ -44,7 +44,7 @@ type requestEntry struct {
 	// The type of request that was made
 	op message.Op
 	// The engine type of the request that was made
-	engineType p2p.EngineType
+	engineType wire.EngineType
 
 	// handled is true iff the message was already handled by the router.
 	// When a peer is benched, the router immediately sends a failed response to the
@@ -156,7 +156,7 @@ func (cr *ChainRouter) RegisterRequest(
 	requestID uint32,
 	op message.Op,
 	timeoutMsg *message.InboundMessage,
-	engineType p2p.EngineType,
+	engineType wire.EngineType,
 ) {
 	cr.lock.Lock()
 	if cr.closing {
@@ -491,7 +491,7 @@ func (cr *ChainRouter) AddChain(ctx context.Context, chain handler.Handler) {
 		chain.Push(ctx,
 			handler.Message{
 				InboundMessage: msg,
-				EngineType:     p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+				EngineType:     wire.EngineTypeUnspecified,
 			},
 		)
 	}
@@ -542,7 +542,7 @@ func (cr *ChainRouter) Connected(nodeID ids.NodeID, nodeVersion *version.Applica
 					context.TODO(),
 					handler.Message{
 						InboundMessage: msg,
-						EngineType:     p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+						EngineType:     wire.EngineTypeUnspecified,
 					},
 				)
 			}
@@ -581,7 +581,7 @@ func (cr *ChainRouter) Disconnected(nodeID ids.NodeID) {
 				context.TODO(),
 				handler.Message{
 					InboundMessage: msg,
-					EngineType:     p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+					EngineType:     wire.EngineTypeUnspecified,
 				})
 		}
 	}
@@ -620,7 +620,7 @@ func (cr *ChainRouter) Benched(chainID ids.ID, nodeID ids.NodeID) {
 				context.TODO(),
 				handler.Message{
 					InboundMessage: msg,
-					EngineType:     p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+					EngineType:     wire.EngineTypeUnspecified,
 				})
 		}
 	}
@@ -662,7 +662,7 @@ func (cr *ChainRouter) Unbenched(chainID ids.ID, nodeID ids.NodeID) {
 				context.TODO(),
 				handler.Message{
 					InboundMessage: msg,
-					EngineType:     p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+					EngineType:     wire.EngineTypeUnspecified,
 				})
 		}
 	}

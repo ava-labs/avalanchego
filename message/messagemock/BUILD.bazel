@@ -6,9 +6,10 @@ go_library(
     importpath = "github.com/ava-labs/avalanchego/message/messagemock",
     visibility = ["//visibility:public"],
     deps = [
+        "//graft/simplex/wire",
         "//ids",
         "//message",
-        "//proto/pb/p2p",
+        "//network/wire",
         "//utils/ips",
         "@org_uber_go_mock//gomock",
     ],

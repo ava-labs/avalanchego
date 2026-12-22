@@ -14,9 +14,10 @@ import (
 	reflect "reflect"
 	time "time"
 
+	wire "github.com/ava-labs/avalanchego/graft/simplex/wire"
 	ids "github.com/ava-labs/avalanchego/ids"
 	message "github.com/ava-labs/avalanchego/message"
-	p2p "github.com/ava-labs/avalanchego/proto/pb/p2p"
+	wire0 "github.com/ava-labs/avalanchego/network/wire"
 	ips "github.com/ava-labs/avalanchego/utils/ips"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -241,7 +242,7 @@ func (mr *OutboundMsgBuilderMockRecorder) GetAcceptedStateSummary(chainID, reque
 }
 
 // GetAncestors mocks base method.
-func (m *OutboundMsgBuilder) GetAncestors(chainID ids.ID, requestID uint32, deadline time.Duration, containerID ids.ID, engineType p2p.EngineType) (*message.OutboundMessage, error) {
+func (m *OutboundMsgBuilder) GetAncestors(chainID ids.ID, requestID uint32, deadline time.Duration, containerID ids.ID, engineType wire0.EngineType) (*message.OutboundMessage, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetAncestors", chainID, requestID, deadline, containerID, engineType)
 	ret0, _ := ret[0].(*message.OutboundMessage)
@@ -391,7 +392,7 @@ func (mr *OutboundMsgBuilderMockRecorder) Put(chainID, requestID, container any)
 }
 
 // SimplexMessage mocks base method.
-func (m *OutboundMsgBuilder) SimplexMessage(msg *p2p.Simplex) (*message.OutboundMessage, error) {
+func (m *OutboundMsgBuilder) SimplexMessage(msg *wire.Simplex) (*message.OutboundMessage, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "SimplexMessage", msg)
 	ret0, _ := ret[0].(*message.OutboundMessage)

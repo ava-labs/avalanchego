@@ -13,7 +13,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow/networking/tracker/trackermock"
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/utils/constants"
@@ -50,7 +50,7 @@ func TestQueue(t *testing.T) {
 			0,
 			vdr1ID,
 		),
-		EngineType: p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		EngineType: wire.EngineTypeUnspecified,
 	}
 
 	// Push then pop should work regardless of usage when there are no other
@@ -109,7 +109,7 @@ func TestQueue(t *testing.T) {
 			0,
 			vdr2ID,
 		),
-		EngineType: p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		EngineType: wire.EngineTypeUnspecified,
 	}
 
 	// Push msg2 from vdr2ID
@@ -135,11 +135,11 @@ func TestQueue(t *testing.T) {
 	nonVdrNodeID1, nonVdrNodeID2 := ids.GenerateTestNodeID(), ids.GenerateTestNodeID()
 	msg3 := Message{
 		InboundMessage: message.InboundPullQuery(ids.Empty, 0, 0, ids.Empty, 0, nonVdrNodeID1),
-		EngineType:     p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		EngineType:     wire.EngineTypeUnspecified,
 	}
 	msg4 := Message{
 		InboundMessage: message.InboundPushQuery(ids.Empty, 0, 0, nil, 0, nonVdrNodeID2),
-		EngineType:     p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		EngineType:     wire.EngineTypeUnspecified,
 	}
 	u.Push(t.Context(), msg3)
 	u.Push(t.Context(), msg4)
