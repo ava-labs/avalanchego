@@ -141,7 +141,7 @@ func replicationResponseFromP2P(ctx context.Context, replicationResponse *wire.R
 
 	data := make([]common.QuorumRound, 0, len(replicationResponse.Data))
 	for i := range replicationResponse.Data {
-		converted, err := quorumRoundFromP2P(ctx, &replicationResponse.Data[i], blockDeserializer, qcDeserializer)
+		converted, err := quorumRoundFromP2P(ctx, replicationResponse.Data[i], blockDeserializer, qcDeserializer)
 		if err != nil {
 			return nil, err
 		}
@@ -316,20 +316,20 @@ func finalizationFromP2P(finalization *wire.QuorumCertificate, qcDeserializer *Q
 	}, nil
 }
 
-// maybeQuorumRoundFromP2P is equivalent to quorumRoundFromP2P, but does not
-// error when [qr] is nil.
+// maybeQuorumRoundFromP2P returns nil if qr is nil.
 func maybeQuorumRoundFromP2P(ctx context.Context, qr *wire.QuorumRound, blockDeserializer *blockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
 	if qr == nil {
 		return nil, nil
 	}
-	return quorumRoundFromP2P(ctx, qr, blockDeserializer, qcDeserializer)
+	return quorumRoundFromP2P(ctx, *qr, blockDeserializer, qcDeserializer)
 }
 
-func quorumRoundFromP2P(ctx context.Context, qr *wire.QuorumRound, blockDeserializer *blockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
-	if qr == nil {
-		return nil, errNilField
-	}
-
+func quorumRoundFromP2P(
+	ctx context.Context,
+	qr wire.QuorumRound,
+	blockDeserializer *blockDeserializer,
+	qcDeserializer *QCDeserializer,
+) (*common.QuorumRound, error) {
 	var block common.Block
 	if qr.Block != nil {
 		dBlock, err := blockDeserializer.DeserializeBlock(ctx, qr.Block)

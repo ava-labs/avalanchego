@@ -66,9 +66,9 @@ func TestSimplexMessageRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 
 			// The chain ID isn't part of the simplex message, so encode uses its own.
-			expected := proto.Clone(msg)
-			expected.ChainID = msg.ChainID
-			require.Equal(t, expected, encoded)
+			require.Equal(t, chainID[:], encoded.ChainID)
+			encoded.ChainID = msg.ChainID
+			require.Equal(t, msg, encoded)
 		})
 	}
 }
@@ -295,11 +295,23 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 
 	require.NoError(t, engine.Start(ctx, 1))
 
+	blockHeader := wire.BlockHeader{
+		ProtocolMetadata: p2pProtocolMetadata,
+		Digest:           digest,
+	}
+	signature := wire.Signature{Signer: signer, Value: []byte("signature")}
+	qcBytes := buildQCBytes(t, configs)
+
 	tests := []struct {
 		name        string
 		msg         *wire.Simplex
 		expectedErr error
 	}{
+		{
+			name:        "Simplex_missing_message",
+			msg:         &wire.Simplex{},
+			expectedErr: errUnknownMessageType,
+		},
 		// --- BlockProposal ---
 		{
 			name: "BlockProposal missing block",
@@ -308,7 +320,191 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 			},
 			expectedErr: errNilField,
 		},
+		{
+			name: "BlockProposal_missing_vote",
+			msg: &wire.Simplex{
+				BlockProposal: &wire.BlockProposal{
+					Block: blockBytes,
+					Vote:  wire.Vote{},
+				},
+			},
+			expectedErr: errInvalidSigner,
+		},
+		{
+			name: "BlockProposal_missing_vote_block_header",
+			msg: &wire.Simplex{
+				BlockProposal: &wire.BlockProposal{
+					Block: blockBytes,
+					Vote: wire.Vote{
+						BlockHeader: wire.BlockHeader{},
+						Signature:   signature,
+					},
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			name: "BlockProposal_missing_vote_signature",
+			msg: &wire.Simplex{
+				BlockProposal: &wire.BlockProposal{
+					Block: blockBytes,
+					Vote: wire.Vote{
+						BlockHeader: blockHeader,
+						Signature:   wire.Signature{},
+					},
+				},
+			},
+			expectedErr: errInvalidSigner,
+		},
+		// --- Vote ---
+		{
+			name: "Vote_missing_block_header",
+			msg: &wire.Simplex{
+				Vote: &wire.Vote{
+					BlockHeader: wire.BlockHeader{},
+					Signature:   signature,
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			name: "Vote_missing_signature",
+			msg: &wire.Simplex{
+				Vote: &wire.Vote{
+					BlockHeader: blockHeader,
+					Signature:   wire.Signature{},
+				},
+			},
+			expectedErr: errInvalidSigner,
+		},
+		{
+			name: "Vote_missing_signature_signer",
+			msg: &wire.Simplex{
+				Vote: &wire.Vote{
+					BlockHeader: blockHeader,
+					Signature:   wire.Signature{Signer: nil, Value: signature.Value},
+				},
+			},
+			expectedErr: errInvalidSigner,
+		},
+		{
+			name: "Vote_missing_signature_value",
+			msg: &wire.Simplex{
+				Vote: &wire.Vote{
+					BlockHeader: blockHeader,
+					Signature:   wire.Signature{Signer: signer, Value: nil},
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			name: "Vote_with_invalid_signer",
+			msg: &wire.Simplex{
+				Vote: &wire.Vote{
+					BlockHeader: wire.BlockHeader{
+						ProtocolMetadata: p2pProtocolMetadata,
+						Digest:           digest,
+					},
+					Signature: wire.Signature{
+						Signer: []byte{1, 2, 3}, Value: []byte{4},
+					},
+				},
+			},
+			expectedErr: errInvalidSigner,
+		},
+		// --- EmptyVote ---
+		{
+			name: "EmptyVote_missing_metadata",
+			msg: &wire.Simplex{
+				EmptyVote: &wire.EmptyVote{
+					Metadata:  wire.EmptyVoteMetadata{},
+					Signature: signature,
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			name: "EmptyVote_missing_signature",
+			msg: &wire.Simplex{
+				EmptyVote: &wire.EmptyVote{
+					Metadata:  wire.EmptyVoteMetadata{Epoch: 1, Round: 1},
+					Signature: wire.Signature{},
+				},
+			},
+			expectedErr: errInvalidSigner,
+		},
+		{
+			name: "EmptyVote_missing_signature_signer",
+			msg: &wire.Simplex{
+				EmptyVote: &wire.EmptyVote{
+					Metadata:  wire.EmptyVoteMetadata{Epoch: 1, Round: 1},
+					Signature: wire.Signature{Signer: nil, Value: signature.Value},
+				},
+			},
+			expectedErr: errInvalidSigner,
+		},
+		{
+			name: "EmptyVote_missing_signature_value",
+			msg: &wire.Simplex{
+				EmptyVote: &wire.EmptyVote{
+					Metadata:  wire.EmptyVoteMetadata{Epoch: 1, Round: 1},
+					Signature: wire.Signature{Signer: signer, Value: nil},
+				},
+			},
+			expectedErr: nil,
+		},
+		// --- FinalizeVote ---
+		{
+			name: "FinalizeVote_missing_block_header",
+			msg: &wire.Simplex{
+				FinalizeVote: &wire.Vote{
+					BlockHeader: wire.BlockHeader{},
+					Signature:   signature,
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			name: "FinalizeVote_missing_signature",
+			msg: &wire.Simplex{
+				FinalizeVote: &wire.Vote{
+					BlockHeader: blockHeader,
+					Signature:   wire.Signature{},
+				},
+			},
+			expectedErr: errInvalidSigner,
+		},
+		{
+			name: "FinalizeVote_missing_signature_signer",
+			msg: &wire.Simplex{
+				FinalizeVote: &wire.Vote{
+					BlockHeader: blockHeader,
+					Signature:   wire.Signature{Signer: nil, Value: signature.Value},
+				},
+			},
+			expectedErr: errInvalidSigner,
+		},
+		{
+			name: "FinalizeVote_missing_signature_value",
+			msg: &wire.Simplex{
+				FinalizeVote: &wire.Vote{
+					BlockHeader: blockHeader,
+					Signature:   wire.Signature{Signer: signer, Value: nil},
+				},
+			},
+			expectedErr: nil,
+		},
 		// --- Notarization ---
+		{
+			name: "Notarization_missing_block_header",
+			msg: &wire.Simplex{
+				Notarization: &wire.QuorumCertificate{
+					BlockHeader:       wire.BlockHeader{},
+					QuorumCertificate: qcBytes,
+				},
+			},
+			expectedErr: nil,
+		},
 		{
 			name: "Notarization with nil QC",
 			msg: &wire.Simplex{
@@ -323,6 +519,16 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 		},
 		// --- EmptyNotarization ---
 		{
+			name: "EmptyNotarization_missing_metadata",
+			msg: &wire.Simplex{
+				EmptyNotarization: &wire.EmptyNotarization{
+					Metadata:          wire.EmptyVoteMetadata{},
+					QuorumCertificate: qcBytes,
+				},
+			},
+			expectedErr: nil,
+		},
+		{
 			name: "EmptyNotarization with nil QC",
 			msg: &wire.Simplex{
 				EmptyNotarization: &wire.EmptyNotarization{
@@ -334,6 +540,16 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 			expectedErr: errNilField,
 		},
 		// --- Finalization ---
+		{
+			name: "Finalization_missing_block_header",
+			msg: &wire.Simplex{
+				Finalization: &wire.QuorumCertificate{
+					BlockHeader:       wire.BlockHeader{},
+					QuorumCertificate: qcBytes,
+				},
+			},
+			expectedErr: nil,
+		},
 		{
 			name: "Finalization with nil QC",
 			msg: &wire.Simplex{
@@ -362,23 +578,16 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 			},
 			expectedErr: nil,
 		},
-		// --- Vote ---
+		// --- ReplicationResponse fields ---
 		{
-			name: "Vote with invalid signer",
+			name: "ReplicationResponse_empty_data_entry",
 			msg: &wire.Simplex{
-				Vote: &wire.Vote{
-					BlockHeader: wire.BlockHeader{
-						ProtocolMetadata: p2pProtocolMetadata,
-						Digest:           digest,
-					},
-					Signature: wire.Signature{
-						Signer: []byte{1, 2, 3}, Value: []byte{4},
-					},
+				ReplicationResponse: &wire.ReplicationResponse{
+					Data: []wire.QuorumRound{{}},
 				},
 			},
-			expectedErr: errInvalidSigner,
+			expectedErr: nil,
 		},
-		// --- ReplicationResponse fields ---
 		{
 			name: "ReplicationResponse with malformed latest_round",
 			msg: &wire.Simplex{
@@ -400,6 +609,45 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 				},
 			},
 			expectedErr: errNilField,
+		},
+		{
+			name: "ReplicationResponse_empty_latest_round",
+			msg: &wire.Simplex{
+				ReplicationResponse: &wire.ReplicationResponse{
+					LatestRound: &wire.QuorumRound{},
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			name: "ReplicationResponse_empty_latest_seq",
+			msg: &wire.Simplex{
+				ReplicationResponse: &wire.ReplicationResponse{
+					LatestSeq: &wire.QuorumRound{},
+				},
+			},
+			expectedErr: nil,
+		},
+		// --- BlockDigestRequest ---
+		{
+			name: "BlockDigestRequest_missing_digest",
+			msg: &wire.Simplex{
+				BlockDigestRequest: &wire.BlockDigestRequest{
+					Seq:    1,
+					Digest: wire.Digest{},
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			name: "BlockDigestRequest_missing_seq",
+			msg: &wire.Simplex{
+				BlockDigestRequest: &wire.BlockDigestRequest{
+					Seq:    0,
+					Digest: digest,
+				},
+			},
+			expectedErr: nil,
 		},
 		// --- AuxiliaryInfo ---
 		{
@@ -428,6 +676,16 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 				},
 			},
 			expectedErr: errInvalidSigner,
+		},
+		{
+			name: "EpochTransitionApproval_missing_aux_info_digest",
+			msg: &wire.Simplex{
+				EpochTransitionApproval: &wire.ValidatorSetApproval{
+					NodeID:        signer,
+					AuxInfoDigest: nil,
+				},
+			},
+			expectedErr: errInvalidDigestLength,
 		},
 		{
 			name: "EpochTransitionApproval with invalid aux info digest",
