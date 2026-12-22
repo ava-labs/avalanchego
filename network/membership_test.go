@@ -5,6 +5,10 @@ package network
 
 import (
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/x509"
 	"net"
 	"testing"
@@ -205,13 +209,13 @@ func TestAllowConnectionKeepsMembers(t *testing.T) {
 }
 
 // memberNodeConfig returns a network config for a node whose staking
-// certificate was issued by [ca], so that peers trusting the CA's root treat it
-// as a member.
-func memberNodeConfig(t *testing.T, ca *stakingtest.CA, base Config) *Config {
+// certificate for [key] was issued by [ca], so that peers trusting the CA's
+// root treat it as a member.
+func memberNodeConfig(t *testing.T, ca *stakingtest.CA, key crypto.Signer, base Config) *Config {
 	t.Helper()
 	require := require.New(t)
 
-	certPEM, keyPEM := ca.IssueNodeCert(t, "rpc-01", time.Hour)
+	certPEM, keyPEM := ca.IssueNodeCertWithKey(t, "rpc-01", time.Hour, key)
 
 	tlsCert, err := staking.LoadTLSCertFromBytes(keyPEM, certPEM)
 	require.NoError(err)
@@ -219,7 +223,7 @@ func memberNodeConfig(t *testing.T, ca *stakingtest.CA, base Config) *Config {
 	// is what a peer needs to build a chain to the root.
 	require.Len(tlsCert.Certificate, 2)
 
-	leaf, err := staking.ParseCertificate(tlsCert.Certificate[0])
+	leaf, err := staking.ParseTLSCertificate(tlsCert.Certificate[0])
 	require.NoError(err)
 
 	blsKey, err := localsigner.New()
@@ -238,9 +242,30 @@ func memberNodeConfig(t *testing.T, ca *stakingtest.CA, base Config) *Config {
 // the non-validator is admitted under network-require-validator-to-connect on
 // its certificate alone, and its record goes when the connection does.
 func TestConnectionGrantsMembership(t *testing.T) {
+	p256Root, p256NodesCA := stakingtest.NewPKI(t)
+	p256Key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	mldsaRoot := stakingtest.NewRootCAWithKey(t, "Test ML-DSA Root CA", stakingtest.DefaultValidity, newMLDSAKey(t))
+	mldsaNodesCA := mldsaRoot.NewIntermediateCAWithKey(t, "Test ML-DSA Nodes CA", stakingtest.DefaultValidity, newMLDSAKey(t))
+
+	tests := map[string]struct {
+		root, nodesCA *stakingtest.CA
+		stakingKey    crypto.Signer
+	}{
+		"P-256":  {root: p256Root, nodesCA: p256NodesCA, stakingKey: p256Key},
+		"ML-DSA": {root: mldsaRoot, nodesCA: mldsaNodesCA, stakingKey: newMLDSAKey(t)},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			testConnectionGrantsMembership(t, test.root, test.nodesCA, test.stakingKey)
+		})
+	}
+}
+
+func testConnectionGrantsMembership(t *testing.T, root, nodesCA *stakingtest.CA, stakingKey crypto.Signer) {
 	require := require.New(t)
 
-	root, nodesCA := stakingtest.NewPKI(t)
 	subnetID := ids.GenerateTestID()
 
 	base := defaultConfig
@@ -260,7 +285,7 @@ func TestConnectionGrantsMembership(t *testing.T) {
 	validatorID := validatorIDs[0]
 
 	memberIP, memberListener := dialer.NewListener()
-	memberConfig := memberNodeConfig(t, nodesCA, base)
+	memberConfig := memberNodeConfig(t, nodesCA, stakingKey, base)
 	memberConfig.MyIPPort = utils.NewAtomic(memberIP)
 
 	vdrs := validators.NewManager()
@@ -329,4 +354,12 @@ func TestConnectionGrantsMembership(t *testing.T) {
 	require.Eventually(func() bool {
 		return validatorNet.membership.certified(memberConfig.MyNodeID) == nil
 	}, 10*time.Second, 10*time.Millisecond)
+}
+
+func newMLDSAKey(t *testing.T) *mldsa.PrivateKey {
+	t.Helper()
+
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(t, err)
+	return key
 }

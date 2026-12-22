@@ -16,6 +16,7 @@
 package membership
 
 import (
+	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -34,6 +35,7 @@ import (
 	"github.com/ava-labs/avalanchego/config"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
+	"github.com/ava-labs/avalanchego/staking"
 	"github.com/ava-labs/avalanchego/staking/stakingtest"
 	"github.com/ava-labs/avalanchego/tests"
 	"github.com/ava-labs/avalanchego/tests/fixture/e2e"
@@ -88,10 +90,10 @@ var _ = ginkgo.Describe("[Membership]", ginkgo.Label("membership"), ginkgo.Seria
 			ginkgo.Skip("bootstrapVia hands other nodes the staking address this process dials, which outside the cluster is a local port-forward")
 		}
 
-		tc.By("minting a membership CA and the intermediate that issues node certificates")
-		membershipCA := stakingtest.NewRootCA(tc, caCommonName, certValidity)
+		tc.By("minting an ML-DSA membership CA and the ML-DSA intermediate that issues node certificates")
+		membershipCA := stakingtest.NewRootCAWithKey(tc, caCommonName, certValidity, newMLDSAKey(tc))
 		// The subnet trusts only the root, as a deployment does.
-		issuingCA := membershipCA.NewIntermediateCA(tc, issuingCACommonName, certValidity)
+		issuingCA := membershipCA.NewIntermediateCAWithKey(tc, issuingCACommonName, certValidity, newMLDSAKey(tc))
 
 		tc.By(fmt.Sprintf("starting %d validators of a private subnet that trusts the CA", validatorCount))
 		network := tmpnet.NewDefaultNetwork("avalanchego-e2e-membership")
@@ -134,8 +136,11 @@ var _ = ginkgo.Describe("[Membership]", ginkgo.Label("membership"), ginkgo.Seria
 		firstTransfer := issueTransfer(tc, observer, chain)
 		awaitTransferAccepted(tc, chain, firstTransfer, validators...)
 
-		tc.By("issuing a certificate to a node that validates nothing")
-		firstMember, _ := newMemberNode(tc, issuingCA, "member-1", subnetID)
+		tc.By("issuing an ML-DSA-signed certificate to a node that validates nothing")
+		firstMember, firstLeaf := newMemberNode(tc, issuingCA, "member-1", subnetID)
+		// Larger than a proposervm block may carry, so the handshake is what
+		// has to accept it.
+		require.Greater(len(firstLeaf.Raw), staking.MaxCertificateLen)
 		e2e.AddEphemeralNode(tc, network, firstMember)
 		awaitSubnetChain(tc, firstMember, chainID)
 
@@ -167,8 +172,11 @@ var _ = ginkgo.Describe("[Membership]", ginkgo.Label("membership"), ginkgo.Seria
 		// an assumption.
 		awaitPeered(tc, observer, outsider.NodeID)
 
-		tc.By("onboarding a second member by issuing it a certificate, and nothing else")
-		secondMember, secondLeaf := newMemberNode(tc, issuingCA, "member-2", subnetID)
+		tc.By("onboarding a second member with an ML-DSA staking key by issuing it a certificate, and nothing else")
+		// It signs its TLS handshake and its IP with ML-DSA, and it is the
+		// member revoked below.
+		certPEM, keyPEM := issuingCA.IssueNodeCertWithKey(tc, "member-2", certValidity, newMLDSAKey(tc))
+		secondMember, secondLeaf := memberNode(tc, certPEM, keyPEM, "member-2", subnetID)
 		secondMember.Flags.SetDefaults(bootstrapVia(tc, network, firstMember))
 		e2e.AddEphemeralNode(tc, network, secondMember)
 		awaitSubnetChain(tc, secondMember, chainID)
@@ -230,9 +238,6 @@ func restartNodes(tc tests.TestContext, nodes ...*tmpnet.Node) {
 
 // newMemberNode issues a staking certificate from [ca] and returns a node that
 // presents it and tracks [subnetID], and the leaf a revocation would name.
-//
-// The leaf and its issuer travel with the node as its staking certificate, so
-// the chain a validator verifies is the one the TLS handshake already carries.
 func newMemberNode(
 	tc tests.TestContext,
 	ca *stakingtest.CA,
@@ -240,6 +245,20 @@ func newMemberNode(
 	subnetID ids.ID,
 ) (*tmpnet.Node, *x509.Certificate) {
 	certPEM, keyPEM := ca.IssueNodeCert(tc, commonName, certValidity)
+	return memberNode(tc, certPEM, keyPEM, commonName, subnetID)
+}
+
+// memberNode returns a node that presents the staking certificate [certPEM],
+// for [keyPEM], and tracks [subnetID], and the leaf a revocation would name.
+//
+// The leaf and its issuer travel with the node as its staking certificate, so
+// the chain a validator verifies is the one the TLS handshake already carries.
+func memberNode(
+	tc tests.TestContext,
+	certPEM, keyPEM []byte,
+	commonName string,
+	subnetID ids.ID,
+) (*tmpnet.Node, *x509.Certificate) {
 	block, _ := pem.Decode(certPEM)
 	leaf, err := x509.ParseCertificate(block.Bytes)
 	require.NoError(tc, err)
@@ -438,4 +457,10 @@ func droppedUnallowed(tc tests.TestContext, validators []*tmpnet.Node) map[ids.N
 		}
 	}
 	return dropped
+}
+
+func newMLDSAKey(tc tests.TestContext) *mldsa.PrivateKey {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(tc, err)
+	return key
 }

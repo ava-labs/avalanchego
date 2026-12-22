@@ -26,15 +26,14 @@ How a member such as rpc-01 gets its certificate and node ID:
    `root.crt` in its subnet config. Use a root per subnet: a root trusted by
    several subnets admits each one's members to all of them.
 2. **Issuing CA → Root CA, once.** The Issuing CA creates its key (ECDSA
-   P-256 or P-384, RSA-2048 or RSA-4096: peers ignore a chain through any
-   other) and a certificate signing request (CSR) and sends the CSR. A CA key
-   need not be a valid staking key: P-384 works here but not in step 3. The
+   P-256 or P-384, RSA-2048, RSA-4096 or ML-DSA: peers ignore a chain through
+   any other) and a certificate signing request (CSR) and sends the CSR. A CA
+   key need not be a valid staking key: P-384 works here but not in step 3. The
    root signs the CSR and sends back `issuing-ca.crt`.
 3. **rpc-01 → Issuing CA.** rpc-01 creates its staking key (`staker.key`:
-   ECDSA P-256, RSA-2048 or RSA-4096, as for any staking certificate) and a
-   CSR, and sends the CSR.
+   ECDSA P-256, RSA-2048, RSA-4096 or ML-DSA) and a CSR, and sends the CSR.
 4. **Issuing CA → rpc-01.** The Issuing CA signs a leaf certificate of at most
-   2 KiB and sends back `staker.crt`, a PEM bundle of the leaf followed by
+   8 KiB and sends back `staker.crt`, a PEM bundle of the leaf followed by
    `issuing-ca.crt`.
 5. **rpc-01 starts** with `--staking-tls-cert-file=staker.crt` and
    `--staking-tls-key-file=staker.key`. Like every other node, its subnet
@@ -47,6 +46,18 @@ How a member such as rpc-01 gets its certificate and node ID:
    today: `RIPEMD-160(SHA-256(leaf DER))`. A copied certificate fails without
    its key and a self-signed one fails the chain. rpc-01 reads its own node ID
    from `info.getNodeID`.
+
+### Post-quantum CA
+
+The roots and the Issuing CA can sign with ML-DSA (FIPS 204), with no other
+setting. An ML-DSA-65 signature takes the leaf to about 3.6 KiB. A node accepts
+a staking certificate of up to 8 KiB in the TLS handshake, while a proposervm
+block still carries one of at most 2 KiB, so validators keep self-signed
+certificates. Earlier versions refuse a leaf over 2 KiB, so such a member
+connects only to upgraded nodes. This protects membership against a
+forged CA signature. A member's own staking key can be ML-DSA too, and it then
+signs the TLS handshake and its IP with ML-DSA; a validator's cannot, since a
+proposervm block carries its certificate.
 
 Validators keep their own self-signed certificates, since a validator's node ID is its
 P-Chain identity. If the intermediate leaks, the root revokes it and the

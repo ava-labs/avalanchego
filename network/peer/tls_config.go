@@ -6,6 +6,7 @@ package peer
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/tls"
 	"errors"
@@ -67,6 +68,8 @@ func ValidateCertificate(cs tls.ConnectionState) error {
 		return nil
 	case *rsa.PublicKey:
 		return staking.ValidateRSAPublicKeyIsWellFormed(key)
+	case *mldsa.PublicKey:
+		return nil
 	default:
 		return ErrUnsupportedKeyType
 	}

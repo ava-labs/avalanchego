@@ -74,7 +74,7 @@ func connToIDAndCert(conn *tls.Conn, invalidCerts prometheus.Counter) (ids.NodeI
 	}
 
 	tlsCert := state.PeerCertificates[0]
-	peerCert, err := staking.ParseCertificate(tlsCert.Raw)
+	peerCert, err := staking.ParseTLSCertificate(tlsCert.Raw)
 	if err != nil {
 		invalidCerts.Inc()
 		return ids.EmptyNodeID, nil, nil, nil, err
