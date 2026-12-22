@@ -36,6 +36,7 @@ var (
 	errInvalidQC            = errors.New("invalid quorum certificate")
 	errMismatchedDigest     = errors.New("mismatched digest in finalization")
 	errMismatchedPrevDigest = errors.New("prev digest does not match block parent")
+	errUnexpectedBlockType  = errors.New("unexpected inner block type")
 
 	finalizationPrefix  = []byte("f")
 	blockMetadataPrefix = []byte("b")
@@ -187,6 +188,11 @@ func (s *Storage) Index(ctx context.Context, block metadata.StateMachineBlock, f
 		return errInvalidQC
 	}
 
+	innerBlock, ok := block.InnerBlock.(*Block)
+	if !ok {
+		return fmt.Errorf("%w: %T", errUnexpectedBlockType, block.InnerBlock)
+	}
+
 	finalizationBytes := finalizationToBytes(finalization)
 	if err := s.db.Put(finalizationKey(bh.Seq), finalizationBytes); err != nil {
 		return fmt.Errorf("failed to store finalization: %w", err)
@@ -197,8 +203,7 @@ func (s *Storage) Index(ctx context.Context, block metadata.StateMachineBlock, f
 		return fmt.Errorf("failed to store metadata: %w", err)
 	}
 
-	err := s.blockTracker.indexBlock(ctx, block.InnerBlock.Digest())
-	if err != nil {
+	if err := s.blockTracker.indexBlock(ctx, innerBlock.Block); err != nil {
 		return fmt.Errorf("failed to index block: %w", err)
 	}
 

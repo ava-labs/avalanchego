@@ -49,7 +49,6 @@ type Engine struct {
 	vm block.ChainVM
 
 	epoch              *simplex.Epoch
-	blockDeserializer  *blockDeserializer
 	quorumDeserializer *QCDeserializer
 	logger             logging.Logger
 
@@ -93,24 +92,6 @@ func newEngineWithSignerVerifier(ctx context.Context, config *Config, _ BLSSigne
 		return nil, errors.New("storage has no blocks")
 	}
 
-	lastBlock, _, err := storage.Retrieve(storage.NumBlocks() - 1)
-	if err != nil {
-		return nil, fmt.Errorf("couldn't find last block at height %d: %w", storage.NumBlocks()-1, err)
-	}
-
-	simplexBlock, ok := lastBlock.(*Block)
-	if !ok {
-		return nil, fmt.Errorf("expected last block to be of type *Block but got %T", lastBlock)
-	}
-
-	// Initialize the blockTracker with the last block fetched from Storage.
-	bt.init(simplexBlock)
-
-	blockDeserializer := &blockDeserializer{
-		parser:       config.VM,
-		blockTracker: bt,
-	}
-
 	return &Engine{
 		AllGetsServer:               common.NewNoOpAllGetsServer(config.Log),
 		StateSummaryFrontierHandler: common.NewNoOpStateSummaryFrontierHandler(config.Log),
@@ -125,7 +106,6 @@ func newEngineWithSignerVerifier(ctx context.Context, config *Config, _ BLSSigne
 		Connector:                   config.VM,
 		vm:                          config.VM,
 
-		blockDeserializer:  blockDeserializer,
 		quorumDeserializer: qcDeserializer,
 		logger:             config.Log,
 
@@ -187,7 +167,8 @@ func (e *Engine) p2pToSimplexMessage(ctx context.Context, msg *p2p.Simplex) (*si
 
 	switch {
 	case msg.GetBlockProposal() != nil:
-		return blockProposalFromP2P(ctx, msg.GetBlockProposal(), e.blockDeserializer)
+		// TODO: pass the instance's block deserializer once the engine is wired in with the instance
+		return blockProposalFromP2P(ctx, msg.GetBlockProposal(), nil)
 	case msg.GetEmptyNotarization() != nil:
 		return emptyNotarizationMessageFromP2P(msg.GetEmptyNotarization(), e.quorumDeserializer)
 	case msg.GetVote() != nil:
@@ -203,7 +184,8 @@ func (e *Engine) p2pToSimplexMessage(ctx context.Context, msg *p2p.Simplex) (*si
 	case msg.GetReplicationRequest() != nil:
 		return replicationRequestFromP2P(msg.GetReplicationRequest()), nil
 	case msg.GetReplicationResponse() != nil:
-		return replicationResponseFromP2P(ctx, msg.GetReplicationResponse(), e.blockDeserializer, e.quorumDeserializer)
+		// TODO: pass the instance's block deserializer once the engine is wired in with the instance
+		return replicationResponseFromP2P(ctx, msg.GetReplicationResponse(), nil, e.quorumDeserializer)
 	case msg.GetBlockDigestRequest() != nil:
 		return blockDigestRequestFromP2P(msg.GetBlockDigestRequest())
 	case msg.GetAuxiliaryInfo() != nil:
