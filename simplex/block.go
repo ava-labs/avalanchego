@@ -12,7 +12,6 @@ import (
 	"sync"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/utils/hashing"
@@ -45,6 +44,7 @@ func (b *Block) Digest() [32]byte {
 }
 
 // Verify verifies the block.
+// TODO: use VerifyWithContext to properly verify this Block with the pChainHeight
 func (b *Block) Verify(ctx context.Context, _pChainHeight uint64) error {
 	if b.Height() == 0 {
 		return errGenesisVerification
@@ -65,10 +65,7 @@ func computeDigest(bytes []byte) common.Digest {
 type blockTracker struct {
 	lock sync.Mutex
 
-	// tracks the simplex digests to the blocks that have been verified
-	simplexDigestsToBlock map[ids.ID]*Block
-
-	// handles block acceptance and rejection of inner blocks
+	// tracks the verified inner blocks, and handles their acceptance and rejection
 	tree tree.Tree
 
 	vm block.ChainVM
@@ -76,18 +73,9 @@ type blockTracker struct {
 
 func newBlockTracker(vm block.ChainVM) *blockTracker {
 	return &blockTracker{
-		tree:                  tree.New(),
-		simplexDigestsToBlock: make(map[ids.ID]*Block),
-		vm:                    vm,
+		tree: tree.New(),
+		vm:   vm,
 	}
-}
-
-func (bt *blockTracker) getBlockByDigest(id ids.ID) (*Block, bool) {
-	bt.lock.Lock()
-	defer bt.lock.Unlock()
-
-	block, exists := bt.simplexDigestsToBlock[id]
-	return block, exists
 }
 
 // verifyAndTrackBlock verifies the block, sets it as the VM's preference, and tracks it in the block tracker.
@@ -98,7 +86,6 @@ func (bt *blockTracker) verifyAndTrackBlock(ctx context.Context, block *Block) e
 
 	// check if the block is already verified
 	if _, exists := bt.tree.Get(block.Block); exists {
-		bt.simplexDigestsToBlock[block.ID()] = block
 		return nil
 	}
 
@@ -111,28 +98,22 @@ func (bt *blockTracker) verifyAndTrackBlock(ctx context.Context, block *Block) e
 	}
 
 	// track the block
-	bt.simplexDigestsToBlock[block.ID()] = block
 	bt.tree.Add(block.Block)
 	return nil
 }
 
-// indexBlock calls accept on the block with the given block id, and reject on competing blocks.
-func (bt *blockTracker) indexBlock(ctx context.Context, id ids.ID) error {
+// indexBlock accepts the verified block equivalent to [blk], and rejects all competing blocks.
+func (bt *blockTracker) indexBlock(ctx context.Context, blk snowman.Block) error {
 	bt.lock.Lock()
 	defer bt.lock.Unlock()
 
-	bd, exists := bt.simplexDigestsToBlock[id]
+	// [blk] may be a separate instance of the block stored in the tree, so we
+	// accept the stored instance, since that is the one that was verified.
+	verifiedBlk, exists := bt.tree.Get(blk)
 	if !exists {
-		return fmt.Errorf("%w: %s", errDigestNotFound, id)
-	}
-
-	// removes all digests with a lower seq
-	for d, block := range bt.simplexDigestsToBlock {
-		if block.Height() < bd.Height() {
-			delete(bt.simplexDigestsToBlock, d)
-		}
+		return fmt.Errorf("%w: %s", errDigestNotFound, blk.ID())
 	}
 
 	// notify the VM that we are accepting this block, and reject all competing blocks
-	return bt.tree.Accept(ctx, bd.Block)
+	return bt.tree.Accept(ctx, verifiedBlk)
 }

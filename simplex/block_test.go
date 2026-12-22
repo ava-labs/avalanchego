@@ -77,17 +77,18 @@ func TestVerifyParentAccepted(t *testing.T) {
 
 	err := seq1Block.Verify(ctx, pChainHeight)
 	require.NoError(t, err)
-	require.NoError(t, seq1Block.blockTracker.indexBlock(ctx, seq1Block.Digest()))
+	require.NoError(t, seq1Block.blockTracker.indexBlock(ctx, seq1Block.Block))
 	require.Equal(t, snowtest.Accepted, seq1Block.Block.(*wrappedBlock).Decidable.Status)
 
 	// Verify the second block with the first block as its parent
 	err = seq2Block.Verify(ctx, pChainHeight)
 	require.NoError(t, err)
-	require.NoError(t, seq2Block.blockTracker.indexBlock(ctx, seq2Block.Digest()))
+	require.NoError(t, seq2Block.blockTracker.indexBlock(ctx, seq2Block.Block))
 	require.Equal(t, snowtest.Accepted, seq2Block.Block.(*wrappedBlock).Decidable.Status)
 
 	// ensure tracker cleans up the block
-	require.NotContains(t, genesis.blockTracker.simplexDigestsToBlock, ids.ID(seq1Block.Digest()))
+	_, exists := genesis.blockTracker.tree.Get(seq1Block.Block)
+	require.False(t, exists)
 }
 
 func TestVerifyBlockRejectsSiblings(t *testing.T) {
@@ -112,12 +113,9 @@ func TestVerifyBlockRejectsSiblings(t *testing.T) {
 	require.NoError(t, err)
 
 	// When the we index the second block, the first block should be rejected
-	require.NoError(t, genesis.blockTracker.indexBlock(ctx, genesisChild1.Digest()))
+	require.NoError(t, genesis.blockTracker.indexBlock(ctx, genesisChild1.Block))
 	require.Equal(t, snowtest.Rejected, genesisChild0.Block.(*wrappedBlock).Decidable.Status)
 	require.Equal(t, snowtest.Accepted, genesisChild1.Block.(*wrappedBlock).Decidable.Status)
-
-	_, exists := genesis.blockTracker.getBlockByDigest(genesis.Digest())
-	require.False(t, exists)
 }
 
 func TestIndexBlockDigestNotFound(t *testing.T) {
@@ -125,7 +123,61 @@ func TestIndexBlockDigestNotFound(t *testing.T) {
 
 	genesis := newTestBlock(newBlockConfig{})
 
-	unknownDigest := ids.GenerateTestID()
-	err := genesis.blockTracker.indexBlock(ctx, unknownDigest)
+	unverified := newTestBlock(newBlockConfig{
+		prev: genesis,
+	})
+	err := genesis.blockTracker.indexBlock(ctx, unverified.Block)
 	require.ErrorIs(t, err, errDigestNotFound)
+}
+
+// newDuplicateBlock returns a separate instance of [b]'s inner block, as if
+// the same block bytes were parsed again.
+func newDuplicateBlock(b *Block) *Block {
+	original := b.Block.(*wrappedBlock)
+	innerCopy := *original.Block
+	return newBlock(&wrappedBlock{
+		Block: &innerCopy,
+		vm:    original.vm,
+	}, b.blockTracker)
+}
+
+// TestIndexDuplicateAcceptsVerifiedBlock tests that indexing a block accepts
+// the instance that was verified, rather than the instance being indexed.
+func TestIndexDuplicateAcceptsVerifiedBlock(t *testing.T) {
+	ctx := t.Context()
+
+	genesis := newTestBlock(newBlockConfig{})
+	verified := newTestBlock(newBlockConfig{
+		prev: genesis,
+	})
+	require.NoError(t, verified.Verify(ctx, pChainHeight))
+
+	duplicate := newDuplicateBlock(verified)
+	require.NoError(t, verified.blockTracker.indexBlock(ctx, duplicate.Block))
+
+	require.Equal(t, snowtest.Accepted, verified.Block.(*wrappedBlock).Decidable.Status)
+	require.Equal(t, snowtest.Undecided, duplicate.Block.(*wrappedBlock).Decidable.Status)
+}
+
+// TestReverifyDuplicateAcceptsVerifiedBlock is a regression test: verifying a
+// separate instance of an already verified block must not cause that
+// unverified instance to be accepted when the block is indexed.
+func TestReverifyDuplicateAcceptsVerifiedBlock(t *testing.T) {
+	ctx := t.Context()
+
+	genesis := newTestBlock(newBlockConfig{})
+	verified := newTestBlock(newBlockConfig{
+		prev: genesis,
+	})
+	require.NoError(t, verified.Verify(ctx, pChainHeight))
+
+	// The duplicate is not verified, since an equivalent block was already verified.
+	duplicate := newDuplicateBlock(verified)
+	duplicate.Block.(*wrappedBlock).VerifyV = errors.New("should not be called")
+	require.NoError(t, duplicate.Verify(ctx, pChainHeight))
+
+	require.NoError(t, duplicate.blockTracker.indexBlock(ctx, duplicate.Block))
+
+	require.Equal(t, snowtest.Accepted, verified.Block.(*wrappedBlock).Decidable.Status)
+	require.Equal(t, snowtest.Undecided, duplicate.Block.(*wrappedBlock).Decidable.Status)
 }
