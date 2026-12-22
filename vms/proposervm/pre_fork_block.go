@@ -80,7 +80,7 @@ func (b *preForkBlock) getInnerBlk() snowman.Block {
 
 func (b *preForkBlock) verifyPreForkChild(ctx context.Context, child *preForkBlock) error {
 	parentTimestamp := b.Timestamp()
-	if b.vm.Upgrades.IsApricotPhase4Activated(parentTimestamp) {
+	if b.vm.ctx.NetworkUpgrades.IsApricotPhase4Activated(parentTimestamp) {
 		if err := verifyIsOracleBlock(ctx, b.Block); err != nil {
 			return err
 		}
@@ -120,7 +120,7 @@ func (b *preForkBlock) verifyPostForkChild(ctx context.Context, child *postForkB
 			)
 		}
 	}
-	if childPChainHeight < b.vm.Upgrades.ApricotPhase4MinPChainHeight {
+	if childPChainHeight < b.vm.ctx.NetworkUpgrades.ApricotPhase4MinPChainHeight {
 		return errPChainHeightTooLow
 	}
 
@@ -135,7 +135,7 @@ func (b *preForkBlock) verifyPostForkChild(ctx context.Context, child *postForkB
 	// if the *preForkBlock is the last *preForkBlock before activation takes effect
 	// (its timestamp is at or after the activation time)
 	parentTimestamp := b.Timestamp()
-	if !b.vm.Upgrades.IsApricotPhase4Activated(parentTimestamp) {
+	if !b.vm.ctx.NetworkUpgrades.IsApricotPhase4Activated(parentTimestamp) {
 		return errProposersNotActivated
 	}
 
@@ -170,12 +170,12 @@ func (*preForkBlock) verifyPostForkOption(context.Context, *postForkOption) erro
 }
 
 func (b *preForkBlock) selectChildPChainHeight(ctx context.Context) (uint64, error) {
-	return b.vm.selectChildPChainHeight(ctx, b.vm.Upgrades.ApricotPhase4MinPChainHeight)
+	return b.vm.selectChildPChainHeight(ctx, b.vm.ctx.NetworkUpgrades.ApricotPhase4MinPChainHeight)
 }
 
 func (b *preForkBlock) buildChild(ctx context.Context) (Block, error) {
 	parentTimestamp := b.Timestamp()
-	if !b.vm.Upgrades.IsApricotPhase4Activated(parentTimestamp) {
+	if !b.vm.ctx.NetworkUpgrades.IsApricotPhase4Activated(parentTimestamp) {
 		// The chain hasn't forked yet
 		innerBlock, err := b.vm.ChainVM.BuildBlock(ctx)
 		if err != nil {

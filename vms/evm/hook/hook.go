@@ -51,9 +51,15 @@ type PointsG[T Transaction] interface {
 	BlockRebuilderFrom(block *types.Block) (BlockBuilder[T], error)
 }
 
-// Points define user-injected hook points which do not depend on generic
-// types.
+// Points define user-injected hook points that do not depend on generic types.
 type Points interface {
+	PointsWithoutBlockOps
+	BlockOpsProvider
+}
+
+// PointsWithoutBlockOps define the subset of user-injected hook points that do
+// not depend on generic types nor non-EVM state changes.
+type PointsWithoutBlockOps interface {
 	// ExecutionResultsDB opens and returns a height-indexed database, which
 	// will be closed by the VM when no longer needed. It MAY use the provided
 	// directory for persistence and MUST NOT write data outside of it.
@@ -68,18 +74,13 @@ type Points interface {
 	BlockTime(h *types.Header) time.Time
 	// SettledBy returns the extra information for the settled block of the
 	// provided header. It MUST match the value passed to
-	// [BlockBuilder.BuildBlock] and MUST be the zero value for synchronously
-	// executed (pre-SAE) headers.
-	SettledBy(*types.Header) Settled
+	// [BlockBuilder.BuildBlock] and MUST be nil for synchronously executed
+	// (pre-SAE) headers.
+	SettledBy(*types.Header) *Settled
 	// VerifyBlockSyntax checks chain-specific syntactic invariants of a parsed
 	// block, beyond the universal invariants enforced by [blocks.Parse]. It
 	// MUST be stateless.
 	VerifyBlockSyntax(*types.Block) error
-	// EndOfBlockOps returns operations outside of the normal EVM state changes
-	// to perform while executing the block, after regular EVM transactions.
-	// These operations will be performed during both worst-case and actual
-	// execution.
-	EndOfBlockOps(*types.Block) ([]Op, error)
 	// CanExecuteTransaction returns a non-nil error to reject a transaction
 	// sent from `from` to `to`, which is nil for contract creation. It runs
 	// during worst-case execution, reading the worst-case state.
@@ -98,19 +99,18 @@ type Points interface {
 	AfterExecutingBlock(*types.Block, types.Receipts) error
 }
 
+// A BlockOpsProvider provides operations outside of the normal EVM state
+// changes to perform while executing the block. These operations will be
+// performed during both worst-case and actual execution.
+type BlockOpsProvider interface {
+	// EndOfBlockOps returns state-change operations to perform after regular
+	// EVM transactions.
+	EndOfBlockOps(*types.Block) ([]Op, error)
+}
+
 // BlockBuilder constructs a block given its components.
 type BlockBuilder[T Transaction] interface {
-	// BuildHeader constructs a header from the parent header.
-	//
-	// The returned header MUST have [types.Header.ParentHash],
-	// [types.Header.Number] and [types.Header.Time] set appropriately.
-	// [types.Header.Root], [types.Header.GasLimit], [types.Header.BaseFee], and
-	// [types.Header.GasUsed] will be ignored and overwritten. Any other fields
-	// MAY be set as desired.
-	//
-	// SAE always uses this method instead of directly constructing a header, to
-	// ensure any libevm header extras are properly populated.
-	BuildHeader(parent *types.Header) (*types.Header, error)
+	HeaderBuilder
 	// PotentialEndOfBlockOps returns an iterator of custom transactions that
 	// would be valid to include into a block.
 	//
@@ -141,6 +141,21 @@ type BlockBuilder[T Transaction] interface {
 	) (*types.Block, error)
 }
 
+// A HeaderBuilder constructs a [types.Header] given its parent.
+type HeaderBuilder interface {
+	// BuildHeader constructs a header from the parent header.
+	//
+	// The returned header MUST have [types.Header.ParentHash],
+	// [types.Header.Number] and [types.Header.Time] set appropriately.
+	// [types.Header.Root], [types.Header.GasLimit], [types.Header.BaseFee], and
+	// [types.Header.GasUsed] will be ignored and overwritten. Any other fields
+	// MAY be set as desired.
+	//
+	// SAE always uses this method instead of directly constructing a header, to
+	// ensure any libevm header extras are properly populated.
+	BuildHeader(parent *types.Header) (*types.Header, error)
+}
+
 // Transaction is a user-defined transaction type that can be represented as an
 // [Op].
 type Transaction interface {
@@ -160,7 +175,10 @@ type AccountDebit struct {
 	MinBalance uint256.Int
 }
 
-var errMinBalanceBelowAmount = errors.New("minimum balance below amount to debit")
+var (
+	errMinBalanceBelowAmount = errors.New("minimum balance below amount to debit")
+	errSynchronousSettler    = errors.New("synchronous settler has no settlement marker")
+)
 
 // Op is an operation that can be applied to state during the execution of a
 // block.
@@ -217,7 +235,7 @@ func (o *Op) ApplyTo(stateDB *state.StateDB) error {
 // method on [params.RulesHooks]. The concrete type implementing the hooks MUST
 // propagate incoming and return arguments unchanged.
 func MinimumGasConsumption(txLimit uint64) uint64 {
-	_ = (params.RulesHooks)(nil) // keep the import to allow [] doc links
+	_ = params.RulesHooks(nil) // keep the import to allow [] doc links
 	return intmath.CeilDiv(txLimit, saeparams.Lambda)
 }
 
@@ -231,8 +249,8 @@ type Settled struct {
 }
 
 // Self reports whether Settled represents a self-settling synchronous block.
-func (s Settled) Self() bool {
-	return s == Settled{}
+func (s *Settled) Self() bool {
+	return s == nil
 }
 
 // Synchronous reports whether the header is that of a synchronously executed
@@ -251,10 +269,15 @@ func SettledHeight(h Points, hdr *types.Header) uint64 {
 }
 
 // SettledGasTime is a helper that given a header and its settler, returns the
-// [gastime.Time] associated with the post-execution state of the header.
+// [gastime.Time] associated with the post-execution state of the header. The
+// settler MUST be asynchronous, even if the settled header is synchronous. A
+// synchronous header can not be passed as its own settler.
 func SettledGasTime(h Points, settled, settler *types.Header) (*gastime.Time, error) {
-	target, cfg := h.GasConfigAfter(settled)
 	s := h.SettledBy(settler)
+	if s.Self() {
+		return nil, errSynchronousSettler
+	}
+	target, cfg := h.GasConfigAfter(settled)
 
 	pt := proxytime.New(s.GasUnix, s.GasNumerator, gastime.SafeRateOfTarget(target))
 	return gastime.FromProxyTime(pt, s.Excess, cfg)

@@ -81,6 +81,8 @@ function _check_license_header {
       ! -path './**/*mock/*.go' \
       ! -name '*.canoto.go' \
       ! -name '*.bindings.go' \
+      ! -name '*.gen.go' \
+      ! -name 'gen_*.go' \
       "${FIND_EXCLUDES[@]}" \
       "$@"
     )

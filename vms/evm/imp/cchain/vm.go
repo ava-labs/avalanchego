@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ava-labs/firewood-go/ffi"
 	"github.com/ava-labs/libevm/triedb"
 	"go.uber.org/zap"
 
@@ -30,6 +31,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/adaptor"
 	"github.com/ava-labs/avalanchego/vms/evm/blocks"
 	"github.com/ava-labs/avalanchego/vms/evm/firewood"
+	"github.com/ava-labs/avalanchego/vms/evm/imp/blockdelay"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/state"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/statesync"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/txpool"
@@ -48,17 +50,18 @@ var _ adaptor.ChainVM[*blocks.Block] = (*VM)(nil)
 
 // VM wraps an [sae.VM] with the cross-chain pieces specific to the C-Chain.
 type VM struct {
-	*sae.VM            // created by [VM.SetState] as bootstrapping or normal op
-	*network.Network   // created by [VM.Initialize]
-	*statesync.Handler // created by [VM.Initialize]
+	*sae.VM             // created by [VM.SetState] as bootstrapping or normal op
+	*network.Network    // created by [VM.Initialize]
+	*statesync.Handler  // created by [VM.Initialize]
+	*statesync.Acceptor // created by [VM.Initialize]
 
 	// gossip frequencies are configurable to speed up testing.
 	pullGossipPeriod time.Duration
 	pushGossipPeriod time.Duration
 
 	// now is the clock provided to the [sae.VM] and is used for block building.
-	now              func() time.Time
-	lastWaitForEvent utils.Atomic[time.Time]
+	now   func() time.Time
+	pacer *blockdelay.Pacer // created by [VM.SetState] as bootstrapping or normal op
 
 	chainConfig *ethparams.ChainConfig
 	state       *state.State
@@ -154,7 +157,7 @@ func (vm *VM) Initialize(
 		userConfig.desired(),
 		vm.metrics,
 	)
-	vm.Network, err = network.New(snowCtx, appSender, userConfig.networkOptions()...)
+	vm.Network, err = network.New(snowCtx, appSender, userConfig.NetworkOptions()...)
 	if err != nil {
 		return fmt.Errorf("creating network: %w", err)
 	}
@@ -165,6 +168,9 @@ func (vm *VM) Initialize(
 
 	if err := genesis.verifyAndWriteBlock(ethDB); err != nil {
 		return fmt.Errorf("writing genesis block: %w", err)
+	}
+	if err := snowCtx.Metrics.Register(firewood.Scheme, ffi.Gatherer{}); err != nil {
+		return fmt.Errorf("registering firewood metrics: %w", err)
 	}
 	vm.Handler, err = statesync.New(
 		userConfig.stateSyncConfig(snowCtx.NetworkID),
@@ -177,7 +183,8 @@ func (vm *VM) Initialize(
 	if err != nil {
 		return fmt.Errorf("creating statesync handler: %w", err)
 	}
-	vm.onClose = append(vm.onClose, vm.Handler.Shutdown)
+	vm.Acceptor = vm.Handler.NewAcceptor()
+	vm.onClose = append(vm.onClose, vm.Acceptor.Shutdown)
 
 	vm.handlers = api.NewMutableHTTPHandlers(handlerPaths...)
 
@@ -190,7 +197,7 @@ func (vm *VM) Initialize(
 			return errAlreadyClosed
 		}
 
-		saeConfig := userConfig.saeConfig(vm.now)
+		saeConfig := userConfig.SAEConfig(vm.now)
 		tdbConfig := saeConfig.DBConfig.TrieDBConfig(snowCtx.ChainDataDir, snowCtx.Log)
 		if err := genesis.setupTrieDB(ethDB, tdbConfig); err != nil {
 			return fmt.Errorf("setting up genesis trie: %w", err)
@@ -206,6 +213,10 @@ func (vm *VM) Initialize(
 			return fmt.Errorf("creating SAE VM: %w", err)
 		}
 		vm.onClose = append(vm.onClose, vm.VM.Shutdown)
+		vm.pacer = blockdelay.NewPacer(vm.now, eventSources{
+			sae:     vm.VM,
+			pending: vm.pending,
+		})
 
 		const maxTxPoolSize = 1024
 		txpool, err := txpool.New(snowCtx, vm.chainConfig, vm.pending, vm.VM, maxTxPoolSize)
@@ -297,7 +308,7 @@ func (vm *VM) Initialize(
 			// Firewood can only be opened once, but a HashDB shouldn't share a cache with execution.
 			if saeConfig.DBConfig.Scheme != firewood.Scheme {
 				// The triedb shouldn't share a cache with execution.
-				tdb := triedb.NewDatabase(ethDB, tdbConfig)
+				tdb = triedb.NewDatabase(ethDB, tdbConfig)
 				vm.onClose = append(vm.onClose, func(context.Context) error {
 					return tdb.Close()
 				})
@@ -333,7 +344,7 @@ func (vm *VM) SetState(ctx context.Context, state snow.State) error {
 	if state >= snow.Bootstrapping {
 		var err error
 		vm.finishInitializeOnce.Do(func() {
-			if err = vm.Handler.SyncError(); err != nil {
+			if err = vm.Acceptor.SyncError(); err != nil {
 				return
 			}
 			err = vm.finishInitialize(ctx)
@@ -358,7 +369,6 @@ var (
 )
 
 type stateDependent interface {
-	HealthCheck(context.Context) (any, error)
 	ParseBlock(context.Context, []byte) (*blocks.Block, error)
 	GetBlock(context.Context, ids.ID) (*blocks.Block, error)
 	GetBlockIDAtHeight(context.Context, uint64) (ids.ID, error)
@@ -374,7 +384,10 @@ func (vm *VM) activeHandler() stateDependent {
 
 // HealthCheck returns the current health status of the VM.
 func (vm *VM) HealthCheck(ctx context.Context) (any, error) {
-	return vm.activeHandler().HealthCheck(ctx)
+	if vm.mode.Get() >= snow.Bootstrapping {
+		return vm.VM.HealthCheck(ctx)
+	}
+	return vm.Acceptor.HealthCheck(ctx)
 }
 
 // ParseBlock parses a block from bytes.
@@ -404,12 +417,6 @@ func earliestBuildTime(b *blocks.Block) time.Time {
 	return blockTime(h).Add(delayExponent(h).DelayDuration())
 }
 
-// minWaitForEventDelay is the minimum spacing between consecutive
-// [VM.WaitForEvent] returns. 100ms isn't special here, it was selected as a
-// reasonable frequency for the engine to poll on whether to build a block or
-// not.
-const minWaitForEventDelay = 100 * time.Millisecond
-
 // WaitForEvent waits until the ACP-226 minimum block delay since the preferred
 // block has elapsed, then waits for a transaction to be in the txpool or for
 // the SAE VM to produce an event.
@@ -420,31 +427,25 @@ func (vm *VM) WaitForEvent(ctx context.Context) (snowcommon.Message, error) {
 		<-ctx.Done()
 		return 0, context.Cause(ctx)
 	case snow.StateSyncing:
-		return vm.Handler.WaitForEvent(ctx)
+		return vm.Acceptor.WaitForEvent(ctx)
 	}
-
-	// Throttle to avoid busy looping: the txpools only clear after block
-	// execution, so pending txs can re-signal while their block is processing.
-	//
-	// TODO(JonathanOppenheimer): The txpool should track preference / reorgs so
-	// we don't need this throttle.
-	throttleUntil := vm.lastWaitForEvent.Get().Add(minWaitForEventDelay)
 
 	// Pace block building on the ACP-226 minimum block delay so that the event
 	// sources are consulted when we are actually willing to build.
-	buildTime := earliestBuildTime(vm.VM.GetPreference())
+	return vm.pacer.WaitForEvent(ctx, earliestBuildTime(vm.VM.GetPreference()))
+}
 
-	until := throttleUntil
-	if buildTime.After(until) {
-		until = buildTime
-	}
-	if err := vm.waitUntil(ctx, until); err != nil {
-		return 0, err
-	}
+// eventSources is the [blockdelay.EventWaiter] paced by [VM.WaitForEvent].
+type eventSources struct {
+	sae     *sae.VM
+	pending *txpool.Pending
+}
 
-	// Race the SAE event source against the cross-chain txpool. The winner's
-	// deferred cancel unblocks the loser, whose pending call returns and delivers
-	// its discarded result to the buffered channel, so neither goroutine leaks.
+// WaitForEvent races the SAE event source against the cross-chain txpool.
+func (e eventSources) WaitForEvent(ctx context.Context) (snowcommon.Message, error) {
+	// The winner's deferred cancel unblocks the loser, whose pending call
+	// returns and delivers its discarded result to the buffered channel, so
+	// neither goroutine leaks.
 	raceCtx, cancel := context.WithCancel(ctx)
 	type result struct {
 		msg snowcommon.Message
@@ -453,35 +454,17 @@ func (vm *VM) WaitForEvent(ctx context.Context) (snowcommon.Message, error) {
 	results := make(chan result, 2)
 	go func() {
 		defer cancel()
-		msg, err := vm.VM.WaitForEvent(raceCtx)
+		msg, err := e.sae.WaitForEvent(raceCtx)
 		results <- result{msg, err}
 	}()
 	go func() {
 		defer cancel()
-		err := vm.pending.AwaitTxs(raceCtx)
+		err := e.pending.AwaitTxs(raceCtx)
 		results <- result{snowcommon.PendingTxs, err}
 	}()
 
 	r := <-results
-	if r.err == nil {
-		vm.lastWaitForEvent.Set(vm.now())
-	}
 	return r.msg, r.err
-}
-
-// waitUntil blocks until [VM.now] reaches t, returning early with the
-// cancellation cause if ctx is canceled first.
-func (vm *VM) waitUntil(ctx context.Context, t time.Time) error {
-	timeToWait := t.Sub(vm.now())
-	if timeToWait <= 0 {
-		return nil
-	}
-	select {
-	case <-ctx.Done():
-		return context.Cause(ctx)
-	case <-time.After(timeToWait):
-		return nil
-	}
 }
 
 // Shutdown releases every resource allocated by [VM.Initialize] in reverse

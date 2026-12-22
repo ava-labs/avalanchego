@@ -8,20 +8,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ava-labs/simplex/common"
-	"github.com/ava-labs/simplex/wal"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/mock/gomock"
 
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/database/memdb"
+	"github.com/ava-labs/avalanchego/graft/simplex/common"
+	"github.com/ava-labs/avalanchego/graft/simplex/wal"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block/blocktest"
-	"github.com/ava-labs/avalanchego/snow/networking/sender/sendermock"
+	"github.com/ava-labs/avalanchego/snow/networking/sender/sendertest"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls/signer/localsigner"
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -65,15 +64,13 @@ type newBlockConfig struct {
 	prev *Block
 	// If round is 0, it will be set to one higher than the prev's round
 	round uint64
-	// genesis nodes
-	numNodes uint64
 }
 
 func newTestBlock(config newBlockConfig) *Block {
 	if config.prev == nil {
 		vm := newTestVM()
 		block := &Block{
-			blacklist: common.NewBlacklist(uint16(config.numNodes), common.GenesisMaxBlacklistedRounds),
+			blacklist: common.NewBlacklist(common.GenesisMaxBlacklistedRounds),
 			vmBlock: &wrappedBlock{
 				Block: snowmantest.Genesis,
 				vm:    vm,
@@ -174,8 +171,7 @@ func newNetworkConfigsWithKeyReuse(t *testing.T, numNodes uint64, reuseKeys keyR
 	configs := make([]*Config, 0, numNodes)
 
 	for _, node := range testNodes {
-		ctrl := gomock.NewController(t)
-		sender := sendermock.NewExternalSender(ctrl)
+		sender := &sendertest.External{}
 		mc, err := message.NewCreator(
 			prometheus.NewRegistry(),
 			constants.DefaultNetworkCompressionType,
@@ -267,7 +263,7 @@ func newTestFinalization(t *testing.T, configs []*Config, bh common.BlockHeader)
 		finalizedVotes = append(finalizedVotes, &common.FinalizeVote{
 			Finalization: vote,
 			Signature: common.Signature{
-				Signer: config.Ctx.NodeID[:],
+				Signer: common.NodeIDFromAvalancheID(config.Ctx.NodeID),
 				Value:  sig,
 			},
 		})

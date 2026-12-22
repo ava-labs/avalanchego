@@ -1,0 +1,60 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+load("//.bazel:defs.bzl", "go_test")
+
+package(default_visibility = [
+    "//vms/evm/imp/cchain:__subpackages__",
+    "//vms/evm/imp/cchain:external_consumers",
+])
+
+go_library(
+    name = "customtypes",
+    srcs = [
+        "block.go",
+        "extra.go",
+        "gen_header_serializable_json.go",
+        "gen_header_serializable_rlp.go",
+        "header.go",
+        "register.go",
+        "state_account.go",
+    ],
+    importpath = "github.com/ava-labs/avalanchego/vms/evm/imp/cchain/libevm/customtypes",
+    deps = [
+        "//graft/evm/acp226",
+        "//graft/evm/predicate",
+        "//upgrade",
+        "//utils/wrappers",
+        "//vms/evm/imp/dynamic",
+        "@com_github_ava_labs_libevm//common",
+        "@com_github_ava_labs_libevm//common/hexutil",
+        "@com_github_ava_labs_libevm//core/state",
+        "@com_github_ava_labs_libevm//core/types",
+        "@com_github_ava_labs_libevm//libevm",
+        "@com_github_ava_labs_libevm//rlp",
+        "@com_github_ava_labs_libevm//trie",
+    ],
+)
+
+go_test(
+    name = "customtypes_test",
+    srcs = [
+        "block_test.go",
+        "extra_test.go",
+        "header_test.go",
+        "main_test.go",
+        "rlp_fuzz_test.go",
+    ],
+    embed = [":customtypes"],
+    deps = [
+        "//graft/evm/acp226",
+        "//upgrade",
+        "//utils/wrappers",
+        "//vms/evm/imp/dynamic",
+        "@com_github_ava_labs_libevm//common",
+        "@com_github_ava_labs_libevm//core/types",
+        "@com_github_ava_labs_libevm//crypto",
+        "@com_github_ava_labs_libevm//rlp",
+        "@com_github_ava_labs_libevm//trie",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

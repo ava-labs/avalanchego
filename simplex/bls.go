@@ -7,8 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/ava-labs/simplex/common"
-
+	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
@@ -100,7 +99,7 @@ func (v BLSVerifier) VerifySignature(message []byte, signature common.SignatureB
 
 	pk, exists := v.nodeID2PK[key]
 	if !exists {
-		return fmt.Errorf("%w: signer %x", errSignerNotFound, key)
+		return fmt.Errorf("%w: signer %s", errSignerNotFound, key)
 	}
 
 	sig, err := bls.SignatureFromBytes(signature)

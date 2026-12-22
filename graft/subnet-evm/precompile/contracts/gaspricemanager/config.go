@@ -55,7 +55,7 @@ func (c *Config) Equal(cfg precompileconfig.Config) bool {
 	if c == nil {
 		return cfg == nil
 	}
-	other, ok := (cfg).(*Config)
+	other, ok := cfg.(*Config)
 	if !ok || other == nil {
 		return false
 	}
