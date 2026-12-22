@@ -17,7 +17,8 @@ type Creator struct {
 	builder         *msgBuilder
 }
 
-// NewCreator returns a [Creator] that registers its metrics with metrics.
+// NewCreator returns a [Creator] that is used to initialize instaces of
+// messages.
 //
 // compressionType applies only to the message types that support compression.
 // maxMessageTimeout is the upper limit on the deadline of a parsed message.

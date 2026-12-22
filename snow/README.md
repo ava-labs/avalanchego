@@ -26,7 +26,7 @@ Each blockchain on Avalanche has several components: the virtual machine, databa
 
 ## P2P
 
-### [Outbound Messages](https://github.com/ava-labs/avalanchego/blob/master/message/outbound_msg_builder.go)
+### [Outbound Messages](https://github.com/ava-labs/avalanchego/blob/master/message/creator.go)
 
 The `Creator` type has methods that build messages of type `OutboundMessage`. Nodes communicate to other nodes by sending `OutboundMessage` messages.
 
