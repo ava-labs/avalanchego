@@ -30,9 +30,11 @@ type config struct {
 
 // defaultConfig returns the config used when an operator leaves a field unset.
 func defaultConfig() config {
-	return config{
+	c := config{
 		Config: vmconfig.Default(),
 	}
+	c.APIs.Add(apiValidator)
+	return c
 }
 
 // parseConfig parses b as a JSON-encoded [config]. This should be preferred
@@ -40,14 +42,17 @@ func defaultConfig() config {
 // that need the operator's attention are logged as warnings.
 func parseConfig(snowCtx *snow.Context, b []byte) (config, error) {
 	c := defaultConfig()
-	keys, err := vmconfig.Parse(snowCtx.Log, b, &c)
+	keys, err := vmconfig.Parse(snowCtx.Log, b, &c, apiValidator)
 	if err != nil {
 		return config{}, err
 	}
 
 	// TODO(JonathanOppenheimer): delete together with deprecated.go.
+	_, apisSet := keys["apis"]
+	if c.ValidatorsAPIEnabled != nil {
+		c.applyDeprecatedValidatorsAPI(snowCtx.Log, apisSet)
+	}
 	if c.EthAPIs != nil {
-		_, apisSet := keys["apis"]
 		if err := c.applyDeprecatedAPINames(snowCtx.Log, apisSet); err != nil {
 			return config{}, err
 		}

@@ -26,7 +26,8 @@ var errUnknownLegacyEthAPI = errors.New(`unknown "eth-apis" name`)
 
 // deprecatedConfig holds the Subnet-EVM options that [config] still accepts.
 type deprecatedConfig struct {
-	EthAPIs []string `json:"eth-apis"`
+	EthAPIs              []string `json:"eth-apis"`
+	ValidatorsAPIEnabled *bool    `json:"validators-api-enabled"`
 }
 
 // legacyEthAPIs maps each name that Subnet-EVM's `eth-apis` option accepted to
@@ -94,6 +95,10 @@ func (c *config) applyDeprecatedAPINames(log logging.Logger, apisSet bool) error
 		}
 		apis.Union(mapped)
 	}
+	// "eth-apis" has no name for [apiValidator], so it keeps its setting.
+	if c.APIs.Contains(apiValidator) {
+		apis.Add(apiValidator)
+	}
 	c.APIs = apis
 
 	names = make([]string, 0, apis.Len())
@@ -110,4 +115,23 @@ func (c *config) applyDeprecatedAPINames(log logging.Logger, apisSet bool) error
 		)
 	}
 	return nil
+}
+
+// applyDeprecatedValidatorsAPI adds or removes [apiValidator] from c.APIs as
+// set by the deprecated c.ValidatorsAPIEnabled, then clears it. If apisSet,
+// "apis" takes precedence and it only clears c.ValidatorsAPIEnabled.
+func (c *config) applyDeprecatedValidatorsAPI(log logging.Logger, apisSet bool) {
+	enabled := *c.ValidatorsAPIEnabled
+	c.ValidatorsAPIEnabled = nil
+
+	if apisSet {
+		log.Warn(`ignoring deprecated "validators-api-enabled" because "apis" is set; "validators-api-enabled" will be removed in the next release`)
+		return
+	}
+	if enabled {
+		c.APIs.Add(apiValidator)
+	} else {
+		c.APIs.Remove(apiValidator)
+	}
+	log.Warn(`"validators-api-enabled" is deprecated and will be removed in the next release; add or remove "validator" in "apis" instead`)
 }

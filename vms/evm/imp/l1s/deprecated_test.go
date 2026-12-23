@@ -50,6 +50,11 @@ func TestParseConfigDeprecated(t *testing.T) {
 		}
 	}
 
+	validatorsDeprecated := &loggingtest.Record{
+		Level: logging.Warn,
+		Msg:   `"validators-api-enabled" is deprecated and will be removed in the next release; add or remove "validator" in "apis" instead`,
+	}
+
 	tests := []struct {
 		name         string
 		json         string
@@ -62,9 +67,10 @@ func TestParseConfigDeprecated(t *testing.T) {
 			json: `{"eth-apis":["internal-eth","internal-blockchain","internal-transaction","internal-tx-pool","internal-debug","debug-tracer","debug-file-tracer","debug-handler","eth-filter","net","web3"]}`,
 			want: with(func(c *config) {
 				c.APIs = rpc.AllAPIs()
+				c.APIs.Add(apiValidator)
 			}),
 			wantWarnings: []*loggingtest.Record{
-				deprecated("avalanche", "chain", "db", "filter", "logs", "net", "price", "profile", "subscription", "trace", "tx", "txpool", "web3"),
+				deprecated("avalanche", "chain", "db", "filter", "logs", "net", "price", "profile", "subscription", "trace", "tx", "txpool", "validator", "web3"),
 			},
 		},
 		{
@@ -81,10 +87,11 @@ func TestParseConfigDeprecated(t *testing.T) {
 					rpc.APISubscription,
 					rpc.APITx,
 					rpc.APIWeb3,
+					apiValidator,
 				)
 			}),
 			wantWarnings: []*loggingtest.Record{
-				deprecated("avalanche", "chain", "filter", "logs", "net", "price", "subscription", "tx", "web3"),
+				deprecated("avalanche", "chain", "filter", "logs", "net", "price", "subscription", "tx", "validator", "web3"),
 				removed("eth"),
 			},
 		},
@@ -92,33 +99,33 @@ func TestParseConfigDeprecated(t *testing.T) {
 			name: "eth_apis_pre_geth_v1.10.20_names",
 			json: `{"eth-apis":["internal-public-tx-pool","public-eth-filter","private-admin"]}`,
 			want: with(func(c *config) {
-				c.APIs = set.Of(rpc.APIFilter, rpc.APILogs, rpc.APISubscription, rpc.APITxPool)
+				c.APIs = set.Of(rpc.APIFilter, rpc.APILogs, rpc.APISubscription, rpc.APITxPool, apiValidator)
 			}),
 			wantWarnings: []*loggingtest.Record{
-				deprecated("filter", "logs", "subscription", "txpool"),
+				deprecated("filter", "logs", "subscription", "txpool", "validator"),
 				removed("private-admin"),
 			},
 		},
 		{
 			name: "eth_apis_only_removed_services",
 			json: `{"eth-apis":["admin","internal-personal"]}`,
-			want: with(func(c *config) { c.APIs.Clear() }),
+			want: with(func(c *config) { c.APIs = set.Of(apiValidator) }),
 			wantWarnings: []*loggingtest.Record{
-				deprecated(),
+				deprecated("validator"),
 				removed("admin", "internal-personal"),
 			},
 		},
 		{
 			name: "eth_apis_combined_with_unrecognized_option",
 			json: `{"eth-apis":["web3"],"rpc-gas-cap":50}`,
-			want: with(func(c *config) { c.APIs = set.Of(rpc.APIWeb3) }),
+			want: with(func(c *config) { c.APIs = set.Of(rpc.APIWeb3, apiValidator) }),
 			wantWarnings: []*loggingtest.Record{
 				{
 					Level:  logging.Warn,
 					Msg:    "ignoring unrecognized config options",
 					Fields: []zap.Field{zap.Strings("options", []string{"rpc-gas-cap"})},
 				},
-				deprecated("web3"),
+				deprecated("validator", "web3"),
 			},
 		},
 		{
@@ -128,6 +135,32 @@ func TestParseConfigDeprecated(t *testing.T) {
 			wantWarnings: []*loggingtest.Record{{
 				Level: logging.Warn,
 				Msg:   `ignoring deprecated "eth-apis" because "apis" is set; "eth-apis" will be removed in the next release`,
+			}},
+		},
+		{
+			name: "validators_api_disabled",
+			json: `{"validators-api-enabled":false}`,
+			want: with(func(c *config) { c.APIs.Remove(apiValidator) }),
+			wantWarnings: []*loggingtest.Record{
+				validatorsDeprecated,
+			},
+		},
+		{
+			name: "validators_api_disabled_with_eth_apis",
+			json: `{"eth-apis":["web3"],"validators-api-enabled":false}`,
+			want: with(func(c *config) { c.APIs = set.Of(rpc.APIWeb3) }),
+			wantWarnings: []*loggingtest.Record{
+				validatorsDeprecated,
+				deprecated("web3"),
+			},
+		},
+		{
+			name: "validators_api_superseded_by_apis",
+			json: `{"validators-api-enabled":false,"apis":["net"]}`,
+			want: with(func(c *config) { c.APIs = set.Of(rpc.APINet) }),
+			wantWarnings: []*loggingtest.Record{{
+				Level: logging.Warn,
+				Msg:   `ignoring deprecated "validators-api-enabled" because "apis" is set; "validators-api-enabled" will be removed in the next release`,
 			}},
 		},
 		{

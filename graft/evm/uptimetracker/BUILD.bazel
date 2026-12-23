@@ -16,9 +16,10 @@ go_library(
         "//ids",
         "//snow/uptime",
         "//snow/validators",
+        "//utils/logging",
         "//utils/set",
-        "//utils/timer/mockable",
         "@org_golang_x_exp//maps",
+        "@org_uber_go_zap//:zap",
     ],
 )
 
@@ -31,6 +32,8 @@ graft_go_test(
         "//ids",
         "//snow/validators",
         "//snow/validators/validatorstest",
+        "//utils/logging",
+        "//utils/logging/loggingtest",
         "//utils/timer/mockable",
         "@com_github_stretchr_testify//require",
     ],
