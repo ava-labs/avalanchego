@@ -4,6 +4,7 @@
 package testutil
 
 import (
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -22,7 +23,13 @@ type BasicInMemoryNetwork struct {
 }
 
 func NewBasicInMemoryNetwork(t *testing.T, nodes common.NodeIDs) *BasicInMemoryNetwork {
-	nodeWeights := nodes.EqualWeightedNodes()
+	return NewBasicInMemoryNetworkWithWeights(t, nodes.EqualWeightedNodes())
+}
+
+// NewBasicInMemoryNetworkWithWeights creates an in-memory network whose validators carry the given weights.
+func NewBasicInMemoryNetworkWithWeights(t *testing.T, nodeWeights common.Nodes) *BasicInMemoryNetwork {
+	nodes := nodeWeights.NodeIDs()
+	nodeWeights = slices.Clone(nodeWeights)
 	common.SortNodes(nodeWeights)
 	return &BasicInMemoryNetwork{
 		t:            t,

@@ -68,8 +68,7 @@ func (a *epochTransitionListener) handleTransitionBlock(block *ParsedBlock) erro
 		return err
 	}
 
-	indexes := nextEpochValidatorSet.IndexByNodeID()
-	if _, ok := indexes[a.myNodeID]; !ok {
+	if !nextEpochValidatorSet.Has(a.myNodeID) {
 		return nil // we are not in the next validator set
 	}
 

@@ -438,7 +438,7 @@ type AggregatedMembership {
 message NextEpochApprovals {
   bytes node_ids = 1; // The nodeIDs of nodes belonging to the next epoch that approve the epoch change.
                       // In practice, this is a bit-map that corresponds to the nodes in the block_validation_descriptor.
-  bytes signature = 2; // An aggregated signature over the `info` of AuxiliaryInfo` and the `next_p_chain_reference_height`.
+  repeated bytes signatures = 2; // The signatures of the approving nodes over the `info` of AuxiliaryInfo` and the `next_p_chain_reference_height`.
 }
 
 message SimplexEpochInfo {
