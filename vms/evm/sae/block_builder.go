@@ -16,6 +16,7 @@ import (
 	"github.com/ava-labs/libevm/core/txpool"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/params"
+	"github.com/holiman/uint256"
 	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
@@ -121,7 +122,7 @@ func (b *blockBuilderG[_]) rebuild(
 		ctx,
 		bCtx,
 		parent,
-		func(txpool.PendingFilter) iter.Seq[*txgossip.LazyTransaction] { return slices.Values(txs) },
+		func(*uint256.Int) iter.Seq[*txgossip.LazyTransaction] { return slices.Values(txs) },
 		rebuilder,
 		saeparams.MaxBlockBytes,
 	)
@@ -143,7 +144,7 @@ func (b *blockBuilderG[T]) buildWithTxs(
 	ctx context.Context,
 	bCtx *block.Context,
 	parent *blocks.Block,
-	pendingTxs func(txpool.PendingFilter) iter.Seq[*txgossip.LazyTransaction],
+	pendingTxs func(baseFee *uint256.Int) iter.Seq[*txgossip.LazyTransaction],
 	builder hook.BlockBuilder[T],
 	blockByteBudget uint64,
 ) (*blocks.Block, error) {
@@ -253,9 +254,7 @@ func (b *blockBuilderG[T]) buildWithTxs(
 		included      []*types.Transaction
 		includedBytes uint64
 	)
-	for ltx := range pendingTxs(txpool.PendingFilter{
-		BaseFee: state.BaseFee(),
-	}) {
+	for ltx := range pendingTxs(state.BaseFee()) {
 		// If we don't have enough gas remaining in the block for the minimum
 		// gas amount, we are done including transactions.
 		if remainingGas := state.GasLimit() - state.GasUsed(); remainingGas < params.TxGas {

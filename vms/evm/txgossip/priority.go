@@ -23,11 +23,18 @@ type LazyTransaction struct {
 // TransactionsByPriority yields [txpool.TxPool.Pending] by highest effective
 // gas tip, then first seen, then sender address. Each sender's transactions stay
 // in nonce order.
-func (s *Set) TransactionsByPriority(filter txpool.PendingFilter) iter.Seq[*LazyTransaction] {
+//
+// Remote transactions that can't pay `baseFee` are excluded. Local transactions
+// are always included.
+func (s *Set) TransactionsByPriority(baseFee *uint256.Int) iter.Seq[*LazyTransaction] {
 	// TODO(arr4n) investigate optimisations; e.g. skipping entire accounts once
 	// the block builder has found that a lower-nonced tx is invalid.
 
-	return byPriority(s.Pool.Pending(filter), filter.BaseFee)
+	pending := s.Pool.Pending(txpool.PendingFilter{
+		MinTip:  new(uint256.Int), // BaseFee is ignored if MinTip is nil
+		BaseFee: baseFee,
+	})
+	return byPriority(pending, baseFee)
 }
 
 // senderTxs is a sender's remaining transactions and the effective gas tip of
