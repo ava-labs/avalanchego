@@ -34,6 +34,9 @@ type SharedMemory interface {
 	Get(peerChainID ids.ID, keys [][]byte) (values [][]byte, err error)
 	// Indexed returns a paginated result of values that possess any of the
 	// given traits and were sent from [peerChainID].
+	//
+	// Values that were stored with more than [maxIndexedTraits]
+	// traits are not indexed and never returned.
 	Indexed(
 		peerChainID ids.ID,
 		traits [][]byte,
