@@ -29,6 +29,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/components/gas"
 	"github.com/ava-labs/avalanchego/vms/evm/blocks"
 	"github.com/ava-labs/avalanchego/vms/evm/blocks/blockstest"
+	"github.com/ava-labs/avalanchego/vms/evm/cmputils"
 	"github.com/ava-labs/avalanchego/vms/evm/gastime"
 	"github.com/ava-labs/avalanchego/vms/evm/hook"
 	"github.com/ava-labs/avalanchego/vms/evm/hook/hookstest"
@@ -724,4 +725,61 @@ func TestCanExecuteTransactionHook(t *testing.T) {
 			assert.Equalf(t, tt.wantNonceAfter, sut.State.db.GetNonce(wallet.Addresses()[tt.account]), "sender nonce after ApplyTx()")
 		})
 	}
+}
+
+func TestSnapshotRevert(t *testing.T) {
+	config := saetest.ChainConfig()
+	wallet := saetest.NewUNSAFEWallet(t, 1, types.LatestSigner(config))
+	sender := wallet.Addresses()[0]
+	sut := newSUT(t, saetest.MaxAllocFor(sender))
+
+	require.NoError(t, sut.StartBlock(&types.Header{
+		ParentHash: sut.genesis.Hash(),
+		Number:     big.NewInt(1),
+	}), "StartBlock()")
+
+	newTx := func() *types.Transaction {
+		return wallet.SetNonceAndSign(t, 0, &types.DynamicFeeTx{
+			GasFeeCap: big.NewInt(1),
+			Gas:       params.TxGas,
+			To:        &common.Address{},
+		})
+	}
+	require.NoError(t, sut.ApplyTx(newTx()), "ApplyTx()")
+
+	before := *sut.State
+	before.db = before.db.Copy()
+	before.clock = before.clock.Clone()
+
+	snap := sut.Snapshot()
+	const numTxs = 2
+	for range numTxs {
+		require.NoError(t, sut.ApplyTx(newTx()), "ApplyTx() after Snapshot()")
+	}
+	sut.Revert(snap)
+
+	opts := cmp.Options{
+		cmp.AllowUnexported(State{}),
+		gastime.CmpOpt(),
+		// [cmputils.StateDBs] dumps only committed state, which Revert()
+		// doesn't touch.
+		cmp.Transformer("IntermediateRoot", func(db *state.StateDB) common.Hash {
+			return db.Copy().IntermediateRoot(true)
+		}),
+		cmputils.Headers(),
+		cmpopts.IgnoreTypes(params.ChainConfig{}),
+		cmpopts.IgnoreInterfaces(struct{ hook.Points }{}),
+	}
+	if diff := cmp.Diff(&before, sut.State, opts); diff != "" {
+		t.Errorf("%T after Revert() diff (-want +got):\n%s", sut.State, diff)
+	}
+
+	for range numTxs {
+		// The reverted nonces are available again.
+		wallet.DecrementNonce(t, 0)
+	}
+	require.NoError(t, sut.ApplyTx(newTx()), "ApplyTx() after Revert()")
+	bounds, err := sut.FinishBlock()
+	require.NoError(t, err, "FinishBlock()")
+	assert.Len(t, bounds.MinOpBurnerBalances, 2, "operations in block")
 }

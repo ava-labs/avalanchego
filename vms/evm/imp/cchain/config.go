@@ -29,6 +29,12 @@ type config struct {
 	// GasTarget is the target gas per second this node votes for when building
 	// blocks under ACP-176. nil means follow the parent block.
 	GasTarget *gas.Gas `json:"gas-target,omitempty"`
+	// BlockBuilderAddress is the gRPC target of an external block builder
+	// that proposes the leading transactions of blocks built by this node.
+	// Empty disables external block building. See [sae.ExternalBuilder].
+	BlockBuilderAddress string `json:"block-builder-address"`
+	// BlockBuilderTimeout bounds each request to the external block builder.
+	BlockBuilderTimeout vmconfig.Duration `json:"block-builder-timeout"`
 }
 
 // defaultConfig returns the config used when an operator leaves a field unset.

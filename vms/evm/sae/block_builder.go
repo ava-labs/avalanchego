@@ -44,6 +44,10 @@ type blockBuilder interface {
 	// set to their valid counterparts in the returned block. The block context
 	// MAY be nil.
 	rebuild(ctx context.Context, bCtx *block.Context, parent, block *blocks.Block) (*blocks.Block, error)
+	// prepare passes the header of the block that would be built on parent
+	// now to [ExternalBuilder.Prepare], if there is an external builder. It
+	// returns an error if no block can be built on parent now.
+	prepare(parent *blocks.Block) error
 }
 
 type blockBuilderG[T hook.Transaction] struct {
@@ -53,6 +57,10 @@ type blockBuilderG[T hook.Transaction] struct {
 	exec    *saexec.Executor
 	mempool *txgossip.Set
 	source  saetypes.BlockSource
+
+	// external MAY be nil, in which case blocks are built from the mempool.
+	external        ExternalBuilder
+	externalTimeout time.Duration
 }
 
 func (b *blockBuilderG[_]) new(eth *types.Block, parent, lastSettled *blocks.Block) (*blocks.Block, error) {
@@ -69,6 +77,7 @@ func (b *blockBuilderG[_]) build(
 		bCtx,
 		parent,
 		b.mempool.TransactionsByPriority,
+		b.external,
 		b.hooks,
 		saeparams.TargetBlockBytes,
 	)
@@ -122,9 +131,27 @@ func (b *blockBuilderG[_]) rebuild(
 		bCtx,
 		parent,
 		func(txpool.PendingFilter) iter.Seq[*txgossip.LazyTransaction] { return slices.Values(txs) },
+		nil, // the block's own txs, not a new proposal
 		rebuilder,
 		saeparams.MaxBlockBytes,
 	)
+}
+
+func (b *blockBuilderG[_]) prepare(parent *blocks.Block) error {
+	if b.external == nil {
+		return nil
+	}
+	start, err := b.startBlock(parent, b.hooks)
+	if err != nil {
+		b.log.Debug("Not preparing external builder yet",
+			zap.Uint64("parent_height", parent.Height()),
+			zap.Stringer("parent_hash", parent.Hash()),
+			zap.Error(err),
+		)
+		return err
+	}
+	b.external.Prepare(start.hdr)
+	return nil
 }
 
 var (
@@ -134,19 +161,22 @@ var (
 	errExecutionLagging      = errors.New("execution lagging for settlement")
 )
 
-// buildWithTxs implements the block-building logic shared by [blockBuilder.build]
-// and [blockBuilder.rebuild]. The block context MAY be nil.
-//
-// blockByteBudget caps the cumulative serialized size of included
-// transactions and end-of-block ops.
-func (b *blockBuilderG[T]) buildWithTxs(
-	ctx context.Context,
-	bCtx *block.Context,
+// startedBlock is a new block before any transactions are included.
+type startedBlock struct {
+	// hdr has its worst-case fields set.
+	hdr         *types.Header
+	lastSettled *blocks.Block
+	// state is the worst-case state at the start of the block.
+	state *worstcase.State
+	// log describes the block.
+	log logging.Logger
+}
+
+// startBlock starts a new block on parent.
+func (b *blockBuilderG[T]) startBlock(
 	parent *blocks.Block,
-	pendingTxs func(txpool.PendingFilter) iter.Seq[*txgossip.LazyTransaction],
 	builder hook.BlockBuilder[T],
-	blockByteBudget uint64,
-) (*blocks.Block, error) {
+) (*startedBlock, error) {
 	hdr, err := builder.BuildHeader(parent.Header())
 	if err != nil {
 		return nil, err
@@ -248,11 +278,39 @@ func (b *blockBuilderG[T]) buildWithTxs(
 
 	hdr.GasLimit = state.GasLimit()
 	hdr.BaseFee = state.BaseFee().ToBig()
+	return &startedBlock{
+		hdr:         hdr,
+		lastSettled: lastSettled,
+		state:       state,
+		log:         log,
+	}, nil
+}
 
-	var (
-		included      []*types.Transaction
-		includedBytes uint64
-	)
+// buildWithTxs implements the block-building logic shared by [blockBuilder.build]
+// and [blockBuilder.rebuild]. The block context MAY be nil.
+//
+// blockByteBudget caps the cumulative serialized size of included
+// transactions and end-of-block ops.
+//
+// If external is non-nil, the block starts with the transactions it proposes,
+// if they can all be included (see [blockBuilderG.proposedTxs]).
+func (b *blockBuilderG[T]) buildWithTxs(
+	ctx context.Context,
+	bCtx *block.Context,
+	parent *blocks.Block,
+	pendingTxs func(txpool.PendingFilter) iter.Seq[*txgossip.LazyTransaction],
+	external ExternalBuilder,
+	builder hook.BlockBuilder[T],
+	blockByteBudget uint64,
+) (*blocks.Block, error) {
+	start, err := b.startBlock(parent, builder)
+	if err != nil {
+		return nil, err
+	}
+	hdr, lastSettled, state, log := start.hdr, start.lastSettled, start.state, start.log
+
+	// Proposed transactions, if any, lead the block.
+	included, includedBytes := b.proposedTxs(ctx, external, hdr, state, blockByteBudget, log)
 	for ltx := range pendingTxs(txpool.PendingFilter{
 		BaseFee: state.BaseFee(),
 	}) {

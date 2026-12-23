@@ -11,6 +11,7 @@
 ### Configs
 
 - The `db-dir` and `chain-data-dir` flags are deprecated. Instead, use `data-dir`, which contains both `db/` and `chainData/` as subdirectories.
+- Added the C-Chain options `block-builder-address` and `block-builder-timeout` (default `200ms`). When `block-builder-address` is set, the node streams the blocks it is about to build to an external builder over gRPC (`proto/blockbuilder`), and each block it builds starts with the transactions the builder proposes, followed by transactions from the mempool. If any proposed transaction can't be included, or the builder is unreachable or times out, the block is built from the mempool alone. Block verification is unchanged.
 
 ### Fixes
 

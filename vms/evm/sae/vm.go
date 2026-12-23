@@ -86,6 +86,8 @@ type VM struct {
 	blockBuilder blockBuilder
 	rpcProvider  *rpc.Provider
 	newTxs       chan struct{}
+	// preparer is nil if there is no [Config.ExternalBuilder].
+	preparer *preparer
 
 	// closers are closed in reverse order during [VM.Shutdown]. If a resource
 	// depends on another resource, it MUST be added AFTER the resource it
@@ -102,6 +104,13 @@ type Config struct {
 	MempoolConfig legacypool.Config
 	DBConfig      saedb.Config
 	RPCConfig     rpc.Config
+
+	// ExternalBuilder, if non-nil, proposes the leading transactions of blocks
+	// built by this node. See [ExternalBuilder].
+	ExternalBuilder ExternalBuilder `json:"-"`
+	// ExternalBuilderTimeout bounds each call to [ExternalBuilder.ProposeTxs].
+	// [DefaultExternalBuilderTimeout] is used if it is not positive.
+	ExternalBuilderTimeout time.Duration
 
 	// Now defaults to [time.Now] if nil
 	Now func() time.Time `json:"-"`
@@ -197,6 +206,8 @@ func NewVM[T hook.Transaction](
 			exec,
 			pool,
 			ethBlockSource(consensusCritical, db),
+			cfg.ExternalBuilder,
+			cfg.ExternalBuilderTimeout,
 		},
 		newTxs:  newTxs,
 		closers: closers,
@@ -212,6 +223,13 @@ func NewVM[T hook.Transaction](
 		s := e.LastSettled()
 		vm.last.settled.Store(s)
 		metrics.setFrontiers(s, blocks.Range(s, e))
+	}
+
+	// ==========  External Builder  ==========
+	if cfg.ExternalBuilder != nil {
+		vm.preparer = startPreparer(vm.blockBuilder.prepare, prepareRetryInterval, prepareAttempts)
+		vm.closers.Push(vm.preparer)
+		vm.preparer.set(vm.preference.Load())
 	}
 
 	// ==========  RPC Provider  ==========
@@ -341,8 +359,9 @@ func signalNewTxsToEngine(mempool *txgossip.Set) (chan struct{}, io.Closer) {
 
 // WaitForEvent returns immediately if there are already pending transactions in
 // the mempool, otherwise it blocks until the mempool notifies it of new
-// transactions. In both cases it returns [snowcommon.PendingTxs]. In the latter
-// scenario it respects context cancellation.
+// transactions or the [Config.ExternalBuilder], if any, is [ExternalBuilder.Ready].
+// In all cases it returns [snowcommon.PendingTxs]. When blocking, it respects
+// context cancellation.
 func (vm *VM) WaitForEvent(ctx context.Context) (snowcommon.Message, error) {
 	if vm.numPendingTxs() > 0 {
 		select {
@@ -355,8 +374,15 @@ func (vm *VM) WaitForEvent(ctx context.Context) (snowcommon.Message, error) {
 	// Sends on the `newTxs` channel are performed on a best-effort basis, which
 	// could race here if it weren't for the channel buffer.
 
+	var externalReady <-chan struct{} // nil blocks forever
+	if b := vm.config.ExternalBuilder; b != nil {
+		externalReady = b.Ready()
+	}
 	for {
 		select {
+		case <-externalReady:
+			return snowcommon.PendingTxs, nil
+
 		case _, ok := <-vm.newTxs:
 			if !ok {
 				return 0, errors.New("VM closed")
