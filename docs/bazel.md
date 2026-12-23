@@ -238,6 +238,7 @@ custom content that would be lost if deleted:
 |------|---------------|
 | `BUILD.bazel` (root) | Gazelle directives (prefix, exclude, proto) + `gazelle()` rule |
 | `main/BUILD.bazel` | `x_defs` for Git commit stamping |
+| `graft/coreth/BUILD.bazel` | `gazelle:prefix`, `gazelle:map_kind` for test timeouts, visibility `package_group` |
 | `graft/evm/BUILD.bazel` | `gazelle:prefix`, `gazelle:map_kind` for test timeouts |
 | `graft/simplex/BUILD.bazel` | `gazelle:prefix`, `gazelle:map_kind` for test timeouts |
 | `graft/subnet-evm/BUILD.bazel` | `gazelle:prefix`, `gazelle:map_kind` for test timeouts |
