@@ -268,6 +268,37 @@ func TestSetRejectsLowGasPerByte(t *testing.T) {
 	}
 }
 
+// TestTransactionsByPriorityFiltersUnderpriced verifies that only transactions
+// that can pay the base fee are yielded.
+func TestTransactionsByPriorityFiltersUnderpriced(t *testing.T) {
+	s := newSUT(t, 2)
+
+	const baseFee = 100
+	paying := s.wallet.SetNonceAndSign(t, 0, &types.LegacyTx{
+		To:       &common.Address{},
+		Gas:      params.TxGas,
+		GasPrice: big.NewInt(baseFee),
+	})
+	underpriced := s.wallet.SetNonceAndSign(t, 1, &types.LegacyTx{
+		To:       &common.Address{},
+		Gas:      params.TxGas,
+		GasPrice: big.NewInt(baseFee - 1),
+	})
+	require.NoErrorf(t, s.Add(Transaction{paying}), "%T.Add([paying])", s.Set)
+	require.NoErrorf(t, s.Add(Transaction{underpriced}), "%T.Add([underpriced])", s.Set)
+	txgossiptest.WaitUntilPending(t, t.Context(), poolMempool{s.Pool}, paying, underpriced)
+
+	var got types.Transactions
+	for ltx := range s.TransactionsByPriority(uint256.NewInt(baseFee)) {
+		tx, ok := ltx.Resolve()
+		require.Truef(t, ok, "%T.Resolve() from %s", ltx, ltx.Sender)
+		got = append(got, tx)
+	}
+	if diff := cmp.Diff(types.Transactions{paying}, got, cmputils.TransactionsByHash()); diff != "" {
+		t.Errorf("%T.TransactionsByPriority() diff (-want +got):\n%s", s.Set, diff)
+	}
+}
+
 func TestExecutorIntegration(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
@@ -299,7 +330,7 @@ func TestExecutorIntegration(t *testing.T) {
 			txs  types.Transactions
 			last *LazyTransaction
 		)
-		for ltx := range s.TransactionsByPriority(txpool.PendingFilter{}) {
+		for ltx := range s.TransactionsByPriority(&uint256.Int{}) {
 			tx, ok := ltx.Resolve()
 			require.Truef(t, ok, "%T.Resolve() from %s", ltx, ltx.Sender)
 			txs = append(txs, tx)
