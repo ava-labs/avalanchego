@@ -119,6 +119,9 @@ func GetValidator(state state.Chain, subnetID ids.ID, nodeID ids.NodeID) (*state
 
 // overDelegated returns whether adding a delegator with delegatorWeight to
 // validator would make its total weight exceed weightLimit.
+//
+// Only the current weight is checked. Delegators start immediately, so existing
+// delegations can only decrease over the new delegator's staking period.
 func overDelegated(
 	state state.Chain,
 	validator *state.Staker,

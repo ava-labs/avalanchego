@@ -121,13 +121,15 @@ func TestStandardTxExecutorAddValidatorTxEmptyID(t *testing.T) {
 }
 
 // The total weight of a validator, including all of its delegators, MUST NOT
-// exceed MaxValidatorWeightFactor times its own weight.
+// exceed MaxValidatorWeightFactor times its own weight or MaxValidatorStake.
 func TestAddPermissionlessDelegatorTxOverDelegated(t *testing.T) {
 	const maxDelegatedWeight = (MaxValidatorWeightFactor - 1) * genesistest.DefaultValidatorWeight
 
 	tests := []struct {
 		name              string
+		maxValidatorStake uint64 // defaults to the environment's value
 		existingDelegated uint64
+		existingExpiring  bool // chain time is the existing delegator's end time
 		newDelegated      uint64
 		wantErr           error
 	}{
@@ -151,6 +153,21 @@ func TestAddPermissionlessDelegatorTxOverDelegated(t *testing.T) {
 			newDelegated:      maxDelegatedWeight/2 + 1,
 			wantErr:           ErrOverDelegated,
 		},
+		{
+			name:              "over_max_validator_stake",
+			maxValidatorStake: 2 * genesistest.DefaultValidatorWeight,
+			newDelegated:      genesistest.DefaultValidatorWeight + 1,
+			wantErr:           ErrOverDelegated,
+		},
+		{
+			// Delegators count towards the limit until they are rewarded, which
+			// happens after the other transactions in the block are executed.
+			name:              "expiring_delegator_over_limit",
+			existingDelegated: maxDelegatedWeight,
+			existingExpiring:  true,
+			newDelegated:      genesistest.DefaultValidatorWeight,
+			wantErr:           ErrOverDelegated,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -158,7 +175,12 @@ func TestAddPermissionlessDelegatorTxOverDelegated(t *testing.T) {
 			env.ctx.Lock.Lock()
 			defer env.ctx.Lock.Unlock()
 
+			if tt.maxValidatorStake > 0 {
+				env.config.MaxValidatorStake = tt.maxValidatorStake
+			}
+
 			nodeID := genesistest.DefaultNodeIDs[0]
+			existingEndTime := genesistest.DefaultValidatorStartTime.Add(defaultMinStakingDuration)
 			if tt.existingDelegated > 0 {
 				require.NoError(t, env.state.PutCurrentDelegator(&state.Staker{
 					TxID:      ids.GenerateTestID(),
@@ -166,10 +188,13 @@ func TestAddPermissionlessDelegatorTxOverDelegated(t *testing.T) {
 					SubnetID:  constants.PrimaryNetworkID,
 					Weight:    tt.existingDelegated,
 					StartTime: genesistest.DefaultValidatorStartTime,
-					EndTime:   genesistest.DefaultValidatorEndTime,
-					NextTime:  genesistest.DefaultValidatorEndTime,
+					EndTime:   existingEndTime,
+					NextTime:  existingEndTime,
 					Priority:  platform.PrimaryNetworkDelegatorCurrentPriority,
 				}))
+			}
+			if tt.existingExpiring {
+				env.state.SetTimestamp(existingEndTime)
 			}
 
 			wallet := newWallet(t, env, walletConfig{})
