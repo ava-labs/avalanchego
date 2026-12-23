@@ -14,6 +14,8 @@
 
 ### Fixes
 
+- Fixed Snowman delaying polls after a failed query by requesting the peer's last accepted block when that block is at or below the local last accepted height.
+
 ## [v1.15.4](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.4)
 
 ### APIs
