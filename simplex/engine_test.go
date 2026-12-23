@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ava-labs/avalanchego/graft/simplex"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
@@ -25,6 +26,7 @@ import (
 	"github.com/ava-labs/avalanchego/version"
 
 	simplexcommon "github.com/ava-labs/avalanchego/graft/simplex/common"
+	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	simplexparams "github.com/ava-labs/avalanchego/snow/consensus/simplex"
 )
 
@@ -291,7 +293,7 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 	require.NoError(t, err)
 
 	config.VM.(*wrappedVM).ParseBlockF = func(_ context.Context, _ []byte) (snowman.Block, error) { //nolint:unparam
-		return newTestBlock(newBlockConfig{round: 1}).vmBlock, nil
+		return newTestBlock(newBlockConfig{}).Block, nil
 	}
 
 	require.NoError(t, engine.Start(ctx, 1))
@@ -653,24 +655,21 @@ func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
 // -----------------------------------------------------------------------------
 
 var (
-	blockMetadata = &simplexcommon.ProtocolMetadata{
-		Version: 1,
-		Epoch:   2,
-		Round:   3,
-		Seq:     4,
-		Prev:    simplexcommon.Digest{0x1, 0x2, 0x3, 0x4},
+	// The block's seq must be above the last non-Simplex height (the genesis height in tests),
+	// otherwise it is decoded as a legacy block and re-encoded without its Simplex metadata.
+	parsedBlock = simplex.ParsedBlock{
+		StateMachineBlock: metadata.StateMachineBlock{
+			InnerBlock: newBlock(snowmantest.Genesis, newBlockTracker(newTestVM())),
+			Metadata: metadata.StateMachineMetadata{
+				SimplexProtocolMetadata: simplexcommon.ProtocolMetadata{Seq: 1},
+			},
+		},
 	}
+	blockBytes = parsedBlock.Bytes()
+	digest     = parsedBlock.Digest()
 
-	canotoBlock = &canotoSimplexBlock{
-		Metadata:   blockMetadata.Bytes(),
-		InnerBlock: []byte("inner-block"),
-		Blacklist:  emptyBlacklist.Bytes(),
-	}
-
-	blockBytes = canotoBlock.MarshalCanoto()
-	digest     = computeDigest(blockBytes)
-	nodeID     = ids.GenerateTestNodeID()
-	signer     = nodeID[:]
+	nodeID = ids.GenerateTestNodeID()
+	signer = nodeID[:]
 )
 
 // -----------------------------------------------------------------------------
@@ -1266,7 +1265,7 @@ func createSimplexEngineConfig(t *testing.T, reuseKeys keyReuseOption) []*Config
 	config := configs[0]
 
 	config.VM.(*wrappedVM).ParseBlockF = func(_ context.Context, _ []byte) (snowman.Block, error) {
-		return newTestBlock(newBlockConfig{round: 1}).vmBlock, nil
+		return newTestBlock(newBlockConfig{}).Block, nil
 	}
 	return configs
 }

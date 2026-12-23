@@ -4,7 +4,6 @@ load("//.bazel:defs.bzl", "go_test")
 go_library(
     name = "simplex",
     srcs = [
-        "block.canoto.go",
         "block.go",
         "block_builder.go",
         "bls.go",
@@ -19,6 +18,7 @@ go_library(
         "qc.go",
         "storage.canoto.go",
         "storage.go",
+        "tmp_crypto.go",
         "wal.go",
     ],
     importpath = "github.com/ava-labs/avalanchego/simplex",

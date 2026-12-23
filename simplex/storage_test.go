@@ -14,6 +14,8 @@ import (
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/snow/snowtest"
+
+	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 )
 
 func TestStorageNew(t *testing.T) {
@@ -56,75 +58,58 @@ func TestStorageNew(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			config := newEngineConfig(t, 1)
-			_, verifier, err := NewBLSAuth(config)
-			require.NoError(t, err)
-			qc := QCDeserializer{
-				verifier: &verifier,
-			}
-
+			crypto := &tmpCryptoOps{}
 			config.VM = tt.vm
 			config.DB = tt.db
-			s, err := newStorage(ctx, config, &qc, nil)
+			s, err := newStorage(ctx, config, crypto, nil)
 			require.NoError(t, err)
 			require.Equal(t, tt.expectedBlocks, s.NumBlocks())
 		})
 	}
 }
 
-func TestStorageRetrieve(t *testing.T) {
+func TestStorageGetBlock(t *testing.T) {
 	numNodes := 4
 	genesis := newTestBlock(newBlockConfig{})
-	genesisBytes := genesis.Bytes()
 
-	vm := newTestVM()
 	ctx := t.Context()
+	crypto := &tmpCryptoOps{}
 	config := newEngineConfig(t, uint64(numNodes))
-	config.VM = vm
-	_, verifier, err := NewBLSAuth(config)
-	require.NoError(t, err)
-	qc := QCDeserializer{
-		verifier: &verifier,
-	}
 
 	tests := []struct {
 		name                 string
 		seq                  uint64
-		expectedBlock        *Block
-		expectedBytes        []byte
-		expectedFinalization common.Finalization
+		expectedBlock        metadata.StateMachineBlock
+		expectedFinalization *common.Finalization
 		expectedErr          error
 	}{
 		{
-			name:                 "retrieve genesis block",
-			seq:                  0,
-			expectedBlock:        genesis,
-			expectedBytes:        genesisBytes,
-			expectedFinalization: common.Finalization{},
+			name: "retrieve genesis block",
+			seq:  0,
+			expectedBlock: metadata.StateMachineBlock{
+				InnerBlock: newBlock(snowmantest.Genesis, genesis.blockTracker),
+			},
+			expectedFinalization: &common.Finalization{},
 			expectedErr:          nil,
 		},
 		{
 			name:                 "seq not found",
 			seq:                  1,
-			expectedBlock:        nil,
-			expectedFinalization: common.Finalization{},
+			expectedBlock:        metadata.StateMachineBlock{},
+			expectedFinalization: nil,
 			expectedErr:          common.ErrBlockNotFound,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s, err := newStorage(ctx, config, &qc, genesis.blockTracker)
+			s, err := newStorage(ctx, config, crypto, genesis.blockTracker)
 			require.NoError(t, err)
 
-			block, finalization, err := s.Retrieve(tt.seq)
-			if tt.expectedErr == nil {
-				bytes := block.Bytes()
-
-				require.Equal(t, tt.expectedBytes, bytes)
-			}
-
+			block, finalization, err := s.GetBlock(tt.seq)
+			require.Equal(t, tt.expectedBlock, block)
 			require.Equal(t, tt.expectedFinalization, finalization)
-			require.Equal(t, tt.expectedErr, err)
+			require.ErrorIs(t, err, tt.expectedErr)
 		})
 	}
 }
@@ -132,24 +117,20 @@ func TestStorageRetrieve(t *testing.T) {
 func TestStorageIndexFails(t *testing.T) {
 	ctx := t.Context()
 	numNodes := uint64(4)
-	genesis := newTestBlock(newBlockConfig{})
-	child1 := newTestBlock(newBlockConfig{prev: genesis})
-	child2 := newTestBlock(newBlockConfig{prev: child1})
+	genesis := newStateMachineBlock(nil)
+	child1 := newStateMachineBlock(&genesis)
+	child2 := newStateMachineBlock(&child1)
 
 	configs := newNetworkConfigs(t, numNodes)
-	configs[0].VM = genesis.vmBlock.(*wrappedBlock).vm
-
-	_, verifier, err := NewBLSAuth(configs[0])
-	require.NoError(t, err)
-	qc := QCDeserializer{
-		verifier: &verifier,
-	}
+	crypto := &tmpCryptoOps{}
+	config := configs[0]
+	config.VM = genesis.InnerBlock.(*Block).Block.(*wrappedBlock).vm
 
 	tests := []struct {
 		name          string
 		expectedError error
 		finalization  common.Finalization
-		block         *Block
+		block         metadata.StateMachineBlock
 	}{
 		{
 			name:          "index genesis block",
@@ -164,7 +145,7 @@ func TestStorageIndexFails(t *testing.T) {
 			finalization: common.Finalization{
 				QC: nil, // no quorum certificate
 				Finalization: common.ToBeSignedFinalization{
-					BlockHeader: child1.BlockHeader(),
+					BlockHeader: metadataToBH(child1.Metadata, child1.Digest()),
 				},
 			},
 		},
@@ -173,7 +154,7 @@ func TestStorageIndexFails(t *testing.T) {
 			expectedError: errMismatchedDigest,
 			block:         child1,
 			finalization: func() common.Finalization {
-				f := newTestFinalization(t, configs, child1.BlockHeader())
+				f := newTestFinalization(t, configs, metadataToBH(child1.Metadata, child1.Digest()))
 				f.Finalization.Digest = [32]byte{1, 2, 3} // set an invalid digest
 				return f
 			}(),
@@ -182,30 +163,30 @@ func TestStorageIndexFails(t *testing.T) {
 			name:          "indexing too high seq",
 			expectedError: errUnexpectedSeq,
 			block:         child2, // index child2 before child1
-			finalization:  newTestFinalization(t, configs, child2.BlockHeader()),
+			finalization:  newTestFinalization(t, configs, metadataToBH(child2.Metadata, child1.Digest())),
 		},
 		{
 			name:          "indexing before verifying",
 			expectedError: errDigestNotFound,
 			block:         child1,
-			finalization:  newTestFinalization(t, configs, child1.BlockHeader()),
+			finalization:  newTestFinalization(t, configs, metadataToBH(child1.Metadata, child1.Digest())),
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s, err := newStorage(ctx, configs[0], &qc, genesis.blockTracker)
+			s, err := newStorage(ctx, configs[0], crypto, genesis.InnerBlock.(*Block).blockTracker)
 			require.NoError(t, err)
 
 			err = s.Index(ctx, tt.block, tt.finalization)
 			require.ErrorIs(t, err, tt.expectedError)
 
-			if tt.block.metadata.Seq != 0 {
+			if tt.block.Metadata.SimplexProtocolMetadata.Seq != 0 {
 				// ensure that the block is not retrievable
-				block, finalization, err := s.Retrieve(tt.block.BlockHeader().Seq)
+				block, finalization, err := s.GetBlock(tt.block.Metadata.SimplexProtocolMetadata.Seq)
 				require.ErrorIs(t, err, common.ErrBlockNotFound)
-				require.Nil(t, block)
-				require.Equal(t, common.Finalization{}, finalization)
+				require.Equal(t, metadata.StateMachineBlock{}, block)
+				require.Nil(t, finalization)
 			}
 
 			// ensure that we haven't indexed any blocks
@@ -220,36 +201,28 @@ func TestIndexMismatchedChild(t *testing.T) {
 	ctx := t.Context()
 	numNodes := uint64(4)
 
-	genesis := newTestBlock(newBlockConfig{})
-	child1 := newTestBlock(newBlockConfig{prev: genesis})
-	child1Sibling := newTestBlock(newBlockConfig{prev: genesis})
-	child2Nephew := newTestBlock(newBlockConfig{prev: child1Sibling})
+	genesis := newStateMachineBlock(nil)
+	child1 := newStateMachineBlock(&genesis)
+	child1Sibling := newStateMachineBlock(&genesis)
+	child2Nephew := newStateMachineBlock(&child1Sibling)
+	genesisBlock := genesis.InnerBlock.(*Block)
 
 	configs := newNetworkConfigs(t, numNodes)
-	configs[0].VM = genesis.vmBlock.(*wrappedBlock).vm
+	configs[0].VM = genesisBlock.Block.(*wrappedBlock).vm
 
-	_, verifier, err := NewBLSAuth(configs[0])
-	require.NoError(t, err)
-	qc := QCDeserializer{
-		verifier: &verifier,
-	}
-
-	s, err := newStorage(ctx, configs[0], &qc, genesis.blockTracker)
+	s, err := newStorage(ctx, configs[0], &tmpCryptoOps{}, genesisBlock.blockTracker)
 	require.NoError(t, err)
 
-	_, err = child1.Verify(ctx)
-	require.NoError(t, err)
-	_, err = child1Sibling.Verify(ctx)
-	require.NoError(t, err)
+	require.NoError(t, child1.InnerBlock.Verify(ctx, pChainHeight))
+	require.NoError(t, child1Sibling.InnerBlock.Verify(ctx, pChainHeight))
 
 	// Index child1
-	require.NoError(t, s.Index(ctx, child1, newTestFinalization(t, configs, child1.BlockHeader())))
+	require.NoError(t, s.Index(ctx, child1, newTestFinalization(t, configs, metadataToBH(child1.Metadata, child1.Digest()))))
 
-	_, err = child2Nephew.Verify(ctx)
-	require.NoError(t, err)
+	require.NoError(t, child2Nephew.InnerBlock.Verify(ctx, pChainHeight))
 
 	// Attempt to index the wrong child (child2Nephew) that has a different previous digest
-	err = s.Index(ctx, child2Nephew, newTestFinalization(t, configs, child2Nephew.BlockHeader()))
+	err = s.Index(ctx, child2Nephew, newTestFinalization(t, configs, metadataToBH(child2Nephew.Metadata, child2Nephew.Digest())))
 	require.ErrorIs(t, err, errMismatchedPrevDigest)
 }
 
@@ -257,52 +230,46 @@ func TestIndexMismatchedChild(t *testing.T) {
 func TestStorageIndexSuccess(t *testing.T) {
 	ctx := t.Context()
 	numNodes := uint64(4)
-	genesis := newTestBlock(newBlockConfig{})
+	genesis := newStateMachineBlock(nil)
+	genesisBlock := genesis.InnerBlock.(*Block)
+
 	configs := newNetworkConfigs(t, numNodes)
+	configs[0].VM = genesisBlock.Block.(*wrappedBlock).vm
 
-	_, verifier, err := NewBLSAuth(configs[0])
-	require.NoError(t, err)
-	qc := QCDeserializer{verifier: &verifier}
-	configs[0].VM = genesis.vmBlock.(*wrappedBlock).vm
-
-	s, err := newStorage(ctx, configs[0], &qc, genesis.blockTracker)
+	s, err := newStorage(ctx, configs[0], &tmpCryptoOps{}, genesisBlock.blockTracker)
 	require.NoError(t, err)
 
-	numBlocks := 10
-	blocks := make([]*Block, 0, numBlocks+1)
-	finalizations := make([]common.Finalization, 0, numBlocks+1)
+	const numBlocks = 10
+	blocks := make([]metadata.StateMachineBlock, 0, numBlocks+1)
+	finalizations := make([]*common.Finalization, 0, numBlocks+1)
 
 	blocks = append(blocks, genesis)
-	finalizations = append(finalizations, common.Finalization{})
+	finalizations = append(finalizations, &common.Finalization{}) // the genesis block has an empty finalization
 
 	prev := genesis
-	for i := 0; i < numBlocks; i++ {
-		child := newTestBlock(newBlockConfig{prev: prev})
-		_, err := child.Verify(ctx)
-		require.NoError(t, err)
+	for range numBlocks {
+		child := newStateMachineBlock(&prev)
+		require.NoError(t, child.InnerBlock.Verify(ctx, pChainHeight))
 
-		fin := newTestFinalization(t, configs, child.BlockHeader())
+		fin := newTestFinalization(t, configs, metadataToBH(child.Metadata, child.Digest()))
 		require.NoError(t, s.Index(ctx, child, fin))
 
 		blocks = append(blocks, child)
-		finalizations = append(finalizations, fin)
+		finalizations = append(finalizations, &fin)
 		prev = child
 	}
 
-	for i := 0; i <= numBlocks; i++ {
-		gotBlock, gotFin, err := s.Retrieve(uint64(i))
+	for i := range numBlocks + 1 {
+		gotBlock, gotFin, err := s.GetBlock(uint64(i))
 		require.NoError(t, err)
+		require.Equal(t, blocks[i].Digest(), gotBlock.Digest())
 
-		expectedBytes := blocks[i].Bytes()
-
-		gotBytes := gotBlock.Bytes()
-
-		require.Equal(t, expectedBytes, gotBytes)
+		require.NotNil(t, gotFin)
 		// Compare encodings, since BlockHeader caches its canoto size in an unexported field.
 		require.Equal(t, finalizations[i].Finalization.Bytes(), gotFin.Finalization.Bytes())
 
 		// verify that the blocks were also accepted in the VM
-		accepted := blocks[i].vmBlock.(*wrappedBlock).Status
+		accepted := blocks[i].InnerBlock.(*Block).Block.(*wrappedBlock).Status
 		require.Equal(t, snowtest.Accepted, accepted)
 	}
 

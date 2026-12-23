@@ -25,6 +25,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/crypto/bls/signer/localsigner"
 	"github.com/ava-labs/avalanchego/utils/logging"
 
+	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	simplexparams "github.com/ava-labs/avalanchego/snow/consensus/simplex"
 )
 
@@ -62,56 +63,58 @@ func testNodeConfigWithKeyReuse(cfg *testNodeConfig) {
 type newBlockConfig struct {
 	// If prev is nil, newBlock will create the genesis block
 	prev *Block
-	// If round is 0, it will be set to one higher than the prev's round
-	round uint64
+}
+
+func newStateMachineBlock(prev *metadata.StateMachineBlock) metadata.StateMachineBlock {
+	if prev == nil {
+		// Genesis
+		return metadata.StateMachineBlock{
+			InnerBlock: newTestBlock(newBlockConfig{}),
+		}
+	}
+
+	prevBH := prev.Metadata.SimplexProtocolMetadata
+	prevDigest := prev.Digest()
+
+	return metadata.StateMachineBlock{
+		InnerBlock: newTestBlock(newBlockConfig{prev: prev.InnerBlock.(*Block)}),
+		Metadata: metadata.StateMachineMetadata{
+			SimplexProtocolMetadata: common.ProtocolMetadata{
+				Prev:  prevDigest,
+				Round: prevBH.Round + 1,
+				Seq:   prevBH.Seq + 1,
+			},
+		},
+	}
+}
+
+// metadataToBH returns the BlockHeader of a block with the given [md] and [digest].
+func metadataToBH(md metadata.StateMachineMetadata, digest common.Digest) common.BlockHeader {
+	return common.BlockHeader{
+		ProtocolMetadata: md.SimplexProtocolMetadata,
+		Digest:           digest,
+	}
 }
 
 func newTestBlock(config newBlockConfig) *Block {
+	// The genesis block
 	if config.prev == nil {
 		vm := newTestVM()
-		block := &Block{
-			blacklist: common.NewBlacklist(common.GenesisMaxBlacklistedRounds),
-			vmBlock: &wrappedBlock{
-				Block: snowmantest.Genesis,
-				vm:    vm,
-			},
-			metadata: genesisMetadata,
+		innerBlock := &wrappedBlock{
+			Block: snowmantest.Genesis,
+			vm:    vm,
 		}
-		bytes := block.Bytes()
-
-		digest := computeDigest(bytes)
-		block.digest = digest
-
 		bt := newBlockTracker(vm)
-		bt.init(block)
-		block.blockTracker = bt
-		return block
-	}
-	if config.round == 0 {
-		config.round = config.prev.metadata.Round + 1
+		return newBlock(innerBlock, bt)
 	}
 
-	vmBlock := snowmantest.BuildChild(config.prev.vmBlock.(*wrappedBlock).Block)
-	block := &Block{
-		vmBlock: &wrappedBlock{
-			Block: vmBlock,
-			vm:    config.prev.vmBlock.(*wrappedBlock).vm,
-		},
-		blockTracker: config.prev.blockTracker,
-		metadata: common.ProtocolMetadata{
-			Version: 1,
-			Epoch:   1,
-			Round:   config.round,
-			Seq:     vmBlock.Height(),
-			Prev:    config.prev.digest,
-		},
+	vmBlock := snowmantest.BuildChild(config.prev.Block.(*wrappedBlock).Block)
+	inner := &wrappedBlock{
+		Block: vmBlock,
+		vm:    config.prev.Block.(*wrappedBlock).vm,
 	}
 
-	bytes := block.Bytes()
-
-	digest := computeDigest(bytes)
-	block.digest = digest
-	return block
+	return newBlock(inner, config.prev.blockTracker)
 }
 
 func newEngineConfig(t *testing.T, numNodes uint64) *Config {
