@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "config.go",
         "config_membership.go",
+        "membership.go",
         "membership_ca.go",
         "no_op_allower.go",
         "subnet.go",
@@ -27,6 +28,7 @@ go_test(
     srcs = [
         "config_test.go",
         "membership_ca_test.go",
+        "membership_test.go",
         "subnet_test.go",
     ],
     embed = [":subnets"],

@@ -57,6 +57,16 @@ func (c *CA) CertPEM() []byte {
 	return pemEncode(c.cert.Raw)
 }
 
+// IssueNodeCert returns a node's staking certificate chain, the leaf followed
+// by this CA's certificate, and the leaf's key, both PEM-encoded.
+func (c *CA) IssueNodeCert(t require.TestingT, commonName string, validity time.Duration) (certPEM, keyPEM []byte) {
+	leaf, key := c.issueNode(t, commonName, validity)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	certPEM = append(pemEncode(leaf.Raw), c.CertPEM()...)
+	return certPEM, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+}
+
 // issueNode returns a node's leaf certificate, signed by this CA, and its key.
 func (c *CA) issueNode(t require.TestingT, commonName string, validity time.Duration) (*x509.Certificate, *ecdsa.PrivateKey) {
 	key := newKey(t)
