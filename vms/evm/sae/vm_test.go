@@ -67,6 +67,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/saetest"
 	"github.com/ava-labs/avalanchego/vms/evm/saetest/escrow"
 	"github.com/ava-labs/avalanchego/vms/evm/txgossip/txgossiptest"
+	"github.com/ava-labs/avalanchego/vms/evm/worstcase"
 
 	snowcommon "github.com/ava-labs/avalanchego/snow/engine/common"
 	saeparams "github.com/ava-labs/avalanchego/vms/evm/params"
@@ -509,42 +510,83 @@ func TestBuildBlockByteBackstop(t *testing.T) {
 	}
 }
 
-func TestBuildBlockOpByteBackstop(t *testing.T) {
-	newOp := func(mints int) hookstest.Op {
+// TestBuildBlockOpInclusion verifies which end-of-block ops the block builder
+// includes.
+func TestBuildBlockOpInclusion(t *testing.T) {
+	const gasTarget = 4_000_000
+	gasLimit := worstcase.SafeMaxBlockSize(gasTarget * gastime.TargetToRate)
+
+	newOp := func() hookstest.Op {
 		return hookstest.Op{
 			ID:        ids.GenerateTestID(),
-			Gas:       1_000,
+			Gas:       1,
 			GasFeeCap: *uint256.NewInt(params.Wei),
-			Mint: slices.Repeat([]hookstest.AccountCredit{{
-				Address: common.Address{1},
-				Amount:  *uint256.NewInt(1),
-			}}, mints),
 		}
 	}
-	// Three big ops of which only two fit the byte budget, followed by a
-	// small op that fits in the space left after the third is skipped.
-	ops := []hookstest.Op{newOp(19_200), newOp(19_200), newOp(19_200), newOp(1)}
+	small := newOp()
 
-	var (
-		big   = ops[0].Size()
-		small = ops[3].Size()
+	wrongNonce := newOp()
+	wrongNonce.Burn = []hookstest.AccountDebit{{Nonce: 1}}
+
+	underpriced := newOp()
+	underpriced.GasFeeCap.Clear()
+
+	// A block has room for one of each big op, but not two.
+	bigGas := newOp()
+	bigGas.Gas = gasLimit/2 + 1
+
+	bigBytes := newOp()
+	bigBytes.Mint = slices.Repeat(
+		[]hookstest.AccountCredit{{Address: common.Address{1}}},
+		saeparams.TargetBlockBytes/2/common.AddressLength,
 	)
-	require.LessOrEqual(t, 2*big+small, uint64(saeparams.TargetBlockBytes), "two big ops plus the small op must fit the byte budget")
-	require.Greater(t, 3*big, uint64(saeparams.TargetBlockBytes), "three big ops must exceed the byte budget")
 
-	ctx, sut := newSUT(t, 0, options.Func[sutConfig](func(c *sutConfig) {
-		c.hooks.Ops = ops
-	}))
+	tests := []struct {
+		name string
+		ops  []hookstest.Op
+		want []hookstest.Op
+	}{
+		{
+			name: "skips_wrong_nonce",
+			ops:  []hookstest.Op{wrongNonce, small},
+			want: []hookstest.Op{small},
+		},
+		{
+			name: "stops_at_base_fee",
+			ops:  []hookstest.Op{small, underpriced, small},
+			want: []hookstest.Op{small},
+		},
+		{
+			name: "stops_at_gas_limit",
+			ops:  []hookstest.Op{bigGas, bigGas, small},
+			want: []hookstest.Op{bigGas},
+		},
+		{
+			name: "stops_at_byte_budget",
+			ops:  []hookstest.Op{bigBytes, bigBytes, small},
+			want: []hookstest.Op{bigBytes},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, sut := newSUT(t, 0, options.Func[sutConfig](func(c *sutConfig) {
+				c.hooks.Target = gasTarget
+				c.hooks.Ops = tt.ops
+			}))
 
-	built, err := sut.rawVM.blockBuilder.build(ctx, nil, sut.genesis)
-	require.NoError(t, err, "blockBuilder.build()")
+			built, err := sut.rawVM.blockBuilder.build(ctx, nil, sut.genesis)
+			require.NoError(t, err, "blockBuilder.build()")
 
-	// The third op is too big and gets skipped, but one skip shouldn't stop
-	// inclusion. The smaller op after it still fits, so it's included.
-	want := []hook.Op{ops[0].AsOp(), ops[1].AsOp(), ops[3].AsOp()}
-	got, err := sut.hooks.EndOfBlockOps(built.EthBlock())
-	require.NoErrorf(t, err, "%T.EndOfBlockOps()", sut.hooks)
-	require.Equal(t, want, got, "ops included in block")
+			got, err := sut.hooks.EndOfBlockOps(built.EthBlock())
+			require.NoErrorf(t, err, "%T.EndOfBlockOps()", sut.hooks)
+
+			want := make([]hook.Op, len(tt.want))
+			for i, op := range tt.want {
+				want[i] = op.AsOp()
+			}
+			require.Equal(t, want, got, "ops included in block")
+		})
+	}
 }
 
 func TestVerifyBlockSizeLimit(t *testing.T) {
