@@ -15,6 +15,7 @@ import (
 	"github.com/ava-labs/libevm/core/state"
 	"github.com/ava-labs/libevm/core/state/snapshot"
 	"github.com/ava-labs/libevm/ethdb"
+	"github.com/ava-labs/libevm/libevm/options"
 	"github.com/ava-labs/libevm/triedb"
 	"github.com/ava-labs/libevm/triedb/hashdb"
 	"go.uber.org/zap"
@@ -193,8 +194,26 @@ type Tracker struct {
 	log    logging.Logger
 }
 
+type trackerConfig struct {
+	snapshotAhead bool
+}
+
+// TrackerOption configures [NewTracker].
+type TrackerOption = options.Option[trackerConfig]
+
+// WithSnapshotAhead keeps the persisted snapshot even though its root isn't the
+// last-executed one. Without this option, such a snapshot is regenerated.
+//
+// It MUST only be used if execution is known to reach the snapshot's root.
+// Until then, all state is read from the trie.
+func WithSnapshotAhead() TrackerOption {
+	return options.Func[trackerConfig](func(c *trackerConfig) {
+		c.snapshotAhead = true
+	})
+}
+
 // NewTracker provides a new [Tracker] on the underlying database.
-func NewTracker(db ethdb.Database, c Config, lastExecuted common.Hash, dataDir string, log logging.Logger) (*Tracker, error) {
+func NewTracker(db ethdb.Database, c Config, lastExecuted common.Hash, dataDir string, log logging.Logger, opts ...TrackerOption) (*Tracker, error) {
 	if err := c.Verify(); err != nil {
 		return nil, err
 	}
@@ -205,6 +224,8 @@ func NewTracker(db ethdb.Database, c Config, lastExecuted common.Hash, dataDir s
 	cache := state.NewDatabaseWithConfig(db, c.TrieDBConfig(dataDir, log))
 	var snaps *snapshot.Tree
 	if snapConf := c.snapConfig(); snapConf != nil {
+		snapConf.Recovery = options.As(opts...).snapshotAhead
+
 		var err error
 		// This may log a warning if the VM did not shutdown gracefully, and
 		// start background generation.
@@ -363,10 +384,10 @@ func (t *Tracker) StateDB(root common.Hash) (*state.StateDB, error) {
 // the state that a subsequent [NewTracker] opens at, otherwise the snapshot is
 // regenerated instead of loaded.
 //
-// TODO(StephenButtolph): Close fails if the snapshot layer at root was already
-// flattened away, which happens when settlement lags execution by more than the
-// number of retained diff layers. In this case, shutdown will report the error
-// and the next start will regenerate the snapshot.
+// The snapshot is left as is if its layer at root was already flattened away,
+// which happens when settlement lags execution by more than the number of
+// retained diff layers. Only 8 are retained while the snapshot is generating.
+// A subsequent [NewTracker] then needs [WithSnapshotAhead] to load it.
 func (t *Tracker) Close(root common.Hash) error {
 	var errs []error
 
@@ -380,7 +401,14 @@ func (t *Tracker) Close(root common.Hash) error {
 		// SAE so we don't mind flattening all snapshot layers to disk. Note that
 		// calling `Cap([disk root], 0)` returns an error when it's actually a
 		// no-op, so we ensure there are changes.
-		if root != t.snaps.DiskRoot() {
+		switch diskRoot := t.snaps.DiskRoot(); {
+		case root == diskRoot:
+		case t.snaps.Snapshot(root) == nil:
+			t.log.Info("snapshot is ahead of the state being closed",
+				zap.Stringer("snapshot_root", diskRoot),
+				zap.Stringer("root", root),
+			)
+		default:
 			if err := t.snaps.Cap(root, 0); err != nil {
 				errs = append(errs, fmt.Errorf("%T.Cap(%#x, 0): %v", t.snaps, root, err))
 			}

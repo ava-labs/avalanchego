@@ -14,6 +14,8 @@
 
 ### Fixes
 
+- The C-Chain state snapshot is no longer regenerated after a crash, or after a shutdown during its generation, if it is ahead of the last committed state.
+
 ## [v1.15.4](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.4)
 
 ### APIs

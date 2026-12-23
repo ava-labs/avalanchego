@@ -4,6 +4,7 @@
 package sae
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/big"
@@ -13,6 +14,7 @@ import (
 	"github.com/arr4n/shed/testerr"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core"
+	"github.com/ava-labs/libevm/core/state/snapshot"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/core/vm"
 	"github.com/ava-labs/libevm/libevm/options"
@@ -343,6 +345,154 @@ func TestRecoverSnapshotAfterShutdown(t *testing.T) {
 	require.NotNilf(t, snaps, "%T.Snapshot()", sut.rawVM.exec)
 	require.Equalf(t, want, snaps.DiskRoot(), "%T.DiskRoot() after restart MUST be the root persisted at shutdown", snaps)
 	sut.verifySnapshot(t)
+}
+
+// TestRecoverSnapshotNotAtCommittedState restarts a VM whose snapshot was
+// persisted for a different block than the last one with committed state. The
+// snapshot MUST be kept if recovery executes its block again, and MUST be
+// regenerated otherwise.
+func TestRecoverSnapshotNotAtCommittedState(t *testing.T) {
+	t.Parallel()
+
+	// While generating, the snapshot keeps only 8 diff layers, so the 9th
+	// block moves the disk layer to block 1's state.
+	const numBlocks = 8 + 1
+
+	// An account with storage that no transaction touches, so only the
+	// snapshot generator opens its storage trie.
+	var (
+		storageAddr = common.Address{'s', 't', 'o', 'r', 'a', 'g', 'e'}
+		storageSlot = common.Hash{1}
+		storageVal  = common.Hash{1}
+	)
+	storageRoot := storageTrieRoot(t, storageSlot, storageVal)
+
+	tests := []struct {
+		name string
+		// blockTime is the time between blocks. Blocks are only settled if it
+		// is at least [saeparams.Tau].
+		blockTime time.Duration
+		// generated is whether the snapshot is complete before stopping.
+		generated      bool
+		shutdown       bool
+		commitInterval uint64
+		wantKept       bool
+	}{
+		{
+			name:           "shutdown_with_settlement_lag",
+			blockTime:      time.Millisecond,
+			generated:      true,
+			shutdown:       true,
+			commitInterval: saedb.DefaultCommitInterval,
+			wantKept:       true,
+		},
+		{
+			name:           "shutdown_with_settlement_lag_while_generating",
+			blockTime:      time.Millisecond,
+			shutdown:       true,
+			commitInterval: saedb.DefaultCommitInterval,
+			wantKept:       true,
+		},
+		{
+			name:           "crash",
+			blockTime:      saeparams.Tau,
+			generated:      true,
+			commitInterval: saedb.DefaultCommitInterval,
+			wantKept:       true,
+		},
+		{
+			name:           "crash_while_generating",
+			blockTime:      saeparams.Tau,
+			commitInterval: saedb.DefaultCommitInterval,
+			wantKept:       true,
+		},
+		{
+			name:      "crash_after_commit",
+			blockTime: saeparams.Tau,
+			generated: true,
+			// The state is committed after a block is marked as executed, so
+			// only executing another block guarantees that it was.
+			commitInterval: numBlocks - 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			timeOpt, vmTime := withVMTime(t, time.Unix(saeparams.TauSeconds, 0))
+			sharedOpts := []sutOption{
+				timeOpt,
+				withSnapshot(),
+				withCommitInterval(tt.commitInterval),
+				options.Func[sutConfig](func(c *sutConfig) {
+					c.genesis.Alloc[storageAddr] = types.Account{
+						Storage: map[common.Hash]common.Hash{storageSlot: storageVal},
+						Balance: big.NewInt(1),
+					}
+				}),
+			}
+			runBlock := func(ctx context.Context, t *testing.T, sut *SUT) *blocks.Block {
+				t.Helper()
+				vmTime.Advance(tt.blockTime)
+				b := sut.runConsensusLoop(t, sut.wallet.SetNonceAndSign(t, 0, &types.DynamicFeeTx{
+					To:        &common.Address{},
+					Gas:       params.TxGas,
+					GasFeeCap: big.NewInt(1),
+				}))
+				require.NoErrorf(t, b.WaitUntilExecuted(ctx), "%T.WaitUntilExecuted()", b)
+				return b
+			}
+
+			db := memdb.New()
+			xdb := saetest.NewHeightIndexDB()
+			// Generation halts when it fails to read the storage root, and only
+			// restarts once the disk layer moves, which happens once.
+			var srcDB database.Database = db
+			if !tt.generated {
+				srcDB = saetest.NewUnreadableOnceDB(srcDB, storageRoot[:])
+			}
+			unreadable := saetest.NewUnreadableOnceDB(srcDB, storageRoot[:])
+			ctx, src := newSUT(t, 1, append(sharedOpts, withExecResultsDB(xdb), withDB(unreadable))...)
+			require.Eventually(t, unreadable.Failed, 10*time.Second, time.Millisecond, "snapshot generation should halt")
+
+			first := runBlock(ctx, t, src)
+			last := first
+			for range numBlocks - 1 {
+				last = runBlock(ctx, t, src)
+			}
+
+			snaps := src.rawVM.exec.Snapshot()
+			want := first.PostExecutionStateRoot()
+			require.Equal(t, want, snaps.DiskRoot(), "disk layer should have moved to the first block")
+			if !tt.wantKept {
+				want = last.ParentBlock().SettledStateRoot()
+				require.NotEqual(t, want, snaps.DiskRoot(), "committed state should differ from the snapshot")
+			}
+			if tt.generated {
+				requireSnapshotEventuallyVerified(t, src)
+			} else {
+				require.ErrorIs(t, snaps.Verify(last.PostExecutionStateRoot()), snapshot.ErrNotConstructed, "snapshot should still be generating")
+			}
+			if tt.shutdown {
+				require.Equal(t, src.genesis.PostExecutionStateRoot(), last.SettledStateRoot(), "nothing should have been settled")
+				src.close()
+			}
+
+			ctx, sut := newSUT(t, 1, append(sharedOpts, withExecResultsDB(xdb.Clone()), withDB(saetest.CopyDB(t, db)))...)
+			snaps = sut.rawVM.exec.Snapshot()
+			require.Equalf(t, want, snaps.DiskRoot(), "%T.DiskRoot() after restart", snaps)
+			require.Equal(t, last.PostExecutionStateRoot(), sut.rawVM.exec.LastExecuted().PostExecutionStateRoot(), "last-executed state after restart")
+			if tt.generated && tt.wantKept {
+				sut.verifySnapshot(t)
+			}
+
+			// Generation can only resume once the disk layer moves because the
+			// state that it was at wasn't committed.
+			sut.wallet = src.wallet
+			runBlock(ctx, t, sut)
+			requireSnapshotEventuallyVerified(t, sut)
+		})
+	}
 }
 
 // A failure to open the execution-results database must abort [VM]
