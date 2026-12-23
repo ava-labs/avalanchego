@@ -27,6 +27,7 @@ import (
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/maybe"
+	"github.com/ava-labs/avalanchego/version"
 
 	pb "github.com/ava-labs/avalanchego/proto/pb/sync"
 )
@@ -592,6 +593,93 @@ func TestSyncerScoresProofSource(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Losing every peer MUST NOT end the sync, because peers can reconnect.
+func TestSyncerWaitsForPeers(t *testing.T) {
+	tests := []struct {
+		name        string
+		changeProof bool
+	}{
+		{
+			name: "range_proof",
+		},
+		{
+			name:        "change_proof",
+			changeProof: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const outage = time.Minute
+
+				ctx := t.Context()
+				nodeID := ids.GenerateTestNodeID()
+				firstTarget := ids.GenerateTestID()
+				firstReply := marshalRangeProofResponse(t, &proofDouble{newRoot: firstTarget})
+				finalTarget := firstTarget
+				finalReply := firstReply
+				if tt.changeProof {
+					finalTarget = ids.GenerateTestID()
+					finalReply = marshalChangeProofResponse(t, &proofDouble{newRoot: finalTarget})
+				}
+
+				var (
+					syncer  *Syncer[*proofDouble, *proofDouble]
+					tracker = peertrackertest.New(t)
+					start   = time.Now()
+					served  = 0
+				)
+				handler := p2p.TestHandler{
+					AppRequestF: func(context.Context, ids.NodeID, time.Time, []byte) ([]byte, *common.AppError) {
+						served++
+						if served > 1 {
+							return finalReply, nil
+						}
+
+						tracker.Disconnected(nodeID)
+						time.AfterFunc(outage, func() {
+							tracker.Connected(nodeID, version.Current)
+						})
+						if tt.changeProof {
+							// Retarget so the completed range is stale and the
+							// next request asks for changes.
+							assert.NoErrorf(t, syncer.UpdateSyncTarget(finalTarget), "%T.UpdateSyncTarget()", syncer)
+							return firstReply, nil
+						}
+						return nil, common.ErrTimeout
+					},
+				}
+				client := peertrackertest.NewSelfClientWithTracker(t, ctx, nodeID, handler, tracker)
+				syncer = newSUT(t, firstTarget, client)
+
+				require.NoErrorf(t, syncer.Sync(ctx), "%T.Sync()", syncer)
+				require.GreaterOrEqual(t, time.Since(start), outage, "sync finished without a peer")
+				// Sync can return before the last reply is scored.
+				synctest.Wait()
+			})
+		})
+	}
+}
+
+// Cancellation MUST end a sync that is waiting for peers.
+func TestSyncerStopsWaitingForPeers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		time.AfterFunc(time.Minute, cancel)
+
+		tracker := peertrackertest.New(t)
+		nodeID := ids.GenerateTestNodeID()
+		client := peertrackertest.NewSelfClientWithTracker(t, ctx, nodeID, p2p.TestHandler{}, tracker)
+		tracker.Disconnected(nodeID)
+
+		syncer := newSUT(t, ids.GenerateTestID(), client)
+		require.ErrorIsf(t, syncer.Sync(ctx), context.Canceled, "%T.Sync()", syncer)
+		synctest.Wait()
+	})
 }
 
 func responsive(tracker *peertracker.PeerTracker, nodeID ids.NodeID) bool {
