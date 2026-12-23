@@ -67,7 +67,6 @@ go_library(
 go_test(
     name = "l1s_test",
     srcs = [
-        "config_test.go",
         "deprecated_test.go",
         "genesis_test.go",
         "rpc_test.go",
@@ -93,7 +92,6 @@ go_test(
         "//graft/subnet-evm/stateupgrade",
         "//ids",
         "//snow",
-        "//snow/engine/common",
         "//snow/snowtest",
         "//upgrade",
         "//upgrade/upgradetest",
@@ -102,7 +100,7 @@ go_test(
         "//utils/set",
         "//vms/evm/blocks",
         "//vms/evm/cmputils",
-        "//vms/evm/imp/dynamic",
+        "//vms/evm/imp/vmconfig",
         "//vms/evm/imp/vmtest",
         "//vms/evm/sae/rpc",
         "//vms/evm/saetest",
