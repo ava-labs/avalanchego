@@ -7,6 +7,7 @@ go_library(
         "asn1.go",
         "certificate.go",
         "parse.go",
+        "sign.go",
         "tls.go",
         "verify.go",
     ],
@@ -23,14 +24,26 @@ go_library(
 go_test(
     name = "staking_test",
     srcs = [
+        "certificate_test.go",
         "parse_test.go",
+        "sign_test.go",
+        "tls_compat_test.go",
         "tls_test.go",
         "verify_test.go",
     ],
     embed = [":staking"],
-    embedsrcs = ["large_rsa_key.cert"],
+    embedsrcs = [
+        "large_rsa_key.cert",
+        "legacy_ecdsa.cert",
+        "legacy_ecdsa.key",
+        "minimal_ecdsa.cert",
+        "minimal_ecdsa.key",
+    ],
     deps = [
+        "//ids",
+        "//network/peer",
         "//utils/hashing",
+        "@com_github_prometheus_client_golang//prometheus",
         "@com_github_stretchr_testify//require",
     ],
 )

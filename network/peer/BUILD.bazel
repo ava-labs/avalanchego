@@ -38,7 +38,6 @@ go_library(
         "//utils/constants",
         "//utils/crypto/bls",
         "//utils/crypto/bls/signer/localsigner",
-        "//utils/hashing",
         "//utils/ips",
         "//utils/json",
         "//utils/logging",

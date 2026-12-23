@@ -4,6 +4,7 @@
 package peer_test
 
 import (
+	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
@@ -164,8 +165,8 @@ func nonStandardRSAKey(t *testing.T) *rsa.PrivateKey {
 	}
 }
 
-func makeTLSCert(t *testing.T, privKey *rsa.PrivateKey) tls.Certificate {
-	x509Cert := makeCert(t, privKey, &privKey.PublicKey)
+func makeTLSCert(t *testing.T, privKey crypto.Signer) tls.Certificate {
+	x509Cert := makeCert(t, privKey, privKey.Public())
 
 	rawX509PEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: x509Cert.Raw})
 	privateKeyInDER, err := x509.MarshalPKCS8PrivateKey(privKey)

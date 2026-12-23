@@ -5,7 +5,6 @@ package peer
 
 import (
 	"crypto"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/ava-labs/avalanchego/staking"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
-	"github.com/ava-labs/avalanchego/utils/hashing"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
 )
 
@@ -34,11 +32,7 @@ type UnsignedIP struct {
 // Sign this IP with the provided signer and return the signed IP.
 func (ip *UnsignedIP) Sign(tlsSigner crypto.Signer, blsSigner bls.Signer) (*SignedIP, error) {
 	ipBytes := ip.bytes()
-	tlsSignature, err := tlsSigner.Sign(
-		rand.Reader,
-		hashing.ComputeHash256(ipBytes),
-		crypto.SHA256,
-	)
+	tlsSignature, err := staking.Sign(tlsSigner, ipBytes, staking.IPClaimContext)
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +85,7 @@ func (ip *SignedIP) Verify(
 		cert,
 		ip.UnsignedIP.bytes(),
 		ip.TLSSignature,
+		staking.IPClaimContext,
 	); err != nil {
 		return fmt.Errorf("%w: %w", errInvalidTLSSignature, err)
 	}

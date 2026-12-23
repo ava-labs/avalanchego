@@ -5,7 +5,6 @@ package block
 
 import (
 	"crypto"
-	"crypto/rand"
 	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
@@ -111,8 +110,7 @@ func Build(
 		return nil, err
 	}
 
-	headerHash := hashing.ComputeHash256(header.Bytes())
-	*signature, err = key.Sign(rand.Reader, headerHash, crypto.SHA256)
+	*signature, err = staking.Sign(key, header.Bytes(), staking.BlockContext)
 	if err != nil {
 		return nil, err
 	}
