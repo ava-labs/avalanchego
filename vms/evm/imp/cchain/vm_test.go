@@ -34,7 +34,6 @@ import (
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/database/prefixdb"
-	"github.com/ava-labs/avalanchego/graft/coreth/plugin/evm/customtypes"
 	"github.com/ava-labs/avalanchego/graft/evm/acp226"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/p2p"
@@ -56,6 +55,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/cchaintest"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/cparams"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/libevm"
+	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/libevm/customtypes"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/synchronoustest"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/tx"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/tx/txtest"
@@ -1656,8 +1656,7 @@ func TestEmptyBlocksDisallowed(t *testing.T) {
 		hdr := valid.Header()
 		customtypes.GetHeaderExtra(hdr).ExtDataHash = customtypes.EmptyExtDataHash
 
-		emptied := valid.EthBlock().WithSeal(hdr)
-		customtypes.SetBlockExtra(emptied, new(customtypes.BlockBodyExtra))
+		emptied := customtypes.WithBlockExtra(valid.EthBlock().WithSeal(hdr), new(customtypes.BlockBodyExtra))
 
 		buf, err := rlp.EncodeToBytes(emptied)
 		require.NoErrorf(t, err, "rlp.EncodeToBytes(emptied block)")

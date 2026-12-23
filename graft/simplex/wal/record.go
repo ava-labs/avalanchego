@@ -34,8 +34,8 @@ var (
 )
 
 // recordSize returns the number of bytes [payload] occupies on disk once written as a record.
-func recordSize(payload []byte) int {
-	return len(payload) + RecordOverhead
+func recordSize(payload []byte) uint64 {
+	return uint64(len(payload)) + RecordOverhead
 }
 
 // writeRecord writes a length-prefixed and check-summed record to the writer.

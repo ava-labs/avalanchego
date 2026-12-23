@@ -111,7 +111,11 @@ func constructValidatorSetFromSealingBlock(bvd *metadata.BlockValidationDescript
 }
 
 func getLatestPlatformChainValidatorSet(platformChain PlatformChain) (metadata.NodePKMappings, error) {
-	height := platformChain.GetCurrentHeight()
+	height, err := platformChain.GetCurrentHeight()
+	if err != nil {
+		return nil, err
+	}
+
 	mappings, err := platformChain.GetValidatorSet(height)
 	return mappings, err
 }

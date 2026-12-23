@@ -19,6 +19,7 @@ jobs:
           - database
           - codec
           - utils
+          - network/wire
           - x/archivedb
           - vms/platformvm
           - vms/evm
