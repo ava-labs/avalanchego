@@ -1,44 +1,46 @@
-// SPDX-License-Identifier: BUSL-1.1
-// Copyright (C) 2026, Ava Labs, Inc. All rights reserved.
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
-package l1s
+package vmtest
 
 import (
 	"testing"
 
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core/types"
-	"github.com/ava-labs/libevm/libevm/options"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ava-labs/avalanchego/vms/evm/imp/vmconfig"
 )
 
-func TestConfigResolvePendingToLastExecuted(t *testing.T) {
+// testConfigResolvePendingToLastExecuted tests that the VM honours
+// [vmconfig.Config.ResolvePendingToLastExecuted].
+func testConfigResolvePendingToLastExecuted(t *testing.T, chain Chain) {
 	// This test only exercises plumbing of the config. A full test of
 	// functionality is performed in the SAE code.
 
 	tests := []struct {
 		name         string
-		opt          func(*sutConfig)
+		opt          func(*vmconfig.Config)
 		wantResolved bool
 	}{
 		{
 			name:         "default_config",
-			opt:          func(*sutConfig) {},
+			opt:          func(*vmconfig.Config) {},
 			wantResolved: true,
 		},
 		{
 			name: "explicitly_enable_mapping",
-			opt: func(c *sutConfig) {
-				c.vmConfig.ResolvePendingToLastExecuted = true
+			opt: func(c *vmconfig.Config) {
+				c.ResolvePendingToLastExecuted = true
 			},
 			wantResolved: true,
 		},
 		{
 			name: "explicitly_disable_mapping",
-			opt: func(c *sutConfig) {
-				c.vmConfig.ResolvePendingToLastExecuted = false
+			opt: func(c *vmconfig.Config) {
+				c.ResolvePendingToLastExecuted = false
 			},
 		},
 	}
@@ -48,11 +50,11 @@ func TestConfigResolvePendingToLastExecuted(t *testing.T) {
 			addr := common.Address{'S', 't', 'e', 'p', 'h', 'e', 'n'}
 			code := []byte{42}
 
-			ctx, sut := newSUT(t,
-				withAccount(addr, types.Account{
+			ctx, sut := chain.NewSUT(t,
+				WithAccount(addr, types.Account{
 					Code: code,
 				}),
-				options.Func[sutConfig](tt.opt),
+				WithVMConfig(tt.opt),
 			)
 
 			got, err := sut.EthClient().PendingCodeAt(ctx, addr)

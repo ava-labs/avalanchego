@@ -7,13 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"math"
 	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/ava-labs/libevm/common"
@@ -21,7 +19,6 @@ import (
 	"github.com/ava-labs/libevm/core/rawdb"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/core/vm"
-	"github.com/ava-labs/libevm/libevm/options"
 	"github.com/ava-labs/libevm/rlp"
 	"github.com/google/go-cmp/cmp"
 	"github.com/holiman/uint256"
@@ -36,6 +33,7 @@ import (
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/database/prefixdb"
+	"github.com/ava-labs/avalanchego/graft/evm/acp226"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/p2p"
 	"github.com/ava-labs/avalanchego/snow"
@@ -62,6 +60,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/tx/txtest"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/warp/warptest"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/dynamic"
+	"github.com/ava-labs/avalanchego/vms/evm/imp/vmconfig"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/vmtest"
 	"github.com/ava-labs/avalanchego/vms/evm/saedb"
 	"github.com/ava-labs/avalanchego/vms/evm/saetest"
@@ -99,21 +98,26 @@ type SUT struct {
 
 type (
 	sutConfig struct {
-		genesis      core.Genesis
+		vmtest.SharedConfig
 		nodeID       ids.NodeID
 		networkID    uint32
 		validators   *warptest.Validators
-		clock        *saetest.Clock
-		vmConfig     config
+		priceTarget  *gas.Price
+		gasTarget    *gas.Gas
 		db           database.Database
 		chainDataDir string
 		state        snow.State
 		upgrades     upgrade.Config
-
-		skipRPCTransport bool
 	}
-	sutOption = options.Option[sutConfig]
+	sutOption = vmtest.SUTOption
 )
+
+// chainOpt returns an option that sets C-Chain-specific fields.
+func chainOpt(fn func(*sutConfig)) sutOption {
+	return func(c vmtest.SUTConfig) {
+		fn(c.(*sutConfig))
+	}
+}
 
 // withState controls the consensus state the SUT's VM is left in after
 // initialization. Defaults to [snow.NormalOp]. Use [snow.Bootstrapping] to
@@ -122,24 +126,8 @@ type (
 // Use [snow.StateSyncing] to test state-sync specific behavior.
 // Note that any RPCs will not be available until the node is bootstrapping.
 func withState(state snow.State) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
+	return chainOpt(func(c *sutConfig) {
 		c.state = state
-	})
-}
-
-// withoutRPCTransport skips the SUT's real HTTP/WebSocket transport. Required
-// under testing/synctest, where real sockets never reach a durable block.
-//
-// The resulting SUT has no RPC surface: [SUT.Client] and [SUT.EthClient] are
-// left nil, so tests using this option must drive the VM directly (e.g. via
-// the txpool and consensus methods) rather than through RPC.
-//
-// TODO: investigate in-process client implementations (e.g. served over
-// net.Pipe or an in-memory listener) that stay durably blocked under
-// synctest, so RPC-driven tests can run in a bubble too.
-func withoutRPCTransport() sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
-		c.skipRPCTransport = true
 	})
 }
 
@@ -147,7 +135,7 @@ func withoutRPCTransport() sutOption {
 // fresh one, enabling restart simulations that reuse a prior VM's persisted
 // state.
 func withDB(db database.Database) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
+	return chainOpt(func(c *sutConfig) {
 		c.db = db
 	})
 }
@@ -155,55 +143,43 @@ func withDB(db database.Database) sutOption {
 // withChainDataDir overrides the SUT's chain data directory, useful for
 // re-using the execution results DB.
 func withChainDataDir(dir string) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
+	return chainOpt(func(c *sutConfig) {
 		c.chainDataDir = dir
 	})
 }
 
-// withMaxAllocFor configures the SUT's genesis to allocate the maximum possible
-// balance to each address, leaving the rest of the genesis allocation intact.
-func withMaxAllocFor(addrs ...common.Address) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
-		maps.Copy(c.genesis.Alloc, saetest.MaxAllocFor(addrs...))
-	})
-}
-
-// withAccount adds an account to the SUT's genesis, leaving the rest of the
-// genesis allocation intact.
-func withAccount(addr common.Address, acc types.Account) sutOption {
-	if acc.Balance == nil {
-		acc.Balance = big.NewInt(0)
-	}
-	return options.Func[sutConfig](func(c *sutConfig) {
-		c.genesis.Alloc[addr] = acc
-	})
-}
+var (
+	withMaxAllocFor = vmtest.WithMaxAllocFor
+	withAccount     = vmtest.WithAccount
+	withVMTime      = vmtest.WithVMTime
+	withVMConfig    = vmtest.WithVMConfig
+)
 
 // withGenesis replaces the SUT's default genesis.
 func withGenesis(g core.Genesis) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
-		c.genesis = g
+	return chainOpt(func(c *sutConfig) {
+		c.Genesis = g
 	})
 }
 
 // withUpgrades overrides the network upgrade schedule, which defaults to
 // every upgrade being active from genesis.
 func withUpgrades(u upgrade.Config) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
+	return chainOpt(func(c *sutConfig) {
 		c.upgrades = u
 	})
 }
 
 // withNodeID overrides the SUT's randomly generated NodeID.
 func withNodeID(id ids.NodeID) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
+	return chainOpt(func(c *sutConfig) {
 		c.nodeID = id
 	})
 }
 
 // withValidators sets the SUT's validator set.
 func withValidators(vdrs *warptest.Validators) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
+	return chainOpt(func(c *sutConfig) {
 		c.validators = vdrs
 	})
 }
@@ -211,7 +187,7 @@ func withValidators(vdrs *warptest.Validators) sutOption {
 // withNetworkID overrides the SUT's network ID, which controls which recorded
 // extData hash set [VM.ParseBlock] consults for pre-ApricotPhase1 blocks.
 func withNetworkID(id uint32) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
+	return chainOpt(func(c *sutConfig) {
 		c.networkID = id
 	})
 }
@@ -219,7 +195,7 @@ func withNetworkID(id uint32) sutOption {
 // withUpgradeTime schedules fork and all later upgrades at t. Earlier
 // upgrades remain initially active.
 func withUpgradeTime(fork upgrade.Upgrade, t time.Time) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
+	return chainOpt(func(c *sutConfig) {
 		upgradetest.SetTimesTo(&c.upgrades, upgrade.Latest, t)
 		upgradetest.SetTimesTo(&c.upgrades, fork-1, upgrade.InitiallyActiveTime)
 	})
@@ -229,29 +205,17 @@ func withUpgradeTime(fork upgrade.Upgrade, t time.Time) sutOption {
 // delay deadline, i.e. the earliest time a child of genesis may be built.
 var testStartTime = upgrade.InitiallyActiveTime.Add(dynamic.InitialDelayExponent.DelayDuration())
 
-// withVMTime fixes the SUT's clock at startTime and returns a handle that lets
-// the test move the clock forward (e.g. past Tau to settle a block). It also
-// makes [SUT.WaitForPendingTxs] automatically advance the clock past the
-// ACP-226 min-delay pacing timer; see [vmtest.Config.Clock].
-func withVMTime(startTime time.Time) (sutOption, *saetest.Clock) {
-	c := saetest.NewClock(startTime, time.Millisecond)
-	opt := options.Func[sutConfig](func(cfg *sutConfig) {
-		cfg.clock = c
-	})
-	return opt, c
-}
-
 // withArchival disables pruning, persisting every state root.
 func withArchival() sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
-		c.vmConfig.Pruning = false
+	return withVMConfig(func(c *vmconfig.Config) {
+		c.Pruning = false
 	})
 }
 
 // withCommitInterval sets the interval at which trie roots are persisted.
 func withCommitInterval(n uint64) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
-		c.vmConfig.CommitInterval = n
+	return withVMConfig(func(c *vmconfig.Config) {
+		c.CommitInterval = n
 	})
 }
 
@@ -260,44 +224,36 @@ var schemes = []string{rawdb.HashScheme, firewood.Scheme}
 
 // withScheme selects the triedb scheme. Defaults to HashDB.
 func withScheme(scheme string) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
-		c.vmConfig.StateScheme = scheme
+	return withVMConfig(func(c *vmconfig.Config) {
+		c.StateScheme = scheme
 	})
 }
 
 // withSnapshotDisabled disables the snapshot.
 func withSnapshotDisabled() sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
-		c.vmConfig.SnapshotCache = 0
+	return withVMConfig(func(c *vmconfig.Config) {
+		c.SnapshotCache = 0
 	})
 }
 
-// withStateSyncDisabled clears [config.StateSyncEnabled], which defaults to
+// withStateSyncDisabled clears [vmconfig.Config.StateSyncEnabled], which defaults to
 // true.
 func withStateSyncDisabled() sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
-		c.vmConfig.StateSyncEnabled = false
+	return withVMConfig(func(c *vmconfig.Config) {
+		c.StateSyncEnabled = false
 	})
 }
 
 // withPriceTarget sets [config.PriceTarget] on the SUT.
 func withPriceTarget(p gas.Price) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
-		c.vmConfig.PriceTarget = &p
+	return chainOpt(func(c *sutConfig) {
+		c.priceTarget = &p
 	})
 }
 
 func withGasTarget(g gas.Gas) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
-		c.vmConfig.GasTarget = &g
-	})
-}
-
-// withMinDelayTarget sets the ACP-226 minimum block delay (ms) the VM votes
-// for; nil is no vote.
-func withMinDelayTarget(ms *uint64) sutOption {
-	return options.Func[sutConfig](func(c *sutConfig) {
-		c.vmConfig.MinDelayTarget = ms
+	return chainOpt(func(c *sutConfig) {
+		c.gasTarget = &g
 	})
 }
 
@@ -343,29 +299,34 @@ var (
 func tryNewSUT(tb testing.TB, opts ...sutOption) (*SUT, error) {
 	tb.Helper()
 
-	var (
-		cfg = options.ApplyTo(&sutConfig{
-			genesis: core.Genesis{
+	cfg := &sutConfig{
+		SharedConfig: vmtest.SharedConfig{
+			Genesis: core.Genesis{
 				Config:     cchaintest.ChainConfig(),
 				Timestamp:  uint64(upgrade.InitiallyActiveTime.Unix()), //#nosec G115 -- Known non-negative
 				Difficulty: big.NewInt(0),                              // irrelevant but required to marshal
 				Alloc:      types.GenesisAlloc{},
 				BaseFee:    big.NewInt(ethparams.Wei),
 			},
-			nodeID:       ids.GenerateTestNodeID(),
-			networkID:    constants.UnitTestID,
-			validators:   warptest.NewValidators(tb),
-			clock:        saetest.NewClock(testStartTime, time.Millisecond),
-			vmConfig:     defaultConfig(),
-			db:           memdb.New(),
-			chainDataDir: tb.TempDir(),
-			state:        snow.NormalOp,
-			upgrades:     upgradetest.GetConfig(upgrade.Latest),
-		}, opts...)
+			Clock:    saetest.NewClock(testStartTime, time.Millisecond),
+			VMConfig: defaultConfig().Config,
+		},
+		nodeID:       ids.GenerateTestNodeID(),
+		networkID:    constants.UnitTestID,
+		validators:   warptest.NewValidators(tb),
+		db:           memdb.New(),
+		chainDataDir: tb.TempDir(),
+		state:        snow.NormalOp,
+		upgrades:     upgradetest.GetConfig(upgrade.Latest),
+	}
+	for _, opt := range opts {
+		opt(cfg)
+	}
+	var (
 		vm = &VM{
 			pullGossipPeriod: 100 * time.Millisecond,
 			pushGossipPeriod: 100 * time.Millisecond,
-			now:              cfg.clock.Now,
+			now:              cfg.Clock.Now,
 		}
 		db = cfg.db
 	)
@@ -387,11 +348,16 @@ func tryNewSUT(tb testing.TB, opts ...sutOption) (*SUT, error) {
 
 	chainDB := prefixdb.New(chainDBPrefix, db)
 
-	genesisBytes, err := json.Marshal(cfg.genesis)
-	require.NoErrorf(tb, err, "json.Marshal(%T)", cfg.genesis)
+	genesisBytes, err := json.Marshal(cfg.Genesis)
+	require.NoErrorf(tb, err, "json.Marshal(%T)", cfg.Genesis)
 
-	configBytes, err := json.Marshal(cfg.vmConfig)
-	require.NoErrorf(tb, err, "json.Marshal(%T)", cfg.vmConfig)
+	vmConfig := config{
+		Config:      cfg.VMConfig,
+		PriceTarget: cfg.priceTarget,
+		GasTarget:   cfg.gasTarget,
+	}
+	configBytes, err := json.Marshal(vmConfig)
+	require.NoErrorf(tb, err, "json.Marshal(%T)", vmConfig)
 
 	validatorIDs := cfg.validators.NodeIDs()
 	appSender := saetest.NewSender(tb, validatorIDs)
@@ -403,7 +369,7 @@ func tryNewSUT(tb testing.TB, opts ...sutOption) (*SUT, error) {
 		memory:         memory,
 		sharedMemoryDB: sharedMemoryDB,
 		p2pclient:      saetest.NewCapturingPeer(tb, validatorIDs),
-		clock:          cfg.clock,
+		clock:          cfg.Clock,
 		logger:         log,
 	}
 	sut.SUT, err = vmtest.New(ctx, tb, vm, snowCtx, vmtest.Config{
@@ -413,14 +379,14 @@ func tryNewSUT(tb testing.TB, opts ...sutOption) (*SUT, error) {
 		Sender:            appSender,
 		State:             cfg.state,
 		HTTPPrefix:        cchainHTTPPrefix,
-		SkipRPCTransport:  cfg.skipRPCTransport,
-		Clock:             cfg.clock,
+		SkipRPCTransport:  cfg.SkipRPCTransport,
+		Clock:             cfg.Clock,
 		EarliestBuildTime: earliestBuildTime,
 	})
 	if err != nil {
 		return nil, err
 	}
-	if !cfg.skipRPCTransport {
+	if !cfg.SkipRPCTransport {
 		sut.Client = NewClient(sut.URL)
 	}
 
@@ -1000,9 +966,7 @@ func TestMinGasConsumptionFloor(t *testing.T) {
 	w := saetest.NewUNSAFEWallet(t, 1, types.LatestSigner(saetest.ChainConfig()))
 	sender := w.Addresses()[0]
 
-	ctx, sut := newSUT(t, options.Func[sutConfig](func(c *sutConfig) {
-		c.genesis.Alloc = saetest.MaxAllocFor(sender)
-	}))
+	ctx, sut := newSUT(t, withMaxAllocFor(sender))
 
 	const highLimit = 1_000_000
 	tests := []struct {
@@ -1611,57 +1575,6 @@ func TestDynamicTargetExponent(t *testing.T) {
 	}
 }
 
-// TestDynamicMinDelayExcess asserts that each built block's MinDelayExcess
-// moves from its parent's toward the builder's ACP-226 vote, and that a node
-// that doesn't vote accepts the blocks.
-func TestDynamicMinDelayExcess(t *testing.T) {
-	const maxDiff = 200 // ACP-226 per-block cap
-	tests := []struct {
-		name    string
-		desired *uint64
-		want    []dynamic.DelayExponent
-	}{
-		{
-			name: "no_vote",
-			want: []dynamic.DelayExponent{
-				dynamic.InitialDelayExponent,
-				dynamic.InitialDelayExponent,
-			},
-		},
-		{
-			name:    "vote_up_capped",
-			desired: new(uint64(4000)), // above the 2000ms initial delay
-			want: []dynamic.DelayExponent{
-				dynamic.InitialDelayExponent + maxDiff,
-				dynamic.InitialDelayExponent + 2*maxDiff,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			key := txtest.NewKey(t)
-			timeOpt, clock := withVMTime(testStartTime)
-			opts := []sutOption{withMaxAllocFor(key.EthAddress()), timeOpt}
-			var (
-				ctx, builder = newSUT(t, append(opts, withMinDelayTarget(tt.desired))...)
-				_, verifier  = newSUT(t, opts...)
-			)
-			w := newWallet(key, builder.ctx, builder.Client)
-
-			for _, want := range tt.want {
-				blk := builder.issueAndExecute(ctx, t, w.newMinimalTx(t))
-				verifier.ParseVerifyAccept(ctx, t, blk)
-
-				he := customtypes.GetHeaderExtra(blk.Header())
-				require.NotNilf(t, he.MinDelayExcess, "block %d %T.MinDelayExcess", blk.Height(), he)
-				got := dynamic.DelayExponent(*he.MinDelayExcess)
-				assert.Equalf(t, want, got, "block %d %T.MinDelayExcess", blk.Height(), he)
-				clock.Advance(got.DelayDuration())
-			}
-		})
-	}
-}
-
 // TestGasRefundsDisabled asserts that EVM gas refunds are disabled.
 func TestGasRefundsDisabled(t *testing.T) {
 	w := saetest.NewUNSAFEWallet(t, 1, types.LatestSigner(saetest.ChainConfig()))
@@ -1706,47 +1619,20 @@ func TestGasRefundsDisabled(t *testing.T) {
 	assert.Equalf(t, wantGasUsed, receipt.GasUsed, "gas charged (would be %d if refunds were enabled)", gasIfRefunded)
 }
 
-func TestVerifyRejectsBlockTimeBelowMinDelay(t *testing.T) {
-	key := txtest.NewKey(t)
-	timeOpt, clock := withVMTime(testStartTime)
-	ctx, sut := newSUT(t, withMaxAllocFor(key.EthAddress()), timeOpt)
-	w := newWallet(key, sut.ctx, sut.Client)
-
-	parent := sut.issueAndExecute(ctx, t, w.newMinimalTx(t))
-	clock.Set(earliestBuildTime(parent))
-	require.NoErrorf(t, sut.IssueTx(ctx, w.newMinimalTx(t)), "%T.IssueTx()", sut.Client)
-	child := sut.BuildVerify(ctx, t, sut.LastAcceptedID(ctx, t))
-
-	earlyMS := uint64(earliestBuildTime(parent).UnixMilli()) - 1
-	err := sut.VerifyTampered(ctx, t, child, func(hdr *types.Header) {
-		hdr.Time = earlyMS / 1000
-		tamperExtra(func(e *customtypes.HeaderExtra) {
-			e.TimeMilliseconds = &earlyMS
-		})(hdr)
-	})
-	require.ErrorIsf(t, err, errBelowMinBlockDelay, "%T.VerifyBlock() (block below the ACP-226 minimum delay)", sut.VM)
-}
-
-// TestWaitForEventMinDelayPacing asserts that [VM.WaitForEvent] doesn't report
-// a pending tx until the preferred block's ACP-226 minimum delay has elapsed.
-func TestWaitForEventMinDelayPacing(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		// This test MUST NOT build or execute blocks. Doing so can trigger a
-		// libevm shutdown leak that [saetest.GoleakOptions] ignores, and a
-		// leaked goroutine deadlocks the synctest bubble.
-		key := txtest.NewKey(t)
-		timeOpt, _ := withVMTime(upgrade.InitiallyActiveTime)
-		ctx, sut := newSUT(t, withMaxAllocFor(key.EthAddress()), timeOpt, withoutRPCTransport())
-		w := newWallet(key, sut.ctx, nil)
-
-		gossipTx := toGossipTx(w.newMinimalTx(t))
-		require.NoErrorf(t, sut.gossipSet.Add(gossipTx), "%T.Add()", sut.gossipSet)
-
-		start := time.Now()
-		got, err := sut.WaitForEvent(ctx)
-		require.NoErrorf(t, err, "%T.WaitForEvent()", sut.VM)
-		require.Equalf(t, snowcommon.PendingTxs, got, "%T.WaitForEvent()", sut.VM)
-		require.Equalf(t, dynamic.InitialDelayExponent.DelayDuration(), time.Since(start), "%T.WaitForEvent() blocking duration", sut.VM)
+func TestShared(t *testing.T) {
+	vmtest.RunTests(t, vmtest.Chain{
+		NewSUT: func(tb testing.TB, opts ...sutOption) (context.Context, vmtest.ChainSUT) {
+			return newSUT(tb, opts...)
+		},
+		Signer:            types.LatestSigner(saetest.ChainConfig()),
+		EarliestBuildTime: earliestBuildTime,
+		MinDelayExcess: func(h *types.Header) *acp226.DelayExcess {
+			return customtypes.GetHeaderExtra(h).MinDelayExcess
+		},
+		SetTimeMilliseconds: func(h *types.Header, ms uint64) {
+			customtypes.GetHeaderExtra(h).TimeMilliseconds = &ms
+		},
+		ErrBelowMinBlockDelay: errBelowMinBlockDelay,
 	})
 }
 
