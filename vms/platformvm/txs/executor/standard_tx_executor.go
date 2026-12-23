@@ -169,14 +169,10 @@ func (e *standardTxExecutor) AddSubnetValidatorTx(tx *platform.AddSubnetValidato
 }
 
 func (e *standardTxExecutor) AddDelegatorTx(tx *platform.AddDelegatorTx) error {
-	if _, err := verifyAddDelegatorTx(
-		e.backend,
-		e.feeCalculator,
-		e.state,
-		e.tx,
-		tx,
-	); err != nil {
-		return err
+	// AddDelegatorTxs are only executed while bootstrapping already accepted
+	// blocks, so no further verification is needed.
+	if e.backend.Config.UpgradeConfig.IsDurangoActivated(e.state.GetTimestamp()) {
+		return ErrAddDelegatorTxPostDurango
 	}
 
 	if err := e.putStaker(tx); err != nil {
