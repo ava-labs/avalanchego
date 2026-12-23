@@ -4,7 +4,6 @@ load("//.bazel:defs.bzl", "go_test")
 go_library(
     name = "simplex",
     srcs = [
-        "block.canoto.go",
         "block.go",
         "block_builder.go",
         "bls.go",
