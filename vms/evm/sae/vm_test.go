@@ -514,7 +514,7 @@ func TestBuildBlockByteBackstop(t *testing.T) {
 // includes.
 func TestBuildBlockOpInclusion(t *testing.T) {
 	const gasTarget = 4_000_000
-	gasLimit := worstcase.SafeMaxBlockSize(gasTarget * gastime.TargetToRate)
+	gasLimit := worstcase.SafeMaxBlockSize(gastime.SafeRateOfTarget(gasTarget))
 
 	newOp := func() hookstest.Op {
 		return hookstest.Op{
@@ -544,27 +544,27 @@ func TestBuildBlockOpInclusion(t *testing.T) {
 	tests := []struct {
 		name string
 		ops  []hookstest.Op
-		want []hookstest.Op
+		want []hook.Op
 	}{
 		{
 			name: "skips_wrong_nonce",
 			ops:  []hookstest.Op{wrongNonce, small},
-			want: []hookstest.Op{small},
+			want: []hook.Op{small.AsOp()},
 		},
 		{
 			name: "stops_at_base_fee",
 			ops:  []hookstest.Op{small, underpriced, small},
-			want: []hookstest.Op{small},
+			want: []hook.Op{small.AsOp()},
 		},
 		{
 			name: "stops_at_gas_limit",
 			ops:  []hookstest.Op{bigGas, bigGas, small},
-			want: []hookstest.Op{bigGas},
+			want: []hook.Op{bigGas.AsOp()},
 		},
 		{
 			name: "stops_at_byte_budget",
 			ops:  []hookstest.Op{bigBytes, bigBytes, small},
-			want: []hookstest.Op{bigBytes},
+			want: []hook.Op{bigBytes.AsOp()},
 		},
 	}
 	for _, tt := range tests {
@@ -579,12 +579,7 @@ func TestBuildBlockOpInclusion(t *testing.T) {
 
 			got, err := sut.hooks.EndOfBlockOps(built.EthBlock())
 			require.NoErrorf(t, err, "%T.EndOfBlockOps()", sut.hooks)
-
-			want := make([]hook.Op, len(tt.want))
-			for i, op := range tt.want {
-				want[i] = op.AsOp()
-			}
-			require.Equal(t, want, got, "ops included in block")
+			require.Equal(t, tt.want, got, "ops included in block")
 		})
 	}
 }
