@@ -67,25 +67,24 @@ func (e *Executor) Enqueue(ctx context.Context, block *blocks.Block) error {
 		// processing error when enqueueing (nor is it strictly necessary as its
 		// exposed by [Executor.HealthCheck]), but this is the latest possible
 		// time.
-		if err := e.HealthCheck(); err != nil {
-			return err
-		}
-		return nil
+		return e.queueError()
 
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-e.done:
-		return errors.Join(errExecutorClosed, e.HealthCheck())
+		return errors.Join(errExecutorClosed, e.queueError())
 	}
 }
 
 func (e *Executor) processQueue() (ret *Unhealthy) {
 	defer func() {
 		e.queueErr.Store(ret)
+		e.executing.Store(nil)
 		close(e.done)
 	}()
 
 	for qb := range e.queue {
+		e.executing.Store(&qb)
 		block := qb.block
 		log := e.log.With(
 			zap.Uint64("block_height", block.Height()),
@@ -113,6 +112,7 @@ func (e *Executor) processQueue() (ret *Unhealthy) {
 				cause: block,
 			}
 		}
+		e.executing.Store(nil)
 		e.metrics.observeQueueDuration(time.Since(qb.enqueuedAt))
 	}
 	return nil

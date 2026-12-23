@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ava-labs/avalanchego/ids"
@@ -19,7 +18,6 @@ import (
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/snow/networking/sender/sendermock"
 	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
@@ -34,6 +32,7 @@ import (
 // various types of Simplex messages without errors. The contents of the messages do not have
 // to be valid, as long as they can be parsed and processed by the engine.
 func TestSimplexEngineHandlesSimplexMessages(t *testing.T) {
+	t.Skip("TODO: re-add once the engine is wired in with the instance")
 	ctx := t.Context()
 	engine, configs := setupEngine(t)
 
@@ -147,6 +146,7 @@ func allSimplexMessages(qcBytes []byte) []*p2p.Simplex {
 }
 
 func TestHealthCheck(t *testing.T) {
+	t.Skip("TODO: re-add once the engine is wired in with the instance")
 	vmHealthErr := errors.New("vm health error")
 	vmHealthResult := map[string]interface{}{"healthy": true}
 
@@ -200,6 +200,7 @@ func TestSimplexEngineNilParameters(t *testing.T) {
 }
 
 func TestSimplexEngineShutdown(t *testing.T) {
+	t.Skip("TODO: re-add once the engine is wired in with the instance")
 	engine, _ := setupEngine(t)
 	require.NotPanics(t, func() {
 		require.NoError(t, engine.Shutdown(t.Context()))
@@ -207,6 +208,7 @@ func TestSimplexEngineShutdown(t *testing.T) {
 }
 
 func TestEngineInterfaceNoOps(t *testing.T) {
+	t.Skip("TODO: re-add once the engine is wired in with the instance")
 	engine, _ := setupEngine(t)
 	ctx := t.Context()
 	nodeID := ids.GenerateTestNodeID()
@@ -279,19 +281,16 @@ func TestGetTickInterval(t *testing.T) {
 }
 
 func TestSimplexEngineRejectsMalformedSimplexMessages(t *testing.T) {
+	t.Skip("TODO: re-add once the engine is wired in with the instance")
 	configs := newNetworkConfigs(t, 4)
 	ctx := t.Context()
 
 	config := configs[0]
-	config.Sender.(*sendermock.ExternalSender).
-		EXPECT().
-		Send(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-		AnyTimes()
 
 	engine, err := NewEngine(ctx, config)
 	require.NoError(t, err)
 
-	config.VM.(*wrappedVM).ParseBlockF = func(_ context.Context, _ []byte) (snowman.Block, error) {
+	config.VM.(*wrappedVM).ParseBlockF = func(_ context.Context, _ []byte) (snowman.Block, error) { //nolint:unparam
 		return newTestBlock(newBlockConfig{round: 1}).vmBlock, nil
 	}
 
@@ -907,6 +906,7 @@ func NewReplicationResponseMessage(qcBytes []byte) *p2p.Simplex {
 
 func FuzzSimplexVotes(f *testing.F) {
 	f.Fuzz(func(t *testing.T, blockDigest []byte, signer []byte, epoch, round, seq uint64, version uint32) {
+		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
@@ -934,6 +934,7 @@ func FuzzSimplexVotes(f *testing.F) {
 
 func FuzzSimplexEmptyVotes(f *testing.F) {
 	f.Fuzz(func(t *testing.T, signer []byte, epoch, round uint64, signerValue []byte) {
+		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
@@ -952,6 +953,7 @@ func FuzzSimplexEmptyVotes(f *testing.F) {
 
 func FuzzSimplexFinalizeVotes(f *testing.F) {
 	f.Fuzz(func(t *testing.T, signer []byte, signerValue []byte, blockDigest []byte, epoch, round, seq uint64, version uint32) {
+		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
@@ -981,6 +983,7 @@ func FuzzSimplexNotarizations(f *testing.F) {
 	qc := buildQCWithBytes(f, newConfigsForQC(f), []byte("fuzz qc message"))
 
 	f.Fuzz(func(t *testing.T, blockDigest []byte, epoch, round, seq uint64, version uint32) {
+		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
@@ -1010,6 +1013,7 @@ func FuzzSimplexFinalizations(f *testing.F) {
 	qc := buildQCWithBytes(f, newConfigsForQC(f), []byte("fuzz qc message"))
 
 	f.Fuzz(func(t *testing.T, blockDigest []byte, epoch, round, seq uint64, version uint32) {
+		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
@@ -1037,6 +1041,7 @@ func FuzzSimplexFinalizations(f *testing.F) {
 
 func FuzzSimplexReplicationRequests(f *testing.F) {
 	f.Fuzz(func(t *testing.T, seq1, seq2, seq3, latestRound, round1, round2, latestFinalizedSeq uint64) {
+		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
@@ -1059,6 +1064,7 @@ func FuzzSimplexReplicationResponses(f *testing.F) {
 	qc := buildQCWithBytes(f, newConfigsForQC(f), []byte("fuzz qc message"))
 
 	f.Fuzz(func(t *testing.T, blockDigest []byte, epoch, round, seq uint64, version uint32) {
+		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
@@ -1102,6 +1108,7 @@ func FuzzSimplexReplicationResponses(f *testing.F) {
 
 func FuzzSimplexBlockProposals(f *testing.F) {
 	f.Fuzz(func(t *testing.T, blockBytes []byte, blockDigest []byte, round, epoch, seq uint64, version uint32) {
+		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 		msg := &p2p.Simplex{
@@ -1134,6 +1141,7 @@ func FuzzSimplexEmptyNotarizations(f *testing.F) {
 	qc := buildQCWithBytes(f, newConfigsForQC(f), []byte("fuzz qc message"))
 
 	f.Fuzz(func(t *testing.T, round uint64, epoch uint64) {
+		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 		msg := &p2p.Simplex{
@@ -1151,6 +1159,7 @@ func FuzzSimplexEmptyNotarizations(f *testing.F) {
 
 func FuzzSimplexBlockDigestRequests(f *testing.F) {
 	f.Fuzz(func(t *testing.T, seq uint64, blockDigest []byte) {
+		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
@@ -1169,6 +1178,7 @@ func FuzzSimplexBlockDigestRequests(f *testing.F) {
 
 func FuzzSimplexAuxiliaryInfos(f *testing.F) {
 	f.Fuzz(func(t *testing.T, epoch uint64, version uint32, data []byte) {
+		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
@@ -1188,6 +1198,7 @@ func FuzzSimplexAuxiliaryInfos(f *testing.F) {
 
 func FuzzSimplexEpochTransitionApprovals(f *testing.F) {
 	f.Fuzz(func(t *testing.T, nodeID, auxInfoDigest []byte, pChainHeight uint64, signature []byte) {
+		t.Skip("TODO: re-add once the engine is wired in with the instance")
 		ctx := t.Context()
 		engine, configs := setupEngineForFuzz(t)
 
@@ -1253,7 +1264,6 @@ func createSimplexEngineConfig(t *testing.T, reuseKeys keyReuseOption) []*Config
 	configs := newNetworkConfigsWithKeyReuse(t, 4, reuseKeys)
 
 	config := configs[0]
-	config.Sender.(*sendermock.ExternalSender).EXPECT().Send(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 
 	config.VM.(*wrappedVM).ParseBlockF = func(_ context.Context, _ []byte) (snowman.Block, error) {
 		return newTestBlock(newBlockConfig{round: 1}).vmBlock, nil

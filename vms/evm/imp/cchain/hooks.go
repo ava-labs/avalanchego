@@ -18,12 +18,10 @@ import (
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/libevm"
 	"github.com/ava-labs/libevm/params"
-	"github.com/ava-labs/libevm/trie"
 	"go.uber.org/zap"
 
 	_ "embed"
 
-	"github.com/ava-labs/avalanchego/graft/coreth/plugin/evm/customtypes"
 	"github.com/ava-labs/avalanchego/graft/evm/acp226"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow"
@@ -37,6 +35,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/imp/blackhole"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/blockdelay"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/cparams"
+	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/libevm/customtypes"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/libevm/extstate"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/tx"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/txpool"
@@ -191,15 +190,19 @@ func (h *hooks) GasConfigAfter(header *types.Header) (gas.Gas, gastime.GasPriceC
 	}
 }
 
-func (*hooks) SettledBy(h *types.Header) hook.Settled {
+func (*hooks) SettledBy(h *types.Header) *hook.Settled {
+	// The genesis block is always synchronous, even if it includes markers.
+	if h.Number.Sign() == 0 {
+		return nil
+	}
 	he := customtypes.GetHeaderExtra(h)
 	if he.SettledHeight == nil ||
 		he.SettledGasUnix == nil ||
 		he.SettledGasNumerator == nil ||
 		he.SettledExcess == nil {
-		return hook.Settled{}
+		return nil
 	}
-	return hook.Settled{
+	return &hook.Settled{
 		Height:       *he.SettledHeight,
 		GasUnix:      *he.SettledGasUnix,
 		GasNumerator: gas.Gas(*he.SettledGasNumerator),
@@ -548,15 +551,7 @@ func (b *builder) BuildBlock(
 	he.SettledGasNumerator = (*uint64)(&settled.GasNumerator)
 	he.SettledExcess = (*uint64)(&settled.Excess)
 
-	return customtypes.NewBlockWithExtData(
-		header,
-		ethTxs,
-		nil, // uncles
-		receipts,
-		trie.NewStackTrie(nil),
-		extData,
-		true, // update [customtypes.HeaderExtra.ExtDataHash]
-	), nil
+	return customtypes.NewBlock(header, ethTxs, receipts, extData), nil
 }
 
 var _ hook.Transaction = (*hookTx)(nil)

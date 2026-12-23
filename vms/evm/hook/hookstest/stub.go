@@ -153,18 +153,19 @@ func (*Stub) BuildBlock(
 	ops []Op,
 	settled hook.Settled,
 ) (*types.Block, error) {
-	return BuildBlock(header, blockCtx, txs, receipts, ops, settled)
+	return BuildBlock(header, blockCtx, txs, receipts, ops, &settled)
 }
 
-// BuildBlock encodes ops into [types.Header.Extra] and calls [types.NewBlock]
-// with the other arguments.
+// BuildBlock encodes ops and settled into [types.Header.Extra] and calls
+// [types.NewBlock] with the other arguments. A nil settled marks the block as
+// synchronous.
 func BuildBlock(
 	header *types.Header,
 	_ *block.Context,
 	txs []*types.Transaction,
 	receipts []*types.Receipt,
 	ops []Op,
-	settled hook.Settled,
+	settled *hook.Settled,
 ) (*types.Block, error) {
 	var e extra
 	// If the header originally had fractional seconds set, we keep them in the
@@ -211,7 +212,7 @@ func (*Stub) BlockTime(hdr *types.Header) time.Time {
 
 // SettledBy returns the settled information encoded in the Header by [Stub.BuildBlock]
 // or [BuildBlock].
-func (*Stub) SettledBy(hdr *types.Header) hook.Settled {
+func (*Stub) SettledBy(hdr *types.Header) *hook.Settled {
 	return getHeaderExtra(hdr).settled.toHook()
 }
 
@@ -276,13 +277,21 @@ func (*Stub) AfterExecutingBlock(*types.Block, types.Receipts) error {
 	return nil
 }
 
+// ConvertToSynchronous modifies the provided header such that [hook.Synchronous] will
+// return true with a [Stub] implementation of [hook.Points].
+func ConvertToSynchronous(h *types.Header) {
+	e := getHeaderExtra(h)
+	e.settled = nil
+	h.Extra = e.MarshalCanoto()
+}
+
 //go:generate go run github.com/StephenButtolph/canoto/canoto $GOFILE
 
 //nolint:revive // struct-tag: canoto allows unexported fields
 type extra struct {
-	subSec  time.Duration `canoto:"int,1"` //nolint:staticcheck // subSec intentionally communicates that the value is < time.Second
-	ops     []Op          `canoto:"repeated value,2"`
-	settled storedSettled `canoto:"value,3"`
+	subSec  time.Duration  `canoto:"int,1"` //nolint:staticcheck // subSec intentionally communicates that the value is < time.Second
+	ops     []Op           `canoto:"repeated value,2"`
+	settled *storedSettled `canoto:"pointer,3"`
 
 	canotoData canotoData_extra
 }
@@ -297,8 +306,11 @@ type storedSettled struct {
 	canotoData canotoData_storedSettled
 }
 
-func fromHook(s hook.Settled) storedSettled {
-	return storedSettled{
+func fromHook(s *hook.Settled) *storedSettled {
+	if s == nil {
+		return nil
+	}
+	return &storedSettled{
 		height:       s.Height,
 		gasUnix:      s.GasUnix,
 		gasNumerator: s.GasNumerator,
@@ -306,8 +318,11 @@ func fromHook(s hook.Settled) storedSettled {
 	}
 }
 
-func (s storedSettled) toHook() hook.Settled {
-	return hook.Settled{
+func (s *storedSettled) toHook() *hook.Settled {
+	if s == nil {
+		return nil
+	}
+	return &hook.Settled{
 		Height:       s.height,
 		GasUnix:      s.gasUnix,
 		GasNumerator: s.gasNumerator,

@@ -782,7 +782,6 @@ func (m *manager) createAvalancheChain(
 	proposerVM := proposervm.New(
 		vmWrappedInsideProposerVM,
 		proposervm.Config{
-			Upgrades:            m.Upgrades,
 			MinBlkDelay:         minBlockDelay,
 			NumHistoricalBlocks: numHistoricalBlocks,
 			StakingLeafSigner:   m.StakingTLSSigner,
@@ -915,7 +914,7 @@ func (m *manager) createAvalancheChain(
 	}
 
 	connectedBeacons := tracker.NewPeers()
-	startupTracker := tracker.NewStartup(connectedBeacons, (3*bootstrapWeight+3)/4)
+	startupTracker := tracker.NewStartup(connectedBeacons, startupWeight(bootstrapWeight))
 	vdrs.RegisterSetCallbackListener(ctx.SubnetID, startupTracker)
 
 	snowGetHandler, err := snowgetter.New(
@@ -1204,7 +1203,6 @@ func (m *manager) createSnowmanChain(
 	proposerVM := proposervm.New(
 		vm,
 		proposervm.Config{
-			Upgrades:            m.Upgrades,
 			MinBlkDelay:         minBlockDelay,
 			NumHistoricalBlocks: numHistoricalBlocks,
 			StakingLeafSigner:   m.StakingTLSSigner,
@@ -1340,7 +1338,7 @@ func (m *manager) createSnowmanChain(
 	}
 
 	connectedBeacons := tracker.NewPeers()
-	startupTracker := tracker.NewStartup(connectedBeacons, (3*bootstrapWeight+3)/4)
+	startupTracker := tracker.NewStartup(connectedBeacons, startupWeight(bootstrapWeight))
 	beacons.RegisterSetCallbackListener(ctx.SubnetID, startupTracker)
 
 	snowGetHandler, err := snowgetter.New(
@@ -1613,6 +1611,13 @@ func (m *manager) getOrMakeVMGatherer(vmID ids.ID) (metrics.MultiGatherer, error
 	}
 	m.vmGatherer[vmID] = vmGatherer
 	return vmGatherer, nil
+}
+
+// startupWeight returns the connected weight required before a chain starts
+// bootstrapping: 75% of bootstrapWeight, rounded up. Subtracting the
+// rounded-down quarter avoids overflowing for large validator weights.
+func startupWeight(bootstrapWeight uint64) uint64 {
+	return bootstrapWeight - bootstrapWeight/4
 }
 
 func getLastAcceptedHeight(vm block.ChainVM) (uint64, error) {
