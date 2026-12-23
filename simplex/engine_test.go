@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ava-labs/avalanchego/graft/simplex"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
@@ -24,7 +25,6 @@ import (
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/version"
 
-	"github.com/ava-labs/avalanchego/graft/simplex"
 	simplexcommon "github.com/ava-labs/avalanchego/graft/simplex/common"
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	simplexparams "github.com/ava-labs/avalanchego/snow/consensus/simplex"
@@ -665,15 +665,8 @@ var (
 			},
 		},
 	}
-	blockBytes    = parsedBlock.Bytes()
-	digest        = parsedBlock.Digest()
-	blockMetadata = &simplexcommon.ProtocolMetadata{
-		Version: 1,
-		Epoch:   2,
-		Round:   3,
-		Seq:     4,
-		Prev:    simplexcommon.Digest{0x1, 0x2, 0x3, 0x4},
-	}
+	blockBytes = parsedBlock.Bytes()
+	digest     = parsedBlock.Digest()
 
 	nodeID = ids.GenerateTestNodeID()
 	signer = nodeID[:]

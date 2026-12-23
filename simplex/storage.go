@@ -17,20 +17,15 @@ import (
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/graft/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
-	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
 	"github.com/ava-labs/avalanchego/utils/logging"
+
+	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 )
 
 var (
-	_               simplex.Storage = (*Storage)(nil)
-	genesisMetadata                 = common.ProtocolMetadata{
-		Version: 0,
-		Epoch:   0,
-		Round:   0,
-		Seq:     0,
-	}
+	_ simplex.Storage = (*Storage)(nil)
 
 	errUnexpectedSeq        = errors.New("unexpected sequence number")
 	errInvalidQC            = errors.New("invalid quorum certificate")
@@ -39,7 +34,7 @@ var (
 	errUnexpectedBlockType  = errors.New("unexpected inner block type")
 
 	finalizationPrefix  = []byte("f")
-	blockMetadataPrefix = []byte("b")
+	blockMetadataPrefix = []byte("m")
 )
 
 type Storage struct {

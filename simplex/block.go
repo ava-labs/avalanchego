@@ -14,16 +14,13 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
-	"github.com/ava-labs/avalanchego/utils/hashing"
 	"github.com/ava-labs/avalanchego/utils/tree"
 )
 
 var (
-	_                         common.VMBlock = (*Block)(nil)
-	errDigestNotFound                        = errors.New("digest not found in block tracker")
-	errGenesisVerification                   = errors.New("genesis block should not be verified")
-	errFailedToParseMetadata                 = errors.New("failed to parse protocol metadata")
-	errFailedToParseBlacklist                = errors.New("failed to parse blacklist")
+	_                      common.VMBlock = (*Block)(nil)
+	errDigestNotFound                     = errors.New("digest not found in block tracker")
+	errGenesisVerification                = errors.New("genesis block should not be verified")
 )
 
 type Block struct {
@@ -45,7 +42,7 @@ func (b *Block) Digest() [32]byte {
 
 // Verify verifies the block.
 // TODO: use VerifyWithContext to properly verify this Block with the pChainHeight
-func (b *Block) Verify(ctx context.Context, _pChainHeight uint64) error {
+func (b *Block) Verify(ctx context.Context, _ uint64) error {
 	if b.Height() == 0 {
 		return errGenesisVerification
 	}
@@ -55,10 +52,6 @@ func (b *Block) Verify(ctx context.Context, _pChainHeight uint64) error {
 	}
 
 	return nil
-}
-
-func computeDigest(bytes []byte) common.Digest {
-	return hashing.ComputeHash256Array(bytes)
 }
 
 // blockTracker is used to ensure that blocks are properly rejected, if competing blocks are accepted.
