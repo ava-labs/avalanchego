@@ -82,7 +82,7 @@ The Shared Memory State is divided into a value database and index database as m
 Therefore, a Put operation performs the following actions to maintain these mappings:
 
 - Add `Key -> Value` to the value database
-- Add `Trait -> Key` for each Trait in the element to the one-to-many mapping in the index database
+- Add `Trait -> Key` for each Trait in the element to the one-to-many mapping in the index database. If the element has more than `maxIndexedTraits` traits, none of them are indexed.
 
 ### Accessing the Shared Database
 
