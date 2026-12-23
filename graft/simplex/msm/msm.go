@@ -79,7 +79,6 @@ var (
 	errPrevSealingBlockNotFinalized      = errors.New("previous sealing block is not finalized")
 	errBlockDigestMismatch               = errors.New("does not match proposed block digest")
 	errSealingBlockSeqUnset              = errors.New("cannot build epoch sealed block: sealing block sequence is 0 or undefined")
-	errEmptyNextEpochApprovals           = errors.New("next epoch approvals are empty")
 	errPChainReferenceHeightMismatch     = errors.New("unexpected P-chain reference height")
 	errPChainReferenceHeightDecreased    = errors.New("p-chain reference height is decreasing")
 	errValidatorSetUnchanged             = errors.New("validator set unchanged; next P-chain reference height should not have advanced")
@@ -1156,12 +1155,9 @@ func (sm *StateMachine) verifyCollectingApprovalsBlock(ctx context.Context, pare
 		return fmt.Errorf("failed to compute expected auxiliary info for approval collection: %w", err)
 	}
 
-	// If the Auxiliary info is ready for epoch change, the block builder should at least include its own approval in the block it builds,
-	// so we should have some approvals in the proposed block.
-	if newApprovals == nil || len(newApprovals.Signatures) == 0 {
-		if isAuxInfoReady {
-			return errEmptyNextEpochApprovals
-		}
+	// A block builder that isn't in the next validator set cannot approve it, so the block may have no approvals.
+	if newApprovals == nil {
+		newApprovals = &NextEpochApprovals{}
 	}
 
 	// If we aren't ready for epoch transition, we cannot collect approvals just yet.

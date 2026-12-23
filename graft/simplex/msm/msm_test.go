@@ -1887,6 +1887,33 @@ func TestVerifyCollectingApprovalsNotReady(t *testing.T) {
 	})
 }
 
+// TestVerifyCollectingApprovalsLeavingProposer ensures that a block without approvals passes verification when
+// its builder isn't in the next validator set and hasn't received approvals from its peers yet.
+func TestVerifyCollectingApprovalsLeavingProposer(t *testing.T) {
+	sm, tc := newStateMachine(t)
+	sm.AuxiliaryInfoApp = &noopTestAuxInfoApp{} // the auxiliary info is always ready
+	sm.MyNodeID = ShortID(99)                   // not in the next validator set
+
+	parent := StateMachineBlock{
+		Metadata: StateMachineMetadata{
+			PChainHeight:            100,
+			SimplexProtocolMetadata: common.ProtocolMetadata{Seq: 10, Epoch: 1},
+			SimplexEpochInfo:        SimplexEpochInfo{PChainReferenceHeight: 50, NextPChainReferenceHeight: 100},
+		},
+	}
+	tc.blockStore[10] = &outerBlock{block: parent}
+
+	md := common.ProtocolMetadata{Seq: 11, Epoch: 1, Prev: parent.Digest()}
+	block, err := sm.BuildBlock(t.Context(), md, emptyBlacklist)
+	require.NoError(t, err)
+	require.Empty(t, block.Metadata.SimplexEpochInfo.NextEpochApprovals.Signatures)
+	require.NoError(t, sm.VerifyBlock(t.Context(), block))
+
+	// A malicious builder may omit the approvals altogether, which should be rejected without a panic.
+	block.Metadata.SimplexEpochInfo.NextEpochApprovals = nil
+	require.ErrorIs(t, sm.VerifyBlock(t.Context(), block), errBlockDigestMismatch)
+}
+
 func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 	// Walks a chain through the collecting-approvals state while the auxiliary info history fills up.
 	// With a threshold of 2, the history only becomes final after two distinct votes,
