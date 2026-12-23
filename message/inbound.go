@@ -11,29 +11,11 @@ import (
 	"github.com/ava-labs/avalanchego/utils/timer/mockable"
 )
 
-var _ InboundMsgBuilder = (*inMsgBuilder)(nil)
-
-type InboundMsgBuilder interface {
-	// Parse reads given bytes as InboundMessage
-	Parse(
-		bytes []byte,
-		nodeID ids.NodeID,
-		onFinishedHandling func(),
-	) (*InboundMessage, error)
-}
-
-type inMsgBuilder struct {
-	builder *msgBuilder
-}
-
-func newInboundBuilder(builder *msgBuilder) InboundMsgBuilder {
-	return &inMsgBuilder{
-		builder: builder,
-	}
-}
-
-func (b *inMsgBuilder) Parse(bytes []byte, nodeID ids.NodeID, onFinishedHandling func()) (*InboundMessage, error) {
-	return b.builder.parseInbound(bytes, nodeID, onFinishedHandling)
+// Parse decodes bytes, which nodeID sent, into an [InboundMessage].
+//
+// [InboundMessage.OnFinishedHandling] calls onFinishedHandling, which can be nil.
+func (c *Creator) Parse(bytes []byte, nodeID ids.NodeID, onFinishedHandling func()) (*InboundMessage, error) {
+	return c.builder.parseInbound(bytes, nodeID, onFinishedHandling)
 }
 
 func InboundGetStateSummaryFrontier(

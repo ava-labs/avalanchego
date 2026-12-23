@@ -44,11 +44,11 @@ func TestCommSendMessage(t *testing.T) {
 
 	destinationNodeID := ids.GenerateTestNodeID()
 
-	comm := NewComm(config.Log, config.Ctx, config.Sender, config.OutboundMsgBuilder)
+	comm := NewComm(config.Log, config.Ctx, config.Sender, config.MsgCreator)
 
 	vote, err := newVote(config.Ctx.ChainID, testSimplexMessage.VoteMessage)
 	require.NoError(t, err)
-	outboundMsg, err := config.OutboundMsgBuilder.SimplexMessage(vote)
+	outboundMsg, err := config.MsgCreator.SimplexMessage(vote)
 	require.NoError(t, err)
 	expectedSendConfig := common.SendConfig{
 		NodeIDs: set.Of(destinationNodeID),
@@ -70,10 +70,10 @@ func TestCommSendMessage(t *testing.T) {
 func TestCommBroadcast(t *testing.T) {
 	config := newEngineConfig(t, 3)
 	ourNodeID := simplexcommon.NodeIDFromAvalancheID(config.Ctx.NodeID)
-	comm := NewComm(config.Log, config.Ctx, config.Sender, config.OutboundMsgBuilder)
+	comm := NewComm(config.Log, config.Ctx, config.Sender, config.MsgCreator)
 	vote, err := newVote(config.Ctx.ChainID, testSimplexMessage.VoteMessage)
 	require.NoError(t, err)
-	outboundMsg, err := config.OutboundMsgBuilder.SimplexMessage(vote)
+	outboundMsg, err := config.MsgCreator.SimplexMessage(vote)
 	require.NoError(t, err)
 
 	validators := config.Params.InitialValidators
@@ -120,7 +120,7 @@ func TestCommBroadcast(t *testing.T) {
 // while peers are concurrently connecting and disconnecting.
 func TestCommBroadcastConcurrentPeerChanges(t *testing.T) {
 	config := newEngineConfig(t, 3)
-	comm := NewComm(config.Log, config.Ctx, config.Sender, config.OutboundMsgBuilder)
+	comm := NewComm(config.Log, config.Ctx, config.Sender, config.MsgCreator)
 	disconnectingNode := ids.GenerateTestNodeID()
 	comm.connected(disconnectingNode)
 
@@ -182,7 +182,7 @@ func TestSimplexMessageReplicationResponse(t *testing.T) {
 // is not sent with a truncated signer.
 func TestSimplexMessageRejectsLongSigner(t *testing.T) {
 	config := newEngineConfig(t, 1)
-	comm := NewComm(config.Log, config.Ctx, config.Sender, config.OutboundMsgBuilder)
+	comm := NewComm(config.Log, config.Ctx, config.Sender, config.MsgCreator)
 
 	vote := *testSimplexMessage.VoteMessage
 	vote.Signature.Signer.LongID = [32]byte{1}

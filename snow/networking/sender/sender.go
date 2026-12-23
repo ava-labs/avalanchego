@@ -36,7 +36,7 @@ var (
 // fires a timeout if we don't get a response to the request.
 type sender struct {
 	ctx        *snow.ConsensusContext
-	msgCreator message.OutboundMsgBuilder
+	msgCreator *message.Creator
 
 	sender   ExternalSender // Actually does the sending over the network
 	router   router.InternalHandler
@@ -51,7 +51,7 @@ type sender struct {
 
 func New(
 	ctx *snow.ConsensusContext,
-	msgCreator message.OutboundMsgBuilder,
+	msgCreator *message.Creator,
 	externalSender ExternalSender,
 	router router.InternalHandler,
 	timeouts *timeout.Manager,
