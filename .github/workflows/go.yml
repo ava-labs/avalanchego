@@ -78,6 +78,8 @@ jobs:
       - uses: actions/checkout@v5
       # The dev shell provides the generators and restores the Go module cache.
       - uses: ./.github/actions/install-nix
+        # Fail fast on slow cache restores; see docs/ci.md#cache-restore-timeouts.
+        timeout-minutes: 4
 
       - id: contract-bindings
         name: Check generated contract bindings
@@ -203,6 +205,8 @@ jobs:
           diagnostic-groups: docker
       - id: install-nix
         uses: ./.github/actions/install-nix
+        # Fail fast on slow cache restores; see docs/ci.md#cache-restore-timeouts.
+        timeout-minutes: 4
       - name: Run e2e tests
         run: ./scripts/run_task.sh test-bootstrap-monitor-e2e
       - name: Log Docker disk diagnostics
@@ -240,6 +244,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-go-for-project
+        # Fail fast on slow cache restores; see docs/ci.md#cache-restore-timeouts.
+        timeout-minutes: 3
       - name: test-fuzz
         shell: bash
         run: ./scripts/run_task.sh test-fuzz
@@ -257,10 +263,14 @@ jobs:
       # involve downloading Go modules, it needs to happen before install-nix disables
       # GOPROXY.
       - uses: ./.github/actions/setup-bazel
+        # Fail fast on slow cache restores; see docs/ci.md#cache-restore-timeouts.
+        timeout-minutes: 1
         env:
           # This job does not build Bazel targets.
           BAZEL_REMOTE_CACHE_ENABLED: 'false'
       - uses: ./.github/actions/install-nix
+        # Fail fast on slow cache restores; see docs/ci.md#cache-restore-timeouts.
+        timeout-minutes: 4
       - name: Runs all lint checks
         run: ./scripts/run_task.sh lint-all-ci
 
@@ -274,6 +284,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/install-nix
+        # Fail fast on slow cache restores; see docs/ci.md#cache-restore-timeouts.
+        timeout-minutes: 4
       - name: Run all lint checks
         run: ./scripts/run_task.sh lint-all-ci
       - name: Check go.mod and go.sum are up-to-date
@@ -288,6 +300,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-go-for-project
+        # Fail fast on slow cache restores; see docs/ci.md#cache-restore-timeouts.
+        timeout-minutes: 3
       - name: Run all lint checks
         run: ../../scripts/run_task.sh lint-all-ci
       - name: Check go.mod and go.sum are up-to-date
@@ -303,6 +317,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/install-nix
+        # Fail fast on slow cache restores; see docs/ci.md#cache-restore-timeouts.
+        timeout-minutes: 4
       - name: Run all lint checks
         run: ./scripts/run_task.sh lint-all-ci
       - name: Check go.mod and go.sum are up-to-date
@@ -341,6 +357,8 @@ jobs:
           diagnostic-groups: docker
       - id: install-nix
         uses: ./.github/actions/install-nix
+        # Fail fast on slow cache restores; see docs/ci.md#cache-restore-timeouts.
+        timeout-minutes: 4
       # TODO(marun) Extend testing of robustness beyond deploying a suitable test environment
       - name: Deploy kind with chaos mesh
         run: ./scripts/run_task.sh test-robustness
