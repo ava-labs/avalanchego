@@ -18,9 +18,7 @@ import (
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
-	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/version"
 
@@ -805,7 +803,7 @@ func buildQCWithBytes(t testing.TB, configs []*Config, msg []byte) []byte {
 	sigs := make([]simplexcommon.Signature, 0, len(configs))
 
 	for _, config := range configs {
-		signer, _, err := NewBLSAuth(config)
+		signer, _, err := NewAuth(config)
 		require.NoError(t, err)
 		sig, err := signer.Sign(msg)
 		require.NoError(t, err)
@@ -815,11 +813,9 @@ func buildQCWithBytes(t testing.TB, configs []*Config, msg []byte) []byte {
 		})
 	}
 
-	_, verifier, err := NewBLSAuth(configs[0])
-	require.NoError(t, err)
-	agg := SignatureAggregator{verifier: &verifier}
+	agg := newTestSignatureAggregator(configs[0])
 
-	qc, err := agg.Aggregate(sigs)
+	qc, err := agg.Aggregate(sigs, testValidators(configs[0]))
 	require.NoError(t, err)
 	return qc.Bytes()
 }
@@ -1220,10 +1216,10 @@ func FuzzSimplexEpochTransitionApprovals(f *testing.F) {
 func setupEngineForFuzz(t *testing.T) (*Engine, []*Config) {
 	configs := createSimplexEngineConfig(t, reuseKeys)
 
-	signer := BLSSigner{
+	signer := Signer{
 		chainID:   configs[0].Ctx.ChainID,
 		networkID: constants.UnitTestID,
-		signBLS:   cachedBLSKey.Sign,
+		sign:      newSignFunc(cachedKey),
 	}
 
 	verifier := createVerifierForFuzz(configs[0])
@@ -1271,24 +1267,9 @@ func createSimplexEngineConfig(t *testing.T, reuseKeys keyReuseOption) []*Config
 	return configs
 }
 
-func createVerifierForFuzz(config *Config) BLSVerifier {
-	verifier := BLSVerifier{
-		nodeID2PK: make(map[ids.NodeID]*bls.PublicKey),
+func createVerifierForFuzz(config *Config) Verifier {
+	return Verifier{
 		networkID: config.Ctx.NetworkID,
 		chainID:   config.Ctx.ChainID,
 	}
-
-	nodeIDs := make([]ids.NodeID, 0, len(config.Params.InitialValidators))
-	for _, node := range config.Params.InitialValidators {
-		verifier.nodeID2PK[node.NodeID] = cachedBLSKey.PublicKey()
-		nodeIDs = append(nodeIDs, node.NodeID)
-	}
-	utils.Sort(nodeIDs)
-	verifier.canonicalNodeIDs = nodeIDs
-	verifier.canonicalNodeIDIndices = make(map[ids.NodeID]int, len(nodeIDs))
-	for i, nodeID := range nodeIDs {
-		verifier.canonicalNodeIDIndices[nodeID] = i
-	}
-
-	return verifier
 }

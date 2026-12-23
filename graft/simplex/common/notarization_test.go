@@ -40,7 +40,7 @@ func TestNewNotarization(t *testing.T) {
 				return votes
 			}(),
 			block:               testBlock,
-			signatureAggregator: &TestSignatureAggregator{N: 5},
+			signatureAggregator: &TestSignatureAggregator{},
 			expectError:         nil,
 			expectedSigners:     ShortIDs(5),
 		},
@@ -58,7 +58,7 @@ func TestNewNotarization(t *testing.T) {
 				return votes
 			}(),
 			block:               testBlock,
-			signatureAggregator: &TestSignatureAggregator{N: 5},
+			signatureAggregator: &TestSignatureAggregator{},
 			expectError:         nil,
 			expectedSigners:     []common.NodeID{ShortID(1), ShortID(3), ShortID(4), ShortID(5)},
 		},
@@ -66,7 +66,7 @@ func TestNewNotarization(t *testing.T) {
 			name:                 "no votes",
 			votesForCurrentRound: map[common.NodeID]*common.Vote{},
 			block:                testBlock,
-			signatureAggregator:  &TestSignatureAggregator{N: 5},
+			signatureAggregator:  &TestSignatureAggregator{},
 			expectError:          common.ErrorNoVotes,
 		},
 		{
@@ -82,14 +82,14 @@ func TestNewNotarization(t *testing.T) {
 				return votes
 			}(),
 			block:               testBlock,
-			signatureAggregator: &TestSignatureAggregator{Err: errorSigAggregation, N: 5},
+			signatureAggregator: &TestSignatureAggregator{Err: errorSigAggregation},
 			expectError:         errorSigAggregation,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			notarization, err := common.NewNotarization(l, tt.signatureAggregator, tt.votesForCurrentRound, tt.block.BlockHeader())
+			notarization, err := common.NewNotarization(l, tt.signatureAggregator, tt.votesForCurrentRound, tt.block.BlockHeader(), nil)
 			require.ErrorIs(t, err, tt.expectError, "expected error, got nil")
 
 			if tt.expectError == nil {
@@ -121,7 +121,7 @@ func TestNewFinalization(t *testing.T) {
 				NewTestFinalizeVote(t, &TestBlock{}, ShortID(2)),
 				NewTestFinalizeVote(t, &TestBlock{}, ShortID(3)),
 			},
-			signatureAggregator:  &TestSignatureAggregator{N: 4},
+			signatureAggregator:  &TestSignatureAggregator{},
 			expectedFinalization: &NewTestFinalizeVote(t, &TestBlock{}, ShortID(1)).Finalization,
 			expectError:          nil,
 		},
@@ -132,7 +132,7 @@ func TestNewFinalization(t *testing.T) {
 				NewTestFinalizeVote(t, &TestBlock{}, ShortID(1)),
 				NewTestFinalizeVote(t, &TestBlock{}, ShortID(2)),
 			},
-			signatureAggregator:  &TestSignatureAggregator{N: 4},
+			signatureAggregator:  &TestSignatureAggregator{},
 			expectedFinalization: &NewTestFinalizeVote(t, &TestBlock{}, ShortID(1)).Finalization,
 			expectError:          nil,
 		},
@@ -143,7 +143,7 @@ func TestNewFinalization(t *testing.T) {
 				NewTestFinalizeVote(t, &TestBlock{Digest: common.Digest{2}}, ShortID(2)),
 				NewTestFinalizeVote(t, &TestBlock{Digest: common.Digest{3}}, ShortID(3)),
 			},
-			signatureAggregator: &TestSignatureAggregator{N: 4},
+			signatureAggregator: &TestSignatureAggregator{},
 			expectError:         common.ErrorInvalidFinalizationDigest,
 		},
 		{
@@ -151,20 +151,20 @@ func TestNewFinalization(t *testing.T) {
 			finalizeVotes: []*common.FinalizeVote{
 				NewTestFinalizeVote(t, &TestBlock{}, ShortID(1)),
 			},
-			signatureAggregator: &TestSignatureAggregator{Err: errorSigAggregation, N: 4},
+			signatureAggregator: &TestSignatureAggregator{Err: errorSigAggregation},
 			expectError:         errorSigAggregation,
 		},
 		{
 			name:                "no votes",
 			finalizeVotes:       []*common.FinalizeVote{},
-			signatureAggregator: &TestSignatureAggregator{N: 4},
+			signatureAggregator: &TestSignatureAggregator{},
 			expectError:         common.ErrorNoVotes,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			finalization, err := common.NewFinalization(tt.signatureAggregator, tt.finalizeVotes)
+			finalization, err := common.NewFinalization(tt.signatureAggregator, tt.finalizeVotes, nil)
 			require.ErrorIs(t, err, tt.expectError, "expected error, got nil")
 
 			if tt.expectError == nil {

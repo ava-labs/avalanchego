@@ -304,7 +304,7 @@ func setupSealingBlockTest(t *testing.T, epochLeaderRound uint64, markSealing bo
 		}
 	}
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 
 	return &sealingBlockTestEnv{
 		e:            e,

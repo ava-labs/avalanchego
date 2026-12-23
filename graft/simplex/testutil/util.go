@@ -38,12 +38,10 @@ func DefaultTestNodeEpochConfig(t *testing.T, nodeID common.NodeID, comm common.
 		Verifier:             &TestVerifier{},
 		Storage:              storage,
 		BlockBuilder:         bb,
-		SignatureAggregatorCreator: func(weights []common.Node) common.SignatureAggregator {
-			return &TestSignatureAggregator{N: len(weights)}
-		},
-		BlockDeserializer: &BlockDeserializer{},
-		QCDeserializer:    &testQCDeserializer{t: t},
-		StartTime:         time.Now(),
+		SignatureAggregator:  &TestSignatureAggregator{},
+		BlockDeserializer:    &BlockDeserializer{},
+		QCDeserializer:       &testQCDeserializer{t: t},
+		StartTime:            time.Now(),
 	}
 	return conf, wal, storage
 }
@@ -127,47 +125,11 @@ func (t *testQCDeserializer) DeserializeQuorumCertificate(bytes []byte) (common.
 }
 
 type TestSignatureAggregator struct {
-	Err                         error
-	N                           int
-	IsQuorumFunc                func(signatures []common.NodeID) bool
-	AboveByzantineThresholdFunc func(signatures []common.NodeID) bool
+	Err error
 }
 
-func (t *TestSignatureAggregator) AppendSignatures(existing common.SignatureBytes, sigs ...common.SignatureBytes) (common.SignatureBytes, error) {
-	if t.Err != nil {
-		return nil, t.Err
-	}
-	result := append([]byte{}, existing...)
-	for _, s := range sigs {
-		result = append(result, s...)
-	}
-	return result, nil
-}
-
-func (t *TestSignatureAggregator) Aggregate(signatures []common.Signature) (common.QuorumCertificate, error) {
+func (t *TestSignatureAggregator) Aggregate(signatures []common.Signature, _ common.Nodes) (common.QuorumCertificate, error) {
 	return TestQC(signatures), t.Err
-}
-
-func (t *TestSignatureAggregator) IsQuorum(signers []common.NodeID) bool {
-	if t.IsQuorumFunc != nil {
-		return t.IsQuorumFunc(signers)
-	}
-	if t.N == 0 {
-		panic("uninitialized TestSignatureAggregator")
-	}
-
-	return len(signers) >= common.Quorum(t.N)
-}
-
-func (t *TestSignatureAggregator) AboveByzantineThreshold(signers []common.NodeID) bool {
-	if t.AboveByzantineThresholdFunc != nil {
-		return t.AboveByzantineThresholdFunc(signers)
-	}
-	if t.N == 0 {
-		panic("uninitialized TestSignatureAggregator")
-	}
-
-	return len(signers) >= common.F(t.N)+1
 }
 
 // wireNodeID is the serializable form of a [common.NodeID].

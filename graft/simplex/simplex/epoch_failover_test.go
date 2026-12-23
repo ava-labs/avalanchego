@@ -1305,7 +1305,7 @@ func TestNodeIsNotSuspectedAfterSigningALaterNotarization(t *testing.T) {
 	require.Equal(t, uint64(3), e.Metadata().Round)
 
 	notarizationFor := func(block *testutil.TestBlock) Notarization {
-		notarization, err := testutil.NewNotarization(e.Logger, e.SignatureAggregatorCreator(validators), block, signers)
+		notarization, err := testutil.NewNotarization(e.Logger, e.SignatureAggregator, block, signers)
 		require.NoError(t, err)
 		return notarization
 	}

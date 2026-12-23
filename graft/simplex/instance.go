@@ -184,7 +184,7 @@ func (i *Instance) startValidator(validators common.Nodes) error {
 	}
 
 	// set the future epoch listener
-	i.futureEpochMessageListener = nonvalidator.NewFutureEpochListener(i.Config.Logger, i.Config.Sender, epoch.Epoch, i.latestValidatorSet, epochConfig.SignatureAggregatorCreator, i.onHigherSealingBlock)
+	i.futureEpochMessageListener = nonvalidator.NewFutureEpochListener(i.Config.Logger, i.Config.Sender, epoch.Epoch, i.latestValidatorSet, i.onHigherSealingBlock)
 	return nil
 }
 
@@ -237,16 +237,15 @@ func (i *Instance) createNonValidatorConfig(epochsReplicated bool) (nonvalidator
 	})
 
 	config := nonvalidator.Config{
-		ID:                         i.Config.ID,
-		RandomSource:               source,
-		Storage:                    instanceStorage,
-		Comm:                       comm,
-		Logger:                     i.Config.Logger,
-		StartTime:                  time.Now(),
-		SignatureAggregatorCreator: i.Config.CryptoOps.CreateSignatureAggregator,
-		MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
-		TransitionToValidator:      i.notifyEpochChange,
-		EpochsReplicated:           epochsReplicated,
+		ID:                    i.Config.ID,
+		RandomSource:          source,
+		Storage:               instanceStorage,
+		Comm:                  comm,
+		Logger:                i.Config.Logger,
+		StartTime:             time.Now(),
+		MaxSequenceWindow:     simplex.DefaultMaxRoundWindow,
+		TransitionToValidator: i.notifyEpochChange,
+		EpochsReplicated:      epochsReplicated,
 	}
 	return config, nil
 }
@@ -567,7 +566,6 @@ func (i *Instance) createEpochConfig(validators common.Nodes) (*epochConfig, err
 	msm, err := metadata.NewStateMachine(&metadata.Config{
 		GetTime:                         time.Now,
 		MyNodeID:                        i.Config.ID,
-		KeyAggregator:                   i.Config.CryptoOps,
 		GetValidatorSet:                 i.Config.PlatformChain.GetValidatorSet,
 		SignatureVerifier:               i.Config.CryptoOps,
 		PChainProgressListener:          i.Config.PlatformChain,
@@ -577,7 +575,6 @@ func (i *Instance) createEpochConfig(validators common.Nodes) (*epochConfig, err
 		Signer:                          i.Config.CryptoOps,
 		GenesisValidatorSet:             i.Config.PlatformChain.GenesisValidatorSet(),
 		LastNonSimplexBlockPChainHeight: i.Config.PlatformChain.LastNonSimplexBlockPChainHeight(),
-		SignatureAggregatorCreator:      i.Config.CryptoOps.CreateSignatureAggregator,
 		BlockBuilder:                    i.Config.VM,
 		LastNonSimplexInnerBlock:        i.Config.LastNonSimplexInnerBlock,
 		GetPChainHeightForProposing:     i.Config.PlatformChain.GetMinimumHeight,
@@ -638,22 +635,22 @@ func (i *Instance) createEpochConfig(validators common.Nodes) (*epochConfig, err
 		ReplicationEnabled: true,
 		StartTime:          time.Now(),
 		// For simplicity, we use the same value for all timeouts. If needed we can expand the config.
-		MaxProposalWait:            i.Config.ParameterConfig.MaxNetworkDelay * 2, // 1 proposal + 1 vote
-		MaxRebroadcastWait:         i.Config.ParameterConfig.MaxNetworkDelay * 2,
-		MaxRoundWindow:             i.Config.ParameterConfig.MaxRoundWindow,
-		MaxBlacklistedRounds:       i.Config.ParameterConfig.MaxBlacklistedRounds,
-		ID:                         i.Config.ID,
-		RandomSource:               source, // Seed the random source from crypto/rand
-		WAL:                        i.wal,
-		Logger:                     i.Config.Logger,
-		SignatureAggregatorCreator: i.Config.CryptoOps.CreateSignatureAggregator,
-		QCDeserializer:             i.Config.CryptoOps,
-		Signer:                     i.Config.CryptoOps,
-		Verifier:                   i.Config.CryptoOps,
-		Storage:                    instanceStorage,
-		Comm:                       comm,
-		BlockBuilder:               blockBuilder,
-		BlockDeserializer:          &blockDeserializer{vm: i.Config.VM, cs: i.cs},
+		MaxProposalWait:      i.Config.ParameterConfig.MaxNetworkDelay * 2, // 1 proposal + 1 vote
+		MaxRebroadcastWait:   i.Config.ParameterConfig.MaxNetworkDelay * 2,
+		MaxRoundWindow:       i.Config.ParameterConfig.MaxRoundWindow,
+		MaxBlacklistedRounds: i.Config.ParameterConfig.MaxBlacklistedRounds,
+		ID:                   i.Config.ID,
+		RandomSource:         source, // Seed the random source from crypto/rand
+		WAL:                  i.wal,
+		Logger:               i.Config.Logger,
+		SignatureAggregator:  i.Config.CryptoOps,
+		QCDeserializer:       i.Config.CryptoOps,
+		Signer:               i.Config.CryptoOps,
+		Verifier:             i.Config.CryptoOps,
+		Storage:              instanceStorage,
+		Comm:                 comm,
+		BlockBuilder:         blockBuilder,
+		BlockDeserializer:    &blockDeserializer{vm: i.Config.VM, cs: i.cs},
 	}
 	return &epochConfig{
 		EpochConfig: ec,
