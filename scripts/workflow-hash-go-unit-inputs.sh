@@ -11,7 +11,7 @@ REPO_ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 if [[ $# -gt 0 ]]; then
   MODULES=("${REPO_ROOT}")
 else
-  MODULES=("${REPO_ROOT}" "${REPO_ROOT}/graft/coreth" "${REPO_ROOT}/graft/evm" "${REPO_ROOT}/graft/subnet-evm")
+  MODULES=("${REPO_ROOT}" "${REPO_ROOT}/graft/evm" "${REPO_ROOT}/graft/subnet-evm")
 fi
 
 PACKAGE_JSON="$(mktemp)"

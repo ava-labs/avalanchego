@@ -23,7 +23,7 @@ case "\${1-}" in
   list)
     # The failure fixture verifies that errors from each module's discovery are
     # returned before tests are run.
-    if [[ -n "\${FAIL_CORETH_DISCOVERY-}" && "\${PWD}" == "${repo_root}/graft/coreth" ]]; then
+    if [[ -n "\${FAIL_SUBNET_EVM_DISCOVERY-}" && "\${PWD}" == "${repo_root}/graft/subnet-evm" ]]; then
       exit 42
     fi
     # These fixtures include both selected and excluded packages so the expected
@@ -36,11 +36,6 @@ case "\${1-}" in
           github.com/ava-labs/avalanchego/proto/pb \
           github.com/ava-labs/avalanchego/tests/antithesis \
           github.com/ava-labs/avalanchego/tests/e2e
-        ;;
-      "${repo_root}/graft/coreth")
-        printf '%s\n' \
-          github.com/ava-labs/avalanchego/graft/coreth/unit \
-          github.com/ava-labs/avalanchego/graft/coreth/mocks
         ;;
       "${repo_root}/graft/evm")
         printf '%s\n' \
@@ -75,7 +70,7 @@ chmod +x "${stub_dir}/go"
 
 # A discovery failure must stop the script and prevent a partial test run.
 set +e
-PATH="${stub_dir}:${PATH}" FAIL_CORETH_DISCOVERY=1 NO_RACE=1 NO_SHUFFLE=1 \
+PATH="${stub_dir}:${PATH}" FAIL_SUBNET_EVM_DISCOVERY=1 NO_RACE=1 NO_SHUFFLE=1 \
   "${repo_root}/scripts/tests.unit.sh"
 status=$?
 set -e
@@ -101,8 +96,6 @@ cat >"${workdir}/expected-test-args" <<'EOF'
 -covermode=atomic
 github.com/ava-labs/avalanchego/unit
 github.com/ava-labs/avalanchego/tests/antithesis
-github.com/ava-labs/avalanchego/graft/coreth/unit
-github.com/ava-labs/avalanchego/graft/coreth/mocks
 github.com/ava-labs/avalanchego/graft/evm/unit
 github.com/ava-labs/avalanchego/graft/evm/tests/e2e
 github.com/ava-labs/avalanchego/graft/simplex/unit

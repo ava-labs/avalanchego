@@ -9,7 +9,10 @@ fi
 
 # Root-level directories to exclude from linting
 EXCLUDE_DIRS=(
-  graft    # Grafted modules have their own lint config
+  # Nested modules have their own lint config
+  graft/evm
+  graft/simplex
+  graft/subnet-evm
   .direnv  # direnv cache
   .idea    # GoLand
   bazel-*  # Bazel output/symlink dirs at repo root

@@ -7,7 +7,7 @@ This document covers the complete release process for AvalancheGo and its integr
 AvalancheGo is a monorepo which contains:
 
 - **AvalancheGo** - The main Avalanche node implementation
-- **Coreth** (in [graft/coreth/](graft/coreth/)) - C-Chain types, params and precompiles used by the [C-Chain VM](vms/evm/imp/cchain/), compiled into AvalancheGo
+- **Coreth** (in [graft/coreth/](graft/coreth/)) - Precompiles used by the [C-Chain VM](vms/evm/imp/cchain/), part of the main module and compiled into AvalancheGo
 - **Subnet-EVM** (in [graft/subnet-evm/](graft/subnet-evm/)) - Subnet-EVM plugin, released as a separate binary
 
 For the rationale behind the multi-module tagging process, see [Multi-Module Release Strategy](docs/design/multi-module-release.md).
@@ -17,7 +17,7 @@ For the rationale behind the multi-module tagging process, see [Multi-Module Rel
 All components follow aligned versioning:
 
 - Same version number - When AvalancheGo releases v1.15.0, Subnet-EVM is also v1.15.0
-- Coordinated tags - Each release creates tags for the main module and all submodules (e.g., `v1.15.0`, `graft/evm/v1.15.0`, `graft/coreth/v1.15.0`, `graft/subnet-evm/v1.15.0`)
+- Coordinated tags - Each release creates tags for the main module and all submodules (e.g., `v1.15.0`, `graft/evm/v1.15.0`, `graft/subnet-evm/v1.15.0`)
 
 ## Release Procedure
 
