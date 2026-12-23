@@ -3,7 +3,7 @@ module github.com/ava-labs/avalanchego/graft/simplex
 go 1.27.5
 
 require (
-	github.com/StephenButtolph/canoto v0.20.0
+	github.com/StephenButtolph/canoto v1.1.0
 	github.com/ava-labs/avalanchego v1.15.5
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/goleak v1.3.0
