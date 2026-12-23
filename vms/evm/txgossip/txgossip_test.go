@@ -288,15 +288,11 @@ func TestTransactionsByPriorityFiltersUnderpriced(t *testing.T) {
 	require.NoErrorf(t, s.Add(Transaction{underpriced}), "%T.Add([underpriced])", s.Set)
 	txgossiptest.WaitUntilPending(t, t.Context(), poolMempool{s.Pool}, paying, underpriced)
 
-	var got types.Transactions
+	var got []common.Hash
 	for ltx := range s.TransactionsByPriority(uint256.NewInt(baseFee)) {
-		tx, ok := ltx.Resolve()
-		require.Truef(t, ok, "%T.Resolve() from %s", ltx, ltx.Sender)
-		got = append(got, tx)
+		got = append(got, ltx.Hash)
 	}
-	if diff := cmp.Diff(types.Transactions{paying}, got, cmputils.TransactionsByHash()); diff != "" {
-		t.Errorf("%T.TransactionsByPriority() diff (-want +got):\n%s", s.Set, diff)
-	}
+	require.Equalf(t, []common.Hash{paying.Hash()}, got, "%T.TransactionsByPriority()", s.Set)
 }
 
 func TestExecutorIntegration(t *testing.T) {
