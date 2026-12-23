@@ -31,12 +31,9 @@ go_library(
 
 go_test(
     name = "sender_test",
-    srcs = [
-        "mocks_generate_test.go",
-        "sender_test.go",
-    ],
-    embed = [":sender"],
+    srcs = ["sender_test.go"],
     deps = [
+        ":sender",
         "//ids",
         "//message",
         "//message/messagemock",
@@ -50,7 +47,6 @@ go_test(
         "//snow/networking/benchlist",
         "//snow/networking/handler",
         "//snow/networking/router",
-        "//snow/networking/sender/sendermock",
         "//snow/networking/sender/sendertest",
         "//snow/networking/timeout",
         "//snow/networking/tracker",

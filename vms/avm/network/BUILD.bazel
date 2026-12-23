@@ -38,7 +38,7 @@ go_test(
     deps = [
         "//ids",
         "//snow/engine/common",
-        "//snow/engine/common/commonmock",
+        "//snow/engine/enginetest",
         "//snow/validators",
         "//snow/validators/validatorstest",
         "//utils/logging",
