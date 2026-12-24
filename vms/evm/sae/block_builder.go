@@ -16,6 +16,7 @@ import (
 	"github.com/ava-labs/libevm/core/txpool"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/params"
+	"github.com/holiman/uint256"
 	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
@@ -121,7 +122,7 @@ func (b *blockBuilderG[_]) rebuild(
 		ctx,
 		bCtx,
 		parent,
-		func(txpool.PendingFilter) iter.Seq[*txgossip.LazyTransaction] { return slices.Values(txs) },
+		func(*uint256.Int) iter.Seq[*txgossip.LazyTransaction] { return slices.Values(txs) },
 		rebuilder,
 		saeparams.MaxBlockBytes,
 	)
@@ -143,7 +144,7 @@ func (b *blockBuilderG[T]) buildWithTxs(
 	ctx context.Context,
 	bCtx *block.Context,
 	parent *blocks.Block,
-	pendingTxs func(txpool.PendingFilter) iter.Seq[*txgossip.LazyTransaction],
+	pendingTxs func(baseFee *uint256.Int) iter.Seq[*txgossip.LazyTransaction],
 	builder hook.BlockBuilder[T],
 	blockByteBudget uint64,
 ) (*blocks.Block, error) {
@@ -253,9 +254,7 @@ func (b *blockBuilderG[T]) buildWithTxs(
 		included      []*types.Transaction
 		includedBytes uint64
 	)
-	for ltx := range pendingTxs(txpool.PendingFilter{
-		BaseFee: state.BaseFee(),
-	}) {
+	for ltx := range pendingTxs(state.BaseFee()) {
 		// If we don't have enough gas remaining in the block for the minimum
 		// gas amount, we are done including transactions.
 		if remainingGas := state.GasLimit() - state.GasUsed(); remainingGas < params.TxGas {
@@ -279,9 +278,10 @@ func (b *blockBuilderG[T]) buildWithTxs(
 		// end-of-block ops appended below.
 		txBytes := tx.Size()
 		if includedBytes+txBytes > blockByteBudget {
-			txLog.Debug("Skipping transaction: block byte budget reached",
+			txLog.Debug("Transaction exceeds remaining block bytes",
 				zap.Uint64("tx_bytes", txBytes),
 				zap.Uint64("included_bytes", includedBytes),
+				zap.Uint64("byte_budget", blockByteBudget),
 			)
 			continue
 		}
@@ -298,11 +298,9 @@ func (b *blockBuilderG[T]) buildWithTxs(
 		includedBytes += txBytes
 	}
 	var includedOps []T
+	// Producing each op may be expensive, so inclusion stops at the first op
+	// that does not fit or pay the base fee, even though a later op might.
 	for tx := range builder.PotentialEndOfBlockOps(ctx, hdr, lastSettled.Hash(), b.source) {
-		// TODO(StephenButtolph): Return additional information from
-		// [hook.PointsG.PotentialEndOfBlockOps] to terminate the loop early
-		// when there is insufficient block space remaining.
-
 		op := tx.AsOp()
 		opLog := log.With(
 			zap.Stringer("op_id", op.ID),
@@ -313,14 +311,31 @@ func (b *blockBuilderG[T]) buildWithTxs(
 		// budget as the transactions included above.
 		opBytes := tx.Size()
 		if includedBytes+opBytes > blockByteBudget {
-			opLog.Debug("Skipping op: block byte budget reached",
+			opLog.Debug("Op exceeds remaining block bytes",
 				zap.Uint64("op_bytes", opBytes),
 				zap.Uint64("included_bytes", includedBytes),
+				zap.Uint64("byte_budget", blockByteBudget),
 			)
-			continue
+			break
 		}
 
-		if err := state.Apply(op); err != nil {
+		err := state.Apply(op)
+		if errors.Is(err, core.ErrGasLimitReached) {
+			opLog.Debug("Op exceeds remaining block gas",
+				zap.Uint64("op_gas", uint64(op.Gas)),
+				zap.Uint64("gas_used", state.GasUsed()),
+				zap.Uint64("gas_limit", state.GasLimit()),
+			)
+			break
+		}
+		if errors.Is(err, core.ErrFeeCapTooLow) {
+			opLog.Debug("Op fee cap is below base fee",
+				zap.Stringer("fee_cap", &op.GasFeeCap),
+				zap.Stringer("base_fee", state.BaseFee()),
+			)
+			break
+		}
+		if err != nil {
 			opLog.Debug("Could not apply op", zap.Error(err))
 			continue
 		}
