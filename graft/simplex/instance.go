@@ -77,6 +77,8 @@ type Instance struct {
 }
 
 func NewInstance(config Config) *Instance {
+	config.ParameterConfig.setDefaults()
+
 	cs := NewCachedStorage(config.Storage, config.LastNonSimplexInnerBlock.Height())
 	config.PlatformChain = &ValidatorCache{
 		PlatformChain: config.PlatformChain,
@@ -94,10 +96,6 @@ func NewInstance(config Config) *Instance {
 		&NoopAuxiliaryInfoApp{}, // TODO: set this in the config
 		nil,
 	)
-
-	if config.ParameterConfig.WALGCInterval == 0 {
-		config.ParameterConfig.WALGCInterval = DefaultWALGCInterval
-	}
 
 	return &Instance{
 		Config:             config,
