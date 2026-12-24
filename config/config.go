@@ -304,6 +304,11 @@ func getHTTPConfig(v *viper.Viper) (node.HTTPConfig, error) {
 		}
 	}
 
+	httpPort, err := getPort(v, HTTPPortKey)
+	if err != nil {
+		return node.HTTPConfig{}, err
+	}
+
 	return node.HTTPConfig{
 		HTTPConfig: server.HTTPConfig{
 			ReadTimeout:       v.GetDuration(HTTPReadTimeoutKey),
@@ -322,7 +327,7 @@ func getHTTPConfig(v *viper.Viper) (node.HTTPConfig, error) {
 			HealthAPIEnabled:  v.GetBool(HealthAPIEnabledKey),
 		},
 		HTTPHost:           v.GetString(HTTPHostKey),
-		HTTPPort:           uint16(v.GetUint(HTTPPortKey)),
+		HTTPPort:           httpPort,
 		HTTPSEnabled:       v.GetBool(HTTPSEnabledKey),
 		HTTPSKey:           httpsKey,
 		HTTPSCert:          httpsCert,
@@ -331,6 +336,14 @@ func getHTTPConfig(v *viper.Viper) (node.HTTPConfig, error) {
 		ShutdownTimeout:    v.GetDuration(HTTPShutdownTimeoutKey),
 		ShutdownWait:       v.GetDuration(HTTPShutdownWaitKey),
 	}, nil
+}
+
+func getPort(v *viper.Viper, key string) (uint16, error) {
+	port := v.GetUint(key)
+	if port > math.MaxUint16 {
+		return 0, fmt.Errorf("%q must be in [0, %d]", key, math.MaxUint16)
+	}
+	return uint16(port), nil
 }
 
 func getRouterHealthConfig(v *viper.Viper, halflife time.Duration) (router.HealthConfig, error) {
@@ -677,12 +690,17 @@ func getBootstrapConfig(v *viper.Viper, networkID uint32) (node.BootstrapConfig,
 }
 
 func getIPConfig(v *viper.Viper) (node.IPConfig, error) {
+	listenPort, err := getPort(v, StakingPortKey)
+	if err != nil {
+		return node.IPConfig{}, err
+	}
+
 	ipConfig := node.IPConfig{
 		PublicIP:                  v.GetString(PublicIPKey),
 		PublicIPResolutionService: v.GetString(PublicIPResolutionServiceKey),
 		PublicIPResolutionFreq:    v.GetDuration(PublicIPResolutionFreqKey),
 		ListenHost:                v.GetString(StakingHostKey),
-		ListenPort:                uint16(v.GetUint(StakingPortKey)),
+		ListenPort:                listenPort,
 	}
 	if ipConfig.PublicIPResolutionFreq <= 0 {
 		return node.IPConfig{}, fmt.Errorf("%q must be > 0", PublicIPResolutionFreqKey)

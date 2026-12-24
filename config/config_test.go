@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -1392,4 +1393,63 @@ func TestGetUpgradeConfigRejectsOutOfOrderUpgrades(t *testing.T) {
 	v.Set(UpgradeFileContentKey, base64.StdEncoding.EncodeToString(upgradeJSON))
 	_, err = getUpgradeConfig(v, constants.UnitTestID)
 	require.ErrorIs(t, err, upgrade.ErrInvalidUpgradeTimes, "getUpgradeConfig()")
+}
+
+func TestPortRangeValidation(t *testing.T) {
+	tests := []struct {
+		name            string
+		args            []string
+		wantHTTPPort    uint16
+		wantStakingPort uint16
+		wantHTTPErr     bool
+		wantStakingErr  bool
+	}{
+		{
+			name:            "zero ports allowed",
+			args:            []string{"--http-port", "0", "--staking-port", "0"},
+			wantHTTPPort:    0,
+			wantStakingPort: 0,
+		},
+		{
+			name:            "max ports allowed",
+			args:            []string{"--http-port", "65535", "--staking-port", "65535"},
+			wantHTTPPort:    math.MaxUint16,
+			wantStakingPort: math.MaxUint16,
+		},
+		{
+			name:            "http port out of range",
+			args:            []string{"--http-port", "65536", "--staking-port", "9651"},
+			wantHTTPErr:     true,
+			wantStakingPort: 9651,
+		},
+		{
+			name:           "staking port out of range",
+			args:           []string{"--http-port", "9650", "--staking-port", "65537"},
+			wantHTTPPort:   9650,
+			wantStakingErr: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			v, err := BuildViper(BuildFlagSet(), test.args)
+			require.NoError(t, err)
+
+			httpCfg, httpErr := getHTTPConfig(v)
+			if test.wantHTTPErr {
+				require.Error(t, httpErr)
+			} else {
+				require.NoError(t, httpErr)
+				require.Equal(t, test.wantHTTPPort, httpCfg.HTTPPort)
+			}
+
+			ipCfg, stakingErr := getIPConfig(v)
+			if test.wantStakingErr {
+				require.Error(t, stakingErr)
+			} else {
+				require.NoError(t, stakingErr)
+				require.Equal(t, test.wantStakingPort, ipCfg.ListenPort)
+			}
+		})
+	}
 }
