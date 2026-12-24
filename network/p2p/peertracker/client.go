@@ -125,7 +125,7 @@ func (c *Client) request(
 	}
 
 	if err := c.client.AppRequest(ctx, set.Of(nodeID), appRequestBytes, score); err != nil {
-		// The request never left the node, so balance the registration above.
+		// score will never be called, so balance the registration above.
 		c.scorer.RegisterFailure(nodeID)
 		return err
 	}
