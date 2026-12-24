@@ -11,10 +11,13 @@ import (
 
 	"github.com/arr4n/shed/testerr"
 	"github.com/ava-labs/libevm/common/hexutil"
+	"github.com/ava-labs/libevm/core/rawdb"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/snow/snowtest"
 	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -22,6 +25,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/vms/evm/firewood"
 	"github.com/ava-labs/avalanchego/vms/evm/sae/rpc"
+	"github.com/ava-labs/avalanchego/vms/evm/saedb"
 	"github.com/ava-labs/avalanchego/vms/platformvm/warp"
 	"github.com/ava-labs/avalanchego/vms/platformvm/warp/payload"
 )
@@ -45,9 +49,9 @@ func TestParse(t *testing.T) {
 		mod(&c)
 		return c
 	}
-	parse := func(log logging.Logger, b []byte) (testConfig, error) {
+	parse := func(ctx *snow.Context, b []byte) (testConfig, error) {
 		c := testConfig{Config: Default()}
-		if _, err := Parse(log, b, &c); err != nil {
+		if _, err := Parse(ctx, b, &c); err != nil {
 			return testConfig{}, err
 		}
 		return c, nil
@@ -57,6 +61,7 @@ func TestParse(t *testing.T) {
 	tests := []struct {
 		name         string
 		json         string
+		networkID    uint32 // defaults to [constants.UnitTestID]
 		want         testConfig
 		wantWarnings []*loggingtest.Record
 		wantErr      testerr.Want
@@ -99,6 +104,27 @@ func TestParse(t *testing.T) {
 			name: "state/commit_interval",
 			json: `{"commit-interval":256}`,
 			want: with(func(c *testConfig) { c.CommitInterval = 256 }),
+		},
+		{
+			name:      "state/commit_interval_production_network",
+			json:      `{"commit-interval":256}`,
+			networkID: constants.MainnetID,
+			wantErr:   testerr.Is(errProductionCommitInterval),
+		},
+		{
+			name:      "state/default_commit_interval_production_network",
+			json:      fmt.Sprintf(`{"commit-interval":%d}`, saedb.DefaultCommitInterval),
+			networkID: constants.MainnetID,
+			want:      with(func(*testConfig) {}),
+		},
+		{
+			name:      "state/firewood_commit_interval_production_network",
+			json:      `{"state-scheme":"firewood","commit-interval":256}`,
+			networkID: constants.MainnetID,
+			want: with(func(c *testConfig) {
+				c.StateScheme = firewood.Scheme
+				c.CommitInterval = 256
+			}),
 		},
 		{
 			name: "state/trie_clean_cache",
@@ -296,7 +322,10 @@ func TestParse(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Logf("parsing config:\n%s", test.json)
 			log := loggingtest.NewRecorder(logging.Warn)
-			got, err := parse(log, []byte(test.json))
+			ctx := snowtest.Context(t, ids.GenerateTestID())
+			ctx.Log = log
+			ctx.NetworkID = test.networkID
+			got, err := parse(ctx, []byte(test.json))
 			if diff := testerr.Diff(err, test.wantErr); diff != "" {
 				t.Errorf("Parse(...) error (-want +got)\n%s", diff)
 			}
@@ -351,6 +380,56 @@ func TestConfig_WarpMessages(t *testing.T) {
 			got, err := c.WarpMessages()
 			require.ErrorIsf(t, err, test.wantErr, "%T.WarpMessages()", c)
 			require.Equalf(t, test.want, got, "%T.WarpMessages()", c)
+		})
+	}
+}
+
+func TestConfig_StateSyncConfig(t *testing.T) {
+	tests := []struct {
+		name           string
+		networkID      uint32
+		scheme         string
+		commitInterval uint64
+		want           uint64 // summary interval
+	}{
+		{
+			name:           "custom_network",
+			networkID:      constants.UnitTestID,
+			scheme:         rawdb.HashScheme,
+			commitInterval: 256,
+			want:           256,
+		},
+		{
+			name:           "mainnet",
+			networkID:      constants.MainnetID,
+			scheme:         rawdb.HashScheme,
+			commitInterval: 256,
+			want:           saedb.DefaultCommitInterval,
+		},
+		{
+			name:           "fuji",
+			networkID:      constants.FujiID,
+			scheme:         rawdb.HashScheme,
+			commitInterval: 256,
+			want:           saedb.DefaultCommitInterval,
+		},
+		{
+			name:           "mainnet_firewood",
+			networkID:      constants.MainnetID,
+			scheme:         firewood.Scheme,
+			commitInterval: 1,
+			want:           saedb.DefaultCommitInterval,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := Default()
+			c.StateScheme = tt.scheme
+			c.CommitInterval = tt.commitInterval
+
+			got := c.StateSyncConfig(tt.networkID)
+			require.Equal(t, tt.want, got.SummaryInterval, "%T.StateSyncConfig(%d).SummaryInterval", c, tt.networkID)
+			require.Equal(t, tt.commitInterval, got.DBConfig.CommitInterval, "%T.StateSyncConfig(%d).DBConfig.CommitInterval", c, tt.networkID)
 		})
 	}
 }

@@ -19,13 +19,16 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/set"
+	"github.com/ava-labs/avalanchego/vms/evm/firewood"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/dynamic"
 	"github.com/ava-labs/avalanchego/vms/evm/network"
 	"github.com/ava-labs/avalanchego/vms/evm/sae"
 	"github.com/ava-labs/avalanchego/vms/evm/sae/rpc"
 	"github.com/ava-labs/avalanchego/vms/evm/saedb"
+	"github.com/ava-labs/avalanchego/vms/evm/statesync"
 	"github.com/ava-labs/avalanchego/vms/platformvm/warp"
 )
 
@@ -98,7 +101,6 @@ type Config struct {
 
 	// State sync
 
-	// TODO(JonathanOppenheimer): wire into L1s.
 	StateSyncEnabled bool `json:"state-sync-enabled"`
 
 	// Warp
@@ -137,14 +139,14 @@ func Default() Config {
 
 // A config is a VM's config, which embeds [Config].
 type config interface {
-	verify() error
+	verify(networkID uint32) error
 }
 
 // Parse parses b as a JSON-encoded T into c, which SHOULD hold T's defaults,
 // verifies the embedded [Config], and returns the top-level keys of b. This
 // should be preferred over [json.Unmarshal] because it warns about, and
 // ignores, keys that don't unmarshal into a field of T.
-func Parse[T config](log logging.Logger, b []byte, c *T) (map[string]json.RawMessage, error) {
+func Parse[T config](ctx *snow.Context, b []byte, c *T) (map[string]json.RawMessage, error) {
 	if len(b) == 0 {
 		return nil, nil
 	}
@@ -166,11 +168,11 @@ func Parse[T config](log logging.Logger, b []byte, c *T) (map[string]json.RawMes
 	}
 	if len(unrecognized) > 0 {
 		slices.Sort(unrecognized)
-		log.Warn("ignoring unrecognized config options",
+		ctx.Log.Warn("ignoring unrecognized config options",
 			zap.Strings("options", unrecognized),
 		)
 	}
-	if err := (*c).verify(); err != nil {
+	if err := (*c).verify(ctx.NetworkID); err != nil {
 		return nil, err
 	}
 	return keys, nil
@@ -195,13 +197,42 @@ func jsonKeys[T any]() set.Set[string] {
 	return keys
 }
 
+var errProductionCommitInterval = fmt.Errorf("production networks must use the commit interval %d", saedb.DefaultCommitInterval)
+
 // verify returns an error if c is invalid.
-func (c Config) verify() error {
+func (c Config) verify(networkID uint32) error {
 	saeCfg := c.SAEConfig(nil)
 	if err := saeCfg.RPCConfig.Verify(); err != nil {
 		return err
 	}
-	return saeCfg.DBConfig.Verify()
+	if err := saeCfg.DBConfig.Verify(); err != nil {
+		return err
+	}
+
+	if constants.ProductionNetworkIDs.Contains(networkID) &&
+		c.StateScheme != firewood.Scheme &&
+		c.CommitInterval != saedb.DefaultCommitInterval {
+		return fmt.Errorf("%w: commit interval %d", errProductionCommitInterval, c.CommitInterval)
+	}
+	return nil
+}
+
+// StateSyncConfig returns the [statesync.Config] for the network with the
+// given ID.
+func (c Config) StateSyncConfig(networkID uint32) statesync.Config {
+	dbCfg := c.SAEConfig(nil).DBConfig
+	summaryInterval := dbCfg.CommitInterval
+	// All nodes in production networks MUST agree which state summaries to
+	// serve to ensure the state sync engine can hit the required quorum to
+	// accept the summaries.
+	if constants.ProductionNetworkIDs.Contains(networkID) {
+		summaryInterval = saedb.DefaultCommitInterval
+	}
+	return statesync.Config{
+		DBConfig:        dbCfg,
+		SummaryInterval: summaryInterval,
+		Enabled:         c.StateSyncEnabled,
+	}
 }
 
 // DesiredDelayExponent returns this node's ACP-226 minimum block delay vote, or

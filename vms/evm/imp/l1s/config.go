@@ -40,7 +40,7 @@ func defaultConfig() config {
 // that need the operator's attention are logged as warnings.
 func parseConfig(snowCtx *snow.Context, b []byte) (config, error) {
 	c := defaultConfig()
-	keys, err := vmconfig.Parse(snowCtx.Log, b, &c)
+	keys, err := vmconfig.Parse(snowCtx, b, &c)
 	if err != nil {
 		return config{}, err
 	}
