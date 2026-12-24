@@ -7,7 +7,7 @@ require (
 	github.com/VictoriaMetrics/fastcache v1.12.1
 	github.com/ava-labs/avalanchego v1.15.5
 	github.com/ava-labs/firewood-go/ffi v0.9.1
-	github.com/ava-labs/libevm v1.13.15-0.20261111112450-a335c2ecf4df
+	github.com/ava-labs/libevm v1.13.15-0.20261221144114-1c4b728045a4
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc
 	github.com/deckarep/golang-set/v2 v2.1.0
 	github.com/gorilla/websocket v1.5.3
