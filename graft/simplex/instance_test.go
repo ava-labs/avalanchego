@@ -258,7 +258,7 @@ func TestHonestLeaderBuildsOnFutureDatedParent(t *testing.T) {
 	// ahead of the honest validators' clocks, which is within the default time skew limit.
 	futureTime := time.Now().Add(5 * time.Second)
 	futureDated := metadata.StateMachineBlock{
-		InnerBlock: &testInnerBlock{Height_: network.seq, TS: futureTime, Payload: []byte("future-dated")},
+		InnerBlock: &testInnerBlock{Height_: network.seq, TS: futureTime, Parent_: parent.InnerBlock.Digest(), Payload: []byte("future-dated")},
 		Metadata: metadata.StateMachineMetadata{
 			Timestamp: uint64(futureTime.UnixMilli()),
 			SimplexProtocolMetadata: common.ProtocolMetadata{
@@ -271,6 +271,7 @@ func TestHonestLeaderBuildsOnFutureDatedParent(t *testing.T) {
 			SimplexEpochInfo: metadata.SimplexEpochInfo{
 				PChainReferenceHeight: parent.Metadata.SimplexEpochInfo.PChainReferenceHeight,
 				PrevVMBlockSeq:        parent.Metadata.SimplexProtocolMetadata.Seq,
+				PrevVMBlockDigest:     parent.InnerBlock.Digest(),
 			},
 			PChainHeight: parent.Metadata.PChainHeight,
 		},
