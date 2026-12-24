@@ -14,6 +14,8 @@
 
 ### Fixes
 
+- Slow websocket readers will be dropped from their subscriptions.
+
 ## [v1.15.4](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.4)
 
 ### APIs
