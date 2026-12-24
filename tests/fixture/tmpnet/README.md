@@ -19,6 +19,7 @@ orchestrate the same temporary networks without the use of an rpc daemon.
   - [Enabling errors with stack traces](#enabling-errors-with-stack-traces)
     - [Ensuring stack trace support](#ensuring-stack-trace-support)
   - [Kind cluster ingress](#kind-cluster-ingress)
+  - [Chaos Mesh](#chaos-mesh)
 - [Networking configuration](#networking-configuration)
 - [Configuration on disk](#configuration-on-disk)
   - [Common networking configuration](#common-networking-configuration)
@@ -212,6 +213,31 @@ Traefik, its Middleware CRD, and the `traefik` IngressClass. The tmpnet service
 account must be able to create and patch Middleware objects and list
 EndpointSlices. `yaml/tmpnet-rbac.yaml` grants these permissions in the tmpnet
 namespace.
+
+### Chaos Mesh
+[Top](#table-of-contents)
+
+Use the [robustness tests](../../robustness/README.md) to check that Chaos Mesh
+can inject a network fault in the local kind cluster.
+
+A ready Chaos Mesh deployment does not guarantee that it can inject a network
+fault. Chaos Mesh 2.7.2 selects legacy iptables in its daemon image. Some host
+kernels do not support that backend, so the daemon can run while network
+experiments fail. `tmpnetctl start-kind-cluster --install-chaos-mesh` wraps the
+daemon command to select nftables when its probe succeeds, or legacy iptables
+otherwise. The wrapper runs on every daemon start. The setup command also updates
+an existing installation, which restarts the daemon and can affect active
+experiments.
+
+The wrapper checks whether a backend works; it does not detect which backend the
+host uses. It changes IPv4 iptables only. Keep the network partition check when
+changing this setup: pod readiness or a successful Helm install alone cannot
+show that fault injection works.
+
+Chaos Mesh [added backend detection upstream](https://github.com/chaos-mesh/chaos-mesh/pull/4959).
+When upgrading the chart, check whether the selected release includes that
+change and whether the wrapper can be removed. Test both fault injection and
+recovery after any such change.
 
 ### Enabling errors with stack traces
 [Top](#table-of-contents)

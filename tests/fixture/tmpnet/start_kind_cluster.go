@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,6 +61,18 @@ const (
 	chaosMeshControllerName = "chaos-controller-manager"
 	chaosMeshDashboardName  = "chaos-dashboard"
 	chaosMeshDashboardHost  = "chaos-mesh.localhost"
+
+	// Chaos Mesh 2.7.2 defaults to legacy iptables, which may not be supported
+	// by the host kernel. Prefer nftables when available; retain legacy support.
+	chaosDaemonIPTablesScript = `if iptables-nft -t filter -L -n >/dev/null 2>&1; then
+  update-alternatives --set iptables /usr/sbin/iptables-nft
+elif iptables-legacy -t filter -L -n >/dev/null 2>&1; then
+  update-alternatives --set iptables /usr/sbin/iptables-legacy
+else
+  echo "neither nft nor legacy iptables is available" >&2
+  exit 1
+fi
+exec "$@"`
 )
 
 //go:embed yaml/tmpnet-rbac.yaml
@@ -468,7 +481,7 @@ func deployChaosMesh(ctx context.Context, log logging.Logger, configPath string,
 	}
 	if isRunning {
 		log.Info("chaos mesh already running")
-		return nil
+		return ensureChaosDaemonIPTables(ctx, log, configPath, configContext)
 	}
 
 	log.Info("deploying chaos mesh using Helm")
@@ -510,6 +523,10 @@ func deployChaosMesh(ctx context.Context, log logging.Logger, configPath string,
 		return stacktrace.Errorf("chaos mesh deployment failed: %w", err)
 	}
 
+	if err := ensureChaosDaemonIPTables(ctx, log, configPath, configContext); err != nil {
+		return err
+	}
+
 	// Log access information
 	log.Info("Chaos Mesh installed successfully",
 		zap.String("dashboardURL", fmt.Sprintf("http://%s:%d", chaosMeshDashboardHost, ingressNodePort)),
@@ -517,6 +534,62 @@ func deployChaosMesh(ctx context.Context, log logging.Logger, configPath string,
 	log.Warn("Chaos Mesh dashboard security is disabled - use only for local development")
 
 	return nil
+}
+
+// configureChaosDaemonIPTables wraps the chart's daemon command without
+// changing its arguments. It returns false if the wrapper is already present.
+func configureChaosDaemonIPTables(container *corev1.Container) bool {
+	command := []string{"/bin/sh", "-c", chaosDaemonIPTablesScript, "chaos-daemon"}
+	if slices.Equal(container.Command, command) {
+		return false
+	}
+	container.Args = append(slices.Clone(container.Command), container.Args...)
+	container.Command = command
+	return true
+}
+
+func ensureChaosDaemonIPTables(ctx context.Context, log logging.Logger, configPath, configContext string) error {
+	client, err := GetClientset(log, configPath, configContext)
+	if err != nil {
+		return stacktrace.Wrap(err)
+	}
+	daemons := client.AppsV1().DaemonSets(chaosMeshNamespace)
+	daemon, err := daemons.Get(ctx, "chaos-daemon", metav1.GetOptions{})
+	if err != nil {
+		return stacktrace.Errorf("getting chaos daemon: %w", err)
+	}
+	found := false
+	for i := range daemon.Spec.Template.Spec.Containers {
+		container := &daemon.Spec.Template.Spec.Containers[i]
+		if container.Name != "chaos-daemon" {
+			continue
+		}
+		found = true
+		if len(container.Command) == 0 {
+			return stacktrace.New("chaos daemon has no explicit command")
+		}
+		if configureChaosDaemonIPTables(container) {
+			daemon, err = daemons.Update(ctx, daemon, metav1.UpdateOptions{})
+			if err != nil {
+				return stacktrace.Errorf("configuring chaos daemon iptables: %w", err)
+			}
+		}
+		break
+	}
+	if !found {
+		return stacktrace.New("chaos daemon container not found")
+	}
+	generation := daemon.Generation
+	return stacktrace.Wrap(wait.PollUntilContextTimeout(ctx, time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
+		current, err := daemons.Get(ctx, "chaos-daemon", metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		status := current.Status
+		return status.ObservedGeneration >= generation && status.DesiredNumberScheduled > 0 &&
+			status.UpdatedNumberScheduled == status.DesiredNumberScheduled &&
+			status.NumberReady == status.DesiredNumberScheduled, nil
+	}))
 }
 
 // isChaosMeshRunning checks if Chaos Mesh is already running.
