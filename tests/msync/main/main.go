@@ -1,0 +1,1394 @@
+// Copyright (C) 2019, Ava Labs, Inc. All rights reserved.
+// See the file LICENSE for licensing terms.
+
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"math/big"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ava-labs/libevm/accounts/abi/bind"
+	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/core/rawdb"
+	"github.com/ava-labs/libevm/core/types"
+	"github.com/ava-labs/libevm/crypto"
+	"github.com/ava-labs/libevm/ethclient"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"github.com/ava-labs/avalanchego/chains"
+	"github.com/ava-labs/avalanchego/config"
+	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/p2p"
+	"github.com/ava-labs/avalanchego/tests"
+	"github.com/ava-labs/avalanchego/tests/fixture/e2e"
+	"github.com/ava-labs/avalanchego/tests/fixture/tmpnet"
+	"github.com/ava-labs/avalanchego/tests/load/contracts"
+	"github.com/ava-labs/avalanchego/utils/crypto/secp256k1"
+	"github.com/ava-labs/avalanchego/utils/units"
+	"github.com/ava-labs/avalanchego/vms/evm/firewood"
+	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
+)
+
+const (
+	blockchainID                          = "C"
+	defaultTargetBytes             int64  = 10 * 1024 * 1024
+	defaultMinBootstrapHeight      uint64 = 300
+	defaultBatchSize                      = 5
+	defaultWritesPerTx             int64  = 250
+	defaultLoadWriteSlots          int64  = 64
+	defaultLoadModifySlots         int64  = 32
+	defaultStateSyncCommitInterval uint64 = 16
+	defaultStateHistory            uint64 = 128
+	defaultPollingDelay                   = 2 * time.Second
+	defaultStateScheme                    = rawdb.HashScheme
+
+	// defaultStatePollInterval is how often the harness re-reads chain state it
+	// is waiting to become visible.
+	defaultStatePollInterval = 100 * time.Millisecond
+
+	// Transaction gas limits are set explicitly rather than left to
+	// eth_estimateGas. The SAE C-Chain never sets rpc.Config.GasCap (see
+	// vms/evm/imp/cchain.config), so libevm falls back to MaxUint64/2 as the
+	// estimator's ceiling and can return a limit the mempool rejects outright
+	// with "exceeds block gas limit".
+	//
+	// SAE charges at least ceil(gasLimit/params.Lambda) for every transaction,
+	// so each limit is sized to the work its call performs rather than set to a
+	// uniform maximum.
+	deployGasLimit          uint64 = 3_000_000
+	contractCallGasOverhead uint64 = 200_000
+	trieWriteGasPerValue    uint64 = 25_000
+	loadWriteGasPerSlot     uint64 = 25_000
+	loadModifyGasPerSlot    uint64 = 10_000
+	transferGasLimit        uint64 = 21_000
+
+	// defaultSyncSampleInterval is how often the harness polls the bootstrap
+	// node while waiting for it to become healthy. Only the
+	// --restart-during-sync trigger depends on catching a sync in progress
+	// within one interval.
+	defaultSyncSampleInterval = 5 * time.Millisecond
+)
+
+var (
+	defaultGasFeeCap   = big.NewInt(300_000_000_000)
+	defaultGasTipCap   = big.NewInt(1_000_000_000)
+	defaultTransferWei = big.NewInt(1)
+
+	flagVars *e2e.FlagVars
+
+	targetBytes             int64
+	minBootstrapHeight      uint64
+	batchSize               int
+	writesPerTx             int64
+	loadWriteSlots          int64
+	loadModifySlots         int64
+	stateSyncCommitInterval uint64
+	stateScheme             string
+	restartDuringSync       bool
+
+	// Derived from --state-scheme in main before the network is configured.
+	schemeConfig stateSchemeConfig
+)
+
+// Metrics every node already reports, through which this harness observes a
+// state sync. The C-Chain's p2p network counts the messages it handles per
+// sync protocol, and the snowman engine counts the blocks it accepts.
+const (
+	p2pMsgCountMetric = "avalanche_evm_p2p_network_msg_count"
+	// A node counts requestOp for each request it serves and responseOp for
+	// each of its own requests that a peer answered.
+	requestOp  = "app_request"
+	responseOp = "app_response"
+
+	engineMsgCountMetric = "avalanche_handler_messages"
+	// The first message of snowman bootstrapping, which follows state sync.
+	acceptedFrontierOp = "accepted_frontier"
+
+	lastAcceptedHeightMetric = "avalanche_snowman_last_accepted_height"
+	bootstrapAcceptedMetric  = "avalanche_snowman_bs_accepted"
+	consensusAcceptedMetric  = "avalanche_snowman_blks_accepted_count"
+)
+
+// chainMetricLabels selects the C-Chain's series from a node's metrics.
+var chainMetricLabels = prometheus.Labels{"chain": blockchainID}
+
+// msgCountLabels selects the [p2pMsgCountMetric] series counting op messages
+// of the sync protocol served at handlerID.
+func msgCountLabels(handlerID uint64, op string) prometheus.Labels {
+	return prometheus.Labels{
+		"chain":     blockchainID,
+		"handlerID": strconv.FormatUint(handlerID, 10),
+		"op":        op,
+	}
+}
+
+// syncObservation is what the harness measured directly while waiting for the
+// bootstrap node: when it started the node and when the node first reported
+// healthy.
+type syncObservation struct {
+	nodeStartedAt time.Time
+	healthyAt     time.Time
+}
+
+// bootstrapDuration reports how long the bootstrap node took to become healthy,
+// which covers node startup and post-sync bootstrapping as well as the sync.
+func (o syncObservation) bootstrapDuration() time.Duration {
+	return o.healthyAt.Sub(o.nodeStartedAt)
+}
+
+// isStateSyncing reports whether node is mid state sync: peers have answered
+// its state requests and its engine has not yet moved on to bootstrapping.
+func isStateSyncing(ctx context.Context, node *tmpnet.Node) (bool, error) {
+	nodeMetrics, err := tests.GetNodeMetrics(ctx, node.URI)
+	if err != nil {
+		return false, err
+	}
+	stateResponses, _ := tests.GetMetricValue(nodeMetrics, p2pMsgCountMetric, msgCountLabels(schemeConfig.stateHandlerID, responseOp))
+	frontiers, _ := tests.GetMetricValue(nodeMetrics, engineMsgCountMetric, prometheus.Labels{"chain": blockchainID, "op": acceptedFrontierOp})
+	return stateResponses > 0 && frontiers == 0, nil
+}
+
+// readSyncedHeight returns the height node's engine started from: the height of
+// the summary it state synced to, or 0 if it bootstrapped from genesis. The
+// engine reports its last accepted height once it finishes bootstrapping;
+// every block above the starting height was accepted either by bootstrapping
+// or by consensus.
+func readSyncedHeight(ctx context.Context, node *tmpnet.Node) (uint64, error) {
+	nodeMetrics, err := tests.GetNodeMetrics(ctx, node.URI)
+	if err != nil {
+		return 0, err
+	}
+	lastAccepted, ok := tests.GetMetricValue(nodeMetrics, lastAcceptedHeightMetric, chainMetricLabels)
+	if !ok {
+		return 0, fmt.Errorf("node %s does not report %q", node.NodeID, lastAcceptedHeightMetric)
+	}
+	bootstrapAccepted, _ := tests.GetMetricValue(nodeMetrics, bootstrapAcceptedMetric, chainMetricLabels)
+	consensusAccepted, _ := tests.GetMetricValue(nodeMetrics, consensusAcceptedMetric, chainMetricLabels)
+	accepted := bootstrapAccepted + consensusAccepted
+	if accepted > lastAccepted {
+		// The metrics are not updated atomically.
+		return 0, fmt.Errorf("node %s reports %v accepted blocks but height %v", node.NodeID, accepted, lastAccepted)
+	}
+	return uint64(lastAccepted - accepted), nil
+}
+
+// stateSchemeConfig captures everything that differs between the state schemes
+// this harness supports: the chain configuration the nodes must run with, and
+// the sync protocol proving the scheme's sync path was exercised.
+type stateSchemeConfig struct {
+	// chainConfig is the scheme-specific C-Chain configuration applied to both
+	// the serving nodes and the bootstrap node.
+	chainConfig tmpnet.ConfigMap
+	// stateHandlerID is the p2p handler of the scheme's state sync protocol.
+	// Messages counted under it prove the scheme's sync path was exercised.
+	stateHandlerID uint64
+}
+
+// newStateSchemeConfig returns the configuration for the requested state
+// scheme. The C-Chain syncs hash as HashDB leaves over vms/evm/statesync and
+// firewood as range proofs over database/merkle/sync.
+func newStateSchemeConfig(scheme string) (stateSchemeConfig, error) {
+	switch scheme {
+	case firewood.Scheme:
+		return stateSchemeConfig{
+			chainConfig: tmpnet.ConfigMap{
+				"state-scheme": firewood.Scheme,
+				// Range proofs are served from the revisions Firewood keeps in
+				// memory, so a summary stays syncable for this many blocks
+				// after it is committed.
+				"state-history": defaultStateHistory,
+			},
+			stateHandlerID: p2p.FirewoodProofHandlerID,
+		}, nil
+	case rawdb.HashScheme:
+		return stateSchemeConfig{
+			chainConfig: tmpnet.ConfigMap{
+				// Leave the snapshot cache at its default so the serving nodes
+				// can answer leafs requests from their snapshots.
+				"state-scheme": rawdb.HashScheme,
+			},
+			stateHandlerID: p2p.EVMLeafRequestHandlerID,
+		}, nil
+	default:
+		return stateSchemeConfig{}, fmt.Errorf(
+			"unsupported state scheme %q: must be one of %q or %q",
+			scheme,
+			firewood.Scheme,
+			rawdb.HashScheme,
+		)
+	}
+}
+
+type deployedContracts struct {
+	trieAddress common.Address
+	trie        *contracts.TrieStressTest
+	loadAddress common.Address
+	load        *contracts.LoadSimulator
+}
+
+type workloadSnapshot struct {
+	trieArrayLength      *big.Int
+	latestWriteValue     *big.Int
+	latestModifyValue    *big.Int
+	latestEmptySlot      *big.Int
+	latestUnmodifiedSlot *big.Int
+	transferRecipient    common.Address
+	transferBalance      *big.Int
+}
+
+func init() {
+	flagVars = e2e.RegisterFlags(e2e.WithDefaultOwner("avalanchego-msync-e2e"))
+
+	flag.Int64Var(
+		&targetBytes,
+		"target-bytes",
+		defaultTargetBytes,
+		"target growth in bytes for the measured node data before validating bootstrap; set to 0 to disable the size threshold",
+	)
+	flag.Uint64Var(
+		&minBootstrapHeight,
+		"min-bootstrap-height",
+		defaultMinBootstrapHeight,
+		"minimum C-Chain height required before validating bootstrap to ensure recent block backfill is exercised",
+	)
+	flag.IntVar(
+		&batchSize,
+		"batch-size",
+		defaultBatchSize,
+		"number of mixed-workload iterations to issue per measurement batch",
+	)
+	flag.Int64Var(
+		&writesPerTx,
+		"writes-per-tx",
+		defaultWritesPerTx,
+		"number of trie writes to perform per TrieStressTest transaction",
+	)
+	flag.Int64Var(
+		&loadWriteSlots,
+		"load-write-slots",
+		defaultLoadWriteSlots,
+		"number of LoadSimulator slots to populate per write transaction",
+	)
+	flag.Int64Var(
+		&loadModifySlots,
+		"load-modify-slots",
+		defaultLoadModifySlots,
+		"number of LoadSimulator slots to modify per modify transaction",
+	)
+	flag.Uint64Var(
+		&stateSyncCommitInterval,
+		"state-sync-commit-interval",
+		defaultStateSyncCommitInterval,
+		"state sync summary interval to use for validator nodes and the bootstrap node",
+	)
+	flag.StringVar(
+		&stateScheme,
+		"state-scheme",
+		defaultStateScheme,
+		fmt.Sprintf(
+			"state scheme to configure the network and bootstrap node with; one of %q or %q",
+			firewood.Scheme,
+			rawdb.HashScheme,
+		),
+	)
+
+	flag.BoolVar(
+		&restartDuringSync,
+		"restart-during-sync",
+		false,
+		"stop and restart the bootstrap node the first time its metrics show a state sync in progress, validating recovery from an interrupted sync",
+	)
+
+	flag.Parse()
+}
+
+func main() {
+	log := tests.NewDefaultLogger("msync-e2e")
+	tc := tests.NewTestContext(log)
+	defer tc.RecoverAndExit()
+
+	require := require.New(tc)
+	require.GreaterOrEqual(targetBytes, int64(0), "target-bytes must be non-negative")
+	require.Positive(minBootstrapHeight, "min-bootstrap-height must be positive")
+	require.Positive(batchSize, "batch-size must be positive")
+	require.Positive(writesPerTx, "writes-per-tx must be positive")
+	require.Positive(loadWriteSlots, "load-write-slots must be positive")
+	require.Positive(loadModifySlots, "load-modify-slots must be positive")
+	require.Positive(stateSyncCommitInterval, "state-sync-commit-interval must be positive")
+
+	if stateScheme == firewood.Scheme {
+		// A summary is only syncable while its revision is still in memory.
+		require.Less(stateSyncCommitInterval, defaultStateHistory, "state-sync-commit-interval must be below the Firewood revisions kept in memory")
+	}
+
+	var schemeErr error
+	schemeConfig, schemeErr = newStateSchemeConfig(stateScheme)
+	require.NoError(schemeErr, "newStateSchemeConfig()")
+	log.Info("configuring merkle sync harness",
+		zap.String("stateScheme", stateScheme),
+		zap.Duration("activateLatestAfter", flagVars.ActivateLatestAfter()),
+	)
+
+	network := newMerkleSyncNetwork(flagVars.NetworkOwner())
+	require.NoError(configureNetwork(tc, network))
+	registerNetworkCleanup(tc, network)
+
+	generationNode := network.Nodes[0]
+	servingNode := network.Nodes[1]
+	require.NoError(startGenerationNode(tc, network, generationNode))
+
+	pathsToMeasure := statePaths(generationNode)
+	initialSize, err := totalSize(pathsToMeasure...)
+	require.NoError(err)
+
+	client := newWSClient(tc, []*tmpnet.Node{generationNode})
+	chainID, err := client.ChainID(tc.DefaultContext())
+	require.NoError(err)
+
+	fundingKey := network.PreFundedKeys[0]
+	transferRecipientKey := network.PreFundedKeys[1]
+	transferRecipient := crypto.PubkeyToAddress(transferRecipientKey.ToECDSA().PublicKey)
+	initialRecipientBalance, err := client.BalanceAt(tc.DefaultContext(), transferRecipient, nil)
+	require.NoError(err)
+
+	contracts := deployContracts(tc, client, chainID, fundingKey)
+	requireGasLimitsFitBlock(tc, client)
+	fundingAddr := crypto.PubkeyToAddress(fundingKey.ToECDSA().PublicKey)
+	nonceBeforeExport, err := client.PendingNonceAt(tc.DefaultContext(), fundingAddr)
+	require.NoError(err)
+	issueAtomicExportTx(tc, network, fundingKey)
+	// The export consumes an EVM nonce, but the executed state exposing that
+	// nonce can lag the tx's acceptance. Wait for it so the first workload tx
+	// doesn't reuse the export's nonce and get dropped from the pool.
+	require.Eventually(func() bool {
+		nonce, err := client.PendingNonceAt(tc.DefaultContext(), fundingAddr)
+		return err == nil && nonce > nonceBeforeExport
+	}, 30*time.Second, 100*time.Millisecond, "export tx nonce not reflected in pending state")
+	snapshot := generateWorkload(tc, client, chainID, fundingKey, transferRecipient, contracts, pathsToMeasure, initialSize, initialRecipientBalance)
+
+	require.NoError(stopNode(generationNode))
+	require.NoError(copySharedState(generationNode, servingNode))
+	require.NoError(startServingNetwork(tc, network, generationNode, servingNode))
+
+	servingClient := newWSClient(tc, []*tmpnet.Node{generationNode})
+	expectedSummaryHeight := refreshStateSummaries(tc, servingClient, chainID, fundingKey, transferRecipient)
+
+	bootstrapNode, syncObservation := checkMerkleSyncBootstrap(tc, network)
+	if bootstrapNode != nil {
+		bootstrapClient := newWSClient(tc, []*tmpnet.Node{bootstrapNode})
+		validatePostBootstrapState(tc, bootstrapClient, snapshot, contracts)
+		syncedHeight := validateMerkleSyncEvidence(tc, validatorNodes(network), bootstrapNode, expectedSummaryHeight)
+		reportBootstrapDuration(tc, syncObservation, syncedHeight)
+
+		// The bootstrap node stays up to serve this scenario: a second fresh
+		// node is pinned to state sync from it alone, proving a node that
+		// initialized via state sync can serve a full state sync.
+		chainedNode := checkChainedBootstrap(tc, network, bootstrapNode, expectedSummaryHeight)
+		chainedClient := newWSClient(tc, []*tmpnet.Node{chainedNode})
+		validatePostBootstrapState(tc, chainedClient, snapshot, contracts)
+		// See the comment on bootstrapNode below.
+		chainedNode.URI = ""
+
+		// SimpleTestContext cleanup runs in registration order rather than LIFO,
+		// so the network-level cleanup may stop this ephemeral node before the
+		// bootstrap helper's cleanup runs. Clearing the URI avoids a best-effort
+		// metrics snapshot against an already-stopped node during cleanup.
+		bootstrapNode.URI = ""
+	}
+}
+
+func newMerkleSyncNetwork(owner string) *tmpnet.Network {
+	return &tmpnet.Network{
+		UUID:                tmpnet.NewDefaultNetwork(owner).UUID,
+		Owner:               owner,
+		Nodes:               tmpnet.NewNodesOrPanic(2),
+		PrimaryChainConfigs: newMerkleSyncPrimaryChainConfigs(),
+	}
+}
+
+func configureNetwork(tc tests.TestContext, network *tmpnet.Network) error {
+	runtimeConfig, err := flagVars.NodeRuntimeConfig()
+	if err != nil {
+		return err
+	}
+	network.DefaultRuntimeConfig = *runtimeConfig
+
+	upgrades := tmpnet.UpgradeConfig(flagVars.ActivateLatestAfter())
+	tc.Log().Info("setting upgrades",
+		zap.Reflect("upgrades", upgrades),
+	)
+	upgradeFlags, err := tmpnet.UpgradeFlags(upgrades)
+	if err != nil {
+		return err
+	}
+	if network.DefaultFlags == nil {
+		network.DefaultFlags = upgradeFlags
+	} else {
+		network.DefaultFlags.SetDefaults(upgradeFlags)
+	}
+
+	if err := network.EnsureDefaultConfig(tc.DefaultContext(), tc.Log()); err != nil {
+		return err
+	}
+	return network.Create(flagVars.RootNetworkDir())
+}
+
+func registerNetworkCleanup(tc tests.TestContext, network *tmpnet.Network) {
+	require := require.New(tc)
+	shutdownDelay := flagVars.NetworkShutdownDelay()
+	tc.DeferCleanup(func() {
+		if shutdownDelay > 0 {
+			time.Sleep(shutdownDelay)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), e2e.DefaultTimeout)
+		defer cancel()
+		require.NoError(network.Stop(ctx))
+	})
+}
+
+func statePaths(node *tmpnet.Node) []string {
+	return []string{
+		filepath.Join(node.DataDir, "db"),
+		filepath.Join(node.DataDir, "chainData"),
+	}
+}
+
+func startGenerationNode(tc tests.TestContext, network *tmpnet.Network, node *tmpnet.Node) error {
+	node.Flags[config.SybilProtectionEnabledKey] = "false"
+	return startNodes(tc, network, node)
+}
+
+func startServingNetwork(tc tests.TestContext, network *tmpnet.Network, generationNode *tmpnet.Node, servingNode *tmpnet.Node) error {
+	delete(generationNode.Flags, config.SybilProtectionEnabledKey)
+	return startNodes(tc, network, generationNode, servingNode)
+}
+
+func startNodes(tc tests.TestContext, network *tmpnet.Network, nodes ...*tmpnet.Node) error {
+	for _, node := range nodes {
+		if err := network.StartNode(tc.DefaultContext(), node); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), e2e.DefaultTimeout)
+	defer cancel()
+	return tmpnet.WaitForHealthyNodes(ctx, tc.Log(), nodes)
+}
+
+func stopNode(node *tmpnet.Node) error {
+	ctx, cancel := context.WithTimeout(context.Background(), e2e.DefaultTimeout)
+	defer cancel()
+	return node.Stop(ctx)
+}
+
+func copySharedState(sourceNode *tmpnet.Node, targetNode *tmpnet.Node) error {
+	for _, relativePath := range []string{"db", "chainData"} {
+		sourcePath := filepath.Join(sourceNode.DataDir, relativePath)
+		if _, err := os.Stat(sourcePath); err != nil {
+			return fmt.Errorf("missing expected shared state path %q: %w", sourcePath, err)
+		}
+		targetPath := filepath.Join(targetNode.DataDir, relativePath)
+		if err := os.RemoveAll(targetPath); err != nil {
+			return err
+		}
+		if err := copyDir(sourcePath, targetPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyDir(sourceRoot string, targetRoot string) error {
+	return filepath.WalkDir(sourceRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+
+		relPath, err := filepath.Rel(sourceRoot, path)
+		if err != nil {
+			return err
+		}
+		targetPath := filepath.Join(targetRoot, relPath)
+		if d.IsDir() {
+			return os.MkdirAll(targetPath, 0o755)
+		}
+
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+			return err
+		}
+
+		sourceFile, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer sourceFile.Close()
+
+		targetFile, err := os.OpenFile(targetPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, info.Mode())
+		if err != nil {
+			return err
+		}
+		defer targetFile.Close()
+
+		_, err = io.Copy(targetFile, sourceFile)
+		return err
+	})
+}
+
+// refreshStateSummaries advances the restarted serving topology past a fresh
+// state sync summary boundary and returns that boundary, which the bootstrap
+// node is expected to sync at or above.
+//
+// The head is deliberately not driven onto a boundary by issuing a counted
+// number of transfers. One transfer does not reliably produce one block: the SAE
+// C-Chain packs transactions on its own gas-time schedule and resolves `latest`
+// to the last fully executed block, so the head both lags acceptance and moves
+// in steps larger than one. Instead this targets the next boundary above the
+// current head and issues transfers until the head has passed it.
+func refreshStateSummaries(
+	tc tests.TestContext,
+	client *ethclient.Client,
+	chainID *big.Int,
+	fundingKey *secp256k1.PrivateKey,
+	transferRecipient common.Address,
+) uint64 {
+	require := require.New(tc)
+
+	headBlock, err := client.BlockNumber(tc.DefaultContext())
+	require.NoError(err)
+
+	// The first commit boundary strictly above the current head, and so one that
+	// only the post-restart blocks can produce.
+	refreshedBoundary := headBlock - headBlock%stateSyncCommitInterval + stateSyncCommitInterval
+
+	updatedHeadBlock := headBlock
+	deadline := time.Now().Add(e2e.DefaultTimeout)
+	for updatedHeadBlock < refreshedBoundary {
+		if time.Now().After(deadline) {
+			require.NoError(fmt.Errorf(
+				"head block reached %d within %s, short of the refreshed summary boundary %d",
+				updatedHeadBlock,
+				e2e.DefaultTimeout,
+				refreshedBoundary,
+			))
+		}
+		issueTransfer(tc, client, chainID, fundingKey, transferRecipient, big.NewInt(0))
+		updatedHeadBlock, err = client.BlockNumber(tc.DefaultContext())
+		require.NoError(err)
+	}
+
+	require.Greater(updatedHeadBlock, headBlock, "expected post-restart blocks to advance the head block")
+
+	tc.Log().Info("forced post-restart blocks to produce a fresh state summary",
+		zap.Uint64("initialHeadBlock", headBlock),
+		zap.Uint64("updatedHeadBlock", updatedHeadBlock),
+		zap.Uint64("refreshedBoundary", refreshedBoundary),
+		zap.Uint64("stateSyncCommitInterval", stateSyncCommitInterval),
+	)
+	return refreshedBoundary
+}
+
+func newMerkleSyncPrimaryChainConfigs() map[string]tmpnet.ConfigMap {
+	primaryChainConfigs := map[string]tmpnet.ConfigMap{blockchainID: {}}
+
+	maps.Copy(primaryChainConfigs[blockchainID], tmpnet.ConfigMap{
+		"pruning-enabled": true,
+		// The C-Chain takes its summary heights from the commit interval.
+		"commit-interval": stateSyncCommitInterval,
+		// The serving nodes start from genesis and MUST NOT state sync.
+		"state-sync-enabled": false,
+	})
+	maps.Copy(primaryChainConfigs[blockchainID], schemeConfig.chainConfig)
+	return primaryChainConfigs
+}
+
+func newWSClient(tc tests.TestContext, nodes []*tmpnet.Node) *ethclient.Client {
+	require := require.New(tc)
+	wsURIs, err := tmpnet.GetNodeWebsocketURIs(nodes, blockchainID)
+	require.NoError(err)
+	if len(wsURIs) == 0 {
+		require.Len(nodes, 1)
+		uri := strings.Replace(nodes[0].GetAccessibleURI(), "http://", "ws://", 1)
+		uri = strings.Replace(uri, "https://", "wss://", 1)
+		wsURIs = []string{uri + "/ext/bc/" + blockchainID + "/ws"}
+	}
+
+	client, err := ethclient.Dial(wsURIs[0])
+	require.NoError(err)
+	return client
+}
+
+func deployContracts(
+	tc tests.TestContext,
+	client *ethclient.Client,
+	chainID *big.Int,
+	fundingKey *secp256k1.PrivateKey,
+) deployedContracts {
+	require := require.New(tc)
+	txOpts, err := newTxOpts(tc, chainID, fundingKey, deployGasLimit)
+	require.NoError(err)
+
+	trieAddress, trieTx, trieContract, err := contracts.DeployTrieStressTest(txOpts, client)
+	require.NoError(err)
+	awaitDeployed(tc, client, trieTx, trieAddress)
+
+	txOpts, err = newTxOpts(tc, chainID, fundingKey, deployGasLimit)
+	require.NoError(err)
+	loadAddress, loadTx, loadContract, err := contracts.DeployLoadSimulator(txOpts, client)
+	require.NoError(err)
+	awaitDeployed(tc, client, loadTx, loadAddress)
+
+	tc.Log().Info("deployed contracts for merkle sync workload",
+		zap.Stringer("trieStressAddress", trieAddress),
+		zap.Stringer("trieStressTxID", trieTx.Hash()),
+		zap.Stringer("loadSimulatorAddress", loadAddress),
+		zap.Stringer("loadSimulatorTxID", loadTx.Hash()),
+	)
+
+	return deployedContracts{
+		trieAddress: trieAddress,
+		trie:        trieContract,
+		loadAddress: loadAddress,
+		load:        loadContract,
+	}
+}
+
+// awaitDeployed blocks until tx is mined and the deployed contract's code is
+// readable at the chain's latest state.
+//
+// bind.WaitDeployed is not used because it reads the code as soon as it sees a
+// receipt, which SAE does not guarantee is enough: execution is asynchronous and
+// streams per transaction, while the RPC resolves "latest" to the last fully
+// executed block (see vms/evm/blocks/access.go), so a receipt can be served
+// before the state carrying it is what "latest" refers to. Polling closes that
+// window.
+func awaitDeployed(
+	tc tests.TestContext,
+	client *ethclient.Client,
+	tx *types.Transaction,
+	address common.Address,
+) {
+	require := require.New(tc)
+
+	receipt, err := bind.WaitMined(tc.DefaultContext(), client, tx)
+	require.NoError(err, "bind.WaitMined()")
+	require.Equal(types.ReceiptStatusSuccessful, receipt.Status, "deployment of %s reverted", address)
+
+	var code []byte
+	deadline := time.Now().Add(e2e.DefaultTimeout)
+	for time.Now().Before(deadline) {
+		code, err = client.CodeAt(tc.DefaultContext(), address, nil)
+		require.NoError(err, "client.CodeAt()")
+		if len(code) > 0 {
+			return
+		}
+		time.Sleep(defaultStatePollInterval)
+	}
+	require.NotEmpty(code, "code for the contract deployed at %s never became readable", address)
+}
+
+func generateWorkload(
+	tc tests.TestContext,
+	client *ethclient.Client,
+	chainID *big.Int,
+	fundingKey *secp256k1.PrivateKey,
+	transferRecipient common.Address,
+	contracts deployedContracts,
+	pathsToMeasure []string,
+	initialSize int64,
+	initialRecipientBalance *big.Int,
+) workloadSnapshot {
+	require := require.New(tc)
+
+	var (
+		totalMixedIterations int
+		totalTrieWrites      int64
+		totalLoadWrites      int64
+		latestWriteValue     = big.NewInt(0)
+		latestModifyValue    = big.NewInt(0)
+		transferTotal        = new(big.Int)
+		lastBlockNumber      uint64
+	)
+
+	tc.By("generating mixed workload until bootstrap thresholds are reached", func() {
+		for {
+			currentSize, err := totalSize(pathsToMeasure...)
+			require.NoError(err)
+			delta := currentSize - initialSize
+
+			headBlock, err := client.BlockNumber(tc.DefaultContext())
+			require.NoError(err)
+
+			heightReady := headBlock >= minBootstrapHeight
+			sizeReady := targetBytes == 0 || delta >= targetBytes
+			workloadReady := totalMixedIterations > 0
+			if heightReady && sizeReady && workloadReady {
+				tc.Log().Info("reached merkle sync workload targets",
+					zap.Uint64("targetHeight", minBootstrapHeight),
+					zap.Uint64("headBlock", headBlock),
+					zap.Int64("targetBytes", targetBytes),
+					zap.Int64("initialBytes", initialSize),
+					zap.Int64("currentBytes", currentSize),
+					zap.Int64("deltaBytes", delta),
+					zap.Int("totalMixedIterations", totalMixedIterations),
+					zap.Int64("totalTrieWrites", totalTrieWrites),
+					zap.Int64("totalLoadWrites", totalLoadWrites),
+				)
+				break
+			}
+
+			for range batchSize {
+				iteration := totalMixedIterations + 1
+				latestWriteValue = big.NewInt(int64(iteration))
+				latestModifyValue = big.NewInt(int64(1_000_000 + iteration))
+
+				lastBlockNumber = issueContractTx(tc, client, func(txOpts *bind.TransactOpts) (*types.Transaction, error) {
+					return contracts.trie.WriteValues(txOpts, big.NewInt(writesPerTx))
+				}, chainID, fundingKey, trieWriteGasLimit())
+				totalTrieWrites += writesPerTx
+
+				lastBlockNumber = issueContractTx(tc, client, func(txOpts *bind.TransactOpts) (*types.Transaction, error) {
+					return contracts.load.Write(txOpts, big.NewInt(loadWriteSlots), latestWriteValue)
+				}, chainID, fundingKey, loadWriteGasLimit())
+				totalLoadWrites += loadWriteSlots
+
+				if totalLoadWrites >= loadModifySlots {
+					lastBlockNumber = issueContractTx(tc, client, func(txOpts *bind.TransactOpts) (*types.Transaction, error) {
+						return contracts.load.Modify(txOpts, big.NewInt(loadModifySlots), latestModifyValue)
+					}, chainID, fundingKey, loadModifyGasLimit())
+				}
+
+				lastBlockNumber = issueTransfer(tc, client, chainID, fundingKey, transferRecipient, defaultTransferWei)
+				transferTotal.Add(transferTotal, defaultTransferWei)
+				totalMixedIterations++
+			}
+
+			time.Sleep(defaultPollingDelay)
+
+			currentSize, err = totalSize(pathsToMeasure...)
+			require.NoError(err)
+			headBlock, err = client.BlockNumber(tc.DefaultContext())
+			require.NoError(err)
+			tc.Log().Info("measured merkle sync workload progress",
+				zap.Uint64("targetHeight", minBootstrapHeight),
+				zap.Uint64("headBlock", headBlock),
+				zap.Int64("targetBytes", targetBytes),
+				zap.Int64("initialBytes", initialSize),
+				zap.Int64("currentBytes", currentSize),
+				zap.Int64("deltaBytes", currentSize-initialSize),
+				zap.Int("totalMixedIterations", totalMixedIterations),
+				zap.Int64("totalTrieWrites", totalTrieWrites),
+				zap.Int64("totalLoadWrites", totalLoadWrites),
+				zap.Int64("loadModifySlots", loadModifySlots),
+				zap.Uint64("lastBlockNumber", lastBlockNumber),
+			)
+		}
+	})
+
+	return workloadSnapshot{
+		trieArrayLength:      big.NewInt(totalTrieWrites),
+		latestWriteValue:     new(big.Int).Set(latestWriteValue),
+		latestModifyValue:    new(big.Int).Set(latestModifyValue),
+		latestEmptySlot:      big.NewInt(2 + totalLoadWrites),
+		latestUnmodifiedSlot: big.NewInt(2 + totalLoadWrites - 1),
+		transferRecipient:    transferRecipient,
+		transferBalance:      new(big.Int).Add(initialRecipientBalance, transferTotal),
+	}
+}
+
+func issueContractTx(
+	tc tests.TestContext,
+	client *ethclient.Client,
+	issue func(*bind.TransactOpts) (*types.Transaction, error),
+	chainID *big.Int,
+	fundingKey *secp256k1.PrivateKey,
+	gasLimit uint64,
+) uint64 {
+	require := require.New(tc)
+	txOpts, err := newTxOpts(tc, chainID, fundingKey, gasLimit)
+	require.NoError(err)
+
+	tx, err := issue(txOpts)
+	require.NoError(err)
+
+	receipt, err := bind.WaitMined(tc.DefaultContext(), client, tx)
+	require.NoError(err)
+	require.Equal(types.ReceiptStatusSuccessful, receipt.Status)
+	return receipt.BlockNumber.Uint64()
+}
+
+func issueTransfer(
+	tc tests.TestContext,
+	client *ethclient.Client,
+	chainID *big.Int,
+	fundingKey *secp256k1.PrivateKey,
+	to common.Address,
+	amount *big.Int,
+) uint64 {
+	require := require.New(tc)
+	from := crypto.PubkeyToAddress(fundingKey.ToECDSA().PublicKey)
+	nonce, err := client.PendingNonceAt(tc.DefaultContext(), from)
+	require.NoError(err)
+
+	tx := types.NewTx(&types.DynamicFeeTx{
+		ChainID:   chainID,
+		Nonce:     nonce,
+		To:        &to,
+		Gas:       transferGasLimit,
+		GasFeeCap: new(big.Int).Set(defaultGasFeeCap),
+		GasTipCap: new(big.Int).Set(defaultGasTipCap),
+		Value:     new(big.Int).Set(amount),
+	})
+	signedTx, err := types.SignTx(tx, types.LatestSignerForChainID(chainID), fundingKey.ToECDSA())
+	require.NoError(err)
+	require.NoError(client.SendTransaction(tc.DefaultContext(), signedTx))
+
+	receipt, err := bind.WaitMined(tc.DefaultContext(), client, signedTx)
+	require.NoError(err)
+	require.Equal(types.ReceiptStatusSuccessful, receipt.Status)
+	return receipt.BlockNumber.Uint64()
+}
+
+func checkMerkleSyncBootstrap(tc tests.TestContext, network *tmpnet.Network) (*tmpnet.Node, syncObservation) {
+	require := require.New(tc)
+	tc.By("checking if Firewood merkle sync bootstrap is possible with the current network state")
+
+	subnetIDs := make([]string, len(network.Subnets))
+	for i, subnet := range network.Subnets {
+		subnetIDs[i] = subnet.SubnetID.String()
+	}
+	flags := tmpnet.FlagsMap{
+		config.TrackSubnetsKey: strings.Join(subnetIDs, ","),
+	}
+
+	chainConfigContent, err := newBootstrapChainConfigContent(network, nil)
+	require.NoError(err)
+	flags[config.ChainConfigContentKey] = chainConfigContent
+
+	node := tmpnet.NewEphemeralNode(flags)
+	nodeStartedAt := time.Now()
+	require.NoError(network.StartNode(tc.DefaultContext(), node))
+
+	tc.DeferCleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), e2e.DefaultTimeout)
+		defer cancel()
+		require.NoError(node.Stop(ctx))
+	})
+
+	observation, err := awaitBootstrapNode(tc, network, node, nodeStartedAt)
+	require.NoError(err, "awaitBootstrapNode()")
+
+	for _, validator := range network.Nodes {
+		if validator.IsEphemeral {
+			continue
+		}
+		healthy, err := validator.IsHealthy(tc.DefaultContext())
+		require.NoError(err)
+		require.True(healthy, "primary validator %s is not healthy", validator.NodeID)
+	}
+
+	return node, observation
+}
+
+// checkChainedBootstrap starts a second fresh node pinned to state sync from
+// sourceNode alone — a node that itself initialized via state sync — proving
+// that a state-synced node can serve a full state sync. The pinning needs two
+// layers, because summaries and sync data travel over different planes:
+//   - the state-sync-ids/state-sync-ips node flags replace the snowman
+//     syncer's summary beacons (snow/engine/snowman/syncer/config.go), so the
+//     summary frontier and its acceptance vote come from sourceNode alone —
+//     a non-validator is fine because the node manually tracks the given IP;
+//   - the state-sync-ids C-Chain config key restricts the data plane — the
+//     C-Chain limits its sync PeerTracker to the listed peers
+//     (vms/evm/imp/cchain/config.go) — so the state, code, and block requests
+//     hit sourceNode alone.
+//
+// The validators stay up on their executed state: they no longer serve any
+// part of the sync, but the post-sync snowman bootstrapping and consensus
+// still need them. The serving-side evidence is therefore read from
+// sourceNode rather than from the validators.
+func checkChainedBootstrap(
+	tc tests.TestContext,
+	network *tmpnet.Network,
+	sourceNode *tmpnet.Node,
+	expectedSummaryHeight uint64,
+) *tmpnet.Node {
+	require := require.New(tc)
+	tc.By("checking that a fresh node state syncs from the state-synced bootstrap node alone")
+
+	require.NotZero(sourceNode.StakingAddress, "state sync source node %s has no staking address", sourceNode.NodeID)
+	subnetIDs := make([]string, len(network.Subnets))
+	for i, subnet := range network.Subnets {
+		subnetIDs[i] = subnet.SubnetID.String()
+	}
+	flags := tmpnet.FlagsMap{
+		config.TrackSubnetsKey: strings.Join(subnetIDs, ","),
+		config.StateSyncIDsKey: sourceNode.NodeID.String(),
+		config.StateSyncIPsKey: sourceNode.StakingAddress.String(),
+	}
+	chainConfigContent, err := newBootstrapChainConfigContent(network, tmpnet.ConfigMap{
+		"state-sync-ids": []ids.NodeID{sourceNode.NodeID},
+	})
+	require.NoError(err)
+	flags[config.ChainConfigContentKey] = chainConfigContent
+
+	node := tmpnet.NewEphemeralNode(flags)
+	nodeStartedAt := time.Now()
+	require.NoError(network.StartNode(tc.DefaultContext(), node))
+	tc.DeferCleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), e2e.DefaultTimeout)
+		defer cancel()
+		require.NoError(node.Stop(ctx))
+	})
+
+	observation, err := awaitBootstrapNode(tc, network, node, nodeStartedAt)
+	require.NoError(err, "awaitBootstrapNode()")
+	syncedHeight := validateMerkleSyncEvidence(tc, []*tmpnet.Node{sourceNode}, node, expectedSummaryHeight)
+	reportBootstrapDuration(tc, observation, syncedHeight)
+	return node
+}
+
+// awaitBootstrapNode blocks until the bootstrap node reports healthy, sampling
+// its metrics as it goes so that --restart-during-sync can catch the sync in
+// progress. It mirrors [tmpnet.Node.WaitForHealthy],
+// which cannot be used here because it allows no work between samples.
+func awaitBootstrapNode(tc tests.TestContext, network *tmpnet.Network, node *tmpnet.Node, nodeStartedAt time.Time) (syncObservation, error) {
+	ctx := tc.DefaultContext()
+	observation := syncObservation{nodeStartedAt: nodeStartedAt}
+
+	ticker := time.NewTicker(defaultSyncSampleInterval)
+	defer ticker.Stop()
+
+	restarted := !restartDuringSync
+	for {
+		if !restarted {
+			// A metrics read that errors is not terminal; the node may simply
+			// not be serving yet.
+			if syncing, err := isStateSyncing(ctx, node); err == nil && syncing {
+				tc.Log().Info("restarting bootstrap node mid-sync", zap.Stringer("nodeID", node.NodeID))
+				if err := node.Stop(ctx); err != nil {
+					return observation, fmt.Errorf("stopping node %s mid-sync: %w", node.NodeID, err)
+				}
+				if err := network.StartNode(ctx, node); err != nil {
+					return observation, fmt.Errorf("restarting node %s mid-sync: %w", node.NodeID, err)
+				}
+				tc.Log().Info("restarted bootstrap node mid-sync", zap.Stringer("nodeID", node.NodeID))
+				restarted = true
+				continue
+			}
+		}
+
+		reply, err := tmpnet.CheckNodeHealth(ctx, node.URI)
+		switch {
+		case errors.Is(err, tmpnet.ErrUnrecoverableNodeHealthCheck):
+			return observation, fmt.Errorf("node %s saw unrecoverable health check: %w", node.NodeID, err)
+		case err != nil:
+			tc.Log().Verbo("failed to query bootstrap node health",
+				zap.Stringer("nodeID", node.NodeID),
+				zap.Error(err),
+			)
+		case reply.Healthy:
+			if !restarted {
+				return observation, fmt.Errorf("node %s became healthy before --restart-during-sync caught its state sync", node.NodeID)
+			}
+			observation.healthyAt = time.Now()
+			return observation, nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return observation, fmt.Errorf("failed to wait for health of node %s: %w", node.NodeID, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+// newBootstrapChainConfigContent renders the chain config content for a
+// bootstrapping node. extraCChainConfig entries, if any, are applied to the
+// C-Chain config last, so they win over the shared configuration.
+func newBootstrapChainConfigContent(network *tmpnet.Network, extraCChainConfig tmpnet.ConfigMap) (string, error) {
+	chainConfigs := map[string]chains.ChainConfig{}
+	for alias, flags := range network.PrimaryChainConfigs {
+		nodeFlags := maps.Clone(flags)
+		if alias == blockchainID {
+			maps.Copy(nodeFlags, tmpnet.ConfigMap{
+				"pruning-enabled":    true,
+				"commit-interval":    stateSyncCommitInterval,
+				"state-sync-enabled": true,
+			})
+			maps.Copy(nodeFlags, schemeConfig.chainConfig)
+			maps.Copy(nodeFlags, extraCChainConfig)
+		}
+		marshaledFlags, err := json.Marshal(nodeFlags)
+		if err != nil {
+			return "", err
+		}
+		chainConfigs[alias] = chains.ChainConfig{Config: marshaledFlags}
+	}
+
+	marshaledConfigs, err := json.Marshal(chainConfigs)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(marshaledConfigs), nil
+}
+
+func validatePostBootstrapState(
+	tc tests.TestContext,
+	client *ethclient.Client,
+	snapshot workloadSnapshot,
+	contracts deployedContracts,
+) {
+	require := require.New(tc)
+	ctx := tc.DefaultContext()
+
+	trieCode, err := client.CodeAt(ctx, contracts.trieAddress, nil)
+	require.NoError(err)
+	require.NotEmpty(trieCode, "TrieStressTest code should exist after bootstrap")
+
+	loadCode, err := client.CodeAt(ctx, contracts.loadAddress, nil)
+	require.NoError(err)
+	require.NotEmpty(loadCode, "LoadSimulator code should exist after bootstrap")
+
+	trieLength, err := client.StorageAt(ctx, contracts.trieAddress, storageSlotKey(0), nil)
+	require.NoError(err)
+	require.Zero(snapshot.trieArrayLength.Cmp(new(big.Int).SetBytes(trieLength)), "unexpected TrieStressTest array length")
+
+	latestEmptySlot, err := client.StorageAt(ctx, contracts.loadAddress, storageSlotKey(1), nil)
+	require.NoError(err)
+	require.Zero(snapshot.latestEmptySlot.Cmp(new(big.Int).SetBytes(latestEmptySlot)), "unexpected latestEmptySlot value")
+
+	modifiedSlot, err := client.StorageAt(ctx, contracts.loadAddress, storageSlotKey(2), nil)
+	require.NoError(err)
+	require.Zero(snapshot.latestModifyValue.Cmp(new(big.Int).SetBytes(modifiedSlot)), "unexpected modified storage value")
+
+	latestWrittenSlot, err := client.StorageAt(ctx, contracts.loadAddress, storageSlotBig(snapshot.latestUnmodifiedSlot), nil)
+	require.NoError(err)
+	require.Zero(snapshot.latestWriteValue.Cmp(new(big.Int).SetBytes(latestWrittenSlot)), "unexpected latest written storage value")
+
+	balance, err := client.BalanceAt(ctx, snapshot.transferRecipient, nil)
+	require.NoError(err)
+	require.Zero(snapshot.transferBalance.Cmp(balance), "unexpected recipient balance after bootstrap")
+}
+
+func issueAtomicExportTx(
+	tc tests.TestContext,
+	network *tmpnet.Network,
+	senderKey *secp256k1.PrivateKey,
+) {
+	require := require.New(tc)
+	nodeURIs := network.GetNodeURIs()
+	require.NotEmpty(nodeURIs)
+
+	recipientKey := e2e.NewPrivateKey(tc)
+	keychain := secp256k1fx.NewKeychain(senderKey, recipientKey)
+	wallet := e2e.NewWallet(tc, keychain, nodeURIs[0])
+	xContext := wallet.X().Builder().Context()
+
+	exportOutputs := []*secp256k1fx.TransferOutput{{
+		Amt: units.Avax,
+		OutputOwners: secp256k1fx.OutputOwners{
+			Threshold: 1,
+			Addrs: []ids.ShortID{
+				keychain.Keys[0].Address(),
+			},
+		},
+	}}
+
+	_, err := wallet.C().IssueExportTx(
+		xContext.BlockchainID,
+		exportOutputs,
+		tc.WithDefaultContext(),
+	)
+	require.NoError(err)
+
+	tc.Log().Info("issued C-Chain export transaction to populate atomic trie",
+		zap.Stringer("destinationChainID", xContext.BlockchainID),
+		zap.Uint64("amount", units.Avax),
+	)
+}
+
+// validateMerkleSyncEvidence blocks until the bootstrap node reports the
+// expected sync evidence, and returns the height of the summary it synced to.
+func validateMerkleSyncEvidence(tc tests.TestContext, servingNodes []*tmpnet.Node, bootstrapNode *tmpnet.Node, expectedSummaryHeight uint64) uint64 {
+	require := require.New(tc)
+
+	deadline := time.Now().Add(e2e.DefaultTimeout)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		var syncedHeight uint64
+		syncedHeight, lastErr = checkMerkleSyncEvidence(tc, servingNodes, bootstrapNode, expectedSummaryHeight)
+		if lastErr == nil {
+			return syncedHeight
+		}
+		time.Sleep(defaultPollingDelay)
+	}
+	require.NoError(lastErr)
+	return 0 // unreachable: the require above ends the test
+}
+
+// checkMerkleSyncEvidence checks that bootstrapNode state synced and that
+// servingNodes served its requests. It returns the height of the summary that
+// bootstrapNode synced to.
+func checkMerkleSyncEvidence(tc tests.TestContext, servingNodes []*tmpnet.Node, bootstrapNode *tmpnet.Node, expectedSummaryHeight uint64) (uint64, error) {
+	if err := checkSyncMetrics(tc, servingNodes, bootstrapNode); err != nil {
+		return 0, err
+	}
+
+	if err := checkBootstrapReady(tc, bootstrapNode); err != nil {
+		return 0, err
+	}
+
+	syncedHeight, err := readSyncedHeight(tc.DefaultContext(), bootstrapNode)
+	if err != nil {
+		return 0, err
+	}
+	tc.Log().Info("read bootstrap node synced height", zap.Uint64("syncedHeight", syncedHeight))
+
+	// A healthy node whose engine started from the refreshed boundary rules out
+	// the paths that would otherwise leave the harness validating a plain
+	// bootstrap, which starts from genesis: sync disabled, no summary offered,
+	// the summary declined, or the sync failed.
+	//
+	// At or above, rather than equal: the serving nodes offer the highest commit
+	// boundary they have accepted, which can be past the boundary the harness
+	// forced if the chain kept building. Anything at or above that boundary
+	// still rules out a summary predating the serving restart.
+	if syncedHeight < expectedSummaryHeight {
+		return 0, fmt.Errorf(
+			"expected bootstrap node to sync a summary at or above the refreshed boundary %d, got %d",
+			expectedSummaryHeight,
+			syncedHeight,
+		)
+	}
+	if syncedHeight%stateSyncCommitInterval != 0 {
+		return 0, fmt.Errorf(
+			"expected the synced summary height %d to be a multiple of the commit interval %d",
+			syncedHeight,
+			stateSyncCommitInterval,
+		)
+	}
+	return syncedHeight, nil
+}
+
+// validatorNodes returns the network's persistent nodes: the validators that
+// serve the first bootstrap scenario.
+func validatorNodes(network *tmpnet.Network) []*tmpnet.Node {
+	var nodes []*tmpnet.Node
+	for _, node := range network.Nodes {
+		if !node.IsEphemeral {
+			nodes = append(nodes, node)
+		}
+	}
+	return nodes
+}
+
+// checkSyncMetrics checks that peers answered bootstrapNode's state requests
+// and that servingNodes, between them, served state, code, and block requests.
+func checkSyncMetrics(tc tests.TestContext, servingNodes []*tmpnet.Node, bootstrapNode *tmpnet.Node) error {
+	bootstrapMetrics, err := tests.GetNodeMetrics(tc.DefaultContext(), bootstrapNode.URI)
+	if err != nil {
+		return err
+	}
+	stateResponses, _ := tests.GetMetricValue(bootstrapMetrics, p2pMsgCountMetric, msgCountLabels(schemeConfig.stateHandlerID, responseOp))
+	if stateResponses <= 0 {
+		return errors.New("expected bootstrap node to receive responses to its state sync requests")
+	}
+
+	servingURIs := make([]string, 0, len(servingNodes))
+	for _, node := range servingNodes {
+		servingURIs = append(servingURIs, node.URI)
+	}
+	servingMetrics, err := tests.GetNodesMetrics(tc.DefaultContext(), servingURIs)
+	if err != nil {
+		return err
+	}
+	for _, protocol := range []struct {
+		name      string
+		handlerID uint64
+	}{
+		{"state", schemeConfig.stateHandlerID},
+		{"code", p2p.EVMCodeRequestHandlerID},
+		{"block", p2p.EVMBlockRequestHandlerID},
+	} {
+		if sumMetric(servingMetrics, p2pMsgCountMetric, msgCountLabels(protocol.handlerID, requestOp)) <= 0 {
+			return fmt.Errorf("expected the serving nodes to serve %s sync requests", protocol.name)
+		}
+	}
+	return nil
+}
+
+// checkBootstrapReady confirms the bootstrap node reports healthy, which
+// covers the chain's engine having reached normal operation. The VM-level
+// state and scheme details previously read from the health API are gone: the
+// SAE VM reports no health details, and the scheme's sync path is proven by
+// the scheme's state sync protocol in checkSyncMetrics.
+func checkBootstrapReady(tc tests.TestContext, bootstrapNode *tmpnet.Node) error {
+	reply, err := tmpnet.CheckNodeHealth(tc.DefaultContext(), bootstrapNode.URI)
+	if err != nil {
+		return err
+	}
+	if !reply.Healthy {
+		return fmt.Errorf("expected bootstrap node %s to be healthy", bootstrapNode.NodeID)
+	}
+	return nil
+}
+
+// reportBootstrapDuration reports how long the bootstrap node took to become
+// healthy, which covers node startup and post-sync bootstrapping as well as
+// the sync.
+func reportBootstrapDuration(tc tests.TestContext, observation syncObservation, syncedHeight uint64) {
+	tc.Log().Info("measured bootstrap duration",
+		zap.String("stateScheme", stateScheme),
+		zap.Uint64("syncedHeight", syncedHeight),
+		zap.Duration("bootstrapDuration", observation.bootstrapDuration()),
+	)
+}
+
+func sumMetric(allMetrics tests.NodesMetrics, metricName string, labels prometheus.Labels) float64 {
+	var total float64
+	for _, nodeMetrics := range allMetrics {
+		value, ok := tests.GetMetricValue(nodeMetrics, metricName, labels)
+		if ok {
+			total += value
+		}
+	}
+	return total
+}
+
+func storageSlotKey(slot uint64) common.Hash {
+	return common.BigToHash(new(big.Int).SetUint64(slot))
+}
+
+func storageSlotBig(slotValue *big.Int) common.Hash {
+	return common.BigToHash(slotValue)
+}
+
+// newTxOpts returns transact options that use the provided gas limit rather
+// than estimating one. See the gas limit constants for why estimation is
+// avoided.
+func newTxOpts(tc tests.TestContext, chainID *big.Int, fundingKey *secp256k1.PrivateKey, gasLimit uint64) (*bind.TransactOpts, error) {
+	txOpts, err := bind.NewKeyedTransactorWithChainID(fundingKey.ToECDSA(), chainID)
+	if err != nil {
+		return nil, err
+	}
+	txOpts.Context = tc.DefaultContext()
+	txOpts.GasFeeCap = new(big.Int).Set(defaultGasFeeCap)
+	txOpts.GasTipCap = new(big.Int).Set(defaultGasTipCap)
+	txOpts.GasLimit = gasLimit
+	return txOpts, nil
+}
+
+// trieWriteGasLimit returns the gas limit for a TrieStressTest.WriteValues call
+// of --writes-per-tx values.
+func trieWriteGasLimit() uint64 {
+	return contractCallGasOverhead + uint64(writesPerTx)*trieWriteGasPerValue
+}
+
+// loadWriteGasLimit returns the gas limit for a LoadSimulator.Write call of
+// --load-write-slots slots.
+func loadWriteGasLimit() uint64 {
+	return contractCallGasOverhead + uint64(loadWriteSlots)*loadWriteGasPerSlot
+}
+
+// loadModifyGasLimit returns the gas limit for a LoadSimulator.Modify call of
+// --load-modify-slots slots.
+func loadModifyGasLimit() uint64 {
+	return contractCallGasOverhead + uint64(loadModifySlots)*loadModifyGasPerSlot
+}
+
+// requireGasLimitsFitBlock fails the test if the workload's largest transaction
+// could never be included in a block.
+//
+// The C-Chain reports the worst-case block size derived from the gas rate (see
+// vms/evm/worstcase.State.GasLimit). Reading it from the chain avoids
+// encoding that bound here, and reports a misconfigured workload up front
+// rather than as a rejected transaction mid-run.
+//
+// It must run once the chain has built a block: the genesis header carries the
+// gas limit from the genesis file (100M for tmpnet) rather than the limit the
+// running chain enforces, which would make this check vacuous.
+func requireGasLimitsFitBlock(tc tests.TestContext, client *ethclient.Client) {
+	require := require.New(tc)
+
+	header, err := client.HeaderByNumber(tc.DefaultContext(), nil)
+	require.NoError(err, "client.HeaderByNumber()")
+
+	largestTxGasLimit := max(
+		deployGasLimit,
+		trieWriteGasLimit(),
+		loadWriteGasLimit(),
+		loadModifyGasLimit(),
+		transferGasLimit,
+	)
+	tc.Log().Info("sized workload transaction gas limits",
+		zap.Uint64("blockGasLimit", header.GasLimit),
+		zap.Uint64("largestTxGasLimit", largestTxGasLimit),
+		zap.Uint64("deployGasLimit", deployGasLimit),
+		zap.Uint64("trieWriteGasLimit", trieWriteGasLimit()),
+		zap.Uint64("loadWriteGasLimit", loadWriteGasLimit()),
+		zap.Uint64("loadModifyGasLimit", loadModifyGasLimit()),
+	)
+	require.LessOrEqual(
+		largestTxGasLimit,
+		header.GasLimit,
+		"workload transaction gas limit exceeds the chain's block gas limit; lower --writes-per-tx, --load-write-slots or --load-modify-slots",
+	)
+}
+
+func totalSize(paths ...string) (int64, error) {
+	var total int64
+	for _, path := range paths {
+		size, err := dirSize(path)
+		if err != nil {
+			return 0, err
+		}
+		total += size
+	}
+	return total, nil
+}
+
+func dirSize(root string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+		return nil
+	})
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	return total, err
+}
