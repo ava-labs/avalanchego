@@ -96,6 +96,10 @@ type SimplexEpochInfo struct {
 	// PrevVMBlockSeq is the block sequence of the previous block that has a VM block (inner block).
 	// This is used to know on which VM block to build the next block.
 	PrevVMBlockSeq uint64 `canoto:"uint,4"`
+	// PrevVMBlockDigest is the digest of the VM block (inner block) of the block at [PrevVMBlockSeq].
+	// It is the digest of the inner block, not of the Simplex block that wraps it.
+	// If this block has an inner block, the inner block's parent must be the VM block with this digest.
+	PrevVMBlockDigest common.Digest `canoto:"fixed bytes,8"`
 	// BlockValidationDescriptor is the metadata that describes the validator set of the next epoch.
 	// It is only set in the sealing block and zero block, and nil in all other blocks.
 	BlockValidationDescriptor *BlockValidationDescriptor `canoto:"pointer,5"`
@@ -121,6 +125,7 @@ func (sei *SimplexEpochInfo) Clone() SimplexEpochInfo {
 		BlockValidationDescriptor: sei.BlockValidationDescriptor.Clone(),
 		NextEpochApprovals:        sei.NextEpochApprovals.Clone(),
 		SealingBlockSeq:           sei.SealingBlockSeq,
+		PrevVMBlockDigest:         sei.PrevVMBlockDigest,
 	}
 }
 
@@ -154,7 +159,7 @@ func (sei *SimplexEpochInfo) Equal(other *SimplexEpochInfo) bool {
 		sei.PrevVMBlockSeq != other.PrevVMBlockSeq || sei.SealingBlockSeq != other.SealingBlockSeq {
 		return false
 	}
-	if sei.PrevSealingBlockHash != other.PrevSealingBlockHash {
+	if sei.PrevSealingBlockHash != other.PrevSealingBlockHash || sei.PrevVMBlockDigest != other.PrevVMBlockDigest {
 		return false
 	}
 	if sei.BlockValidationDescriptor != nil && !sei.BlockValidationDescriptor.Equals(other.BlockValidationDescriptor) {

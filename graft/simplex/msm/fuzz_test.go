@@ -46,6 +46,9 @@ var authoritativeFields = []authoritativeField{
 	{"SimplexEpochInfo.PrevVMBlockSeq", func(m *StateMachineMetadata, v uint64) {
 		m.SimplexEpochInfo.PrevVMBlockSeq = v
 	}},
+	{"SimplexEpochInfo.PrevVMBlockDigest", func(m *StateMachineMetadata, v uint64) {
+		m.SimplexEpochInfo.PrevVMBlockDigest = common.Digest{byte(v)}
+	}},
 	{"SimplexEpochInfo.SealingBlockSeq", func(m *StateMachineMetadata, v uint64) {
 		m.SimplexEpochInfo.SealingBlockSeq = v
 	}},
@@ -209,11 +212,12 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	addBlock := func(seq uint64, b *StateMachineBlock, fin *common.Finalization) {
 		tc.blockStore[seq] = &outerBlock{block: *b, finalization: fin}
 	}
-	nextInner := func(h uint64) *InnerBlock {
+	nextInner := func(h uint64, parent common.VMBlock) *InnerBlock {
 		return &InnerBlock{
 			TS:          startTime.Add(time.Duration(h) * time.Millisecond),
 			BlockHeight: h,
 			bytes:       []byte{byte(h)},
+			parent:      parent.Digest(),
 		}
 	}
 	build := func(seq, round, epoch uint64, prev *StateMachineBlock) *StateMachineBlock {
@@ -233,14 +237,14 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 
 	// block1: the zero block, finalized so it can later serve as the epoch's reference for
 	// the validator-set change and the sealing-block computation.
-	tc.blockBuilder.Block = nextInner(1)
+	tc.blockBuilder.Block = nextInner(1, genesis.InnerBlock)
 	block1 := build(1, 0, 1, nil)
 	addBlock(1, block1, &common.Finalization{})
 	sm.LatestPersistedHeight = 1
 
 	// block2: a normal in-epoch block.
 	currentTime = startTime.Add(2 * time.Millisecond)
-	tc.blockBuilder.Block = nextInner(2)
+	tc.blockBuilder.Block = nextInner(2, genesis.InnerBlock)
 	block2 := build(2, 1, 1, block1)
 	addBlock(2, block2, nil)
 
@@ -248,7 +252,7 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	// collect approvals for the next epoch.
 	currentPChainHeight = pChainHeight2
 	currentTime = startTime.Add(time.Second + 3*time.Millisecond)
-	tc.blockBuilder.Block = nextInner(3)
+	tc.blockBuilder.Block = nextInner(3, block2.InnerBlock)
 	block3 := build(3, 2, 1, block2)
 	addBlock(3, block3, nil)
 	require.NoError(tb, sm.OnBlockIndex(*block3))
@@ -262,20 +266,20 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	// block4 & block5: collecting-approvals blocks (1/3 then 2/3, not enough to seal).
 	sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: node1}, PChainHeight: pChainHeight2, AuxInfoDigest: auxInfoDigest, Signature: signApproval(pChainHeight2, auxInfoDigest)})
 	currentTime = startTime.Add(time.Second + 4*time.Millisecond)
-	tc.blockBuilder.Block = nextInner(4)
+	tc.blockBuilder.Block = nextInner(4, block3.InnerBlock)
 	block4 := build(4, 3, 1, block3)
 	addBlock(4, block4, nil)
 
 	sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: node2}, PChainHeight: pChainHeight2, AuxInfoDigest: auxInfoDigest, Signature: signApproval(pChainHeight2, auxInfoDigest)})
 	currentTime = startTime.Add(time.Second + 5*time.Millisecond)
-	tc.blockBuilder.Block = nextInner(5)
+	tc.blockBuilder.Block = nextInner(5, block4.InnerBlock)
 	block5 := build(5, 4, 1, block4)
 	addBlock(5, block5, nil)
 
 	// block6: the sealing block (3/3 approvals). Its successor is in stateBuildBlockEpochSealed.
 	sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: node3}, PChainHeight: pChainHeight2, AuxInfoDigest: auxInfoDigest, Signature: signApproval(pChainHeight2, auxInfoDigest)})
 	currentTime = startTime.Add(time.Second + 6*time.Millisecond)
-	tc.blockBuilder.Block = nextInner(6)
+	tc.blockBuilder.Block = nextInner(6, block5.InnerBlock)
 	block6 := build(6, 5, 1, block5)
 	require.Equal(tb, stateBuildBlockEpochSealed, block6.Metadata.NextState())
 	// Finalize the sealing block so the epoch transition can proceed.
@@ -286,13 +290,13 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	// block7: the first block of the new epoch, built in stateBuildBlockEpochSealed.
 	sealingSeq := uint64(6)
 	currentTime = startTime.Add(time.Second + 7*time.Millisecond)
-	tc.blockBuilder.Block = nextInner(7)
+	tc.blockBuilder.Block = nextInner(7, block6.InnerBlock)
 	block7 := build(7, 6, sealingSeq, block6)
 	addBlock(7, block7, nil)
 
 	// block8: a normal in-epoch block in the second epoch.
 	currentTime = startTime.Add(time.Second + 8*time.Millisecond)
-	tc.blockBuilder.Block = nextInner(8)
+	tc.blockBuilder.Block = nextInner(8, block7.InnerBlock)
 	block8 := build(8, 7, sealingSeq, block7)
 	addBlock(8, block8, nil)
 

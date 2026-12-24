@@ -59,6 +59,7 @@ func TestSimplexEpochInfoEqual(t *testing.T) {
 				PrevSealingBlockHash:      hash1,
 				NextPChainReferenceHeight: 20,
 				PrevVMBlockSeq:            5,
+				PrevVMBlockDigest:         hash2,
 				SealingBlockSeq:           15,
 			},
 			b: &SimplexEpochInfo{
@@ -66,6 +67,7 @@ func TestSimplexEpochInfoEqual(t *testing.T) {
 				PrevSealingBlockHash:      hash1,
 				NextPChainReferenceHeight: 20,
 				PrevVMBlockSeq:            5,
+				PrevVMBlockDigest:         hash2,
 				SealingBlockSeq:           15,
 			},
 			expected: true,
@@ -92,6 +94,12 @@ func TestSimplexEpochInfoEqual(t *testing.T) {
 			name:     "different PrevVMBlockSeq",
 			a:        &SimplexEpochInfo{PrevVMBlockSeq: 1},
 			b:        &SimplexEpochInfo{PrevVMBlockSeq: 2},
+			expected: false,
+		},
+		{
+			name:     "different PrevVMBlockDigest",
+			a:        &SimplexEpochInfo{PrevVMBlockDigest: hash1},
+			b:        &SimplexEpochInfo{PrevVMBlockDigest: hash2},
 			expected: false,
 		},
 		{

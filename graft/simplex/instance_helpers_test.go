@@ -26,13 +26,15 @@ import (
 type testInnerBlock struct {
 	Height_ uint64
 	TS      time.Time
+	Parent_ [32]byte
 	Payload []byte
 }
 
 func (b *testInnerBlock) Bytes() []byte {
-	out := make([]byte, 16, 16+len(b.Payload))
+	out := make([]byte, 48, 48+len(b.Payload))
 	binary.BigEndian.PutUint64(out[0:8], b.Height_)
 	binary.BigEndian.PutUint64(out[8:16], uint64(b.TS.UnixMilli()))
+	copy(out[16:48], b.Parent_[:])
 	out = append(out, b.Payload...)
 	return out
 }
@@ -42,6 +44,7 @@ func (b *testInnerBlock) Digest() [32]byte {
 	return sha256.Sum256(bytes)
 }
 
+func (b *testInnerBlock) Parent() [32]byte                     { return b.Parent_ }
 func (b *testInnerBlock) Height() uint64                       { return b.Height_ }
 func (b *testInnerBlock) Timestamp() time.Time                 { return b.TS }
 func (b *testInnerBlock) Verify(context.Context, uint64) error { return nil }
@@ -52,7 +55,8 @@ func (ibd *testInnerBlockDeserializer) ParseBlock(_ context.Context, buff []byte
 	b := &testInnerBlock{}
 	b.Height_ = binary.BigEndian.Uint64(buff[0:8])
 	b.TS = time.UnixMilli(int64(binary.BigEndian.Uint64(buff[8:16])))
-	b.Payload = append([]byte(nil), buff[16:]...)
+	copy(b.Parent_[:], buff[16:48])
+	b.Payload = append([]byte(nil), buff[48:]...)
 	return b, nil
 }
 
@@ -611,7 +615,7 @@ func (vm *blockBuilderVM) nextSeq() uint64 {
 	return max(vm.storage.NumBlocks(), vm.wals.highestQuorumSeq()+1)
 }
 
-func (vm *blockBuilderVM) BuildBlock(ctx context.Context, pChainHeight uint64) (common.VMBlock, error) {
+func (vm *blockBuilderVM) BuildBlock(ctx context.Context, pChainHeight uint64, prevVMBlockDigest common.Digest) (common.VMBlock, error) {
 	// Only build on top of the block preceding the requested one. Above it, e.g. if the requested block is notarized but
 	// not yet finalized, the block building context is cancelled if the instance needs a block without an inner block.
 	// Otherwise, give up so the round times out, rather than block the proposer.
@@ -627,7 +631,7 @@ func (vm *blockBuilderVM) BuildBlock(ctx context.Context, pChainHeight uint64) (
 
 	payload := make([]byte, 8)
 	binary.BigEndian.PutUint64(payload, seq)
-	return &testInnerBlock{Height_: seq, TS: time.Now(), Payload: payload}, nil
+	return &testInnerBlock{Height_: seq, TS: time.Now(), Parent_: prevVMBlockDigest, Payload: payload}, nil
 }
 
 func (vm *blockBuilderVM) ParseBlock(ctx context.Context, bytes []byte) (common.VMBlock, error) {
