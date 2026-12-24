@@ -53,6 +53,7 @@ var (
 	errBlockHeightTooLow = errors.New("block height too low")
 	errHashMismatch      = errors.New("hash mismatch")
 	errBlockTooLarge     = errors.New("block size exceeds maximum")
+	errConflictingBlock  = errors.New("conflicting block accepted")
 )
 
 // VerifyBlock validates the block and, if successful, populates its ancestry.
@@ -207,6 +208,26 @@ func (vm *VM) GetBlockIDAtHeight(ctx context.Context, height uint64) (ids.ID, er
 		return id, database.ErrNotFound
 	}
 	return id, nil
+}
+
+// IsAcceptedBlock returns nil iff the block exists and is the canonical block
+// at its height.
+func (vm *VM) IsAcceptedBlock(ctx context.Context, blkID ids.ID) error {
+	b, err := vm.GetBlock(ctx, blkID)
+	if err != nil {
+		return fmt.Errorf("getting block: %w", err)
+	}
+	// GetBlock can return processing (non-canonical) blocks, so we MUST verify
+	// that the block is canonical for its height.
+	height := b.Height()
+	acceptedID, err := vm.GetBlockIDAtHeight(ctx, height)
+	if err != nil {
+		return fmt.Errorf("getting block ID at height %d: %w", height, err)
+	}
+	if acceptedID != blkID {
+		return fmt.Errorf("%w: %s at height %d", errConflictingBlock, acceptedID, height)
+	}
+	return nil
 }
 
 func ethBlockSource(m *syncMap[common.Hash, *blocks.Block], db ethdb.Database) saetypes.BlockSource {
