@@ -78,7 +78,7 @@ message SimplexEpochInfo {
    uint64 next_p_chain_reference_height = 4;
    uint64 prev_vm_block_seq = 5; // The sequence of the previous VM block
    BlockValidationDescriptor block_validation_descriptor = 6; // Describes how to validate the blocks of the next epoch
-   NextEpochApprovals next_epoch_approvals = 7; // The epoch change approvals of the next epoch by at least n-f nodes.
+   NextEpochApprovals next_epoch_approvals = 7; // The epoch change approvals of the next epoch, by a quorum of its validators once the epoch is sealed.
    sealing_block_seq = 8; // The sequence number of the sealing block of the current epoch, or 0 if a sealing block does not proceed this block.
 }
 ```
@@ -96,7 +96,7 @@ message SimplexEpochInfo {
   It is encoded only in the sealing block, and its presence identifies the sealing block of the epoch.
   It is used to verify the quorum certificates of blocks that are built in the next epoch.
 
-- The `next_epoch_approvals` is a canoto message that contains the approvals of the next epoch by at least `n-f` nodes.
+- The `next_epoch_approvals` is a canoto message that contains the approvals of the next epoch by its validators. In the sealing block, the approving validators form a quorum.
   It is required in order to create the sealing block of the epoch and indicates that the nodes comprising the next epoch's validator set
   are ready to start the next epoch. It prevents cases where nodes in the current epoch creating a sealing block and moving to the next epoch
   while the nodes of the next epoch still replicating blocks and cannot yet participate in the consensus protocol.
@@ -198,21 +198,27 @@ In order to create the sealing block, the following criteria need to be met:
 
 1. There is agreement upon which P-chain height will be used to select the validator set of the next epoch.
 
-2. At least `n-f` nodes belonging to the next epoch have approved the epoch change.
+2. A quorum of the validators of the next epoch have approved the epoch change. The quorum is computed according to the weights of the validators, and not according to their number.
 
 
 The first criterion is satisfied by nodes ensuring their P-chain possess the P-chain height corresponding to `next_p_chain_reference_height`.
 A block containing a specific `next_p_chain_reference_height` indicates that at least `f+1` correct nodes have observed that P-chain height in the P-chain.
 
-The second criterion is satisfied by the `next_epoch_approvals` field containing an aggregated signature from at least `n-f` nodes
+The second criterion is satisfied by the `next_epoch_approvals` field containing a list of signatures, one per approving node, from a quorum of nodes
 belonging to the next epoch. Unlike the previous field, this field also needs to be updated by nodes in the next epoch that might not be in the current epoch.
-To that end, nodes in the next epoch create a `NextEpochApprovals` message with `node_ids` belonging only to themselves, and broadcast it to the nodes in the current epoch.
-Then, when a node in the current epoch builds a block, it sets the bits in the `node_ids` field corresponding to the union of the existing and new approving nodes, and aggregates the signatures of the nodes.
-The signature is over the `info` field of the `AuxiliaryInfo` and the `next_p_chain_reference_height` fields, to ensure that the nodes in the next epoch agree not only on the validator set,
+To that end, each node in the next epoch signs its own approval and broadcasts it to the nodes in the current epoch.
+Then, when a node in the current epoch builds a block, it copies the signatures found in the `next_epoch_approvals` field of the parent block, and appends the signatures of the new approving nodes.
+Each signature carries the node ID of its signer, so there is no need to encode the approving nodes separately. The signatures are not aggregated, in order to support signature schemes that do not have signature aggregation.
+
+When a node verifies a block, it only verifies the signatures that do not appear in the parent block.
+Signatures copied from the parent block must be identical to the ones in the parent block, and none of them can be omitted.
+A block that contains several approvals from the same node, or a new approval from a node that isn't in the next epoch, is rejected.
+
+Each signature is over the `info` field of the `AuxiliaryInfo` and the `next_p_chain_reference_height` fields, to ensure that the nodes in the next epoch agree not only on the validator set,
 but also on any kind of application specific auxiliary information that might be needed by the next epoch. One example for such auxiliary information
 can be messages in a cryptographic protocol that are to be used in the next epoch.
 
-However, it is up to the application that inspects the auxiliary information to decide when a `NextEpochApprovals` message should be sent or not.
+However, it is up to the application that inspects the auxiliary information to decide when an approval should be sent or not.
 In fact, in order to avoid denial-of-service attacks, the application verification logic should be built in such a manner that refuses to mutate the auxiliary information
 once it is considered ready for the epoch being sealed. This ensures that the `info` of the `AuxiliaryInfo` and the `next_p_chain_reference_height` are constant once both of them are encoded in a block.
 
@@ -286,8 +292,11 @@ Once enough approvals are gathered, the sealing block at sequence 40 can be buil
     next_p_chain_reference_height: 151
     block_validation_descriptor: [TGVhcm4gdG8g==, dmFsdWUgeW91cnNlbGY==, ... , XBwaW5lc3MuCg==]
     next_epoch_approvals: {
-        node_ids: 10111101
-        signature: "erpcyBqaGUg05z=="
+        signatures: [
+            {node_id: "7Xhw2mDxuDS4", type: 1, bytes: "erpcyBqaGUg05z=="},
+            {node_id: "MFrZFVCXPv5i", type: 1, bytes: "c2lnbmF0dXJlMg=="},
+            ...
+        ]
     }
 }
 ```
@@ -435,10 +444,23 @@ type AggregatedMembership {
   repeated NodePKMapping members = 1; // The public keys of the nodes in the next epoch
 }
 
+message EncodedNodeID {
+  bytes short_id = 1; // A 20 byte node ID
+  bytes long_id = 2; // A 32 byte node ID
+}
+
+message EncodedCryptoMaterial {
+  uint32 type = 1; // The signature scheme. 1 is BLS, 0 is undefined.
+  bytes bytes = 2; // The raw bytes of the signature
+}
+
+message EncodedSignature {
+  EncodedNodeID node_id = 1; // The node ID of the signer
+  EncodedCryptoMaterial signature = 2; // The type and the raw bytes of the signature
+}
+
 message NextEpochApprovals {
-  bytes node_ids = 1; // The nodeIDs of nodes belonging to the next epoch that approve the epoch change.
-                      // In practice, this is a bit-map that corresponds to the nodes in the block_validation_descriptor.
-  repeated bytes signatures = 2; // The signatures of the approving nodes over the `info` of AuxiliaryInfo` and the `next_p_chain_reference_height`.
+  repeated EncodedSignature signatures = 1; // The signatures of the approving nodes over the `info` of `AuxiliaryInfo` and the `next_p_chain_reference_height`.
 }
 
 message SimplexEpochInfo {
@@ -448,7 +470,7 @@ message SimplexEpochInfo {
    uint64 next_p_chain_reference_height = 4;
    uint64 prev_vm_block_seq = 5; // The sequence of the previous VM block
    BlockValidationDescriptor block_validation_descriptor = 6; // Describes how to validate the blocks of the next epoch
-   NextEpochApprovals next_epoch_approvals = 7; // The epoch change approvals of the next epoch by at least n-f nodes.
+   NextEpochApprovals next_epoch_approvals = 7; // The epoch change approvals of the next epoch, by a quorum of its validators once the epoch is sealed.
    uint64 sealing_block_seq = 8; // The sequence number of the sealing block of the current epoch.
 }
 ```
