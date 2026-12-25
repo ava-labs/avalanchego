@@ -262,20 +262,20 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	var auxInfoDigest common.Digest
 
 	// block4 & block5: collecting-approvals blocks (approval weight 1/4 then 2/4, not enough to seal).
-	sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: node1}, PChainHeight: pChainHeight2, AuxInfoDigest: auxInfoDigest, Signature: signApproval(pChainHeight2, auxInfoDigest)})
+	sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: node1}, PChainHeight: pChainHeight2, AuxInfoDigest: auxInfoDigest, Signature: signApproval(common.NodeID{ShortID: node1}, pChainHeight2, auxInfoDigest)})
 	currentTime = startTime.Add(time.Second + 4*time.Millisecond)
 	tc.blockBuilder.Block = nextInner(4)
 	block4 := build(4, 3, 1, block3)
 	addBlock(4, block4, nil)
 
-	sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: node2}, PChainHeight: pChainHeight2, AuxInfoDigest: auxInfoDigest, Signature: signApproval(pChainHeight2, auxInfoDigest)})
+	sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: node2}, PChainHeight: pChainHeight2, AuxInfoDigest: auxInfoDigest, Signature: signApproval(common.NodeID{ShortID: node2}, pChainHeight2, auxInfoDigest)})
 	currentTime = startTime.Add(time.Second + 5*time.Millisecond)
 	tc.blockBuilder.Block = nextInner(5)
 	block5 := build(5, 4, 1, block4)
 	addBlock(5, block5, nil)
 
 	// block6: the sealing block (approval weight 4/4). Its successor is in stateBuildBlockEpochSealed.
-	sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: node3}, PChainHeight: pChainHeight2, AuxInfoDigest: auxInfoDigest, Signature: signApproval(pChainHeight2, auxInfoDigest)})
+	sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: node3}, PChainHeight: pChainHeight2, AuxInfoDigest: auxInfoDigest, Signature: signApproval(common.NodeID{ShortID: node3}, pChainHeight2, auxInfoDigest)})
 	currentTime = startTime.Add(time.Second + 6*time.Millisecond)
 	tc.blockBuilder.Block = nextInner(6)
 	block6 := build(6, 5, 1, block5)

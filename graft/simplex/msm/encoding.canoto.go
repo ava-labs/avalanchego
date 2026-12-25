@@ -1709,11 +1709,9 @@ func (c *AggregatedMembership) AppendCanoto(w canoto.Writer) canoto.Writer {
 }
 
 const (
-	canotoNumber_NextEpochApprovals__NodeIDs   = 1
-	canotoNumber_NextEpochApprovals__Signature = 2
+	canotoNumber_NextEpochApprovals__Signatures = 1
 
-	canotoTag_NextEpochApprovals__NodeIDs   = "\x0a" // canoto.Tag(canotoNumber_NextEpochApprovals__NodeIDs, canoto.Len)
-	canotoTag_NextEpochApprovals__Signature = "\x12" // canoto.Tag(canotoNumber_NextEpochApprovals__Signature, canoto.Len)
+	canotoTag_NextEpochApprovals__Signatures = "\x0a" // canoto.Tag(canotoNumber_NextEpochApprovals__Signatures, canoto.Len)
 )
 
 type canotoData_NextEpochApprovals struct {
@@ -1722,22 +1720,24 @@ type canotoData_NextEpochApprovals struct {
 
 // DescribeCanoto returns a [canoto.Spec] describing the fields of this
 // message and their wire types.
-func (*NextEpochApprovals) DescribeCanoto(...reflect.Type) *canoto.Spec {
+//
+// types is used as a stack of ancestor messages to detect recursive specs.
+func (*NextEpochApprovals) DescribeCanoto(types ...reflect.Type) *canoto.Spec {
+	types = append(types, reflect.TypeFor[NextEpochApprovals]())
+	var zero NextEpochApprovals
 	return &canoto.Spec{
 		Name: "NextEpochApprovals",
 		Fields: []canoto.FieldType{
-			{
-				FieldNumber: canotoNumber_NextEpochApprovals__NodeIDs,
-				Name:        "NodeIDs",
-				OneOf:       "",
-				TypeBytes:   true,
-			},
-			{
-				FieldNumber: canotoNumber_NextEpochApprovals__Signature,
-				Name:        "Signature",
-				OneOf:       "",
-				TypeBytes:   true,
-			},
+			canoto.FieldTypeFromField(
+				/*type inference:*/ canoto.MakeEntryNilPointer(zero.Signatures),
+				/*FieldNumber:   */ canotoNumber_NextEpochApprovals__Signatures,
+				/*Name:          */ "Signatures",
+				/*FixedLength:   */ 0,
+				/*Repeated:      */ true,
+				/*OneOf:         */ "",
+				/*Pointer:       */ false,
+				/*types:         */ types,
+			),
 		},
 	}
 }
@@ -1777,27 +1777,53 @@ func (c *NextEpochApprovals) UnmarshalCanotoFrom(r canoto.Reader) (canoto.Unmars
 		}
 
 		switch field {
-		case canotoNumber_NextEpochApprovals__NodeIDs:
+		case canotoNumber_NextEpochApprovals__Signatures:
 			if wireType != canoto.Len {
 				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
 			}
 
-			if err := r.ReadBytes(&c.NodeIDs); err != nil {
+			// Read the first entry manually because the tag is already
+			// stripped.
+			var msgReader canoto.Reader
+			if err := r.SubReader(&msgReader); err != nil {
 				return canoto.UnmarshalResult{}, err
-			}
-			if len(c.NodeIDs) == 0 {
-				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
-			}
-		case canotoNumber_NextEpochApprovals__Signature:
-			if wireType != canoto.Len {
-				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
 			}
 
-			if err := r.ReadBytes(&c.Signature); err != nil {
+			// Count the number of additional entries after the first entry.
+			countMinus1, err := canoto.CountBytes(r.B, canotoTag_NextEpochApprovals__Signatures)
+			if err != nil {
 				return canoto.UnmarshalResult{}, err
 			}
-			if len(c.Signature) == 0 {
-				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
+
+			if err := r.MakeSlice(&c.Signatures, countMinus1+1); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			field := c.Signatures
+			additionalField := field[1:]
+			if msgReader.HasNext() {
+				msgReader.MemoryRemaining = r.MemoryRemaining
+				result, err := (&field[0]).UnmarshalCanotoFrom(msgReader)
+				if err != nil {
+					return canoto.UnmarshalResult{}, err
+				}
+				r.ApplyResult(result)
+			}
+
+			// Read the rest of the entries, stripping the tag each time.
+			for i := range additionalField {
+				r.B = r.B[len(canotoTag_NextEpochApprovals__Signatures):]
+				if err := r.SubReader(&msgReader); err != nil {
+					return canoto.UnmarshalResult{}, err
+				}
+				if !msgReader.HasNext() {
+					continue
+				}
+
+				result, err := (&additionalField[i]).UnmarshalCanotoFrom(msgReader)
+				if err != nil {
+					return canoto.UnmarshalResult{}, err
+				}
+				r.ApplyResult(result)
 			}
 		default:
 			if err := r.SkipUnknownField(field, wireType); err != nil {
@@ -1813,7 +1839,7 @@ func (c *NextEpochApprovals) UnmarshalCanotoFrom(r canoto.Reader) (canoto.Unmars
 	if result.Skipped {
 		// Unknown fields were skipped, in this message or in a nested message,
 		// so the cache must be recalculated.
-		c.CacheCanoto()
+		c.recacheCanoto()
 	}
 	return result, nil
 }
@@ -1822,11 +1848,28 @@ func (c *NextEpochApprovals) UnmarshalCanotoFrom(r canoto.Reader) (canoto.Unmars
 // the struct.
 func (c *NextEpochApprovals) CacheCanoto() {
 	var size uint64
-	if len(c.NodeIDs) != 0 {
-		size += uint64(len(canotoTag_NextEpochApprovals__NodeIDs)) + canoto.SizeBytes(c.NodeIDs)
+	{
+		field := c.Signatures
+		for i := range field {
+			(&field[i]).CacheCanoto()
+			fieldSize := (&field[i]).SizeCanoto()
+			size += uint64(len(canotoTag_NextEpochApprovals__Signatures)) + canoto.SizeUint(fieldSize) + fieldSize
+		}
 	}
-	if len(c.Signature) != 0 {
-		size += uint64(len(canotoTag_NextEpochApprovals__Signature)) + canoto.SizeBytes(c.Signature)
+	canoto.CacheUint64(&c.canotoData.size, size)
+}
+
+// recacheCanoto populates size and OneOf caches based on the current values in
+// the struct, assuming that the caches of nested messages and of packed
+// repeated varints are correct.
+func (c *NextEpochApprovals) recacheCanoto() {
+	var size uint64
+	{
+		field := c.Signatures
+		for i := range field {
+			fieldSize := (&field[i]).SizeCanoto()
+			size += uint64(len(canotoTag_NextEpochApprovals__Signatures)) + canoto.SizeUint(fieldSize) + fieldSize
+		}
 	}
 	canoto.CacheUint64(&c.canotoData.size, size)
 }
@@ -1843,12 +1886,24 @@ func (c *NextEpochApprovals) SizeCanoto() uint64 {
 // ValidCanoto validates that the struct can be correctly marshaled into the
 // Canoto format.
 func (c *NextEpochApprovals) ValidCanoto() bool {
+	c.CacheCanoto()
 	return c.CheckCanoto()
 }
 
 // CheckCanoto validates that the struct can be correctly marshaled into the
 // Canoto format. Most users should just use ValidCanoto.
+//
+// It is assumed that CacheCanoto has been called since the last modification
+// to this struct.
 func (c *NextEpochApprovals) CheckCanoto() bool {
+	{
+		field := c.Signatures
+		for i := range field {
+			if !(&field[i]).CheckCanoto() {
+				return false
+			}
+		}
+	}
 	return true
 }
 
@@ -1872,13 +1927,13 @@ func (c *NextEpochApprovals) MarshalCanoto() []byte {
 //
 // It is assumed that this struct is ValidCanoto.
 func (c *NextEpochApprovals) AppendCanoto(w canoto.Writer) canoto.Writer {
-	if len(c.NodeIDs) != 0 {
-		w.Append(canotoTag_NextEpochApprovals__NodeIDs)
-		w.AppendBytes(c.NodeIDs)
-	}
-	if len(c.Signature) != 0 {
-		w.Append(canotoTag_NextEpochApprovals__Signature)
-		w.AppendBytes(c.Signature)
+	{
+		field := c.Signatures
+		for i := range field {
+			w.Append(canotoTag_NextEpochApprovals__Signatures)
+			w.AppendUint((&field[i]).SizeCanoto())
+			w = (&field[i]).AppendCanoto(w)
+		}
 	}
 	return w
 }
@@ -2138,6 +2193,411 @@ func (c *AuxiliaryInfoBatch) AppendCanoto(w canoto.Writer) canoto.Writer {
 	if c.PrevAuxInfoSeq != 0 {
 		w.Append(canotoTag_AuxiliaryInfoBatch__PrevAuxInfoSeq)
 		w.AppendUint(c.PrevAuxInfoSeq)
+	}
+	return w
+}
+
+const (
+	canotoNumber_EncodedSignature__NodeID                = 1
+	canotoNumber_EncodedSignature__EncodedCryptoMaterial = 2
+
+	canotoTag_EncodedSignature__NodeID                = "\x0a" // canoto.Tag(canotoNumber_EncodedSignature__NodeID, canoto.Len)
+	canotoTag_EncodedSignature__EncodedCryptoMaterial = "\x12" // canoto.Tag(canotoNumber_EncodedSignature__EncodedCryptoMaterial, canoto.Len)
+)
+
+type canotoData_EncodedSignature struct {
+	size uint64
+}
+
+// DescribeCanoto returns a [canoto.Spec] describing the fields of this
+// message and their wire types.
+//
+// types is used as a stack of ancestor messages to detect recursive specs.
+func (*EncodedSignature) DescribeCanoto(types ...reflect.Type) *canoto.Spec {
+	types = append(types, reflect.TypeFor[EncodedSignature]())
+	var zero EncodedSignature
+	return &canoto.Spec{
+		Name: "EncodedSignature",
+		Fields: []canoto.FieldType{
+			canoto.FieldTypeFromField(
+				/*type inference:*/ &zero.NodeID,
+				/*FieldNumber:   */ canotoNumber_EncodedSignature__NodeID,
+				/*Name:          */ "NodeID",
+				/*FixedLength:   */ 0,
+				/*Repeated:      */ false,
+				/*OneOf:         */ "",
+				/*Pointer:       */ false,
+				/*types:         */ types,
+			),
+			canoto.FieldTypeFromField(
+				/*type inference:*/ &zero.EncodedCryptoMaterial,
+				/*FieldNumber:   */ canotoNumber_EncodedSignature__EncodedCryptoMaterial,
+				/*Name:          */ "EncodedCryptoMaterial",
+				/*FixedLength:   */ 0,
+				/*Repeated:      */ false,
+				/*OneOf:         */ "",
+				/*Pointer:       */ false,
+				/*types:         */ types,
+			),
+		},
+	}
+}
+
+// UnmarshalCanoto unmarshals a Canoto-encoded byte slice into the struct.
+//
+// During parsing, the canoto cache is saved.
+func (c *EncodedSignature) UnmarshalCanoto(bytes []byte) error {
+	r := canoto.Reader{
+		B:               bytes,
+		MemoryRemaining: canoto.DefaultMemoryLimit,
+		DepthLimit:      canoto.DefaultDepthLimit,
+	}
+	_, err := c.UnmarshalCanotoFrom(r)
+	return err
+}
+
+// UnmarshalCanotoFrom populates the struct from a [canoto.Reader]. Most users
+// should just use UnmarshalCanoto.
+//
+// During parsing, the canoto cache is saved.
+//
+// This function enables configuration of reader options.
+func (c *EncodedSignature) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalResult, error) {
+	// Zero the struct before unmarshaling.
+	*c = EncodedSignature{}
+	atomic.StoreUint64(&c.canotoData.size, uint64(len(r.B)))
+
+	var minField uint32
+	for r.HasNext() {
+		field, wireType, err := r.ReadTag()
+		if err != nil {
+			return canoto.UnmarshalResult{}, err
+		}
+		if field < minField {
+			return canoto.UnmarshalResult{}, canoto.ErrInvalidFieldOrder
+		}
+
+		switch field {
+		case canotoNumber_EncodedSignature__NodeID:
+			if wireType != canoto.Len {
+				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
+			}
+
+			var msgReader canoto.Reader
+			if err := r.SubReader(&msgReader); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			if !msgReader.HasNext() {
+				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
+			}
+
+			result, err := (&c.NodeID).UnmarshalCanotoFrom(msgReader)
+			if err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			r.ApplyResult(result)
+		case canotoNumber_EncodedSignature__EncodedCryptoMaterial:
+			if wireType != canoto.Len {
+				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
+			}
+
+			var msgReader canoto.Reader
+			if err := r.SubReader(&msgReader); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			if !msgReader.HasNext() {
+				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
+			}
+
+			result, err := (&c.EncodedCryptoMaterial).UnmarshalCanotoFrom(msgReader)
+			if err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			r.ApplyResult(result)
+		default:
+			if err := r.SkipUnknownField(field, wireType); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			minField = field // Unknown fields may be repeated.
+			continue
+		}
+
+		minField = field + 1
+	}
+	result := r.Result()
+	if result.Skipped {
+		// Unknown fields were skipped, in this message or in a nested message,
+		// so the cache must be recalculated.
+		c.recacheCanoto()
+	}
+	return result, nil
+}
+
+// CacheCanoto populates size and OneOf caches based on the current values in
+// the struct.
+func (c *EncodedSignature) CacheCanoto() {
+	var size uint64
+	(&c.NodeID).CacheCanoto()
+	if fieldSize := (&c.NodeID).SizeCanoto(); fieldSize != 0 {
+		size += uint64(len(canotoTag_EncodedSignature__NodeID)) + canoto.SizeUint(fieldSize) + fieldSize
+	}
+	(&c.EncodedCryptoMaterial).CacheCanoto()
+	if fieldSize := (&c.EncodedCryptoMaterial).SizeCanoto(); fieldSize != 0 {
+		size += uint64(len(canotoTag_EncodedSignature__EncodedCryptoMaterial)) + canoto.SizeUint(fieldSize) + fieldSize
+	}
+	canoto.CacheUint64(&c.canotoData.size, size)
+}
+
+// recacheCanoto populates size and OneOf caches based on the current values in
+// the struct, assuming that the caches of nested messages and of packed
+// repeated varints are correct.
+func (c *EncodedSignature) recacheCanoto() {
+	var size uint64
+	if fieldSize := (&c.NodeID).SizeCanoto(); fieldSize != 0 {
+		size += uint64(len(canotoTag_EncodedSignature__NodeID)) + canoto.SizeUint(fieldSize) + fieldSize
+	}
+	if fieldSize := (&c.EncodedCryptoMaterial).SizeCanoto(); fieldSize != 0 {
+		size += uint64(len(canotoTag_EncodedSignature__EncodedCryptoMaterial)) + canoto.SizeUint(fieldSize) + fieldSize
+	}
+	canoto.CacheUint64(&c.canotoData.size, size)
+}
+
+// SizeCanoto returns the previously calculated size of the Canoto
+// representation from CacheCanoto.
+//
+// If CacheCanoto has not yet been called, or the struct has been modified
+// since the last call to CacheCanoto, the returned size may be incorrect.
+func (c *EncodedSignature) SizeCanoto() uint64 {
+	return atomic.LoadUint64(&c.canotoData.size)
+}
+
+// ValidCanoto validates that the struct can be correctly marshaled into the
+// Canoto format.
+func (c *EncodedSignature) ValidCanoto() bool {
+	c.CacheCanoto()
+	return c.CheckCanoto()
+}
+
+// CheckCanoto validates that the struct can be correctly marshaled into the
+// Canoto format. Most users should just use ValidCanoto.
+//
+// It is assumed that CacheCanoto has been called since the last modification
+// to this struct.
+func (c *EncodedSignature) CheckCanoto() bool {
+	if !(&c.NodeID).CheckCanoto() {
+		return false
+	}
+	if !(&c.EncodedCryptoMaterial).CheckCanoto() {
+		return false
+	}
+	return true
+}
+
+// MarshalCanoto returns the Canoto representation of this struct.
+//
+// It is assumed that this struct is ValidCanoto.
+func (c *EncodedSignature) MarshalCanoto() []byte {
+	c.CacheCanoto()
+	w := canoto.Writer{
+		B: make([]byte, 0, c.SizeCanoto()),
+	}
+	w = c.AppendCanoto(w)
+	return w.B
+}
+
+// AppendCanoto appends the struct to a [canoto.Writer] and returns the
+// resulting [canoto.Writer]. Most users should just use MarshalCanoto.
+//
+// It is assumed that CacheCanoto has been called since the last modification
+// to this struct.
+//
+// It is assumed that this struct is ValidCanoto.
+func (c *EncodedSignature) AppendCanoto(w canoto.Writer) canoto.Writer {
+	if fieldSize := (&c.NodeID).SizeCanoto(); fieldSize != 0 {
+		w.Append(canotoTag_EncodedSignature__NodeID)
+		w.AppendUint(fieldSize)
+		w = (&c.NodeID).AppendCanoto(w)
+	}
+	if fieldSize := (&c.EncodedCryptoMaterial).SizeCanoto(); fieldSize != 0 {
+		w.Append(canotoTag_EncodedSignature__EncodedCryptoMaterial)
+		w.AppendUint(fieldSize)
+		w = (&c.EncodedCryptoMaterial).AppendCanoto(w)
+	}
+	return w
+}
+
+const (
+	canotoNumber_EncodedCryptoMaterial__Type  = 1
+	canotoNumber_EncodedCryptoMaterial__Bytes = 2
+
+	canotoTag_EncodedCryptoMaterial__Type  = "\x08" // canoto.Tag(canotoNumber_EncodedCryptoMaterial__Type, canoto.Varint)
+	canotoTag_EncodedCryptoMaterial__Bytes = "\x12" // canoto.Tag(canotoNumber_EncodedCryptoMaterial__Bytes, canoto.Len)
+)
+
+type canotoData_EncodedCryptoMaterial struct {
+	size uint64
+}
+
+// DescribeCanoto returns a [canoto.Spec] describing the fields of this
+// message and their wire types.
+func (*EncodedCryptoMaterial) DescribeCanoto(...reflect.Type) *canoto.Spec {
+	var zero EncodedCryptoMaterial
+	return &canoto.Spec{
+		Name: "EncodedCryptoMaterial",
+		Fields: []canoto.FieldType{
+			{
+				FieldNumber: canotoNumber_EncodedCryptoMaterial__Type,
+				Name:        "Type",
+				OneOf:       "",
+				TypeUint:    canoto.SizeOf(zero.Type),
+			},
+			{
+				FieldNumber: canotoNumber_EncodedCryptoMaterial__Bytes,
+				Name:        "Bytes",
+				OneOf:       "",
+				TypeBytes:   true,
+			},
+		},
+	}
+}
+
+// UnmarshalCanoto unmarshals a Canoto-encoded byte slice into the struct.
+//
+// During parsing, the canoto cache is saved.
+func (c *EncodedCryptoMaterial) UnmarshalCanoto(bytes []byte) error {
+	r := canoto.Reader{
+		B:               bytes,
+		MemoryRemaining: canoto.DefaultMemoryLimit,
+		DepthLimit:      canoto.DefaultDepthLimit,
+	}
+	_, err := c.UnmarshalCanotoFrom(r)
+	return err
+}
+
+// UnmarshalCanotoFrom populates the struct from a [canoto.Reader]. Most users
+// should just use UnmarshalCanoto.
+//
+// During parsing, the canoto cache is saved.
+//
+// This function enables configuration of reader options.
+func (c *EncodedCryptoMaterial) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalResult, error) {
+	// Zero the struct before unmarshaling.
+	*c = EncodedCryptoMaterial{}
+	atomic.StoreUint64(&c.canotoData.size, uint64(len(r.B)))
+
+	var minField uint32
+	for r.HasNext() {
+		field, wireType, err := r.ReadTag()
+		if err != nil {
+			return canoto.UnmarshalResult{}, err
+		}
+		if field < minField {
+			return canoto.UnmarshalResult{}, canoto.ErrInvalidFieldOrder
+		}
+
+		switch field {
+		case canotoNumber_EncodedCryptoMaterial__Type:
+			if wireType != canoto.Varint {
+				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
+			}
+
+			if err := r.ReadUint(&c.Type); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			if c.Type == 0 {
+				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
+			}
+		case canotoNumber_EncodedCryptoMaterial__Bytes:
+			if wireType != canoto.Len {
+				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
+			}
+
+			if err := r.ReadBytes(&c.Bytes); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			if len(c.Bytes) == 0 {
+				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
+			}
+		default:
+			if err := r.SkipUnknownField(field, wireType); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			minField = field // Unknown fields may be repeated.
+			continue
+		}
+
+		minField = field + 1
+	}
+	result := r.Result()
+	if result.Skipped {
+		// Unknown fields were skipped, in this message or in a nested message,
+		// so the cache must be recalculated.
+		c.CacheCanoto()
+	}
+	return result, nil
+}
+
+// CacheCanoto populates size and OneOf caches based on the current values in
+// the struct.
+func (c *EncodedCryptoMaterial) CacheCanoto() {
+	var size uint64
+	if c.Type != 0 {
+		size += uint64(len(canotoTag_EncodedCryptoMaterial__Type)) + canoto.SizeUint(c.Type)
+	}
+	if len(c.Bytes) != 0 {
+		size += uint64(len(canotoTag_EncodedCryptoMaterial__Bytes)) + canoto.SizeBytes(c.Bytes)
+	}
+	canoto.CacheUint64(&c.canotoData.size, size)
+}
+
+// SizeCanoto returns the previously calculated size of the Canoto
+// representation from CacheCanoto.
+//
+// If CacheCanoto has not yet been called, or the struct has been modified
+// since the last call to CacheCanoto, the returned size may be incorrect.
+func (c *EncodedCryptoMaterial) SizeCanoto() uint64 {
+	return atomic.LoadUint64(&c.canotoData.size)
+}
+
+// ValidCanoto validates that the struct can be correctly marshaled into the
+// Canoto format.
+func (c *EncodedCryptoMaterial) ValidCanoto() bool {
+	return c.CheckCanoto()
+}
+
+// CheckCanoto validates that the struct can be correctly marshaled into the
+// Canoto format. Most users should just use ValidCanoto.
+func (c *EncodedCryptoMaterial) CheckCanoto() bool {
+	return true
+}
+
+// MarshalCanoto returns the Canoto representation of this struct.
+//
+// It is assumed that this struct is ValidCanoto.
+func (c *EncodedCryptoMaterial) MarshalCanoto() []byte {
+	c.CacheCanoto()
+	w := canoto.Writer{
+		B: make([]byte, 0, c.SizeCanoto()),
+	}
+	w = c.AppendCanoto(w)
+	return w.B
+}
+
+// AppendCanoto appends the struct to a [canoto.Writer] and returns the
+// resulting [canoto.Writer]. Most users should just use MarshalCanoto.
+//
+// It is assumed that CacheCanoto has been called since the last modification
+// to this struct.
+//
+// It is assumed that this struct is ValidCanoto.
+func (c *EncodedCryptoMaterial) AppendCanoto(w canoto.Writer) canoto.Writer {
+	if c.Type != 0 {
+		w.Append(canotoTag_EncodedCryptoMaterial__Type)
+		w.AppendUint(c.Type)
+	}
+	if len(c.Bytes) != 0 {
+		w.Append(canotoTag_EncodedCryptoMaterial__Bytes)
+		w.AppendBytes(c.Bytes)
 	}
 	return w
 }
