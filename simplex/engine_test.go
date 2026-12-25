@@ -805,7 +805,7 @@ func buildQCWithBytes(t testing.TB, configs []*Config, msg []byte) []byte {
 	sigs := make([]simplexcommon.Signature, 0, len(configs))
 
 	for _, config := range configs {
-		signer, _, err := NewBLSAuth(config)
+		signer, _, err := NewAuth(config)
 		require.NoError(t, err)
 		sig, err := signer.Sign(msg)
 		require.NoError(t, err)
@@ -815,7 +815,7 @@ func buildQCWithBytes(t testing.TB, configs []*Config, msg []byte) []byte {
 		})
 	}
 
-	_, verifier, err := NewBLSAuth(configs[0])
+	_, verifier, err := NewAuth(configs[0])
 	require.NoError(t, err)
 	agg := SignatureAggregator{verifier: &verifier}
 
@@ -1220,10 +1220,10 @@ func FuzzSimplexEpochTransitionApprovals(f *testing.F) {
 func setupEngineForFuzz(t *testing.T) (*Engine, []*Config) {
 	configs := createSimplexEngineConfig(t, reuseKeys)
 
-	signer := BLSSigner{
+	signer := Signer{
 		chainID:   configs[0].Ctx.ChainID,
 		networkID: constants.UnitTestID,
-		signBLS:   cachedBLSKey.Sign,
+		sign:      cachedBLSKey.Sign,
 	}
 
 	verifier := createVerifierForFuzz(configs[0])
@@ -1271,8 +1271,8 @@ func createSimplexEngineConfig(t *testing.T, reuseKeys keyReuseOption) []*Config
 	return configs
 }
 
-func createVerifierForFuzz(config *Config) BLSVerifier {
-	verifier := BLSVerifier{
+func createVerifierForFuzz(config *Config) Verifier {
+	verifier := Verifier{
 		nodeID2PK: make(map[ids.NodeID]*bls.PublicKey),
 		networkID: config.Ctx.NetworkID,
 		chainID:   config.Ctx.ChainID,

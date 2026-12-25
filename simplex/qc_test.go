@@ -21,7 +21,7 @@ func TestQCDuplicateSigners(t *testing.T) {
 	quorum := common.Quorum(len(configs))
 	msg := []byte("Begin at the beginning, and go on till you come to the end: then stop")
 
-	signer, verifier, err := NewBLSAuth(configs[0])
+	signer, verifier, err := NewAuth(configs[0])
 	require.NoError(t, err)
 	sig, err := signer.Sign(msg)
 	require.NoError(t, err)
@@ -47,11 +47,11 @@ func TestQCDuplicateSigners(t *testing.T) {
 func TestQCDeserializerInvalidBytes(t *testing.T) {
 	config := newEngineConfig(t, 2)
 
-	_, verifier, err := NewBLSAuth(config)
+	_, verifier, err := NewAuth(config)
 	require.NoError(t, err)
 	deserializer := QCDeserializer{verifier: &verifier}
 
-	sig, err := config.SignBLS([]byte("message2Sign"))
+	sig, err := config.Sign([]byte("message2Sign"))
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -120,7 +120,7 @@ func TestSignatureAggregation(t *testing.T) {
 			signers: func() []common.Signature {
 				sigs := make([]common.Signature, 0, 4)
 				for _, config := range configs {
-					signer, _, err := NewBLSAuth(config)
+					signer, _, err := NewAuth(config)
 					require.NoError(t, err)
 					sig, err := signer.Sign(msg)
 					require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestSignatureAggregation(t *testing.T) {
 			signers: func() []common.Signature {
 				sigs := make([]common.Signature, 0, 2)
 				for i, config := range configs {
-					signer, _, err := NewBLSAuth(config)
+					signer, _, err := NewAuth(config)
 					require.NoError(t, err)
 					if i < 2 {
 						sig, err := signer.Sign(msg)
@@ -152,7 +152,7 @@ func TestSignatureAggregation(t *testing.T) {
 			signers: func() []common.Signature {
 				sigs := make([]common.Signature, 0, 3)
 				for i, config := range configs {
-					signer, _, err := NewBLSAuth(config)
+					signer, _, err := NewAuth(config)
 					require.NoError(t, err)
 					if i < 2 {
 						sig, err := signer.Sign(msg)
@@ -163,7 +163,7 @@ func TestSignatureAggregation(t *testing.T) {
 
 				// add a signature from a node not in the membership set
 				newConfig := newNetworkConfigs(t, 4)
-				signer, _, err := NewBLSAuth(newConfig[0])
+				signer, _, err := NewAuth(newConfig[0])
 				require.NoError(t, err)
 				sig, err := signer.Sign(msg)
 				require.NoError(t, err)
@@ -177,7 +177,7 @@ func TestSignatureAggregation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, verifier, err := NewBLSAuth(configs[0])
+			_, verifier, err := NewAuth(configs[0])
 			require.NoError(t, err)
 			signatureAggregator := SignatureAggregator{verifier: &verifier}
 			qc, err := signatureAggregator.Aggregate(tt.signers, nil)
@@ -210,7 +210,7 @@ func TestQCVerifyWithWrongMessage(t *testing.T) {
 	sigs := make([]common.Signature, 0, len(configs))
 
 	for i := range 3 {
-		signer, _, err := NewBLSAuth(configs[i])
+		signer, _, err := NewAuth(configs[i])
 		require.NoError(t, err)
 		sig, err := signer.Sign(originalMsg)
 		require.NoError(t, err)
@@ -220,7 +220,7 @@ func TestQCVerifyWithWrongMessage(t *testing.T) {
 		})
 	}
 
-	_, verifier, err := NewBLSAuth(configs[0])
+	_, verifier, err := NewAuth(configs[0])
 	require.NoError(t, err)
 	signatureAggregator := SignatureAggregator{verifier: &verifier}
 	qc, err := signatureAggregator.Aggregate(sigs, nil)

@@ -142,8 +142,8 @@ func newConfigsForQC(t testing.TB) []*Config {
 				ChainID:   chainID,
 				NetworkID: constants.UnitTestID,
 			},
-			SignBLS: node.signFunc,
-			Params:  chainParameters,
+			Sign:   node.signFunc,
+			Params: chainParameters,
 		})
 	}
 	return configs
@@ -190,7 +190,7 @@ func newNetworkConfigsWithKeyReuse(t *testing.T, numNodes uint64, reuseKeys keyR
 			VM:                 newTestVM(),
 			DB:                 memdb.New(),
 			WAL:                wal.NewMemWAL(t),
-			SignBLS:            node.signFunc,
+			Sign:               node.signFunc,
 			Params:             chainParameters,
 		}
 		configs = append(configs, config)
@@ -256,7 +256,7 @@ func newTestFinalization(t *testing.T, configs []*Config, bh common.BlockHeader)
 		vote := common.ToBeSignedFinalization{
 			BlockHeader: bh,
 		}
-		signer, _, err := NewBLSAuth(config)
+		signer, _, err := NewAuth(config)
 		require.NoError(t, err)
 		sig, err := vote.Sign(&signer)
 		require.NoError(t, err)
@@ -269,7 +269,7 @@ func newTestFinalization(t *testing.T, configs []*Config, bh common.BlockHeader)
 		})
 	}
 
-	_, verifier, err := NewBLSAuth(configs[0])
+	_, verifier, err := NewAuth(configs[0])
 	require.NoError(t, err)
 	sigAgg := &SignatureAggregator{verifier: &verifier}
 
