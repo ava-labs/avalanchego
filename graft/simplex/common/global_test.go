@@ -5,6 +5,7 @@ package common
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -25,6 +26,65 @@ func TestNodeIDs(t *testing.T) {
 			}
 			require.Contains(t, nodeIDs, nodeIDs[j])
 		}
+	}
+}
+
+func TestNodeIDsDeduplicate(t *testing.T) {
+	a := NodeID{ShortID: ids.ShortID{1}}
+	b := NodeID{ShortID: ids.ShortID{2}}
+	c := NodeID{ShortID: ids.ShortID{3}}
+
+	testCases := []struct {
+		name     string
+		nodes    NodeIDs
+		expected NodeIDs
+	}{
+		{
+			name: "nil",
+		},
+		{
+			name:  "empty",
+			nodes: NodeIDs{},
+		},
+		{
+			name:     "single node",
+			nodes:    NodeIDs{a},
+			expected: NodeIDs{a},
+		},
+		{
+			name:     "no duplicates keeps the order",
+			nodes:    NodeIDs{c, a, b},
+			expected: NodeIDs{c, a, b},
+		},
+		{
+			name:     "all duplicates",
+			nodes:    NodeIDs{b, b, b},
+			expected: NodeIDs{b},
+		},
+		{
+			name:     "duplicates keep the first occurrence",
+			nodes:    NodeIDs{b, a, b, c, a, c},
+			expected: NodeIDs{b, a, c},
+		},
+		{
+			name:     "long node IDs are compared by value",
+			nodes:    NodeIDs{{LongID: [32]byte{1}}, {LongID: [32]byte{1}}, {LongID: [32]byte{2}}},
+			expected: NodeIDs{{LongID: [32]byte{1}}, {LongID: [32]byte{2}}},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := slices.Clone(tc.nodes)
+			deduplicated := nodes.Deduplicate()
+			if len(tc.expected) == 0 {
+				require.Empty(t, deduplicated)
+			} else {
+				require.Equal(t, tc.expected, deduplicated)
+			}
+			// The input must not be modified.
+			require.Equal(t, tc.nodes, nodes)
+		})
 	}
 }
 

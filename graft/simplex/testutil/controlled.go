@@ -22,12 +22,15 @@ type ControlledInMemoryNetwork struct {
 // NewControlledNetwork creates an in-memory network. Node IDs must be provided before
 // adding instances, as nodeWeights require prior knowledge of all participants.
 func NewControlledNetwork(t *testing.T, nodes common.NodeIDs) *ControlledInMemoryNetwork {
-	common.SortNodes(nodes.EqualWeightedNodes())
-	net := &ControlledInMemoryNetwork{
-		BasicInMemoryNetwork: NewBasicInMemoryNetwork(t, nodes),
+	return NewControlledNetworkWithWeights(t, nodes.EqualWeightedNodes())
+}
+
+// NewControlledNetworkWithWeights creates an in-memory network whose validators carry the given weights.
+func NewControlledNetworkWithWeights(t *testing.T, nodeWeights common.Nodes) *ControlledInMemoryNetwork {
+	return &ControlledInMemoryNetwork{
+		BasicInMemoryNetwork: NewBasicInMemoryNetworkWithWeights(t, nodeWeights),
 		Instances:            make([]*ControlledNode, 0),
 	}
-	return net
 }
 
 func (n *ControlledInMemoryNetwork) TriggerLeaderBlockBuilder(round uint64) {

@@ -19,7 +19,7 @@ import (
 func TestRetrieveFromStorage(t *testing.T) {
 	nodes := ShortIDs(4)
 	block := testutil.NewTestBlock(ProtocolMetadata{Seq: 0}, emptyBlacklist)
-	finalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{N: len(nodes)}, block, nodes[:Quorum(len(nodes))])
+	finalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{}, block, nodes[:Quorum(len(nodes))])
 	normalStorage := testutil.NewInMemStorage()
 	err := normalStorage.Index(context.Background(), block, finalization)
 	require.NoError(t, err)
@@ -72,7 +72,7 @@ func TestVerifyQC(t *testing.T) {
 		validatorsToPks[n.Id] = []byte{}
 	}
 	quorumSize := Quorum(len(nodes))
-	signatureAggregator := &testutil.TestSignatureAggregator{N: len(nodes)}
+	signatureAggregator := &testutil.TestSignatureAggregator{}
 	// Test
 	tests := []struct {
 		name         string
@@ -141,7 +141,7 @@ func TestVerifyQC(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			isQuorum := func(signers []NodeID) bool {
+			isQuorum := func(signers NodeIDs, validators Nodes) bool {
 				return len(signers) >= tt.quorumSize
 			}
 			if tt.msgInvalid {
@@ -163,7 +163,7 @@ func TestGetHighestQuorumRound(t *testing.T) {
 	// Test
 	nodes := ShortIDs(5)
 	l := testutil.MakeLogger(t, 0)
-	signatureAggregator := &testutil.TestSignatureAggregator{N: len(nodes)}
+	signatureAggregator := &testutil.TestSignatureAggregator{}
 
 	// seq 1
 	block1 := testutil.NewTestBlock(ProtocolMetadata{
@@ -374,7 +374,7 @@ func TestBatchSequences(t *testing.T) {
 }
 
 func TestNodeIDsFromVotes(t *testing.T) {
-	nodes := ShortIDs(5)
+	nodes := NodeIDs(ShortIDs(5))
 	votes := make([]*Vote, len(nodes))
 	for i, n := range nodes {
 		votes[i] = &Vote{Signature: Signature{Signer: n}}
