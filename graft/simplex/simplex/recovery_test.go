@@ -101,7 +101,7 @@ func TestRecoverFromNotarization(t *testing.T) {
 	ctx := context.Background()
 	nodes := ShortIDs(4)
 	quorum := Quorum(len(nodes))
-	sigAggregrator := &testutil.TestSignatureAggregator{N: 4}
+	sigAggregrator := &testutil.TestSignatureAggregator{}
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 
 	e, err := NewEpoch(conf)
@@ -155,7 +155,7 @@ func TestRecoverFromWalWithStorage(t *testing.T) {
 	ctx := context.Background()
 	nodes := ShortIDs(4)
 	quorum := Quorum(len(nodes))
-	sigAggregrator := &testutil.TestSignatureAggregator{N: 4}
+	sigAggregrator := &testutil.TestSignatureAggregator{}
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)
 
 	indexedBlock := testutil.NewTestBlock(ProtocolMetadata{Seq: 0, Round: 0, Epoch: 0}, emptyBlacklist)
@@ -323,7 +323,7 @@ func TestWalWritesBlockRecord(t *testing.T) {
 func TestWalWritesFinalization(t *testing.T) {
 	ctx := context.Background()
 	bb := testutil.NewTestBlockBuilder()
-	sigAggregrator := &testutil.TestSignatureAggregator{N: 4}
+	sigAggregrator := &testutil.TestSignatureAggregator{}
 	nodes := ShortIDs(4)
 	quorum := Quorum(len(nodes))
 	conf, wal, _ := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), bb)

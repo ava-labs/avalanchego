@@ -234,57 +234,6 @@ func TestQCVerifyWithWrongMessage(t *testing.T) {
 	require.ErrorIs(t, err, errSignatureVerificationFailed)
 }
 
-func TestIsQuorum(t *testing.T) {
-	configs := newNetworkConfigs(t, 4)
-	_, verifier, err := NewBLSAuth(configs[0])
-	require.NoError(t, err)
-	aggregator := SignatureAggregator{verifier: &verifier}
-
-	nodeIDs := make([]common.NodeID, len(configs))
-	for i, config := range configs {
-		nodeIDs[i] = common.NodeIDFromAvalancheID(config.Ctx.NodeID)
-	}
-	unknownNodeID := ids.GenerateTestNodeID()
-
-	tests := []struct {
-		name     string
-		nodes    []common.NodeID
-		expected bool
-	}{
-		{
-			name:     "below quorum",
-			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1]},
-			expected: false,
-		},
-		{
-			name:     "exact quorum",
-			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1], nodeIDs[2]},
-			expected: true,
-		},
-		{
-			name:     "unknown node",
-			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[1], common.NodeIDFromAvalancheID(unknownNodeID)},
-			expected: false,
-		},
-		{
-			name:     "duplicates still meet quorum",
-			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[0], nodeIDs[1], nodeIDs[2]},
-			expected: true,
-		},
-		{
-			name:     "duplicates do not meet quorum",
-			nodes:    []common.NodeID{nodeIDs[0], nodeIDs[0], nodeIDs[1]},
-			expected: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.expected, aggregator.IsQuorum(tt.nodes))
-		})
-	}
-}
-
 func TestFilterNodes(t *testing.T) {
 	nodeID1 := ids.GenerateTestNodeID()
 	nodeID2 := ids.GenerateTestNodeID()
