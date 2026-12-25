@@ -635,22 +635,22 @@ func (i *Instance) createEpochConfig(validators common.Nodes) (*epochConfig, err
 		ReplicationEnabled: true,
 		StartTime:          time.Now(),
 		// For simplicity, we use the same value for all timeouts. If needed we can expand the config.
-		MaxProposalWait:            i.Config.ParameterConfig.MaxNetworkDelay * 2, // 1 proposal + 1 vote
-		MaxRebroadcastWait:         i.Config.ParameterConfig.MaxNetworkDelay * 2,
-		MaxRoundWindow:             i.Config.ParameterConfig.MaxRoundWindow,
-		MaxBlacklistedRounds:       i.Config.ParameterConfig.MaxBlacklistedRounds,
-		ID:                         i.Config.ID,
-		RandomSource:               source, // Seed the random source from crypto/rand
-		WAL:                        i.wal,
-		Logger:                     i.Config.Logger,
-		SignatureAggregatorCreator: i.Config.CryptoOps.CreateSignatureAggregator,
-		QCDeserializer:             i.Config.CryptoOps,
-		Signer:                     i.Config.CryptoOps,
-		Verifier:                   i.Config.CryptoOps,
-		Storage:                    instanceStorage,
-		Comm:                       comm,
-		BlockBuilder:               blockBuilder,
-		BlockDeserializer:          &blockDeserializer{vm: i.Config.VM, cs: i.cs},
+		MaxProposalWait:      i.Config.ParameterConfig.MaxNetworkDelay * 2, // 1 proposal + 1 vote
+		MaxRebroadcastWait:   i.Config.ParameterConfig.MaxNetworkDelay * 2,
+		MaxRoundWindow:       i.Config.ParameterConfig.MaxRoundWindow,
+		MaxBlacklistedRounds: i.Config.ParameterConfig.MaxBlacklistedRounds,
+		ID:                   i.Config.ID,
+		RandomSource:         source, // Seed the random source from crypto/rand
+		WAL:                  i.wal,
+		Logger:               i.Config.Logger,
+		SignatureAggregator:  i.Config.CryptoOps,
+		QCDeserializer:       i.Config.CryptoOps,
+		Signer:               i.Config.CryptoOps,
+		Verifier:             i.Config.CryptoOps,
+		Storage:              instanceStorage,
+		Comm:                 comm,
+		BlockBuilder:         blockBuilder,
+		BlockDeserializer:    &blockDeserializer{vm: i.Config.VM, cs: i.cs},
 	}
 	return &epochConfig{
 		EpochConfig: ec,

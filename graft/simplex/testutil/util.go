@@ -38,12 +38,10 @@ func DefaultTestNodeEpochConfig(t *testing.T, nodeID common.NodeID, comm common.
 		Verifier:             &TestVerifier{},
 		Storage:              storage,
 		BlockBuilder:         bb,
-		SignatureAggregatorCreator: func([]common.Node) common.SignatureAggregator {
-			return &TestSignatureAggregator{}
-		},
-		BlockDeserializer: &BlockDeserializer{},
-		QCDeserializer:    &testQCDeserializer{t: t},
-		StartTime:         time.Now(),
+		SignatureAggregator:  &TestSignatureAggregator{},
+		BlockDeserializer:    &BlockDeserializer{},
+		QCDeserializer:       &testQCDeserializer{t: t},
+		StartTime:            time.Now(),
 	}
 	return conf, wal, storage
 }
@@ -130,7 +128,7 @@ type TestSignatureAggregator struct {
 	Err error
 }
 
-func (t *TestSignatureAggregator) Aggregate(signatures []common.Signature) (common.QuorumCertificate, error) {
+func (t *TestSignatureAggregator) Aggregate(signatures []common.Signature, _ common.Nodes) (common.QuorumCertificate, error) {
 	return TestQC(signatures), t.Err
 }
 

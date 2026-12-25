@@ -233,8 +233,8 @@ func (c *testCryptoOps) VerifySignature(message []byte, signature common.Signatu
 	return nil
 }
 
-func (c *testCryptoOps) CreateSignatureAggregator([]common.Node) common.SignatureAggregator {
-	return &testutil.TestSignatureAggregator{}
+func (c *testCryptoOps) Aggregate(signatures []common.Signature, nodes common.Nodes) (common.QuorumCertificate, error) {
+	return (&testutil.TestSignatureAggregator{}).Aggregate(signatures, nodes)
 }
 
 func (c *testCryptoOps) DeserializeQuorumCertificate(bytes []byte) (common.QuorumCertificate, error) {

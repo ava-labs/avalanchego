@@ -80,7 +80,7 @@ type EpochConfig struct {
 	Signer                     common.Signer
 	Verifier                   common.SignatureVerifier
 	BlockDeserializer          common.BlockDeserializer
-	SignatureAggregatorCreator common.SignatureAggregatorCreator
+	SignatureAggregator        common.SignatureAggregator
 	Comm                       common.Communication
 	Storage                    common.Storage
 	WAL                        common.WriteAheadLog
@@ -97,7 +97,6 @@ type Epoch struct {
 	// Runtime
 	blockBuilder                   common.BlockBuilder
 	epochSealed                    atomic.Bool
-	signatureAggregator            common.SignatureAggregator
 	oneTimeVerifier                *OneTimeVerifier
 	buildBlockScheduler            *common.BasicScheduler
 	blockVerificationScheduler     *common.BlockDependencyManager
@@ -241,7 +240,6 @@ func (e *Epoch) init() error {
 	e.futureMessages = make(messagesFromNode, len(e.validatorNodeIDs))
 	e.replicationState = NewReplicationState(e.Logger, e.Comm, e.ID, e.MaxRoundWindow, e.ReplicationEnabled, e.StartTime, &e.lock, e.RandomSource)
 	e.timeoutHandler = common.NewTimeoutHandler(e.Logger, "emptyVoteRebroadcast", e.StartTime, e.MaxRebroadcastWait, e.emptyVoteTimeoutTaskRunner)
-	e.signatureAggregator = e.SignatureAggregatorCreator(e.validators)
 	e.blockDigestsVotedFor = make(map[uint64]common.Digest)
 	e.validatorsToPKs = make(map[common.NodeID][]byte, len(e.validatorNodeIDs))
 	for _, node := range e.validators {
@@ -1350,7 +1348,7 @@ func (e *Epoch) assembleFinalization(finalizationVotes []*common.FinalizeVote) e
 		e.Logger.Debug("Collected a finalize vote from node", zap.Stringer("NodeID", vote.Signature.Signer), zap.Uint64("round", vote.Finalization.Round), zap.Uint64("seq", vote.Finalization.Seq))
 	}
 
-	finalization, err := common.NewFinalization(e.signatureAggregator, finalizationVotes)
+	finalization, err := common.NewFinalization(e.SignatureAggregator, finalizationVotes, e.validators)
 	if err != nil {
 		return err
 	}
@@ -1612,7 +1610,7 @@ func (e *Epoch) maybeAssembleEmptyNotarization() error {
 		return nil
 	}
 
-	qc, err := e.signatureAggregator.Aggregate(signatures)
+	qc, err := e.SignatureAggregator.Aggregate(signatures, e.validators)
 	if err != nil {
 		e.Logger.Error("Could not aggregate empty votes signatures", zap.Error(err), zap.Uint64("round", e.round))
 		return nil
@@ -1731,7 +1729,7 @@ func (e *Epoch) maybeCollectNotarization() error {
 		return nil
 	}
 
-	notarization, err := common.NewNotarization(e.Logger, e.signatureAggregator, votesForCurrentRound, block.BlockHeader())
+	notarization, err := common.NewNotarization(e.Logger, e.SignatureAggregator, votesForCurrentRound, block.BlockHeader(), e.validators)
 	if err != nil {
 		return err
 	}
