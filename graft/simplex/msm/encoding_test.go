@@ -139,20 +139,20 @@ func TestSimplexEpochInfoEqual(t *testing.T) {
 		{
 			name: "with NextEpochApprovals equal",
 			a: &SimplexEpochInfo{
-				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
+				NextEpochApprovals: &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 3, 4)}},
 			},
 			b: &SimplexEpochInfo{
-				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
+				NextEpochApprovals: &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 3, 4)}},
 			},
 			expected: true,
 		},
 		{
 			name: "with NextEpochApprovals different",
 			a: &SimplexEpochInfo{
-				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
+				NextEpochApprovals: &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 3, 4)}},
 			},
 			b: &SimplexEpochInfo{
-				NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{5, 6}, Signature: []byte{7, 8}},
+				NextEpochApprovals: &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(5, 7, 8)}},
 			},
 			expected: false,
 		},
@@ -328,20 +328,20 @@ func TestNextEpochApprovalsEquals(t *testing.T) {
 		},
 		{
 			name:     "equal",
-			a:        &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
-			b:        &NextEpochApprovals{NodeIDs: []byte{1, 2}, Signature: []byte{3, 4}},
+			a:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 3, 4)}},
+			b:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 3, 4)}},
 			expected: true,
 		},
 		{
-			name:     "different NodeIDs",
-			a:        &NextEpochApprovals{NodeIDs: []byte{1}},
-			b:        &NextEpochApprovals{NodeIDs: []byte{2}},
+			name:     "different signers",
+			a:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 9)}},
+			b:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(2, 9)}},
 			expected: false,
 		},
 		{
 			name:     "different Signature",
-			a:        &NextEpochApprovals{Signature: []byte{1}},
-			b:        &NextEpochApprovals{Signature: []byte{2}},
+			a:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 1)}},
+			b:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 2)}},
 			expected: false,
 		},
 	}
@@ -416,4 +416,95 @@ func TestValidatorSetApprovalsFilter(t *testing.T) {
 		return false
 	}, logger)
 	require.Empty(t, filtered)
+}
+
+func TestEncodedNodeIDsContains(t *testing.T) {
+	n1 := NewEncodedNodeID(ShortID(1))
+	n2 := NewEncodedNodeID(ShortID(2))
+	n3 := NewEncodedNodeID(ShortID(3))
+
+	// Same ShortID as n1, but a different LongID.
+	n1WithLongID := n1.Clone()
+	n1WithLongID.LongID = [32]byte{1}
+
+	// Same ID as n1, but with populated cached serialization data.
+	n1Cached := n1.Clone()
+	n1Cached.MarshalCanoto()
+	require.NotEqual(t, n1, n1Cached)
+
+	tests := []struct {
+		name     string
+		nodeIDs  EncodedNodeIDs
+		nodeIDs2 EncodedNodeIDs
+		expected bool
+	}{
+		{
+			name:     "both empty",
+			expected: true,
+		},
+		{
+			name:     "empty is contained in non-empty",
+			nodeIDs:  EncodedNodeIDs{n1},
+			expected: true,
+		},
+		{
+			name:     "non-empty is not contained in empty",
+			nodeIDs2: EncodedNodeIDs{n1},
+			expected: false,
+		},
+		{
+			name:     "same elements in different order",
+			nodeIDs:  EncodedNodeIDs{n1, n2, n3},
+			nodeIDs2: EncodedNodeIDs{n3, n1, n2},
+			expected: true,
+		},
+		{
+			name:     "strict subset",
+			nodeIDs:  EncodedNodeIDs{n1, n2, n3},
+			nodeIDs2: EncodedNodeIDs{n3, n1},
+			expected: true,
+		},
+		{
+			name:     "strict superset",
+			nodeIDs:  EncodedNodeIDs{n1, n2},
+			nodeIDs2: EncodedNodeIDs{n1, n2, n3},
+			expected: false,
+		},
+		{
+			name:     "partial overlap",
+			nodeIDs:  EncodedNodeIDs{n1, n2},
+			nodeIDs2: EncodedNodeIDs{n2, n3},
+			expected: false,
+		},
+		{
+			name:     "disjoint",
+			nodeIDs:  EncodedNodeIDs{n1},
+			nodeIDs2: EncodedNodeIDs{n2},
+			expected: false,
+		},
+		{
+			name:     "duplicates are ignored",
+			nodeIDs:  EncodedNodeIDs{n1},
+			nodeIDs2: EncodedNodeIDs{n1, n1},
+			expected: true,
+		},
+		{
+			name:     "different LongID",
+			nodeIDs:  EncodedNodeIDs{n1},
+			nodeIDs2: EncodedNodeIDs{n1WithLongID},
+			expected: false,
+		},
+		{
+			name:     "cached serialization data is ignored",
+			nodeIDs:  EncodedNodeIDs{n1},
+			nodeIDs2: EncodedNodeIDs{n1Cached},
+			expected: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.expected, tt.nodeIDs.Contains(tt.nodeIDs2))
+		})
+	}
 }
