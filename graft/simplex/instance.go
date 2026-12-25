@@ -566,7 +566,6 @@ func (i *Instance) createEpochConfig(validators common.Nodes) (*epochConfig, err
 	msm, err := metadata.NewStateMachine(&metadata.Config{
 		GetTime:                         time.Now,
 		MyNodeID:                        i.Config.ID,
-		KeyAggregator:                   i.Config.CryptoOps,
 		GetValidatorSet:                 i.Config.PlatformChain.GetValidatorSet,
 		SignatureVerifier:               i.Config.CryptoOps,
 		PChainProgressListener:          i.Config.PlatformChain,
@@ -576,7 +575,6 @@ func (i *Instance) createEpochConfig(validators common.Nodes) (*epochConfig, err
 		Signer:                          i.Config.CryptoOps,
 		GenesisValidatorSet:             i.Config.PlatformChain.GenesisValidatorSet(),
 		LastNonSimplexBlockPChainHeight: i.Config.PlatformChain.LastNonSimplexBlockPChainHeight(),
-		SignatureAggregatorCreator:      i.Config.CryptoOps.CreateSignatureAggregator,
 		BlockBuilder:                    i.Config.VM,
 		LastNonSimplexInnerBlock:        i.Config.LastNonSimplexInnerBlock,
 		GetPChainHeightForProposing:     i.Config.PlatformChain.GetMinimumHeight,

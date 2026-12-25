@@ -173,10 +173,6 @@ type QCDeserializer interface {
 type SignatureAggregator interface {
 	// Aggregate aggregates several signatures into a QuorumCertificate
 	Aggregate([]Signature) (QuorumCertificate, error)
-
-	// AppendSignatures appends signatures to an existing signature.
-	// If the existing signature is empty, it just aggregates the given signatures.
-	AppendSignatures(SignatureBytes, ...SignatureBytes) (SignatureBytes, error)
 }
 
 // Nodes is a list of Node elements.

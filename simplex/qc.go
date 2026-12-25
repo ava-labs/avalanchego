@@ -206,13 +206,6 @@ func (a *SignatureAggregator) Aggregate(signatures []common.Signature) (common.Q
 	}, nil
 }
 
-// AppendSignatures appends signatures to an existing signature.
-// If the existing signature is empty, it just aggregates the given signatures.
-func (*SignatureAggregator) AppendSignatures(common.SignatureBytes, ...common.SignatureBytes) (common.SignatureBytes, error) {
-	// TODO(yacovm): https://github.com/ava-labs/avalanchego/issues/6335
-	return nil, nil
-}
-
 func (d *QCDeserializer) signersFromBytes(signerBytes []byte) ([]ids.NodeID, error) {
 	signerIndices := set.BitsFromBytes(signerBytes)
 	if !bytes.Equal(signerIndices.Bytes(), signerBytes) {

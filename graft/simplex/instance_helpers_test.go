@@ -206,28 +206,29 @@ func (pc *testPlatformChain) LastNonSimplexBlockPChainHeight() uint64 {
 
 type testCryptoOps struct{}
 
+// Sign encodes the digest of the message as a [metadata.EncodedSignature].
 func (c *testCryptoOps) Sign(message []byte) (common.SignatureBytes, error) {
 	d := sha256.Sum256(message)
-	return d[:], nil
-}
-
-func (c *testCryptoOps) AggregateKeys(keys ...common.PublicKeyBytes) (common.PublicKeyBytes, error) {
-	var out common.PublicKeyBytes
-	for _, k := range keys {
-		out = append(out, k...)
+	signature := metadata.EncodedSignature{
+		EncodedCryptoMaterial: metadata.EncodedCryptoMaterial{
+			Type:  metadata.KeyTypeBLS,
+			Bytes: d[:],
+		},
 	}
-	return out, nil
+	return signature.MarshalCanoto(), nil
 }
 
 func (c *testCryptoOps) VerifySignature(message []byte, signature common.SignatureBytes, _ common.PublicKeyBytes) error {
-	if len(signature) == 0 || len(signature)%sha256.Size != 0 {
-		return fmt.Errorf("signature of %d bytes is not a whole number of digests", len(signature))
+	var encodedSig metadata.EncodedSignature
+	if err := encodedSig.UnmarshalCanoto(signature); err != nil {
+		return fmt.Errorf("failed to parse signature: %w", err)
+	}
+	if encodedSig.Type == metadata.KeyTypeUndefined {
+		return fmt.Errorf("signature has an undefined type")
 	}
 	expected := sha256.Sum256(message)
-	for i := 0; i < len(signature); i += sha256.Size {
-		if !bytes.Equal(signature[i:i+sha256.Size], expected[:]) {
-			return fmt.Errorf("signature does not match the message")
-		}
+	if !bytes.Equal(encodedSig.Bytes, expected[:]) {
+		return fmt.Errorf("signature does not match the message")
 	}
 	return nil
 }

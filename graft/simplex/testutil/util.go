@@ -130,17 +130,6 @@ type TestSignatureAggregator struct {
 	Err error
 }
 
-func (t *TestSignatureAggregator) AppendSignatures(existing common.SignatureBytes, sigs ...common.SignatureBytes) (common.SignatureBytes, error) {
-	if t.Err != nil {
-		return nil, t.Err
-	}
-	result := append([]byte{}, existing...)
-	for _, s := range sigs {
-		result = append(result, s...)
-	}
-	return result, nil
-}
-
 func (t *TestSignatureAggregator) Aggregate(signatures []common.Signature) (common.QuorumCertificate, error) {
 	return TestQC(signatures), t.Err
 }
