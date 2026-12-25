@@ -64,9 +64,9 @@ func TestFakeNodeEpochChangesDespiteEmptyMempool(t *testing.T) {
 			node.tryFinalizeNextBlock()
 		}
 		if flipCoin() {
-			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{1}}, PChainHeight: 200, Signature: signApproval(200, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
+			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{1}}, PChainHeight: 200, Signature: signApproval(common.NodeID{ShortID: [20]byte{1}}, 200, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
 		} else {
-			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{2}}, PChainHeight: 200, Signature: signApproval(200, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
+			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{2}}, PChainHeight: 200, Signature: signApproval(common.NodeID{ShortID: [20]byte{2}}, 200, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
 		}
 
 		if node.isLastBlockSealing() {
@@ -113,9 +113,9 @@ func TestFakeNode(t *testing.T) {
 	for node.Epoch() == epoch {
 		node.act()
 		if flipCoin() {
-			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{1}}, PChainHeight: 200, Signature: signApproval(200, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
+			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{1}}, PChainHeight: 200, Signature: signApproval(common.NodeID{ShortID: [20]byte{1}}, 200, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
 		} else {
-			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{2}}, PChainHeight: 200, Signature: signApproval(200, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
+			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{2}}, PChainHeight: 200, Signature: signApproval(common.NodeID{ShortID: [20]byte{2}}, 200, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
 		}
 	}
 
@@ -130,9 +130,9 @@ func TestFakeNode(t *testing.T) {
 	for node.Epoch() == epoch {
 		node.act()
 		if flipCoin() {
-			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{2}}, PChainHeight: 300, Signature: signApproval(300, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
+			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{2}}, PChainHeight: 300, Signature: signApproval(common.NodeID{ShortID: [20]byte{2}}, 300, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
 		} else {
-			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{3}}, PChainHeight: 300, Signature: signApproval(300, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
+			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{3}}, PChainHeight: 300, Signature: signApproval(common.NodeID{ShortID: [20]byte{3}}, 300, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
 		}
 	}
 
@@ -181,9 +181,9 @@ func TestFakeNodeEmptyMempool(t *testing.T) {
 	for node.lastFinalizedBlock().Metadata.SimplexEpochInfo.BlockValidationDescriptor == nil {
 		node.act()
 		if flipCoin() {
-			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{1}}, PChainHeight: 200, Signature: signApproval(200, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
+			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{1}}, PChainHeight: 200, Signature: signApproval(common.NodeID{ShortID: [20]byte{1}}, 200, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
 		} else {
-			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{2}}, PChainHeight: 200, Signature: signApproval(200, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
+			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{2}}, PChainHeight: 200, Signature: signApproval(common.NodeID{ShortID: [20]byte{2}}, 200, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
 		}
 	}
 
@@ -210,9 +210,9 @@ func TestFakeNodeEmptyMempool(t *testing.T) {
 	for node.lastFinalizedBlock().Metadata.SimplexEpochInfo.BlockValidationDescriptor == nil {
 		node.act()
 		if flipCoin() {
-			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{2}}, PChainHeight: 300, Signature: signApproval(300, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
+			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{2}}, PChainHeight: 300, Signature: signApproval(common.NodeID{ShortID: [20]byte{2}}, 300, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
 		} else {
-			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{3}}, PChainHeight: 300, Signature: signApproval(300, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
+			node.sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: [20]byte{3}}, PChainHeight: 300, Signature: signApproval(common.NodeID{ShortID: [20]byte{3}}, 300, emptyAuxInfoDigest), AuxInfoDigest: emptyAuxInfoDigest})
 		}
 	}
 
