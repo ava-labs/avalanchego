@@ -439,6 +439,79 @@ func TestQCVerifySignerCountMismatch(t *testing.T) {
 	}
 }
 
+// TestVerifyAggregatedBLSSignatures tests QC.Verify when all signatures are BLS,
+// in which case the signatures are aggregated and verified against the aggregated public key.
+func TestVerifyAggregatedBLSSignatures(t *testing.T) {
+	configs := newNetworkConfigs(t, 4)
+	msg := []byte("msg")
+	validators := testValidators(configs[0])
+	deserializer := newTestQCDeserializer(configs[0])
+
+	var qc, otherQC canotoQC
+	require.NoError(t, qc.UnmarshalCanoto(buildQCWithBytes(t, configs, msg)))
+	require.NoError(t, otherQC.UnmarshalCanoto(buildQCWithBytes(t, configs, []byte("other msg"))))
+
+	// setPK replaces the public key of the node that produced the given signature.
+	setPK := func(nodes common.Nodes, sig metadata.EncodedSignature, pk metadata.EncodedPublicKey) {
+		for i := range nodes {
+			if nodes[i].Id == sig.NodeID.ToNodeID() {
+				nodes[i].PK = pk.MarshalCanoto()
+			}
+		}
+	}
+
+	for _, tt := range []struct {
+		name   string
+		modify func(nodes common.Nodes, sigs []metadata.EncodedSignature)
+		err    error
+	}{
+		{
+			name: "valid",
+		},
+		{
+			name: "signature over a different message",
+			modify: func(_ common.Nodes, sigs []metadata.EncodedSignature) {
+				sigs[0].Bytes = otherQC.Signatures[0].Bytes
+			},
+			err: errSignatureVerificationFailed,
+		},
+		{
+			name: "public key is not BLS",
+			modify: func(nodes common.Nodes, sigs []metadata.EncodedSignature) {
+				setPK(nodes, sigs[0], metadata.EncodedPublicKey{Type: 99, Bytes: []byte{1, 2, 3}})
+			},
+			err: errInvalidSignature,
+		},
+		{
+			name: "malformed public key",
+			modify: func(nodes common.Nodes, sigs []metadata.EncodedSignature) {
+				setPK(nodes, sigs[0], metadata.EncodedPublicKey{Type: metadata.KeyTypeBLS, Bytes: []byte{1, 2, 3}})
+			},
+			err: errInvalidPK,
+		},
+		{
+			name: "malformed signature",
+			modify: func(_ common.Nodes, sigs []metadata.EncodedSignature) {
+				sigs[0].Bytes = []byte{1, 2, 3}
+			},
+			err: errFailedToParseSignature,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			nodes := slices.Clone(validators)
+			sigs := slices.Clone(qc.Signatures)
+			if tt.modify != nil {
+				tt.modify(nodes, sigs)
+			}
+
+			qcBytes := (&canotoQC{Signatures: sigs}).MarshalCanoto()
+			qc, err := deserializer.DeserializeQuorumCertificate(qcBytes)
+			require.NoError(t, err)
+			require.ErrorIs(t, qc.Verify(msg, nodes), tt.err)
+		})
+	}
+}
+
 func FuzzQCDeserializeAndVerify(f *testing.F) {
 	configs := newConfigsForQC(f)
 	msg := []byte("fuzz qc message")

@@ -11,9 +11,11 @@ import (
 	"sync"
 
 	"github.com/StephenButtolph/canoto"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/set"
 
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
@@ -81,6 +83,17 @@ func (qc *QC) checkDeduplication() error {
 	return nil
 }
 
+func (qc *QC) areAllSignaturesBLS() bool {
+	allBLS := true
+	for _, signature := range qc.signatures {
+		if signature.Type != metadata.KeyTypeBLS {
+			allBLS = false
+			break
+		}
+	}
+	return allBLS
+}
+
 // Signers returns the list of signers for the quorum certificate.
 func (qc *QC) Signers() []common.NodeID {
 	return qc.signers
@@ -96,7 +109,7 @@ func (qc *QC) Size() int {
 	return len(qc.serializedQC)
 }
 
-// Verify checks if the quorum certificate is valid by verifying each signature against its signer's public key.
+// Verify checks if the quorum certificate is valid by verifying the aggregated signature against the signers' public keys.
 func (qc *QC) Verify(msg []byte, nodes common.Nodes) error {
 	// First thing we check that every signer in the QC is actually a member of the validator set.
 
@@ -130,12 +143,111 @@ func (qc *QC) Verify(msg []byte, nodes common.Nodes) error {
 
 	message2Verify := encodeMessageToSign(msg, qc.chainID, qc.networkID)
 
+	// If all signatures are BLS, we can aggregate them and verify the aggregated signature against the aggregated public key.
+	if qc.areAllSignaturesBLS() {
+		return verifyAggregatedBLSSignatures(message2Verify, qc.signatures, nodesByNodeID)
+	}
+
 	verificationTasks, err := allocateVerificationTasks(signers, qc.signatures, nodesByNodeID)
 	if err != nil {
 		return err
 	}
 
 	return runVerificationTasks(verificationTasks, message2Verify)
+}
+
+// verifyAggregatedBLSSignatures aggregates the given BLS signatures and the public keys of their signers,
+// and verifies the aggregated signature against the aggregated public key and [message2Verify].
+func verifyAggregatedBLSSignatures(
+	message2Verify []byte,
+	encodedSignatures []metadata.EncodedSignature,
+	nodesByNodeID map[common.NodeID]common.Node,
+) error {
+	publicKeys, signatures, err := parseEncodedSignatures(encodedSignatures, nodesByNodeID)
+	if err != nil {
+		return err
+	}
+
+	aggregatedPK, err := bls.AggregatePublicKeys(publicKeys)
+	if err != nil {
+		return fmt.Errorf("%w: failed to aggregate public keys: %w", errSignatureVerificationFailed, err)
+	}
+
+	aggregatedSig, err := bls.AggregateSignatures(signatures)
+	if err != nil {
+		return fmt.Errorf("%w: failed to aggregate signatures: %w", errSignatureVerificationFailed, err)
+	}
+
+	if !bls.Verify(aggregatedPK, aggregatedSig, message2Verify) {
+		return errSignatureVerificationFailed
+	}
+
+	return nil
+}
+
+func parseEncodedSignatures(encodedSignatures []metadata.EncodedSignature, nodesByNodeID map[common.NodeID]common.Node) ([]*bls.PublicKey, []*bls.Signature, error) {
+	sigs := make(chan *bls.Signature, len(encodedSignatures))
+	pks := make(chan *bls.PublicKey, len(encodedSignatures))
+
+	var eg errgroup.Group
+
+	// We don't care about the order of the signatures and public keys, since signature aggregation is commutative,
+	// so we can parse them in parallel.
+	for _, signature := range encodedSignatures {
+		eg.Go(func() error {
+			pk, sig, err := parseBLSPKSig(signature, nodesByNodeID)
+
+			pks <- pk
+			sigs <- sig
+			return err
+		})
+	}
+
+	if err := eg.Wait(); err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errSignatureVerificationFailed, err)
+	}
+
+	close(pks)
+	close(sigs)
+
+	publicKeys := make([]*bls.PublicKey, len(encodedSignatures))
+	for i := range publicKeys {
+		publicKeys[i] = <-pks
+	}
+
+	signatures := make([]*bls.Signature, len(encodedSignatures))
+	for i := range signatures {
+		signatures[i] = <-sigs
+	}
+	return publicKeys, signatures, nil
+}
+
+func parseBLSPKSig(signature metadata.EncodedSignature, nodesByNodeID map[common.NodeID]common.Node) (*bls.PublicKey, *bls.Signature, error) {
+	signer := signature.NodeID.ToNodeID()
+	node, exists := nodesByNodeID[signer]
+	if !exists {
+		return nil, nil, fmt.Errorf("%w: %s", errSignerNotFound, signer)
+	}
+
+	var encodedPK metadata.EncodedPublicKey
+	if err := encodedPK.UnmarshalCanoto(node.PK); err != nil {
+		return nil, nil, fmt.Errorf("%w: signer %s: %w", errInvalidPK, signer, err)
+	}
+
+	if encodedPK.Type != metadata.KeyTypeBLS {
+		return nil, nil, fmt.Errorf("%w: expected public key type %d for signer %s but got %d", errInvalidSignature, metadata.KeyTypeBLS, signer, encodedPK.Type)
+	}
+
+	pk, err := bls.PublicKeyFromCompressedBytes(encodedPK.Bytes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: signer %s: %w", errInvalidPK, signer, err)
+	}
+
+	sig, err := bls.SignatureFromBytes(signature.Bytes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: signer %s: %w", errFailedToParseSignature, signer, err)
+	}
+	return pk, sig, nil
 }
 
 // runVerificationTasks runs the given verification tasks in parallel against [message2Verify],
