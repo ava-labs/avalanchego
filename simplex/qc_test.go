@@ -37,7 +37,7 @@ func TestQCDuplicateSigners(t *testing.T) {
 
 	// aggregate the signatures into a quorum certificate
 	signatureAggregator := SignatureAggregator{verifier: &verifier}
-	qc, err := signatureAggregator.Aggregate(signatures)
+	qc, err := signatureAggregator.Aggregate(signatures, nil)
 	require.NoError(t, err)
 
 	err = qc.Verify(msg, nil)
@@ -180,7 +180,7 @@ func TestSignatureAggregation(t *testing.T) {
 			_, verifier, err := NewBLSAuth(configs[0])
 			require.NoError(t, err)
 			signatureAggregator := SignatureAggregator{verifier: &verifier}
-			qc, err := signatureAggregator.Aggregate(tt.signers)
+			qc, err := signatureAggregator.Aggregate(tt.signers, nil)
 			require.ErrorIs(t, err, tt.expectError)
 
 			// verify the quorum certificate
@@ -223,7 +223,7 @@ func TestQCVerifyWithWrongMessage(t *testing.T) {
 	_, verifier, err := NewBLSAuth(configs[0])
 	require.NoError(t, err)
 	signatureAggregator := SignatureAggregator{verifier: &verifier}
-	qc, err := signatureAggregator.Aggregate(sigs)
+	qc, err := signatureAggregator.Aggregate(sigs, nil)
 	require.NoError(t, err)
 
 	// Verify with original message should succeed

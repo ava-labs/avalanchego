@@ -273,7 +273,7 @@ func newTestFinalization(t *testing.T, configs []*Config, bh common.BlockHeader)
 	require.NoError(t, err)
 	sigAgg := &SignatureAggregator{verifier: &verifier}
 
-	finalization, err := common.NewFinalization(sigAgg, finalizedVotes)
+	finalization, err := common.NewFinalization(sigAgg, finalizedVotes, nil)
 	require.NoError(t, err)
 	return finalization
 }

@@ -37,7 +37,7 @@ func NewNotarization(logger common.Logger, signatureAggregator common.SignatureA
 		votesForCurrentRound[id] = vote
 	}
 
-	notarization, err := common.NewNotarization(logger, signatureAggregator, votesForCurrentRound, block.BlockHeader())
+	notarization, err := common.NewNotarization(logger, signatureAggregator, votesForCurrentRound, block.BlockHeader(), nil)
 	return notarization, err
 }
 
@@ -58,7 +58,7 @@ func NewFinalizationRecord(t *testing.T, signatureAggregator common.SignatureAgg
 		finalizations[i] = NewTestFinalizeVote(t, block, id)
 	}
 
-	finalization, err := common.NewFinalization(signatureAggregator, finalizations)
+	finalization, err := common.NewFinalization(signatureAggregator, finalizations, nil)
 	require.NoError(t, err)
 
 	record := common.NewQuorumRecord(finalization.QC.Bytes(), finalization.Finalization.Bytes(), common.FinalizationRecordType)
