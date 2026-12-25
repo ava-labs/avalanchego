@@ -18,9 +18,7 @@ import (
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowman/snowmantest"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
-	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
-	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/version"
 
@@ -815,11 +813,9 @@ func buildQCWithBytes(t testing.TB, configs []*Config, msg []byte) []byte {
 		})
 	}
 
-	_, verifier, err := NewAuth(configs[0])
-	require.NoError(t, err)
-	agg := SignatureAggregator{verifier: &verifier}
+	agg := newTestSignatureAggregator(configs[0])
 
-	qc, err := agg.Aggregate(sigs, nil)
+	qc, err := agg.Aggregate(sigs, testValidators(configs[0]))
 	require.NoError(t, err)
 	return qc.Bytes()
 }
@@ -1223,7 +1219,7 @@ func setupEngineForFuzz(t *testing.T) (*Engine, []*Config) {
 	signer := Signer{
 		chainID:   configs[0].Ctx.ChainID,
 		networkID: constants.UnitTestID,
-		sign:      cachedBLSKey.Sign,
+		sign:      newSignFunc(cachedKey),
 	}
 
 	verifier := createVerifierForFuzz(configs[0])
@@ -1272,23 +1268,8 @@ func createSimplexEngineConfig(t *testing.T, reuseKeys keyReuseOption) []*Config
 }
 
 func createVerifierForFuzz(config *Config) Verifier {
-	verifier := Verifier{
-		nodeID2PK: make(map[ids.NodeID]*bls.PublicKey),
+	return Verifier{
 		networkID: config.Ctx.NetworkID,
 		chainID:   config.Ctx.ChainID,
 	}
-
-	nodeIDs := make([]ids.NodeID, 0, len(config.Params.InitialValidators))
-	for _, node := range config.Params.InitialValidators {
-		verifier.nodeID2PK[node.NodeID] = cachedBLSKey.PublicKey()
-		nodeIDs = append(nodeIDs, node.NodeID)
-	}
-	utils.Sort(nodeIDs)
-	verifier.canonicalNodeIDs = nodeIDs
-	verifier.canonicalNodeIDIndices = make(map[ids.NodeID]int, len(nodeIDs))
-	for i, nodeID := range nodeIDs {
-		verifier.canonicalNodeIDIndices[nodeID] = i
-	}
-
-	return verifier
 }

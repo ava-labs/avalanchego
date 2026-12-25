@@ -513,6 +513,18 @@ type EncodedCryptoMaterial struct {
 	canotoData canotoData_EncodedCryptoMaterial
 }
 
+// EncodedPublicKey is a representation of a public key.
+type EncodedPublicKey EncodedCryptoMaterial
+
+func (pk *EncodedPublicKey) UnmarshalCanoto(bytes []byte) error {
+	return (*EncodedCryptoMaterial)(pk).UnmarshalCanoto(bytes)
+}
+
+func (pk *EncodedPublicKey) MarshalCanoto() []byte {
+	cm := EncodedCryptoMaterial(*pk)
+	return cm.MarshalCanoto()
+}
+
 type EncodedNodeID struct {
 	ShortID ids.ShortID `canoto:"fixed bytes,1"`
 	LongID  [32]byte    `canoto:"fixed bytes,2"`

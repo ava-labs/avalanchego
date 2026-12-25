@@ -206,7 +206,7 @@ func (pc *testPlatformChain) LastNonSimplexBlockPChainHeight() uint64 {
 
 type testCryptoOps struct{}
 
-// Sign encodes the digest of the message as a [metadata.EncodedSignature].
+// Sign encodes the digest of the message as a [metadata.EncodedSignature], like the production signer does.
 func (c *testCryptoOps) Sign(message []byte) (common.SignatureBytes, error) {
 	d := sha256.Sum256(message)
 	signature := metadata.EncodedSignature{
