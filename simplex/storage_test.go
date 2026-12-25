@@ -56,7 +56,7 @@ func TestStorageNew(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			config := newEngineConfig(t, 1)
-			_, verifier, err := NewBLSAuth(config)
+			_, verifier, err := NewAuth(config)
 			require.NoError(t, err)
 			qc := QCDeserializer{
 				verifier: &verifier,
@@ -80,7 +80,7 @@ func TestStorageRetrieve(t *testing.T) {
 	ctx := t.Context()
 	config := newEngineConfig(t, uint64(numNodes))
 	config.VM = vm
-	_, verifier, err := NewBLSAuth(config)
+	_, verifier, err := NewAuth(config)
 	require.NoError(t, err)
 	qc := QCDeserializer{
 		verifier: &verifier,
@@ -139,7 +139,7 @@ func TestStorageIndexFails(t *testing.T) {
 	configs := newNetworkConfigs(t, numNodes)
 	configs[0].VM = genesis.vmBlock.(*wrappedBlock).vm
 
-	_, verifier, err := NewBLSAuth(configs[0])
+	_, verifier, err := NewAuth(configs[0])
 	require.NoError(t, err)
 	qc := QCDeserializer{
 		verifier: &verifier,
@@ -228,7 +228,7 @@ func TestIndexMismatchedChild(t *testing.T) {
 	configs := newNetworkConfigs(t, numNodes)
 	configs[0].VM = genesis.vmBlock.(*wrappedBlock).vm
 
-	_, verifier, err := NewBLSAuth(configs[0])
+	_, verifier, err := NewAuth(configs[0])
 	require.NoError(t, err)
 	qc := QCDeserializer{
 		verifier: &verifier,
@@ -260,7 +260,7 @@ func TestStorageIndexSuccess(t *testing.T) {
 	genesis := newTestBlock(newBlockConfig{})
 	configs := newNetworkConfigs(t, numNodes)
 
-	_, verifier, err := NewBLSAuth(configs[0])
+	_, verifier, err := NewAuth(configs[0])
 	require.NoError(t, err)
 	qc := QCDeserializer{verifier: &verifier}
 	configs[0].VM = genesis.vmBlock.(*wrappedBlock).vm
