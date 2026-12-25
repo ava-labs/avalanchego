@@ -819,7 +819,7 @@ func buildQCWithBytes(t testing.TB, configs []*Config, msg []byte) []byte {
 	require.NoError(t, err)
 	agg := SignatureAggregator{verifier: &verifier}
 
-	qc, err := agg.Aggregate(sigs)
+	qc, err := agg.Aggregate(sigs, nil)
 	require.NoError(t, err)
 	return qc.Bytes()
 }

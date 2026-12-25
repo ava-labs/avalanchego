@@ -119,7 +119,7 @@ func TestFinalizeSameSequence(t *testing.T) {
 	require.NoError(t, err)
 
 	// create a notarization and now we should send a finalize vote for seq 1 again
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(e.Logger, sigAggr, block, nodes[1:])
 	require.NoError(t, err)
 	testutil.InjectTestNotarization(t, e, notarization, nodes[1])
@@ -275,7 +275,7 @@ func testFinalizeSameSequenceGap(t *testing.T, nodes []NodeID, numEmptyNotarizat
 	}
 
 	// create a notarization and now we should send a finalize vote for seqToDoubleFinalize again
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(e.Logger, sigAggr, block, nodes[1:])
 	require.NoError(t, err)
 	testutil.InjectTestNotarization(t, e, notarization, nodes[1])
@@ -378,7 +378,7 @@ func TestEpochHandleNotarizationFutureRound(t *testing.T) {
 	require.NoError(t, e.Start())
 
 	// Create a notarization for round 1 which is a future round because we haven't gone through round 0 yet.
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(conf.Logger, sigAggr, secondBlock, nodes)
 	require.NoError(t, err)
 
@@ -444,7 +444,7 @@ func TestEpochIndexFinalization(t *testing.T) {
 	// when we receive that finalization, we should commit the rest of the finalizations for seqs
 	// 1 & 2
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, firstBlock, e.Comm.Validators().NodeIDs())
 	testutil.InjectTestFinalization(t, e, &finalization, nodes[1])
 
@@ -574,7 +574,7 @@ func TestEquivocatedBlock(t *testing.T) {
 
 			validators := e.Comm.Validators()
 			quorum := Quorum(len(validators))
-			sigAggr := e.SignatureAggregatorCreator(validators)
+			sigAggr := e.SignatureAggregator
 			signers := validators.NodeIDs()[:quorum]
 
 			// (4) Send the honest majority's certificate for block B to the node.
@@ -870,7 +870,7 @@ func TestEpochIncreasesRoundAfterFinalization(t *testing.T) {
 	require.Equal(t, uint64(0), storage.NumBlocks())
 
 	// create the finalized block
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block, nodes)
 	testutil.InjectTestFinalization(t, e, &finalization, nodes[1])
 
@@ -1455,7 +1455,7 @@ func TestEpochQCSignedByNonExistentNodes(t *testing.T) {
 
 	wal.AssertWALSize(1)
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 
 	t.Run("notarization with unknown signer isn't taken into account", func(t *testing.T) {
 		notarization, err := testutil.NewNotarization(conf.Logger, sigAggr, block, []NodeID{ShortID(2), ShortID(3), ShortID(4), ShortID(5)})
@@ -1697,7 +1697,7 @@ func TestEpochSendsBlockDigestRequest(t *testing.T) {
 	require.True(t, built)
 	block := bb.GetBuiltBlock()
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(conf.Logger, sigAggr, block, nodes)
 	require.NoError(t, err)
 
@@ -1951,7 +1951,7 @@ func TestEpochFinalizeVoteRebroadcastSkipsTimedOutFork(t *testing.T) {
 			Vote:  *vote1,
 		},
 	}, nodes[1]))
-	notarization1, err := testutil.NewNotarization(e.Logger, e.SignatureAggregatorCreator(e.Comm.Validators()), block1, nodes[0:3])
+	notarization1, err := testutil.NewNotarization(e.Logger, e.SignatureAggregator, block1, nodes[0:3])
 	require.NoError(t, err)
 	testutil.InjectTestNotarization(t, e, notarization1, nodes[1])
 
@@ -2060,7 +2060,7 @@ func TestEpochFinalizeVoteRebroadcastForTimedOutAncestor(t *testing.T) {
 			Vote:  *vote1,
 		},
 	}, nodes[1]))
-	notarization1, err := testutil.NewNotarization(e.Logger, e.SignatureAggregatorCreator(e.Comm.Validators()), block1, nodes[0:3])
+	notarization1, err := testutil.NewNotarization(e.Logger, e.SignatureAggregator, block1, nodes[0:3])
 	require.NoError(t, err)
 	testutil.InjectTestNotarization(t, e, notarization1, nodes[1])
 
@@ -2183,7 +2183,7 @@ func TestEpochPruneRestoredForkFromWal(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(e.Stop)
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	appendBlock := func(md ProtocolMetadata) VerifiedBlock {
 		_, built := bb.BuildBlock(ctx, md, emptyBlacklist)
 		require.True(t, built)
@@ -2278,7 +2278,7 @@ func TestEpochReplicatedNotarizationVerifiedAfterFinalizationIsNotFinalized(t *t
 	block1 := bb.GetBuiltBlock()
 	block1.VerificationDelay = make(chan struct{})
 
-	notarization1, err := testutil.NewNotarization(e.Logger, e.SignatureAggregatorCreator(e.Comm.Validators()), block1, []NodeID{nodes[0], nodes[1], nodes[3]})
+	notarization1, err := testutil.NewNotarization(e.Logger, e.SignatureAggregator, block1, []NodeID{nodes[0], nodes[1], nodes[3]})
 	require.NoError(t, err)
 	require.NoError(t, e.HandleMessage(&Message{
 		ReplicationResponse: &ReplicationResponse{
@@ -2344,7 +2344,7 @@ func TestReplicatedNotarizationRestart(t *testing.T) {
 	block := bb.GetBuiltBlock()
 
 	validators := e.Comm.Validators()
-	sigAggr := e.SignatureAggregatorCreator(validators)
+	sigAggr := e.SignatureAggregator
 	signers := validators.NodeIDs()[:Quorum(len(validators))]
 
 	notarization, err := testutil.NewNotarization(conf.Logger, sigAggr, block, signers)
@@ -2399,7 +2399,7 @@ func TestDoubleIncrementOnPersistNotarization(t *testing.T) {
 	require.True(t, ok)
 
 	block := bb.GetBuiltBlock()
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(conf.Logger, sigAggr, block, nodes)
 	require.NoError(t, err)
 
@@ -2454,7 +2454,7 @@ func TestFailedNotarizationAppendHaltsEpoch(t *testing.T) {
 	// Persisting the notarization of round 2 fails once.
 	errDisk := fmt.Errorf("transient disk failure")
 	wal.FailNextAppend(NotarizationRecordType, errDisk)
-	sigAggr := e.SignatureAggregatorCreator(e.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(e.Logger, sigAggr, block, nodes[:3])
 	require.NoError(t, err)
 	err = e.HandleMessage(&Message{Notarization: &notarization}, nodes[1])
@@ -2559,7 +2559,7 @@ func TestRejectsOldNotarizationAndVotes(t *testing.T) {
 	}
 
 	// send notarization for round 1, after the finalization was sent
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(conf.Logger, sigAggr, block, nodes)
 	require.NoError(t, err)
 
@@ -2639,7 +2639,7 @@ func advanceRound(t *testing.T, e *Epoch, bb *testutil.TestBlockBuilder, notariz
 	var notarization *Notarization
 	if notarize {
 		// start at one since our node has already voted
-		sigAggr := e.SignatureAggregatorCreator(nodes)
+		sigAggr := e.SignatureAggregator
 		n, err := testutil.NewNotarization(e.Logger, sigAggr, block, nodes.NodeIDs()[0:quorum])
 		testutil.InjectTestNotarization(t, e, n, nodes[1].Id)
 
@@ -3071,7 +3071,7 @@ func notarizeRoundNotFinalized(t *testing.T, e *Epoch, nodes []NodeID, round uin
 
 	validators := e.Comm.Validators()
 	quorum := Quorum(len(validators))
-	sigAggr := e.SignatureAggregatorCreator(validators)
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(e.Logger, sigAggr, block, validators.NodeIDs()[:quorum])
 	require.NoError(t, err)
 	// Deliver the notarization from any node other than ourselves (a notarization from
@@ -3111,7 +3111,7 @@ func TestEpochRejectsReplicatedQuorumRoundWithMismatchedHeader(t *testing.T) {
 				t.Cleanup(e.Stop)
 
 				block := testutil.NewTestBlock(ProtocolMetadata{Round: 0, Seq: 0}, blacklist)
-				sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+				sigAggr := e.SignatureAggregator
 				notarization, err := testutil.NewNotarization(e.Logger, sigAggr, block, nodes)
 				require.NoError(t, err)
 				finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block, nodes)
@@ -3213,7 +3213,7 @@ func TestEpochDropsConsensusMessagesFromOtherEpochs(t *testing.T) {
 			name: "notarization",
 			from: nodes[2],
 			build: func(t *testing.T, e *Epoch, epoch uint64) *Message {
-				sigAggr := e.SignatureAggregatorCreator(e.Comm.Validators())
+				sigAggr := e.SignatureAggregator
 				notarization, err := testutil.NewNotarization(e.Logger, sigAggr, blockAt(e, epoch), nodes[:quorum])
 				require.NoError(t, err)
 				return &Message{Notarization: &notarization}
@@ -3239,7 +3239,7 @@ func TestEpochDropsConsensusMessagesFromOtherEpochs(t *testing.T) {
 			name: "finalization",
 			from: nodes[2],
 			build: func(t *testing.T, e *Epoch, epoch uint64) *Message {
-				sigAggr := e.SignatureAggregatorCreator(e.Comm.Validators())
+				sigAggr := e.SignatureAggregator
 				finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, blockAt(e, epoch), nodes[:quorum])
 				return &Message{Finalization: &finalization}
 			},
@@ -3325,7 +3325,7 @@ func TestEpochDropsConsensusMessagesFromOtherEpochsEndToEnd(t *testing.T) {
 
 	// A foreign notarization for the foreign block does not advance the round,
 	// but a notarization of our block does.
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	foreignNotarization, err := testutil.NewNotarization(e.Logger, sigAggr, foreignBlock, nodes[:quorum])
 	require.NoError(t, err)
 	testutil.InjectTestNotarization(t, e, foreignNotarization, nodes[2])
@@ -3378,7 +3378,7 @@ func TestEpochIgnoresReplicatedQuorumRoundsFromOtherEpochs(t *testing.T) {
 	md := e.Metadata()
 	foreignMD := md
 	foreignMD.Epoch = md.Epoch + 1
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 
 	// A finalized block of a foreign epoch at the next sequence to commit is ignored.
 	foreignBlock := testutil.NewTestBlock(foreignMD, emptyBlacklist)
@@ -3552,7 +3552,7 @@ func TestFutureProposalDispatchedOnceAfterReentrantCommit(t *testing.T) {
 
 	// Block 0 cannot be stored before its Verify returns, so this finalization is guaranteed to find
 	// no round object and to be parked in the future messages map for the verification task to consume.
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	finalization0, _ := testutil.NewFinalizationRecord(t, sigAggr, blocks[0], nodes[:quorum])
 	require.NoError(t, e.HandleMessage(&Message{Finalization: &finalization0}, nodes[0]))
 	require.Zero(t, finalizationsToReplication.Load(), "the finalization should have been parked, not handed to replication")
@@ -3645,7 +3645,7 @@ func TestReplicationRequestsKeepHighestObservedRound(t *testing.T) {
 
 	// a replayed notarization for round 500 must not lower the advertised round
 	block := testutil.NewTestBlock(ProtocolMetadata{Round: 500, Seq: 450}, emptyBlacklist)
-	notarization, err := testutil.NewNotarization(conf.Logger, e.SignatureAggregatorCreator(conf.Comm.Validators()), block, nodes[1:])
+	notarization, err := testutil.NewNotarization(conf.Logger, e.SignatureAggregator, block, nodes[1:])
 	require.NoError(t, err)
 	require.NoError(t, e.HandleMessage(&Message{Notarization: &notarization}, nodes[1]))
 
@@ -3994,7 +3994,7 @@ func TestEpochBuildsBlacklistWithValidatorWeights(t *testing.T) {
 	wal.AssertBlockProposal(md.Round)
 
 	// The quorum is weighted: nodes {1}, {2} and {3} only carry 60 of the 67 needed, so all validators sign.
-	sigAggr := e.SignatureAggregatorCreator(e.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(e.Logger, sigAggr, proposal, sortedNodes)
 	require.NoError(t, err)
 	testutil.InjectTestNotarization(t, e, notarization, sortedNodes[1])
@@ -4033,7 +4033,7 @@ func TestRebroadcastDoesNotFinalizeVoteOnTimedOutRound(t *testing.T) {
 	// The other three nodes notarized a block for round 1 regardless, and we learn of it through
 	// replication. We store it so the round can still be finalized, but we must not vote to finalize it.
 	block := testutil.NewTestBlock(e.Metadata(), emptyBlacklist)
-	sigAggr := e.SignatureAggregatorCreator(e.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(e.Logger, sigAggr, block, nodes[1:])
 	require.NoError(t, err)
 	require.NoError(t, e.HandleMessage(&Message{ReplicationResponse: &ReplicationResponse{
@@ -4076,7 +4076,7 @@ func TestReplicationLatestSeqBeyondWindowIsNotStored(t *testing.T) {
 	t.Cleanup(e.Stop)
 	require.NoError(t, e.Start())
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	md := e.Metadata()
 	var chain []QuorumRound
 	for seq := uint64(0); seq <= 3; seq++ {
@@ -4127,7 +4127,7 @@ func TestReplicationNextSeqNotarizationBeyondWindowIsStored(t *testing.T) {
 	md := e.Metadata()
 	md.Round = 2
 	block := testutil.NewTestBlock(md, emptyBlacklist)
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(e.Logger, sigAggr, block, nodes)
 	require.NoError(t, err)
 	require.NoError(t, e.HandleMessage(&Message{ReplicationResponse: &ReplicationResponse{
@@ -4215,7 +4215,7 @@ func TestEpochAdvancesFromEmptyNotarizationWhileVerifying(t *testing.T) {
 	require.NoError(t, e.HandleMessage(&Message{BlockMessage: &BlockMessage{Block: block1, Vote: *vote}}, nodes[1]))
 	wal.AssertBlockProposal(1)
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block1, nodes[:Quorum(len(nodes))])
 	require.NoError(t, e.HandleMessage(&Message{Finalization: &finalization}, nodes[1]))
 	require.Equal(t, block1, storage.WaitForBlockCommit(0))
@@ -4239,7 +4239,7 @@ func TestEpochAdvancesFromNotarizationWhileVerifying(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, e.HandleMessage(&Message{BlockMessage: &BlockMessage{Block: block0, Vote: *vote}}, nodes[0]))
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(conf.Logger, sigAggr, block0, nodes[:Quorum(len(nodes))])
 	require.NoError(t, err)
 	require.NoError(t, e.HandleMessage(&Message{Notarization: &notarization}, nodes[1]))
@@ -4281,7 +4281,7 @@ func TestReplicatedFinalizationExecutesBlockDependents(t *testing.T) {
 	md1 := block0.BlockHeader().ProtocolMetadata
 	md1.Round, md1.Seq, md1.Prev = 1, 1, block0.BlockHeader().Digest
 	block1 := testutil.NewTestBlock(md1, emptyBlacklist)
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization1, err := testutil.NewNotarization(e.Logger, sigAggr, block1, nodes[0:3])
 	require.NoError(t, err)
 	require.NoError(t, e.HandleMessage(&Message{ReplicationResponse: &ReplicationResponse{
@@ -4332,7 +4332,7 @@ func TestFailedVerificationDoesNotExecuteBlockDependents(t *testing.T) {
 	md1 := block0.BlockHeader().ProtocolMetadata
 	md1.Round, md1.Seq, md1.Prev = 1, 1, block0.BlockHeader().Digest
 	block1 := testutil.NewTestBlock(md1, emptyBlacklist)
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization1, err := testutil.NewNotarization(e.Logger, sigAggr, block1, nodes[0:3])
 	require.NoError(t, err)
 	require.NoError(t, e.HandleMessage(&Message{ReplicationResponse: &ReplicationResponse{
@@ -4446,7 +4446,7 @@ func TestReplicatedNotarizationForEmptyNotarizedRound(t *testing.T) {
 	testutil.WaitToEnterRound(t, e, 1)
 	require.False(t, wal.ContainsNotarization(0))
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization0, err := testutil.NewNotarization(e.Logger, sigAggr, block0, nodes[0:3])
 	require.NoError(t, err)
 	require.NoError(t, e.HandleMessage(&Message{ReplicationResponse: &ReplicationResponse{
@@ -4560,7 +4560,7 @@ func TestLateNotarizationForPastRoundHaltsLeader(t *testing.T) {
 	waitForProposal(t, recordingComm.BroadcastMessages, 1)
 
 	// A validator sends a notarization for round 0 that it assembled from the votes it received.
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization0, err := testutil.NewNotarization(e.Logger, sigAggr, block0, nodes[0:3])
 	require.NoError(t, err)
 	lateNotarization := &Message{Notarization: &notarization0}
@@ -4698,7 +4698,7 @@ func TestEpochKeepsReplicatedNotarizedBlockWhenLeaderRefillsRound(t *testing.T) 
 	// The notarization of block B, which every other validator voted for, is replicated to the node.
 	// The node deletes A and schedules the verification of B, behind that of C.
 	blockB := newBlock("B")
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(e.Logger, sigAggr, blockB, []NodeID{nodes[0], nodes[2], nodes[3]})
 	require.NoError(t, err)
 	require.NoError(t, e.HandleMessage(&Message{ReplicationResponse: &ReplicationResponse{
@@ -4882,7 +4882,7 @@ func TestNoSecondVoteAfterConflictingCertificate(t *testing.T) {
 
 			// The certificate for block B reaches the node, which deletes round 0.
 			blockB := newBlock("B")
-			sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+			sigAggr := e.SignatureAggregator
 			require.NoError(t, e.HandleMessage(tc.certificate(t, e, sigAggr, blockB), nodes[2]))
 
 			// Block C finishes verification, and the node must not vote for it.
