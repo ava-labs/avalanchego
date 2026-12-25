@@ -592,13 +592,16 @@ func (c *Client) GetDeactivationOwners(ctx context.Context, validationIDs ...ids
 	return deactivationOwners, nil
 }
 
-// getAutoRenewedValidatorAuthorities returns a map of auto-renewed validator
-// tx ID to validator authority.
-func (c *Client) getAutoRenewedValidatorAuthorities(
+// getAutoRenewedValidatorOwners returns, for each auto-renewed validator
+// created by one of [txIDs], the owners currently in effect, keyed by
+// [platform.AutoRenewedOwnerID]. Owners rotated by a
+// SetAutoRenewedValidatorOwnerTx are read from the current validator set;
+// the creation tx is used for validators that are no longer current.
+func (c *Client) getAutoRenewedValidatorOwners(
 	ctx context.Context,
 	txIDs ...ids.ID,
 ) (map[ids.ID]fx.Owner, error) {
-	owners := make(map[ids.ID]fx.Owner, len(txIDs))
+	owners := make(map[ids.ID]fx.Owner, len(txIDs)*4)
 	for _, txID := range txIDs {
 		txBytes, err := c.GetTx(ctx, txID)
 		if err != nil {
@@ -614,13 +617,46 @@ func (c *Client) getAutoRenewedValidatorAuthorities(
 		if !ok {
 			return nil, fmt.Errorf("expected AddAutoRenewedValidatorTx but got %T for txID %s", tx.Unsigned, txID)
 		}
-		owners[txID] = addTx.ValidatorAuthority
+		for role := platform.OwnerRole(0); role.Valid(); role++ {
+			owner, err := addTx.CreationOwner(role)
+			if err != nil {
+				// Stake outputs with different owners: no stake owner.
+				continue
+			}
+			owners[platform.AutoRenewedOwnerID(txID, role)] = owner
+		}
+
+		vdrs, err := c.GetCurrentValidators(ctx, constants.PrimaryNetworkID, []ids.NodeID{addTx.NodeID()})
+		if err != nil {
+			return nil, err
+		}
+		for _, vdr := range vdrs {
+			if vdr.TxID != txID || vdr.AutoRenewedConfig == nil {
+				continue
+			}
+			current := map[platform.OwnerRole]*ClientOwner{
+				platform.ValidationRewardsOwnerRole: vdr.ValidationRewardOwner,
+				platform.DelegationRewardsOwnerRole: vdr.DelegationRewardOwner,
+				platform.StakeOwnerRole:             vdr.AutoRenewedConfig.StakeOwner,
+				platform.ValidatorAuthorityRole:     vdr.AutoRenewedConfig.ValidatorAuthority,
+			}
+			for role, owner := range current {
+				if owner == nil {
+					continue
+				}
+				owners[platform.AutoRenewedOwnerID(txID, role)] = &secp256k1fx.OutputOwners{
+					Locktime:  owner.Locktime,
+					Threshold: owner.Threshold,
+					Addrs:     owner.Addresses,
+				}
+			}
+		}
 	}
 	return owners, nil
 }
 
 // GetOwners returns the union of GetSubnetOwners, GetDeactivationOwners, and
-// getAutoRenewedValidatorAuthorities.
+// getAutoRenewedValidatorOwners.
 func (c *Client) GetOwners(
 	ctx context.Context,
 	subnetIDs []ids.ID,
@@ -635,7 +671,7 @@ func (c *Client) GetOwners(
 	if err != nil {
 		return nil, err
 	}
-	validatorAuthorities, err := c.getAutoRenewedValidatorAuthorities(ctx, autoRenewedValidatorTxIDs...)
+	validatorAuthorities, err := c.getAutoRenewedValidatorOwners(ctx, autoRenewedValidatorTxIDs...)
 	if err != nil {
 		return nil, err
 	}

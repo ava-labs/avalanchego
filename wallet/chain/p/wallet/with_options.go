@@ -340,6 +340,20 @@ func (w *withOptions) IssueSetAutoRenewedValidatorConfigTx(
 	)
 }
 
+func (w *withOptions) IssueSetAutoRenewedValidatorOwnerTx(
+	txID ids.ID,
+	role platform.OwnerRole,
+	owner *secp256k1fx.OutputOwners,
+	options ...common.Option,
+) (*platform.Tx, error) {
+	return w.wallet.IssueSetAutoRenewedValidatorOwnerTx(
+		txID,
+		role,
+		owner,
+		common.UnionOptions(w.options, options)...,
+	)
+}
+
 func (w *withOptions) IssueUnsignedTx(
 	utx platform.UnsignedTx,
 	options ...common.Option,
