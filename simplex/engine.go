@@ -73,13 +73,14 @@ func NewEngine(ctx context.Context, config *Config) (*Engine, error) {
 	return newEngineWithSignerVerifier(ctx, config, signer, verifier)
 }
 
-func newEngineWithSignerVerifier(ctx context.Context, config *Config, _ Signer, verifier Verifier) (*Engine, error) {
+func newEngineWithSignerVerifier(ctx context.Context, config *Config, _ Signer, _ Verifier) (*Engine, error) {
 	if config.Params == nil {
 		return nil, errNilSimplexParameters
 	}
 
 	qcDeserializer := &QCDeserializer{
-		verifier: &verifier,
+		chainID:   config.Ctx.ChainID,
+		networkID: config.Ctx.NetworkID,
 	}
 
 	bt := newBlockTracker(config.VM)
