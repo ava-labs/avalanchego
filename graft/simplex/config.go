@@ -86,8 +86,8 @@ type CryptoOps interface {
 	Sign(message []byte) (common.SignatureBytes, error)
 	// VerifySignature verifies that signature is a valid signature over message by the holder of publicKey.
 	VerifySignature(message []byte, signature common.SignatureBytes, publicKey common.PublicKeyBytes) error
-	// CreateSignatureAggregator creates a new signature aggregator for the given nodes.
-	CreateSignatureAggregator([]common.Node) common.SignatureAggregator
+	// Aggregate aggregates several signatures of the given nodes into a QuorumCertificate.
+	Aggregate(signatures []common.Signature, nodes common.Nodes) (common.QuorumCertificate, error)
 	// DeserializeQuorumCertificate deserializes the given bytes into a QuorumCertificate.
 	DeserializeQuorumCertificate(bytes []byte) (common.QuorumCertificate, error)
 }

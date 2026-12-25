@@ -171,8 +171,9 @@ type QCDeserializer interface {
 
 // SignatureAggregator aggregates signatures into a QuorumCertificate
 type SignatureAggregator interface {
-	// Aggregate aggregates several signatures into a QuorumCertificate
-	Aggregate([]Signature) (QuorumCertificate, error)
+	// Aggregate aggregates several signatures into a QuorumCertificate.
+	// The signers are expected to be a quorum of the given nodes.
+	Aggregate(signatures []Signature, nodes Nodes) (QuorumCertificate, error)
 }
 
 // Nodes is a list of Node elements.
@@ -267,9 +268,6 @@ func Quorum[N constraints.Integer](n N) N {
 func F(n int) int {
 	return (n - 1) / 3
 }
-
-// SignatureAggregatorCreator creates a SignatureAggregator from a list of nodes and their weights.
-type SignatureAggregatorCreator func([]Node) SignatureAggregator
 
 type VerifyOptions func(*VerifyConfig)
 

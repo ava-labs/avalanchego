@@ -131,7 +131,7 @@ func TestReplicationAdversarialNode(t *testing.T) {
 	require.Equal(t, uint64(0), laggingNode.E.Metadata().Round)
 	net.Connect(laggingNode.E.ID)
 
-	sigAggr := laggingNode.E.SignatureAggregatorCreator(laggingNode.E.Comm.Validators())
+	sigAggr := laggingNode.E.SignatureAggregator
 	finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, blocks[1], nodes[:quorum])
 	finalizationMsg := &common.Message{
 		Finalization: &finalization,
@@ -373,7 +373,7 @@ func TestReplicationStartsBeforeCurrentRound(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, laggingNode.WAL.Append(record))
 
-	sigAggr := laggingNode.E.SignatureAggregatorCreator(laggingNode.E.Comm.Validators())
+	sigAggr := laggingNode.E.SignatureAggregator
 	firstNotarizationRecord, err := testutil.NewNotarizationRecord(laggingNode.E.Logger, sigAggr, firstBlock, nodes[0:quorum])
 	require.NoError(t, err)
 	require.NoError(t, laggingNode.WAL.Append(firstNotarizationRecord))
@@ -449,7 +449,7 @@ func TestReplicationFutureFinalization(t *testing.T) {
 	}, nodes[0])
 	require.NoError(t, err)
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block, nodes[0:quorum])
 	// send finalization
 	err = e.HandleMessage(&common.Message{
@@ -636,7 +636,7 @@ func TestReplicationStuckInProposingBlock(t *testing.T) {
 
 	highBlock, _ := blocks[3].VerifiedBlock.(*testutil.TestBlock)
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	highFinalization, _ := testutil.NewFinalizationRecord(t, sigAggr, highBlock, nodes[0:quorum])
 
 	// Trigger the replication process to start by sending a finalization for a block we do not have
@@ -970,7 +970,7 @@ func TestReplicationVerifyNotarization(t *testing.T) {
 
 	block := bb.GetBuiltBlock()
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block, nodes[0:quorum])
 
 	// Trigger the replication process to start by sending a finalization for a block we do not have
@@ -1058,7 +1058,7 @@ func TestReplicationVerifyEmptyNotarization(t *testing.T) {
 
 	block := bb.GetBuiltBlock()
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block, nodes[0:quorum])
 
 	// Trigger the replication process to start by sending a finalization for a block we do not have
@@ -1823,7 +1823,7 @@ func TestLeaderStartsRoundAfterReplicatedQuorumRound(t *testing.T) {
 			quorumRound: func(t *testing.T, e *simplex.Epoch, block *testutil.TestBlock) (common.QuorumRound, *common.Message) {
 				validators := e.Comm.Validators()
 				quorum := common.Quorum(len(validators))
-				sigAggr := e.SignatureAggregatorCreator(validators)
+				sigAggr := e.SignatureAggregator
 				notarization, err := testutil.NewNotarization(e.Logger, sigAggr, block, validators.NodeIDs()[:quorum])
 				require.NoError(t, err)
 				return common.QuorumRound{Block: block, Notarization: &notarization}, &common.Message{Notarization: &notarization}
@@ -1838,7 +1838,7 @@ func TestLeaderStartsRoundAfterReplicatedQuorumRound(t *testing.T) {
 			quorumRound: func(t *testing.T, e *simplex.Epoch, block *testutil.TestBlock) (common.QuorumRound, *common.Message) {
 				validators := e.Comm.Validators()
 				quorum := common.Quorum(len(validators))
-				sigAggr := e.SignatureAggregatorCreator(validators)
+				sigAggr := e.SignatureAggregator
 				finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block, validators.NodeIDs()[:quorum])
 				return common.QuorumRound{Block: block, Finalization: &finalization}, &common.Message{Finalization: &finalization}
 			},
@@ -1948,7 +1948,7 @@ func TestLeaderDoesNotRestartRoundAfterReplicatingOlderNotarization(t *testing.T
 
 	// The notarized block for round 0 that the node never received.
 	block0 := testutil.NewTestBlock(e.Metadata(), emptyBlacklist)
-	notarization0, err := testutil.NewNotarization(e.Logger, conf.SignatureAggregatorCreator(conf.Comm.Validators()), block0, nodes[:quorum])
+	notarization0, err := testutil.NewNotarization(e.Logger, conf.SignatureAggregator, block0, nodes[:quorum])
 	require.NoError(t, err)
 
 	// Node 1 times out on round 0 and moves to round 1. It is the leader, so it proposes a block.
@@ -2086,7 +2086,7 @@ func TestReplicationNotarizedBlockAfterProposalDuplicateWALRecordIsOK(t *testing
 	}, nodes[0]))
 
 	// Send a replication message with the same block and notarization.
-	notarization, err := testutil.NewNotarization(e.Logger, e.SignatureAggregatorCreator(e.Comm.Validators()), block, nodes[:quorum])
+	notarization, err := testutil.NewNotarization(e.Logger, e.SignatureAggregator, block, nodes[:quorum])
 	require.NoError(t, err)
 	require.NoError(t, e.HandleMessage(&common.Message{
 		ReplicationResponse: &common.ReplicationResponse{
