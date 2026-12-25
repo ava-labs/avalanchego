@@ -6,6 +6,7 @@ package simplex
 import (
 	"bytes"
 	"cmp"
+	"encoding/hex"
 	"slices"
 	"testing"
 
@@ -14,8 +15,11 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls/signer/localsigner"
 
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
+	blst "github.com/supranational/blst/bindings/go"
 )
 
 // TestQCDuplicateSigners tests that signatures from the same signer are
@@ -437,6 +441,247 @@ func TestQCVerifySignerCountMismatch(t *testing.T) {
 			require.ErrorIs(t, qc.Verify(msg, validators), tt.err)
 		})
 	}
+}
+
+// TestVerifyAggregatedBLSSignatures tests QC.Verify when all signatures are BLS,
+// in which case the signatures are aggregated and verified against the aggregated public key.
+func TestVerifyAggregatedBLSSignatures(t *testing.T) {
+	configs := newNetworkConfigs(t, 4)
+	msg := []byte("msg")
+	validators := testValidators(configs[0])
+	deserializer := newTestQCDeserializer(configs[0])
+
+	var qc, otherQC canotoQC
+	require.NoError(t, qc.UnmarshalCanoto(buildQCWithBytes(t, configs, msg)))
+	require.NoError(t, otherQC.UnmarshalCanoto(buildQCWithBytes(t, configs, []byte("other msg"))))
+
+	// setPK replaces the public key of the node that produced the given signature.
+	setPK := func(nodes common.Nodes, sig metadata.EncodedSignature, pk metadata.EncodedPublicKey) {
+		for i := range nodes {
+			if nodes[i].Id == sig.NodeID.ToNodeID() {
+				nodes[i].PK = pk.MarshalCanoto()
+			}
+		}
+	}
+
+	for _, tt := range []struct {
+		name   string
+		modify func(nodes common.Nodes, sigs []metadata.EncodedSignature)
+		err    error
+	}{
+		{
+			name: "valid",
+		},
+		{
+			name: "signature over a different message",
+			modify: func(_ common.Nodes, sigs []metadata.EncodedSignature) {
+				sigs[0].Bytes = otherQC.Signatures[0].Bytes
+			},
+			err: errSignatureVerificationFailed,
+		},
+		{
+			name: "public key is not BLS",
+			modify: func(nodes common.Nodes, sigs []metadata.EncodedSignature) {
+				setPK(nodes, sigs[0], metadata.EncodedPublicKey{Type: 99, Bytes: []byte{1, 2, 3}})
+			},
+			err: errInvalidSignature,
+		},
+		{
+			name: "malformed public key",
+			modify: func(nodes common.Nodes, sigs []metadata.EncodedSignature) {
+				setPK(nodes, sigs[0], metadata.EncodedPublicKey{Type: metadata.KeyTypeBLS, Bytes: []byte{1, 2, 3}})
+			},
+			err: errInvalidPK,
+		},
+		{
+			name: "malformed signature",
+			modify: func(_ common.Nodes, sigs []metadata.EncodedSignature) {
+				sigs[0].Bytes = []byte{1, 2, 3}
+			},
+			err: errFailedToParseSignature,
+		},
+		{
+			name: "swapped signatures",
+			modify: func(_ common.Nodes, sigs []metadata.EncodedSignature) {
+				sigs[0].Bytes, sigs[1].Bytes = sigs[1].Bytes, sigs[0].Bytes
+			},
+			err: errSignatureVerificationFailed,
+		},
+		{
+			name: "signature is the point at infinity",
+			modify: func(_ common.Nodes, sigs []metadata.EncodedSignature) {
+				sigs[0].Bytes = bls.SignatureToBytes(new(bls.Signature))
+			},
+			err: errSignatureVerificationFailed,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			nodes := slices.Clone(validators)
+			sigs := slices.Clone(qc.Signatures)
+			if tt.modify != nil {
+				tt.modify(nodes, sigs)
+			}
+
+			qcBytes := (&canotoQC{Signatures: sigs}).MarshalCanoto()
+			qc, err := deserializer.DeserializeQuorumCertificate(qcBytes)
+			require.NoError(t, err)
+			require.ErrorIs(t, qc.Verify(msg, nodes), tt.err)
+		})
+	}
+}
+
+// TestBLSPKSigPairsAggregateVerify tests that AggregateVerify succeeds only if
+// every signature is valid under the public key at the same index.
+func TestBLSPKSigPairsAggregateVerify(t *testing.T) {
+	const numSigners = 5
+	msg := []byte("msg")
+
+	var pks []bls.PublicKey
+	var sigs, otherMsgSigs []bls.Signature
+	for range numSigners {
+		sk, err := localsigner.New()
+		require.NoError(t, err)
+		sig, err := sk.Sign(msg)
+		require.NoError(t, err)
+		otherMsgSig, err := sk.Sign([]byte("other msg"))
+		require.NoError(t, err)
+
+		pks = append(pks, *sk.PublicKey())
+		sigs = append(sigs, *sig)
+		otherMsgSigs = append(otherMsgSigs, *otherMsgSig)
+	}
+
+	add := func(a, b bls.Signature) bls.Signature {
+		sum, err := bls.AggregateSignatures([]*bls.Signature{&a, &b})
+		require.NoError(t, err)
+		return *sum
+	}
+
+	sub := func(a, b bls.Signature) bls.Signature {
+		var result blst.P2
+		result.FromAffine(&a)
+		return *result.Sub(&b).ToAffine()
+	}
+
+	for _, tt := range []struct {
+		name   string
+		modify func(pairs *BLSPKSigPairs)
+		err    error
+	}{
+		{
+			name:   "all signatures are valid",
+			modify: func(*BLSPKSigPairs) {},
+		},
+		{
+			name: "single valid signature",
+			modify: func(pairs *BLSPKSigPairs) {
+				pairs.PKs, pairs.Sig = pairs.PKs[:1], pairs.Sig[:1]
+			},
+		},
+		{
+			name: "pairs in a different order",
+			modify: func(pairs *BLSPKSigPairs) {
+				slices.Reverse(pairs.PKs)
+				slices.Reverse(pairs.Sig)
+			},
+		},
+		{
+			name: "no pairs",
+			modify: func(pairs *BLSPKSigPairs) {
+				pairs.PKs, pairs.Sig = nil, nil
+			},
+			err: errSignatureVerificationFailed,
+		},
+		{
+			name: "fewer signatures than public keys",
+			modify: func(pairs *BLSPKSigPairs) {
+				pairs.Sig = pairs.Sig[:numSigners-1]
+			},
+			err: errSignatureVerificationFailed,
+		},
+		{
+			name: "fewer public keys than signatures",
+			modify: func(pairs *BLSPKSigPairs) {
+				pairs.PKs = pairs.PKs[:numSigners-1]
+			},
+			err: errSignatureVerificationFailed,
+		},
+		{
+			name: "all signatures are over a different message",
+			modify: func(pairs *BLSPKSigPairs) {
+				pairs.Sig = otherMsgSigs
+			},
+			err: errSignatureVerificationFailed,
+		},
+		{
+			name: "last signature is over a different message",
+			modify: func(pairs *BLSPKSigPairs) {
+				pairs.Sig[numSigners-1] = otherMsgSigs[numSigners-1]
+			},
+			err: errSignatureVerificationFailed,
+		},
+		{
+			// The sum of the signatures is unchanged but signatures are swapped.
+			name: "swapped signatures",
+			modify: func(pairs *BLSPKSigPairs) {
+				pairs.Sig[0], pairs.Sig[1] = pairs.Sig[1], pairs.Sig[0]
+			},
+			err: errSignatureVerificationFailed,
+		},
+		{
+			// Both signatures are invalid, but the sum of the signatures is unchanged,
+			// because what is added to one is subtracted from the other.
+			name: "errors that cancel out",
+			modify: func(pairs *BLSPKSigPairs) {
+				offset := otherMsgSigs[0]
+				pairs.Sig[0] = add(pairs.Sig[0], offset)
+				pairs.Sig[1] = sub(pairs.Sig[1], offset)
+			},
+			err: errSignatureVerificationFailed,
+		},
+		{
+			name: "signature is the point at infinity",
+			modify: func(pairs *BLSPKSigPairs) {
+				pairs.Sig[0] = bls.Signature{}
+			},
+			err: errSignatureVerificationFailed,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pairs := &BLSPKSigPairs{PKs: slices.Clone(pks), Sig: slices.Clone(sigs)}
+			tt.modify(pairs)
+			require.ErrorIs(t, pairs.AggregateVerify(msg), tt.err)
+		})
+	}
+
+	t.Run("signature is not in the group", func(t *testing.T) {
+		// 'smallOrderPoint' is a point of order 13 which is on the curve but not in the subgroup.
+		// Multiplying it by a scalar that is divisible by 13 yields the point at infinity.
+		// We add it to a valid signature, which makes the signature invalid.
+		// However, whenever the random scalar is divisible by 13, the added point vanishes,
+		// and the result is the same as if the signature was never modified.
+		// Therefore, without a subgroup check, 1 out of 13 verifications passes on average.
+		// This test makes sure that signatures are checked to be in the subgroup.
+		pointBytes, err := hex.DecodeString("ae074268358ced055a27ab8de3bbdeb6d0c2949685103095e491dc537fc8ee474a73ce0b2826fae8eabfb3078a910b64157573f4c77585787c2c988585c1f6afe39f5b91aacb37509b42ec71fceb51a1576fda15dac1031f8d26785d6b139784")
+		require.NoError(t, err)
+		smallOrderPoint := new(bls.Signature).Uncompress(pointBytes)
+		require.NotNil(t, smallOrderPoint)
+
+		// Ensure the point is of order 13: Adding it to itself 13 times yields the point at infinity.
+		infinity := bls.Signature{}
+		require.NotEqual(t, infinity, *smallOrderPoint)
+		sum := infinity
+		for range 13 {
+			sum = add(sum, *smallOrderPoint)
+		}
+		require.Equal(t, infinity, sum)
+
+		pairs := &BLSPKSigPairs{PKs: slices.Clone(pks), Sig: slices.Clone(sigs)}
+		pairs.Sig[0] = add(pairs.Sig[0], *smallOrderPoint)
+		for range 100 {
+			require.ErrorIs(t, pairs.AggregateVerify(msg), errSignatureVerificationFailed)
+		}
+	})
 }
 
 func FuzzQCDeserializeAndVerify(f *testing.F) {
