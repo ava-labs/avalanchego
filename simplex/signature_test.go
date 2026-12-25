@@ -12,9 +12,9 @@ import (
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 )
 
-func TestBLSVerifier(t *testing.T) {
+func TestVerifier(t *testing.T) {
 	config := newEngineConfig(t, 1)
-	signer, verifier, err := NewBLSAuth(config)
+	signer, verifier, err := NewAuth(config)
 	require.NoError(t, err)
 	otherNodeID := ids.GenerateTestNodeID()
 
@@ -50,7 +50,7 @@ func TestBLSVerifier(t *testing.T) {
 			expectErr: errSignatureVerificationFailed,
 			nodeID:    config.Ctx.NodeID[:],
 			sig: func() []byte {
-				sig, err := config.SignBLS(msg)
+				sig, err := config.Sign(msg)
 				require.NoError(t, err)
 				return bls.SignatureToBytes(sig)
 			}(),

@@ -3,6 +3,8 @@
 
 package simplex
 
+//go:generate go tool canoto $GOFILE
+
 import (
 	"errors"
 	"fmt"
@@ -21,22 +23,22 @@ var (
 )
 
 var (
-	_ common.Signer            = (*BLSSigner)(nil)
-	_ common.SignatureVerifier = (*BLSVerifier)(nil)
+	_ common.Signer            = (*Signer)(nil)
+	_ common.SignatureVerifier = (*Verifier)(nil)
 )
 
 type SignFunc func(msg []byte) (*bls.Signature, error)
 
-// BLSSigner signs messages encoded with the provided ChainID and NetworkID.
-// using the SignBLS function.
-type BLSSigner struct {
+// Signer signs messages encoded with the provided ChainID and NetworkID.
+// using the Sign function.
+type Signer struct {
 	chainID   ids.ID
 	networkID uint32
-	// signBLS is passed in because we support both software and hardware BLS signing.
-	signBLS SignFunc
+	// sign is passed in because we support both software and hardware BLS signing.
+	sign SignFunc
 }
 
-type BLSVerifier struct {
+type Verifier struct {
 	nodeID2PK map[ids.NodeID]*bls.PublicKey
 	networkID uint32
 	chainID   ids.ID
@@ -45,28 +47,25 @@ type BLSVerifier struct {
 	canonicalNodeIDIndices map[ids.NodeID]int
 }
 
-func NewBLSAuth(config *Config) (BLSSigner, BLSVerifier, error) {
+func NewAuth(config *Config) (Signer, Verifier, error) {
 	verifier, err := createVerifier(config)
 	if err != nil {
-		return BLSSigner{}, BLSVerifier{}, err
+		return Signer{}, Verifier{}, err
 	}
 
-	return BLSSigner{
+	return Signer{
 		chainID:   config.Ctx.ChainID,
 		networkID: config.Ctx.NetworkID,
-		signBLS:   config.SignBLS,
+		sign:      config.Sign,
 	}, verifier, nil
 }
 
 // Sign returns a signature on the given message using BLS signature scheme.
 // It encodes the message to sign with the chain ID, and network ID,
-func (s *BLSSigner) Sign(message []byte) (common.SignatureBytes, error) {
-	message2Sign, err := encodeMessageToSign(message, s.chainID, s.networkID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to encode message to sign: %w", err)
-	}
+func (s *Signer) Sign(message []byte) (common.SignatureBytes, error) {
+	message2Sign := encodeMessageToSign(message, s.chainID, s.networkID)
 
-	sig, err := s.signBLS(message2Sign)
+	sig, err := s.sign(message2Sign)
 	if err != nil {
 		return nil, err
 	}
@@ -76,21 +75,23 @@ func (s *BLSSigner) Sign(message []byte) (common.SignatureBytes, error) {
 }
 
 type encodedSimplexSignedPayload struct {
-	NetworkID uint32 `serialize:"true"`
-	ChainID   ids.ID `serialize:"true"`
-	Message   []byte `serialize:"true"`
+	NetworkID uint32 `canoto:"uint,1"`
+	ChainID   ids.ID `canoto:"fixed bytes,2"`
+	Message   []byte `canoto:"bytes,3"`
+
+	canotoData canotoData_encodedSimplexSignedPayload
 }
 
-func encodeMessageToSign(message []byte, chainID ids.ID, networkID uint32) ([]byte, error) {
+func encodeMessageToSign(message []byte, chainID ids.ID, networkID uint32) []byte {
 	encodedSimplexMessage := encodedSimplexSignedPayload{
 		Message:   message,
 		ChainID:   chainID,
 		NetworkID: networkID,
 	}
-	return Codec.Marshal(CodecVersion, &encodedSimplexMessage)
+	return encodedSimplexMessage.MarshalCanoto()
 }
 
-func (v BLSVerifier) VerifySignature(message []byte, signature common.SignatureBytes, signer common.PublicKeyBytes) error {
+func (v Verifier) VerifySignature(message []byte, signature common.SignatureBytes, signer common.PublicKeyBytes) error {
 	// TODO: update BLSVerify to just use signer. No need to convert to NodeID anymore.
 	key, err := ids.ToNodeID(signer)
 	if err != nil {
@@ -107,10 +108,7 @@ func (v BLSVerifier) VerifySignature(message []byte, signature common.SignatureB
 		return fmt.Errorf("%w: %w", errFailedToParseSignature, err)
 	}
 
-	message2Verify, err := encodeMessageToSign(message, v.chainID, v.networkID)
-	if err != nil {
-		return fmt.Errorf("failed to encode message to verify: %w", err)
-	}
+	message2Verify := encodeMessageToSign(message, v.chainID, v.networkID)
 
 	if !bls.Verify(pk, sig, message2Verify) {
 		return errSignatureVerificationFailed
@@ -119,8 +117,8 @@ func (v BLSVerifier) VerifySignature(message []byte, signature common.SignatureB
 	return nil
 }
 
-func createVerifier(config *Config) (BLSVerifier, error) {
-	verifier := BLSVerifier{
+func createVerifier(config *Config) (Verifier, error) {
+	verifier := Verifier{
 		nodeID2PK: make(map[ids.NodeID]*bls.PublicKey),
 		networkID: config.Ctx.NetworkID,
 		chainID:   config.Ctx.ChainID,
@@ -130,7 +128,7 @@ func createVerifier(config *Config) (BLSVerifier, error) {
 	for _, node := range config.Params.InitialValidators {
 		pk, err := bls.PublicKeyFromCompressedBytes(node.PublicKey)
 		if err != nil {
-			return BLSVerifier{}, fmt.Errorf("failed to parse public key for node %s: %w", node.NodeID, err)
+			return Verifier{}, fmt.Errorf("failed to parse public key for node %s: %w", node.NodeID, err)
 		}
 		verifier.nodeID2PK[node.NodeID] = pk
 		nodeIDs = append(nodeIDs, node.NodeID)
