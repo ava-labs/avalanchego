@@ -4,7 +4,6 @@
 package simplex
 
 import (
-	"errors"
 	"fmt"
 	"sync"
 
@@ -24,9 +23,8 @@ import (
 )
 
 var (
-	_               simplex.Broadcaster = (*comm)(nil)
-	_               simplex.Sender      = (*comm)(nil)
-	errNodeNotFound                     = errors.New("node not found in the validator list")
+	_ simplex.Broadcaster = (*comm)(nil)
+	_ simplex.Sender      = (*comm)(nil)
 )
 
 type comm struct {

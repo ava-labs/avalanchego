@@ -122,7 +122,8 @@ func (s *signer) Sign(digest []byte) (common.SignatureBytes, error) {
 	return encodeTestSignature(nodeID, sig), nil
 }
 
-// encodeTestSignature encodes the given ECDSA signature along with the ID of the node that produced it.
+// encodeTestSignature encodes the given ECDSA signature along with the ID of the node that produced it,
+// the same way the production signer encodes its signatures.
 func encodeTestSignature(nodeID common.NodeID, sig []byte) []byte {
 	encodedSig := EncodedSignature{
 		NodeID: NewEncodedNodeID(nodeID),
@@ -193,7 +194,7 @@ type signatureVerifier struct {
 	err error
 }
 
-// VerifySignature decodes the signature, and verifies it
+// VerifySignature decodes the signature the same way the production verifier does, and verifies it
 // against publicKey if it is a PKIX encoded ECDSA key, and against testPK otherwise.
 func (sv *signatureVerifier) VerifySignature(message []byte, signature common.SignatureBytes, publicKey common.PublicKeyBytes) error {
 	if sv.err != nil {
