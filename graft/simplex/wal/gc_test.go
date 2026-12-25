@@ -227,7 +227,7 @@ func TestGarbageCollectedWALAppendOutOfOrder(t *testing.T) {
 		return testutil.NewTestBlock(common.ProtocolMetadata{Round: round, Seq: round}, common.Blacklist{})
 	}
 	nodes := ShortIDs(4)
-	sigAggr := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggr := &testutil.TestSignatureAggregator{}
 
 	blockRecord := func(round uint64) []byte {
 		b := walRecordBlock(round)

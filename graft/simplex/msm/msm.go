@@ -1197,9 +1197,8 @@ func (sm *StateMachine) verifyCollectingApprovalsBlock(ctx context.Context, pare
 		return err
 	}
 
-	sigAggr := sm.SignatureAggregatorCreator(validators.Nodes())
 	approvals := set.BitsFromBytes(newApprovals.NodeIDs)
-	canSeal := sigAggr.IsQuorum(validators.SelectSubset(approvals))
+	canSeal := common.IsQuorum(validators.SelectSubset(approvals), validators.Nodes())
 
 	if canSeal {
 		newSimplexEpochInfo, err = sm.computeSimplexEpochInfoForSealingBlock(newSimplexEpochInfo, parentEpoch)
@@ -1745,7 +1744,7 @@ func computeNewApprovals(
 
 	// we check if we have enough approvals to seal the epoch by computing the relative approval ratio,
 	// which is the ratio of the total weight of approving nodes divided by the total weight of all validators.
-	canSeal := sigAggr.IsQuorum(validators.SelectSubset(newApprovingNodes))
+	canSeal := common.IsQuorum(validators.SelectSubset(newApprovingNodes), validators.Nodes())
 
 	return &approvals{
 		canSeal:   canSeal,

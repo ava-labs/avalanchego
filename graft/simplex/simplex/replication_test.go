@@ -913,7 +913,7 @@ func createBlocks(t *testing.T, nodes []common.NodeID, seqCount uint64) []common
 		block, ok := bb.BuildBlock(ctx, protocolMetadata, emptyBlacklist)
 		require.True(t, ok)
 		prev = block.BlockHeader().Digest
-		finalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{N: len(nodes)}, block, nodes)
+		finalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{}, block, nodes)
 		data = append(data, common.VerifiedFinalizedBlock{
 			VerifiedBlock: block,
 			Finalization:  finalization,
@@ -2005,7 +2005,7 @@ func TestReplicationRedeliversRestoredFinalization(t *testing.T) {
 	blockRecord, err := common.BlockRecord(second.BlockHeader(), second.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, wal.Append(blockRecord))
-	_, finalizationRecord := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{N: len(nodes)}, second, nodes)
+	_, finalizationRecord := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{}, second, nodes)
 	require.NoError(t, wal.Append(finalizationRecord))
 
 	e, err := simplex.NewEpoch(conf)
@@ -2038,7 +2038,7 @@ func TestReplicationContinuesPastAlreadyNotarizedRound(t *testing.T) {
 	require.Equal(t, blocks[0].VerifiedBlock.BlockHeader().Digest, block0.BlockHeader().Digest)
 	require.Equal(t, uint64(1), e.Metadata().Round)
 
-	notarization1, err := testutil.NewNotarization(e.Logger, &testutil.TestSignatureAggregator{N: len(nodes)}, blocks[1].VerifiedBlock, nodes[:quorum])
+	notarization1, err := testutil.NewNotarization(e.Logger, &testutil.TestSignatureAggregator{}, blocks[1].VerifiedBlock, nodes[:quorum])
 	require.NoError(t, err)
 	round1 := common.QuorumRound{
 		Block:        blocks[1].VerifiedBlock.(*testutil.TestBlock),

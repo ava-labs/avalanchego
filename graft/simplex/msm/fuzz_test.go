@@ -163,10 +163,12 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{2}, Weight: 1},
 		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{3}, Weight: 1},
 	}
+	// The total weight is 4, so a quorum of approvals needs a weight of 3:
+	// the approvals of node1 and node2 are not enough to seal the epoch, but adding node3's approval is.
 	validatorSet2 := NodePKMappings{
 		{NodeID: EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
 		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{4}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{5}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{5}, Weight: 2},
 	}
 
 	pChainHeight1 := uint64(100)
@@ -259,7 +261,7 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	// sanitizeApprovals' digest filter.
 	var auxInfoDigest common.Digest
 
-	// block4 & block5: collecting-approvals blocks (1/3 then 2/3, not enough to seal).
+	// block4 & block5: collecting-approvals blocks (approval weight 1/4 then 2/4, not enough to seal).
 	sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: node1}, PChainHeight: pChainHeight2, AuxInfoDigest: auxInfoDigest, Signature: signApproval(pChainHeight2, auxInfoDigest)})
 	currentTime = startTime.Add(time.Second + 4*time.Millisecond)
 	tc.blockBuilder.Block = nextInner(4)
@@ -272,7 +274,7 @@ func buildEpochChain(tb testing.TB, logger common.Logger) ([]*StateMachineBlock,
 	block5 := build(5, 4, 1, block4)
 	addBlock(5, block5, nil)
 
-	// block6: the sealing block (3/3 approvals). Its successor is in stateBuildBlockEpochSealed.
+	// block6: the sealing block (approval weight 4/4). Its successor is in stateBuildBlockEpochSealed.
 	sm.HandleApproval(&common.ValidatorSetApproval{NodeID: common.NodeID{ShortID: node3}, PChainHeight: pChainHeight2, AuxInfoDigest: auxInfoDigest, Signature: signApproval(pChainHeight2, auxInfoDigest)})
 	currentTime = startTime.Add(time.Second + 6*time.Millisecond)
 	tc.blockBuilder.Block = nextInner(6)

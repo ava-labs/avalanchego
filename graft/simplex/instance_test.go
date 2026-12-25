@@ -627,7 +627,7 @@ func TestNonValidatorSkipsMSMVerification(t *testing.T) {
 	// The non-validator requires a  threshold of F(1)+1 responses for the first sealing block.
 	// Otherwise it will block non-replication messages.
 	sealing := &ParsedBlock{StateMachineBlock: parent.Clone()}
-	sealingFinalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{N: 1}, sealing, []common.NodeID{validator.NodeID.ToNodeID()})
+	sealingFinalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{}, sealing, []common.NodeID{validator.NodeID.ToNodeID()})
 	require.NoError(t, nonValidatorNode.inst.HandleMessage(&common.Message{
 		ReplicationResponse: &common.ReplicationResponse{
 			LatestSeq: &common.QuorumRound{Block: sealing, Finalization: &sealingFinalization},
@@ -649,7 +649,7 @@ func TestNonValidatorSkipsMSMVerification(t *testing.T) {
 
 	// Hand the non-validator that block, finalized over its digest.
 	block := &ParsedBlock{StateMachineBlock: invalid.Clone()}
-	finalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{N: 1}, block, []common.NodeID{validator.NodeID.ToNodeID()})
+	finalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{}, block, []common.NodeID{validator.NodeID.ToNodeID()})
 	require.NoError(t, nonValidatorNode.inst.HandleMessage(&common.Message{
 		ReplicationResponse: &common.ReplicationResponse{
 			Data: []common.QuorumRound{{Block: block, Finalization: &finalization}},
@@ -677,7 +677,7 @@ func TestValidatorSkipsMSMVerificationWhenReplicating(t *testing.T) {
 		{
 			name: "notarization",
 			quorumRound: func(t *testing.T, block *ParsedBlock, signers []common.NodeID) common.QuorumRound {
-				notarization, err := testutil.NewNotarization(testutil.MakeLogger(t, 0), &testutil.TestSignatureAggregator{N: len(signers)}, block, signers)
+				notarization, err := testutil.NewNotarization(testutil.MakeLogger(t, 0), &testutil.TestSignatureAggregator{}, block, signers)
 				require.NoError(t, err)
 				return common.QuorumRound{Block: block, Notarization: &notarization}
 			},
@@ -694,7 +694,7 @@ func TestValidatorSkipsMSMVerificationWhenReplicating(t *testing.T) {
 		{
 			name: "finalization",
 			quorumRound: func(t *testing.T, block *ParsedBlock, signers []common.NodeID) common.QuorumRound {
-				finalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{N: len(signers)}, block, signers)
+				finalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{}, block, signers)
 				return common.QuorumRound{Block: block, Finalization: &finalization}
 			},
 			// A finalized block is committed.

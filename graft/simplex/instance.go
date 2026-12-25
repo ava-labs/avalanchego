@@ -184,7 +184,7 @@ func (i *Instance) startValidator(validators common.Nodes) error {
 	}
 
 	// set the future epoch listener
-	i.futureEpochMessageListener = nonvalidator.NewFutureEpochListener(i.Config.Logger, i.Config.Sender, epoch.Epoch, i.latestValidatorSet, epochConfig.SignatureAggregatorCreator, i.onHigherSealingBlock)
+	i.futureEpochMessageListener = nonvalidator.NewFutureEpochListener(i.Config.Logger, i.Config.Sender, epoch.Epoch, i.latestValidatorSet, i.onHigherSealingBlock)
 	return nil
 }
 
@@ -237,16 +237,15 @@ func (i *Instance) createNonValidatorConfig(epochsReplicated bool) (nonvalidator
 	})
 
 	config := nonvalidator.Config{
-		ID:                         i.Config.ID,
-		RandomSource:               source,
-		Storage:                    instanceStorage,
-		Comm:                       comm,
-		Logger:                     i.Config.Logger,
-		StartTime:                  time.Now(),
-		SignatureAggregatorCreator: i.Config.CryptoOps.CreateSignatureAggregator,
-		MaxSequenceWindow:          simplex.DefaultMaxRoundWindow,
-		TransitionToValidator:      i.notifyEpochChange,
-		EpochsReplicated:           epochsReplicated,
+		ID:                    i.Config.ID,
+		RandomSource:          source,
+		Storage:               instanceStorage,
+		Comm:                  comm,
+		Logger:                i.Config.Logger,
+		StartTime:             time.Now(),
+		MaxSequenceWindow:     simplex.DefaultMaxRoundWindow,
+		TransitionToValidator: i.notifyEpochChange,
+		EpochsReplicated:      epochsReplicated,
 	}
 	return config, nil
 }

@@ -829,7 +829,7 @@ func TestReplicationRerequestsRoundWhenVerificationQueueIsFull(t *testing.T) {
 	allowVerification := sync.OnceFunc(func() { close(blockVerification) })
 	t.Cleanup(allowVerification)
 	block.VerificationDelay = blockVerification
-	notarization, err := testutil.NewNotarization(conf.Logger, &testutil.TestSignatureAggregator{N: len(nodes)}, block, nodes)
+	notarization, err := testutil.NewNotarization(conf.Logger, &testutil.TestSignatureAggregator{}, block, nodes)
 	require.NoError(t, err)
 	notarizedRound := &Message{ReplicationResponse: &ReplicationResponse{
 		Data: []QuorumRound{{Block: block, Notarization: &notarization}},
@@ -1064,7 +1064,7 @@ func TestEpochResizesBlacklistOnEpochChange(t *testing.T) {
 		PrevSealingBlockHash: epoch0Block.Digest,
 	}
 
-	sigAggregator := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggregator := &testutil.TestSignatureAggregator{}
 	epoch0Finalization, _ := testutil.NewFinalizationRecord(t, sigAggregator, epoch0Block, nodes)
 	sealingFinalization, _ := testutil.NewFinalizationRecord(t, sigAggregator, sealingBlock, nodes)
 
@@ -1458,7 +1458,7 @@ func TestEpochQCSignedByNonExistentNodes(t *testing.T) {
 	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
 
 	t.Run("notarization with unknown signer isn't taken into account", func(t *testing.T) {
-		notarization, err := testutil.NewNotarization(conf.Logger, sigAggr, block, []NodeID{ShortID(2), ShortID(3), ShortID(5)})
+		notarization, err := testutil.NewNotarization(conf.Logger, sigAggr, block, []NodeID{ShortID(2), ShortID(3), ShortID(4), ShortID(5)})
 		require.NoError(t, err)
 
 		err = e.HandleMessage(&Message{
@@ -1489,7 +1489,7 @@ func TestEpochQCSignedByNonExistentNodes(t *testing.T) {
 
 	t.Run("empty notarization with unknown signer isn't taken into account", func(t *testing.T) {
 		var qc testutil.TestQC
-		for i, n := range []NodeID{ShortID(2), ShortID(3), ShortID(5)} {
+		for i, n := range []NodeID{ShortID(2), ShortID(3), ShortID(4), ShortID(5)} {
 			qc = append(qc, Signature{Signer: n, Value: []byte{byte(i)}})
 		}
 
@@ -1528,7 +1528,7 @@ func TestEpochQCSignedByNonExistentNodes(t *testing.T) {
 	})
 
 	t.Run("finalization with unknown signer isn't taken into account", func(t *testing.T) {
-		finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block, []NodeID{ShortID(2), ShortID(3), ShortID(5)})
+		finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block, []NodeID{ShortID(2), ShortID(3), ShortID(4), ShortID(5)})
 
 		err = e.HandleMessage(&Message{
 			Finalization: &finalization,
@@ -3595,7 +3595,7 @@ func TestFutureProposalDispatchedOnceAfterReentrantCommit(t *testing.T) {
 // TestReplicationStatePrunesCommittedSequences tests we prune old sequences from replication state.
 func TestReplicationStatePrunesCommittedSequences(t *testing.T) {
 	nodes := ShortIDs(4)
-	sigAggr := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggr := &testutil.TestSignatureAggregator{}
 	rng, err := NewRandomSource()
 	require.NoError(t, err)
 
@@ -3780,7 +3780,7 @@ func TestEpochFollowerIgnoresStaleBlacklistOnEpochChange(t *testing.T) {
 		PrevSealingBlockHash: epoch0Block.Digest,
 	}
 
-	sigAggregator := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggregator := &testutil.TestSignatureAggregator{}
 	epoch0Finalization, _ := testutil.NewFinalizationRecord(t, sigAggregator, epoch0Block, nodes)
 	sealingFinalization, _ := testutil.NewFinalizationRecord(t, sigAggregator, sealingBlock, nodes)
 
@@ -3847,7 +3847,7 @@ func TestEpochLeaderRecordsTimeoutDespiteStaleBlacklistOnEpochChange(t *testing.
 		PrevSealingBlockHash: epoch0Block.Digest,
 	}
 
-	sigAggregator := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggregator := &testutil.TestSignatureAggregator{}
 	epoch0Finalization, _ := testutil.NewFinalizationRecord(t, sigAggregator, epoch0Block, nodes)
 	sealingFinalization, _ := testutil.NewFinalizationRecord(t, sigAggregator, sealingBlock, nodes)
 
@@ -3993,8 +3993,9 @@ func TestEpochBuildsBlacklistWithValidatorWeights(t *testing.T) {
 	require.Eventually(t, verified.Load, testutil.DefaultTimeout, 10*time.Millisecond, "the epoch rejected the blacklist: %s", blacklist.String())
 	wal.AssertBlockProposal(md.Round)
 
+	// The quorum is weighted: nodes {1}, {2} and {3} only carry 60 of the 67 needed, so all validators sign.
 	sigAggr := e.SignatureAggregatorCreator(e.Comm.Validators())
-	notarization, err := testutil.NewNotarization(e.Logger, sigAggr, proposal, sortedNodes[:3])
+	notarization, err := testutil.NewNotarization(e.Logger, sigAggr, proposal, sortedNodes)
 	require.NoError(t, err)
 	testutil.InjectTestNotarization(t, e, notarization, sortedNodes[1])
 	wal.AssertNotarization(md.Round)
@@ -4374,7 +4375,7 @@ func TestRestoreFromWALSkipsOlderEpochRecords(t *testing.T) {
 	ctx := context.Background()
 	nodes := ShortIDs(4)
 	quorum := Quorum(len(nodes))
-	sigAggr := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggr := &testutil.TestSignatureAggregator{}
 	conf, wal, storage := testutil.DefaultTestNodeEpochConfig(t, nodes[0], testutil.NewNoopComm(nodes), testutil.NewTestBlockBuilder())
 
 	// Each verified block drains one token, so only the current epoch's block should drain one.
@@ -4475,7 +4476,7 @@ func TestEpochRejectsTelockReplicatedWithEmptyNotarization(t *testing.T) {
 		PrevSealingBlockHash: epoch0Block.Digest,
 	}
 
-	sigAggr := &testutil.TestSignatureAggregator{N: len(nodes)}
+	sigAggr := &testutil.TestSignatureAggregator{}
 	epoch0Finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, epoch0Block, nodes)
 	sealingFinalization, _ := testutil.NewFinalizationRecord(t, sigAggr, sealingBlock, nodes)
 

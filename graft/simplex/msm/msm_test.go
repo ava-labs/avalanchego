@@ -604,10 +604,12 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{2}, Weight: 1},
 		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{3}, Weight: 1},
 	}
+	// The total weight is 4, so a quorum of approvals needs a weight of 3:
+	// the approvals of node1 and node2 are not enough to seal the epoch, but adding node3's approval is.
 	validatorSet2 := NodePKMappings{
 		{NodeID: EncodedNodeID{ShortID: node1}, PubKey: []byte{1}, Weight: 1},
 		{NodeID: EncodedNodeID{ShortID: node2}, PubKey: []byte{4}, Weight: 1},
-		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{5}, Weight: 1},
+		{NodeID: EncodedNodeID{ShortID: node3}, PubKey: []byte{5}, Weight: 2},
 	}
 
 	pChainHeight1 := uint64(100)
@@ -871,7 +873,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 
 			require.NoError(t, sm.OnBlockIndex(*block3))
 
-			// ----- Step 4: First collecting block (1/3 approvals, not enough to seal) -----
+			// ----- Step 4: First collecting block (approval weight 1/4, not enough to seal) -----
 
 			sig1 := signApproval(pChainHeight2, emptyAuxInfoDigest)
 			sm.HandleApproval(&common.ValidatorSetApproval{
@@ -913,7 +915,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 
 			require.NoError(t, smVerify.VerifyBlock(context.Background(), block4))
 
-			// ----- Step 5: Second collecting block (2/3 approvals, still not enough since threshold is strictly > 2/3) -----
+			// ----- Step 5: Second collecting block (approval weight 2/4, still not enough since a quorum needs 3/4) -----
 			sig2 := signApproval(pChainHeight2, emptyAuxInfoDigest)
 			sm.HandleApproval(&common.ValidatorSetApproval{
 				NodeID:        common.NodeID{ShortID: node2},
@@ -954,7 +956,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 
 			require.NoError(t, smVerify.VerifyBlock(context.Background(), block5))
 
-			// ----- Step 6: Sealing block (3/3 approvals, enough to seal) -----
+			// ----- Step 6: Sealing block (approval weight 4/4, enough to seal) -----
 			sig3 := signApproval(pChainHeight2, emptyAuxInfoDigest)
 			sm.HandleApproval(&common.ValidatorSetApproval{
 				NodeID:        common.NodeID{ShortID: node3},
