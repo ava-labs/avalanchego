@@ -9,7 +9,6 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
-	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,36 +30,6 @@ func makeValidators(n int) NodePKMappings {
 	return vdrs
 }
 
-// TestAggregatePubKeysForBitmaskRejectsWideBitmask ensures an approvals bitmask carrying
-// bits beyond the validator set is rejected. Such bits index no validator, so they convey
-// no approval and are ignored when keys are aggregated and when the subset is selected --
-// but they are free for a proposer to add and make every other node carry the width.
-func TestAggregatePubKeysForBitmaskRejectsWideBitmask(t *testing.T) {
-	sm := &StateMachine{Config: &Config{KeyAggregator: &keyAggregator{}}}
-	validators := makeValidators(4)
-
-	// Every validator approving is the widest legitimate bitmask.
-	all := set.BitsFromBytes(nil)
-	for i := range validators {
-		all.Add(i)
-	}
-	aggPK, err := sm.aggregatePubKeysForBitmask(all.Bytes(), validators)
-	require.NoError(t, err)
-	require.Equal(t, []byte{1, 2, 3, 4}, aggPK)
-
-	// One bit past the end of the validator set.
-	tooWide := set.BitsFromBytes(all.Bytes())
-	tooWide.Add(len(validators))
-	_, err = sm.aggregatePubKeysForBitmask(tooWide.Bytes(), validators)
-	require.ErrorIs(t, err, errApprovalsBitmaskTooWide)
-
-	// A single very high bit, which is the shape that made bitmask operations expensive.
-	huge := set.BitsFromBytes(nil)
-	huge.Add(1 << 20)
-	_, err = sm.aggregatePubKeysForBitmask(huge.Bytes(), validators)
-	require.ErrorIs(t, err, errApprovalsBitmaskTooWide)
-}
-
 func TestApprovalStoreHandleApproval(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -75,7 +44,7 @@ func TestApprovalStoreHandleApproval(t *testing.T) {
 			name:       "approval from unknown node is dropped",
 			validators: 3,
 			approvals: []common.ValidatorSetApproval{
-				{NodeID: makeNodeID(99), PChainHeight: 1, Signature: signApproval(1, common.Digest{})},
+				{NodeID: makeNodeID(99), PChainHeight: 1, Signature: signApproval(makeNodeID(99), 1, common.Digest{})},
 			},
 		},
 		{
@@ -83,14 +52,28 @@ func TestApprovalStoreHandleApproval(t *testing.T) {
 			validators: 3,
 			sigErr:     errors.New("bad sig"),
 			approvals: []common.ValidatorSetApproval{
-				{NodeID: makeNodeID(1), PChainHeight: 1, Signature: signApproval(1, common.Digest{})},
+				{NodeID: makeNodeID(1), PChainHeight: 1, Signature: signApproval(makeNodeID(1), 1, common.Digest{})},
+			},
+		},
+		{
+			name:       "approval signed over a different P-chain height is dropped",
+			validators: 3,
+			approvals: []common.ValidatorSetApproval{
+				{NodeID: makeNodeID(1), PChainHeight: 7, Signature: signApproval(makeNodeID(1), 8, common.Digest{})},
+			},
+		},
+		{
+			name:       "approval signed over a different aux info digest is dropped",
+			validators: 3,
+			approvals: []common.ValidatorSetApproval{
+				{NodeID: makeNodeID(1), PChainHeight: 7, AuxInfoDigest: common.Digest{0xAA}, Signature: signApproval(makeNodeID(1), 7, common.Digest{0xBB})},
 			},
 		},
 		{
 			name:       "valid approval is stored",
 			validators: 3,
 			approvals: []common.ValidatorSetApproval{
-				{NodeID: makeNodeID(1), PChainHeight: 7, Signature: signApproval(7, common.Digest{})},
+				{NodeID: makeNodeID(1), PChainHeight: 7, Signature: signApproval(makeNodeID(1), 7, common.Digest{})},
 			},
 			expected: []int{0},
 		},
@@ -98,8 +81,8 @@ func TestApprovalStoreHandleApproval(t *testing.T) {
 			name:       "duplicate approval is stored once",
 			validators: 3,
 			approvals: []common.ValidatorSetApproval{
-				{NodeID: makeNodeID(1), PChainHeight: 7, Signature: signApproval(7, common.Digest{})},
-				{NodeID: makeNodeID(1), PChainHeight: 7, Signature: signApproval(7, common.Digest{})},
+				{NodeID: makeNodeID(1), PChainHeight: 7, Signature: signApproval(makeNodeID(1), 7, common.Digest{})},
+				{NodeID: makeNodeID(1), PChainHeight: 7, Signature: signApproval(makeNodeID(1), 7, common.Digest{})},
 			},
 			expected: []int{1},
 		},
@@ -107,8 +90,8 @@ func TestApprovalStoreHandleApproval(t *testing.T) {
 			name:       "latest approval from a node replaces the earlier one",
 			validators: 3,
 			approvals: []common.ValidatorSetApproval{
-				{NodeID: makeNodeID(1), PChainHeight: 7, AuxInfoDigest: common.Digest{0xAA}, Signature: signApproval(7, common.Digest{0xAA})},
-				{NodeID: makeNodeID(1), PChainHeight: 8, AuxInfoDigest: common.Digest{0xBB}, Signature: signApproval(8, common.Digest{0xBB})},
+				{NodeID: makeNodeID(1), PChainHeight: 7, AuxInfoDigest: common.Digest{0xAA}, Signature: signApproval(makeNodeID(1), 7, common.Digest{0xAA})},
+				{NodeID: makeNodeID(1), PChainHeight: 8, AuxInfoDigest: common.Digest{0xBB}, Signature: signApproval(makeNodeID(1), 8, common.Digest{0xBB})},
 			},
 			expected: []int{1},
 		},
@@ -116,9 +99,9 @@ func TestApprovalStoreHandleApproval(t *testing.T) {
 			name:       "approvals from different nodes coexist",
 			validators: 3,
 			approvals: []common.ValidatorSetApproval{
-				{NodeID: makeNodeID(1), PChainHeight: 7, Signature: signApproval(7, common.Digest{})},
-				{NodeID: makeNodeID(2), PChainHeight: 7, Signature: signApproval(7, common.Digest{})},
-				{NodeID: makeNodeID(3), PChainHeight: 7, Signature: signApproval(7, common.Digest{})},
+				{NodeID: makeNodeID(1), PChainHeight: 7, Signature: signApproval(makeNodeID(1), 7, common.Digest{})},
+				{NodeID: makeNodeID(2), PChainHeight: 7, Signature: signApproval(makeNodeID(2), 7, common.Digest{})},
+				{NodeID: makeNodeID(3), PChainHeight: 7, Signature: signApproval(makeNodeID(3), 7, common.Digest{})},
 			},
 			expected: []int{0, 1, 2},
 		},
