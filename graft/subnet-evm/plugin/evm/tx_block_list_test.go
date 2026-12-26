@@ -99,25 +99,25 @@ func TestTxBlockListUpgrade(t *testing.T) {
 	setBlocked, err := txblocklist.ABI.Pack("setBlocked", user)
 	require.NoError(t, err, "ABI.Pack()")
 	early := newTx(adminKey, 0, 1, txblocklist.ContractAddress, setBlocked)
-	require.NoError(t, issue(early))
+	require.NoError(t, issue(early), "issue(early)")
 	requireNextBlock(enableTime.Add(-time.Minute), txblocklist.NoRole, early)
 
 	activate := newTx(adminKey, 1, 1, admin, nil)
-	require.NoError(t, issue(activate))
+	require.NoError(t, issue(activate), "issue(activate)")
 	requireNextBlock(enableTime, txblocklist.NoRole, activate)
 
 	// The higher tip orders block before pending.
 	pending := newTx(userKey, 0, 1, admin, nil)
-	require.NoError(t, issue(pending))
+	require.NoError(t, issue(pending), "issue(pending)")
 	block := newTx(adminKey, 2, 2, txblocklist.ContractAddress, setBlocked)
-	require.NoError(t, issue(block))
+	require.NoError(t, issue(block), "issue(block)")
 	requireNextBlock(enableTime.Add(time.Minute), txblocklist.BlockedRole, block)
 
 	require.ErrorIs(t, issue(newTx(userKey, 1, 1, admin, nil)), vmerrors.ErrSenderAddressBlocked)
 	require.True(t, vm.txPool.Has(pending.Hash()), "pending transaction stays in the mempool")
 
 	other := newTx(adminKey, 3, 1, admin, nil)
-	require.NoError(t, issue(other))
+	require.NoError(t, issue(other), "issue(other)")
 	requireNextBlock(enableTime.Add(2*time.Minute), txblocklist.BlockedRole, other)
 
 	// Upgrades apply before transactions, so the first block after the disable

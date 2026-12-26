@@ -19,7 +19,7 @@ var (
 	_ precompileconfig.Config = (*Config)(nil)
 
 	ErrCannotActivateBeforeDurango = errors.New("tx block list cannot be activated before Durango")
-	ErrMultipleRoles               = errors.New("address is listed more than once")
+	ErrDuplicateAddress            = errors.New("duplicate address in tx block list config")
 )
 
 // Config implements the [precompileconfig.Config] interface and specifies the
@@ -79,7 +79,7 @@ func (c *Config) Verify(chainConfig precompileconfig.ChainConfig) error {
 	for role, addresses := range c.roles() {
 		for _, address := range addresses {
 			if previous, ok := seen[address]; ok {
-				return fmt.Errorf("%w: %s as %s and %s", ErrMultipleRoles, address, previous, role)
+				return fmt.Errorf("%w: %s as %s and %s", ErrDuplicateAddress, address, previous, role)
 			}
 			seen[address] = role
 		}

@@ -26,7 +26,7 @@ var ContractAddress = common.HexToAddress("0x02000000000000000000000000000000000
 var Module = modules.Module{
 	ConfigKey:    ConfigKey,
 	Address:      ContractAddress,
-	Contract:     Precompile,
+	Contract:     precompile,
 	Configurator: &configurator{},
 }
 

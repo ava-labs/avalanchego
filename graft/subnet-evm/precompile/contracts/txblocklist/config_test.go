@@ -43,19 +43,19 @@ func TestConfigVerify(t *testing.T) {
 		"before_durango": {Config: testConfig(), ChainConfig: beforeDurango, ExpectedError: txblocklist.ErrCannotActivateBeforeDurango},
 		"duplicate_admin": {
 			Config:        txblocklist.NewConfig(new(uint64(3)), []common.Address{adminAddr, adminAddr}, nil, nil),
-			ExpectedError: txblocklist.ErrMultipleRoles,
+			ExpectedError: txblocklist.ErrDuplicateAddress,
 		},
 		"admin_and_blocked": {
 			Config:        txblocklist.NewConfig(new(uint64(3)), list, list, nil),
-			ExpectedError: txblocklist.ErrMultipleRoles,
+			ExpectedError: txblocklist.ErrDuplicateAddress,
 		},
 		"admin_and_manager": {
 			Config:        txblocklist.NewConfig(new(uint64(3)), list, nil, list),
-			ExpectedError: txblocklist.ErrMultipleRoles,
+			ExpectedError: txblocklist.ErrDuplicateAddress,
 		},
 		"blocked_and_manager": {
 			Config:        txblocklist.NewConfig(new(uint64(3)), nil, list, list),
-			ExpectedError: txblocklist.ErrMultipleRoles,
+			ExpectedError: txblocklist.ErrDuplicateAddress,
 		},
 	})
 }

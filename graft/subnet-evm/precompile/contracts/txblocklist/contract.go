@@ -31,15 +31,14 @@ var (
 	// ABI is the parsed ABI of ITxBlockList.
 	ABI = contract.ParseABI(rawABI)
 
-	// Precompile is the stateful precompile that reads and writes the tx block list.
-	Precompile = newPrecompile()
+	precompile = newPrecompile()
 
 	ErrCannotModifyBlockList = errors.New("cannot modify tx block list")
 	ErrCannotModifyOwnRole   = errors.New("cannot modify own role on tx block list")
 )
 
 func newPrecompile() contract.StatefulPrecompiledContract {
-	precompile, err := contract.NewStatefulPrecompileContract(nil, []*contract.StatefulPrecompileFunction{
+	p, err := contract.NewStatefulPrecompileContract(nil, []*contract.StatefulPrecompileFunction{
 		newSetRoleFunction("setAdmin", AdminRole),
 		newSetRoleFunction("setManager", ManagerRole),
 		newSetRoleFunction("setBlocked", BlockedRole),
@@ -49,7 +48,7 @@ func newPrecompile() contract.StatefulPrecompiledContract {
 	if err != nil {
 		panic(err)
 	}
-	return precompile
+	return p
 }
 
 func newSetRoleFunction(name string, role Role) *contract.StatefulPrecompileFunction {
@@ -67,9 +66,8 @@ func newSetRoleFunction(name string, role Role) *contract.StatefulPrecompileFunc
 		if readOnly {
 			return nil, remainingGas, vm.ErrWriteProtection
 		}
-		// Each role change needs a different admin or manager as the caller.
-		// Therefore the block list cannot lose its last admin, and an admin
-		// cannot block itself.
+		// The caller keeps its role, so a role change cannot remove the last
+		// admin.
 		if account == caller {
 			return nil, remainingGas, fmt.Errorf("%w: %s", ErrCannotModifyOwnRole, caller)
 		}
