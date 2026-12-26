@@ -1,0 +1,56 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+load("//.bazel:defs.bzl", "graft_go_test")
+
+go_library(
+    name = "txblocklist",
+    srcs = [
+        "config.go",
+        "contract.go",
+        "module.go",
+        "role.go",
+    ],
+    embedsrcs = ["ITxBlockList.abi"],
+    importpath = "github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/txblocklist",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//graft/subnet-evm/precompile/contract",
+        "//graft/subnet-evm/precompile/modules",
+        "//graft/subnet-evm/precompile/precompileconfig",
+        "@com_github_ava_labs_libevm//common",
+        "@com_github_ava_labs_libevm//core/types",
+        "@com_github_ava_labs_libevm//core/vm",
+    ],
+)
+
+graft_go_test(
+    name = "txblocklist_test",
+    srcs = [
+        "config_test.go",
+        "contract_test.go",
+        "simulated_test.go",
+    ],
+    deps = [
+        ":txblocklist",
+        "//graft/subnet-evm/core",
+        "//graft/subnet-evm/core/extstate",
+        "//graft/subnet-evm/ethclient/simulated",
+        "//graft/subnet-evm/params",
+        "//graft/subnet-evm/params/extras",
+        "//graft/subnet-evm/plugin/evm/customtypes",
+        "//graft/subnet-evm/plugin/evm/vmerrors",
+        "//graft/subnet-evm/precompile/allowlist",
+        "//graft/subnet-evm/precompile/contracts/deployerallowlist",
+        "//graft/subnet-evm/precompile/contracts/txallowlist",
+        "//graft/subnet-evm/precompile/contracts/txblocklist/txblocklisttest/bindings",
+        "//graft/subnet-evm/precompile/contracts/utilstest",
+        "//graft/subnet-evm/precompile/precompileconfig",
+        "//graft/subnet-evm/precompile/precompiletest",
+        "@com_github_ava_labs_libevm//common",
+        "@com_github_ava_labs_libevm//core/types",
+        "@com_github_ava_labs_libevm//core/vm",
+        "@com_github_ava_labs_libevm//crypto",
+        "@com_github_ava_labs_libevm//params",
+        "@com_github_stretchr_testify//require",
+        "@org_uber_go_mock//gomock",
+    ],
+)

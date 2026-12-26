@@ -8,4 +8,5 @@ import "errors"
 var (
 	ErrInvalidCoinbase             = errors.New("invalid coinbase")
 	ErrSenderAddressNotAllowListed = errors.New("cannot issue transaction from non-allow listed address")
+	ErrSenderAddressBlocked        = errors.New("cannot issue transaction from blocked address")
 )

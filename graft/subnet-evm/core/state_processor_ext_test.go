@@ -4,6 +4,7 @@
 package core
 
 import (
+	"crypto/ecdsa"
 	"math/big"
 	"testing"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/params/extras"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/plugin/evm/vmerrors"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/txallowlist"
+	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/txblocklist"
 
 	ethparams "github.com/ava-labs/libevm/params"
 )
@@ -101,5 +103,75 @@ func TestBadTxAllowListBlock(t *testing.T) {
 		block := GenerateBadBlock(gspec.ToBlock(), dummy.NewCoinbaseFaker(), tt.txs, gspec.Config)
 		_, err := blockchain.InsertChain(types.Blocks{block})
 		require.ErrorIs(t, err, tt.want, "test %d", i)
+	}
+}
+
+// TestInsertChain_BlockedSender tests that a block is invalid if it has a
+// transaction from a blocked address. The second case blocks the address in the
+// same block, before its transaction.
+func TestInsertChain_BlockedSender(t *testing.T) {
+	adminKey, err := crypto.GenerateKey()
+	require.NoError(t, err, "crypto.GenerateKey()")
+	userKey, err := crypto.GenerateKey()
+	require.NoError(t, err, "crypto.GenerateKey()")
+	var (
+		admin = crypto.PubkeyToAddress(adminKey.PublicKey)
+		user  = crypto.PubkeyToAddress(userKey.PublicKey)
+	)
+	setBlocked, err := txblocklist.ABI.Pack("setBlocked", user)
+	require.NoError(t, err, "ABI.Pack()")
+
+	newTx := func(key *ecdsa.PrivateKey, to common.Address, data []byte) *types.Transaction {
+		tx, err := types.SignNewTx(key, types.LatestSigner(params.TestChainConfig), &types.DynamicFeeTx{
+			ChainID:   params.TestChainConfig.ChainID,
+			GasFeeCap: big.NewInt(225 * ethparams.GWei),
+			GasTipCap: big.NewInt(0),
+			Gas:       100_000,
+			To:        &to,
+			Data:      data,
+		})
+		require.NoError(t, err, "types.SignNewTx()")
+		return tx
+	}
+	userTx := newTx(userKey, common.Address{}, nil)
+
+	tests := []struct {
+		name    string
+		blocked []common.Address
+		txs     []*types.Transaction
+	}{
+		{
+			name:    "blocked_in_parent_state",
+			blocked: []common.Address{user},
+			txs:     []*types.Transaction{userTx},
+		},
+		{
+			name: "blocked_in_same_block",
+			txs: []*types.Transaction{
+				newTx(adminKey, txblocklist.ContractAddress, setBlocked),
+				userTx,
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config := params.Copy(params.TestChainConfig)
+			params.GetExtra(&config).GenesisPrecompiles = extras.Precompiles{
+				txblocklist.ConfigKey: txblocklist.NewConfig(new(uint64(0)), []common.Address{admin}, test.blocked, nil),
+			}
+			funded := types.Account{Balance: big.NewInt(ethparams.Ether)}
+			gspec := &Genesis{
+				Config:   &config,
+				Alloc:    types.GenesisAlloc{admin: funded, user: funded},
+				GasLimit: params.GetExtra(&config).FeeConfig.GasLimit.Uint64(),
+			}
+			blockchain, err := NewBlockChain(rawdb.NewMemoryDatabase(), DefaultCacheConfig, gspec, dummy.NewCoinbaseFaker(), vm.Config{}, common.Hash{}, false)
+			require.NoError(t, err, "NewBlockChain()")
+			defer blockchain.Stop()
+
+			block := GenerateBadBlock(gspec.ToBlock(), dummy.NewCoinbaseFaker(), test.txs, gspec.Config)
+			_, err = blockchain.InsertChain(types.Blocks{block})
+			require.ErrorIsf(t, err, vmerrors.ErrSenderAddressBlocked, "%T.InsertChain()", blockchain)
+		})
 	}
 }

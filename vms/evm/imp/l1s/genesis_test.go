@@ -33,6 +33,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/nativeminter"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/rewardmanager"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/txallowlist"
+	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/txblocklist"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/warp"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/upgrade"
@@ -143,6 +144,7 @@ func withAllGenesisPrecompiles(timestamp uint64) genesisOption {
 		l1params.GetExtra(g.Config).GenesisPrecompiles = extras.Precompiles{
 			deployerallowlist.ConfigKey: deployerallowlist.NewConfig(ts, admins, nil, nil),
 			txallowlist.ConfigKey:       txallowlist.NewConfig(ts, admins, nil, nil),
+			txblocklist.ConfigKey:       txblocklist.NewConfig(ts, admins, []common.Address{{0xb1}}, nil),
 			nativeminter.ConfigKey: nativeminter.NewConfig(ts, admins, nil, nil, map[common.Address]*math.HexOrDecimal256{
 				{0x11}:        mint,
 				testAllocAddr: mint,

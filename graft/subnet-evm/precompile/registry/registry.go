@@ -14,6 +14,7 @@ import (
 	_ "github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/nativeminter"
 	_ "github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/rewardmanager"
 	_ "github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/txallowlist"
+	_ "github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/txblocklist"
 	_ "github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/warp"
 )
 
@@ -36,5 +37,6 @@ import (
 // RewardManagerAddress             = common.HexToAddress("0x0200000000000000000000000000000000000004")
 // WarpAddress                      = common.HexToAddress("0x0200000000000000000000000000000000000005")
 // GasPriceManagerAddress           = common.HexToAddress("0x0200000000000000000000000000000000000006")
+// TxBlockListAddress               = common.HexToAddress("0x0200000000000000000000000000000000000007")
 // ADD YOUR PRECOMPILE HERE
 // {YourPrecompile}Address          = common.HexToAddress("0x03000000000000000000000000000000000000??")

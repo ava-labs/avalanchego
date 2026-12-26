@@ -36,6 +36,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/params"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/plugin/evm/vmerrors"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/txallowlist"
+	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/txblocklist"
 	"github.com/ava-labs/libevm/common"
 	ethcore "github.com/ava-labs/libevm/core"
 	"github.com/ava-labs/libevm/core/state"
@@ -282,6 +283,13 @@ func ValidateTransactionWithState(tx *types.Transaction, signer types.Signer, op
 		txAllowListRole := txallowlist.GetTxAllowListStatus(opts.State, from)
 		if !txAllowListRole.IsEnabled() {
 			return fmt.Errorf("%w: %s", vmerrors.ErrSenderAddressNotAllowListed, from)
+		}
+	}
+
+	// If the tx block list is enabled, return an error if the from address is blocked.
+	if params.GetRulesExtra(opts.Rules).IsPrecompileEnabled(txblocklist.ContractAddress) {
+		if txblocklist.IsBlocked(opts.State, from) {
+			return fmt.Errorf("%w: %s", vmerrors.ErrSenderAddressBlocked, from)
 		}
 	}
 
