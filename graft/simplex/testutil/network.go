@@ -28,9 +28,9 @@ func NewBasicInMemoryNetwork(t *testing.T, nodes common.NodeIDs) *BasicInMemoryN
 
 // NewBasicInMemoryNetworkWithWeights creates an in-memory network whose validators carry the given weights.
 func NewBasicInMemoryNetworkWithWeights(t *testing.T, nodeWeights common.Nodes) *BasicInMemoryNetwork {
-	nodes := nodeWeights.NodeIDs()
 	nodeWeights = slices.Clone(nodeWeights)
 	common.SortNodes(nodeWeights)
+	nodes := nodeWeights.NodeIDs()
 	return &BasicInMemoryNetwork{
 		t:            t,
 		nodeWeights:  nodeWeights,
