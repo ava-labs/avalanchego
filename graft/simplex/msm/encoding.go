@@ -559,14 +559,22 @@ type EncodedNodeIDs []EncodedNodeID
 
 // Contains returns true if all node IDs in nodeIDs2 are present in nodeIDs.
 func (nodeIDs EncodedNodeIDs) Contains(nodeIDs2 EncodedNodeIDs) bool {
-	// nodeIDs2 ⊆ nodeIDs
-	// ⟺ ∀ n2 ∈ nodeIDs2 : n2 ∈ nodeIDs
-	// ⟺ ¬∃ n2 ∈ nodeIDs2 : n2 ∉ nodeIDs
+	// nodeIDs2 ⊆ nodeIDs  ⟺ ∀ n2 ∈ nodeIDs2 : n2 ∈ nodeIDs ⟺ ¬∃ n2 ∈ nodeIDs2 : n2 ∉ nodeIDs
+
+	nodeIDsSet := nodeIDs.asSet()
+
 	return !slices.ContainsFunc(nodeIDs2, func(n2 EncodedNodeID) bool { // ¬∃ n2 ∈ nodeIDs2:
-		return !slices.ContainsFunc(nodeIDs, func(n EncodedNodeID) bool { // ¬∃ n ∈ nodeIDs: n = n2 (n2 ∉ nodeIDs)
-			return n.Equals(n2)
-		})
+		_, exists := nodeIDsSet[n2.ToNodeID()]
+		return !exists // n2 ∉ nodeIDs
 	})
+}
+
+func (nodeIDs EncodedNodeIDs) asSet() map[common.NodeID]struct{} {
+	nodeIDsSet := make(map[common.NodeID]struct{}, len(nodeIDs))
+	for _, n := range nodeIDs {
+		nodeIDsSet[n.ToNodeID()] = struct{}{}
+	}
+	return nodeIDsSet
 }
 
 func (nodeIDs EncodedNodeIDs) ToNodeIDs() common.NodeIDs {
