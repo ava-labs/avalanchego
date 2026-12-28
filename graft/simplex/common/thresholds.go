@@ -23,14 +23,15 @@ func AboveByzantineThreshold(signers NodeIDs, validators Nodes) bool {
 // weightOfSigners returns the total weight of the given signers in the given validator set.
 // The signers must not contain duplicates.
 func weightOfSigners(signers NodeIDs, validators Nodes) uint64 {
-	weights := make(map[NodeID]uint64, len(validators))
-	for _, node := range validators {
-		weights[node.Id] = node.Weight
+	signerSet := make(map[NodeID]struct{})
+	for _, id := range signers {
+		signerSet[id] = struct{}{}
 	}
-
 	var weight uint64
-	for _, signer := range signers {
-		weight += weights[signer]
+	for _, validator := range validators {
+		if _, has := signerSet[validator.Id]; has {
+			weight += validator.Weight
+		}
 	}
 	return weight
 }
