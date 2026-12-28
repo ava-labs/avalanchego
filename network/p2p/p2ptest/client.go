@@ -6,6 +6,7 @@ package p2ptest
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -80,6 +81,9 @@ func newClientNetwork(
 	peers map[ids.NodeID]p2p.Handler,
 	clientConnHandlers ...p2p.ConnectionHandler,
 ) *p2p.Network {
+	var wg sync.WaitGroup
+	t.Cleanup(wg.Wait)
+
 	peers[clientNodeID] = clientHandler
 
 	peerSenders := make(map[ids.NodeID]*enginetest.Sender)
@@ -105,9 +109,9 @@ func newClientNetwork(
 		// Send the request asynchronously to avoid deadlock when the server
 		// sends the response back to the client
 		for nodeID := range sendConfig.NodeIDs {
-			go func() {
+			wg.Go(func() {
 				_ = peerNetworks[nodeID].AppGossip(ctx, nodeID, gossipBytes)
-			}()
+			})
 		}
 
 		return nil
@@ -122,9 +126,9 @@ func newClientNetwork(
 
 			// Send the request asynchronously to avoid deadlock when the server
 			// sends the response back to the client
-			go func() {
+			wg.Go(func() {
 				_ = network.AppRequest(ctx, clientNodeID, requestID, time.Time{}, requestBytes)
-			}()
+			})
 		}
 
 		return nil
@@ -134,9 +138,9 @@ func newClientNetwork(
 		peerSenders[nodeID].SendAppResponseF = func(ctx context.Context, _ ids.NodeID, requestID uint32, responseBytes []byte) error {
 			// Send the request asynchronously to avoid deadlock when the server
 			// sends the response back to the client
-			go func() {
+			wg.Go(func() {
 				_ = peerNetworks[clientNodeID].AppResponse(ctx, nodeID, requestID, responseBytes)
-			}()
+			})
 
 			return nil
 		}
@@ -144,12 +148,12 @@ func newClientNetwork(
 
 	for nodeID := range peers {
 		peerSenders[nodeID].SendAppErrorF = func(ctx context.Context, _ ids.NodeID, requestID uint32, errorCode int32, errorMessage string) error {
-			go func() {
+			wg.Go(func() {
 				_ = peerNetworks[clientNodeID].AppRequestFailed(ctx, nodeID, requestID, &common.AppError{
 					Code:    errorCode,
 					Message: errorMessage,
 				})
-			}()
+			})
 
 			return nil
 		}
