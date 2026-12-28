@@ -16,6 +16,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils/set"
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 )
@@ -1861,8 +1862,9 @@ func approvalsThatAreInValidatorSetAndHaveNotAlreadyApproved(oldApprovingNodes [
 	for _, sig := range oldApprovingNodes {
 		alreadyApprovedNodeIDs[sig.NodeID.ToNodeID()] = struct{}{}
 	}
+	vdrs := set.Of(validators.NodeIDs()...)
 	return func(approval common.ValidatorSetApproval, logger common.Logger) bool {
-		exists := validators.Contains(approval.NodeID)
+		exists := vdrs.Contains(approval.NodeID)
 		if !exists {
 			logger.Debug("Filtering out approval from node that is not in the validator set",
 				zap.Stringer("nodeID", approval.NodeID))
