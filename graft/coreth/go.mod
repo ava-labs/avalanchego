@@ -10,7 +10,7 @@ go 1.27.5
 require (
 	github.com/ava-labs/avalanchego v1.15.5
 	github.com/ava-labs/avalanchego/graft/evm v1.15.5
-	github.com/ava-labs/libevm v1.13.15-0.20261111112450-a335c2ecf4df
+	github.com/ava-labs/libevm v1.13.15-0.20261221144114-1c4b728045a4
 	github.com/holiman/uint256 v1.2.4
 	github.com/stretchr/testify v1.12.1
 )

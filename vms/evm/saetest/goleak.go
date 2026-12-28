@@ -16,10 +16,5 @@ func GoleakOptions() []goleak.Option {
 		// TxPool.Close() doesn't wait for its loop() method to signal
 		// termination.
 		goleak.IgnoreTopFunction("github.com/ava-labs/libevm/core/txpool.(*TxPool).loop.func2"),
-		// Not all filters subscriptions can be closed after the TxPool is
-		// closed.
-		goleak.IgnoreTopFunction("github.com/ava-labs/libevm/eth/filters.(*Subscription).Unsubscribe.1"),
-		goleak.IgnoreTopFunction("github.com/ava-labs/libevm/eth/filters.(*Subscription).Unsubscribe.func1"),
-		goleak.IgnoreTopFunction("github.com/ava-labs/libevm/eth/filters.(*EventSystem).subscribe"),
 	}
 }
