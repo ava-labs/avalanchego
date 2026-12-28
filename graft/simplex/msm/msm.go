@@ -77,6 +77,7 @@ var (
 	errZeroBlockTimestampMismatch        = errors.New("zero block timestamp does not match last non-Simplex inner block timestamp")
 	errPrevSealingBlockNotFinalized      = errors.New("previous sealing block is not finalized")
 	errBlockDigestMismatch               = errors.New("does not match proposed block digest")
+	errInnerBlockParentMismatch          = errors.New("inner block's parent is not the previous VM block")
 	errSealingBlockSeqUnset              = errors.New("cannot build epoch sealed block: sealing block sequence is 0 or undefined")
 	errEmptyNextEpochApprovals           = errors.New("next epoch approvals are empty")
 	errApprovalsBitmaskTooWide           = errors.New("approvals bitmask is wider than the validator set")
@@ -130,9 +131,10 @@ type ValidatorSetRetriever func(pChainHeight uint64) (NodePKMappings, error)
 // If an error occurs during retrieval, it returns a non-nil error.
 type BlockRetriever func(seq uint64, digest common.Digest) (StateMachineBlock, *common.Finalization, error)
 
-// BlockBuilder builds a new VM block with the given observed P-chain height.
+// BlockBuilder builds a new VM block with the given observed P-chain height,
+// on top of the VM block whose digest is [prevVMBlockDigest].
 type BlockBuilder interface {
-	BuildBlock(ctx context.Context, pChainHeight uint64) (common.VMBlock, error)
+	BuildBlock(ctx context.Context, pChainHeight uint64, prevVMBlockDigest common.Digest) (common.VMBlock, error)
 
 	// WaitForPendingBlock returns when either the given context is cancelled,
 	// or when the VM signals that a block should be built.
@@ -591,6 +593,7 @@ func (sm *StateMachine) buildBlockNormalOp(ctx context.Context, parentBlock *Sta
 	newSimplexEpochInfo := SimplexEpochInfo{
 		PChainReferenceHeight: parentBlock.Metadata.SimplexEpochInfo.PChainReferenceHeight,
 		PrevVMBlockSeq:        computePrevVMBlockSeq(parentBlock, prevBlockSeq),
+		PrevVMBlockDigest:     computePrevVMBlockDigest(parentBlock),
 	}
 
 	return sm.buildBlockOrTransitionEpoch(ctx, parentBlock, simplexMetadata, simplexBlacklist, newSimplexEpochInfo)
@@ -656,7 +659,7 @@ func (sm *StateMachine) buildBlockOrTransitionEpoch(ctx context.Context, parentB
 	var innerBlock common.VMBlock
 
 	if decisionToBuildBlock.buildInnerBlock {
-		innerBlock, err = sm.BlockBuilder.BuildBlock(ctx, icmEpochInfo.PChainEpochHeight)
+		innerBlock, err = sm.BlockBuilder.BuildBlock(ctx, icmEpochInfo.PChainEpochHeight, newSimplexEpochInfo.PrevVMBlockDigest)
 		if err != nil {
 			if errors.Is(context.Cause(ctx), common.ErrShouldBuildEmptyBlock) {
 				return wrapBlock(nil, newSimplexEpochInfo, decisionToBuildBlock.pChainHeight, simplexMetadata, simplexBlacklist, now, parentBlock.Metadata.Timestamp, icmEpochInfo, nil), nil
@@ -724,6 +727,10 @@ func verifyAgainstExpected(
 	}
 
 	if innerBlock != nil {
+		expectedParent := expectedSimplexEpochInfo.PrevVMBlockDigest
+		if parent := common.Digest(innerBlock.Parent()); parent != expectedParent {
+			return fmt.Errorf("%w: got %s, expected %s", errInnerBlockParentMismatch, parent, expectedParent)
+		}
 		if err := innerBlock.Verify(ctx, expectedIcmEpochInfo.PChainEpochHeight); err != nil {
 			return err
 		}
@@ -735,6 +742,7 @@ func (sm *StateMachine) verifyNormalBlock(ctx context.Context, parentBlock *Stat
 	newSimplexEpochInfo := SimplexEpochInfo{
 		PChainReferenceHeight: parentBlock.Metadata.SimplexEpochInfo.PChainReferenceHeight,
 		PrevVMBlockSeq:        computePrevVMBlockSeq(parentBlock, prevBlockSeq),
+		PrevVMBlockDigest:     computePrevVMBlockDigest(parentBlock),
 	}
 
 	proposedPChainHeight := nextBlock.Metadata.PChainHeight
@@ -949,9 +957,13 @@ func (sm *StateMachine) buildBlockZero(parentBlock StateMachineBlock, simplexMet
 		}
 	}
 
-	var prevVMBlockSeq uint64
+	var (
+		prevVMBlockSeq    uint64
+		prevVMBlockDigest common.Digest
+	)
 	if parentBlock.InnerBlock != nil {
 		prevVMBlockSeq = parentBlock.InnerBlock.Height()
+		prevVMBlockDigest = parentBlock.InnerBlock.Digest()
 	} else {
 		// We can only have blocks without inner blocks in Simplex blocks, but this is the first Simplex block.
 		// Therefore, the parent block must have an inner block.
@@ -962,7 +974,7 @@ func (sm *StateMachine) buildBlockZero(parentBlock StateMachineBlock, simplexMet
 	// For the zero block, we set the timestamp to be the same as the last non-Simplex inner block's timestamp.
 	// We do it because we need to carry over a minimum timestamp from the non-Simplex blocks.
 	timestamp := sm.LastNonSimplexInnerBlock.Timestamp().UnixMilli()
-	simplexEpochInfo := constructSimplexZeroBlockSimplexEpochInfo(pChainHeight, validatorSet, prevVMBlockSeq)
+	simplexEpochInfo := constructSimplexZeroBlockSimplexEpochInfo(pChainHeight, validatorSet, prevVMBlockSeq, prevVMBlockDigest)
 
 	// The zero block builds on top of the last non-Simplex block, which is identified by its inner block's
 	// digest rather than by a Simplex block digest, and sits right above it in the sequence.
@@ -1030,7 +1042,7 @@ func (sm *StateMachine) verifyBlockZero(block *StateMachineBlock, prevBlock Stat
 	expectedICMEpochInfo := prevBlock.Metadata.ICMEpochInfo
 
 	// If we have compared all fields so far, the rest of the fields we compare by constructing an explicit expected SimplexEpochInfo
-	expectedSimplexEpochInfo := constructSimplexZeroBlockSimplexEpochInfo(pChainHeight, expectedValidatorSet, prevVMBlockSeq)
+	expectedSimplexEpochInfo := constructSimplexZeroBlockSimplexEpochInfo(pChainHeight, expectedValidatorSet, prevVMBlockSeq, prevBlock.InnerBlock.Digest())
 	expectedBlock := wrapBlock(nil,
 		expectedSimplexEpochInfo,
 		pChainHeight,
@@ -1296,6 +1308,7 @@ func computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock *StateMachin
 		PChainReferenceHeight:     parentBlock.Metadata.SimplexEpochInfo.PChainReferenceHeight,
 		NextPChainReferenceHeight: parentBlock.Metadata.SimplexEpochInfo.NextPChainReferenceHeight,
 		PrevVMBlockSeq:            computePrevVMBlockSeq(parentBlock, prevBlockSeq),
+		PrevVMBlockDigest:         computePrevVMBlockDigest(parentBlock),
 	}
 
 	// This might be the first time we created approvals for the next epoch,
@@ -1368,7 +1381,7 @@ func (sm *StateMachine) buildBlockImpatiently(ctx context.Context,
 
 	start := sm.GetTime()
 
-	innerBlock, err := sm.BlockBuilder.BuildBlock(impatientContext, icmEpochInfo.PChainEpochHeight)
+	innerBlock, err := sm.BlockBuilder.BuildBlock(impatientContext, icmEpochInfo.PChainEpochHeight, simplexEpochInfo.PrevVMBlockDigest)
 	if err != nil && impatientContext.Err() == nil {
 		// If we got an error building the block, and we didn't time out, log the error but continue building the block without the inner block,
 		// so that we can continue making progress and not get stuck on a single block.
@@ -1552,6 +1565,7 @@ func computeSimplexEpochInfoForNewEpoch(parentBlock *StateMachineBlock, prevBloc
 		// P-chain reference height is previous block's NextPChainReferenceHeight.
 		PChainReferenceHeight: parentBlock.Metadata.SimplexEpochInfo.NextPChainReferenceHeight,
 		PrevVMBlockSeq:        computePrevVMBlockSeq(parentBlock, prevBlockSeq),
+		PrevVMBlockDigest:     computePrevVMBlockDigest(parentBlock),
 	}
 	return newSimplexEpochInfo
 }
@@ -1562,6 +1576,7 @@ func computeSimplexEpochInfoForTelock(parentBlock *StateMachineBlock, sealingBlo
 		NextPChainReferenceHeight: parentBlock.Metadata.SimplexEpochInfo.NextPChainReferenceHeight,
 		SealingBlockSeq:           sealingBlockSeq,
 		PrevVMBlockSeq:            computePrevVMBlockSeq(parentBlock, prevBlockSeq),
+		PrevVMBlockDigest:         computePrevVMBlockDigest(parentBlock),
 	}
 	return newSimplexEpochInfo
 }
@@ -1694,7 +1709,7 @@ func (sm *StateMachine) buildAuxInfoBatch(history AuxInfoHistory, parentBlock *S
 }
 
 // constructSimplexZeroBlockSimplexEpochInfo constructs the SimplexEpochInfo for the zero block, which is the first ever block built by Simplex.
-func constructSimplexZeroBlockSimplexEpochInfo(pChainHeight uint64, newValidatorSet NodePKMappings, prevVMBlockSeq uint64) SimplexEpochInfo {
+func constructSimplexZeroBlockSimplexEpochInfo(pChainHeight uint64, newValidatorSet NodePKMappings, prevVMBlockSeq uint64, prevVMBlockDigest common.Digest) SimplexEpochInfo {
 	newSimplexEpochInfo := SimplexEpochInfo{
 		PChainReferenceHeight: pChainHeight,
 		// We treat the zero block as a special case, and we encode in it the block validation descriptor,
@@ -1706,6 +1721,7 @@ func constructSimplexZeroBlockSimplexEpochInfo(pChainHeight uint64, newValidator
 		},
 		NextEpochApprovals:        nil, // We don't need to collect approvals to seal the first ever epoch.
 		PrevVMBlockSeq:            prevVMBlockSeq,
+		PrevVMBlockDigest:         prevVMBlockDigest,
 		SealingBlockSeq:           0,               // We don't have a sealing block in the zero block.
 		PrevSealingBlockHash:      common.Digest{}, // The zero block has no previous sealing block.
 		NextPChainReferenceHeight: 0,
@@ -1853,6 +1869,15 @@ func computePrevVMBlockSeq(parentBlock *StateMachineBlock, prevBlockSeq uint64) 
 	}
 	// or it has an inner block, in which case it is the previous block sequence.
 	return prevBlockSeq
+}
+
+// computePrevVMBlockDigest computes the digest of the previous VM block (inner block),
+// which is the VM block that a child of [parentBlock] must build its inner block on.
+func computePrevVMBlockDigest(parentBlock *StateMachineBlock) common.Digest {
+	if parentBlock.InnerBlock == nil {
+		return parentBlock.Metadata.SimplexEpochInfo.PrevVMBlockDigest
+	}
+	return parentBlock.InnerBlock.Digest()
 }
 
 func areNextEpochApprovalsSignersSupersetOfApprovalsOfPrevBlock(prev SimplexEpochInfo, next SimplexEpochInfo) error {
