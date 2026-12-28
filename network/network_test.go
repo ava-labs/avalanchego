@@ -194,7 +194,7 @@ func newTestNetwork(t *testing.T, count int, baseConfig Config) (*testDialer, []
 	return dialer, listeners, nodeIDs, configs
 }
 
-func newMessageCreator(t *testing.T) message.Creator {
+func newMessageCreator(t *testing.T) *message.Creator {
 	t.Helper()
 
 	mc, err := message.NewCreator(

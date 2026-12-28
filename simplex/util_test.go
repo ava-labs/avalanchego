@@ -184,14 +184,14 @@ func newNetworkConfigsWithKeyReuse(t *testing.T, numNodes uint64, reuseKeys keyR
 				ChainID:   chainID,
 				NetworkID: constants.UnitTestID,
 			},
-			Log:                logging.NoLog{},
-			Sender:             sender,
-			OutboundMsgBuilder: mc,
-			VM:                 newTestVM(),
-			DB:                 memdb.New(),
-			WAL:                wal.NewMemWAL(t),
-			SignBLS:            node.signFunc,
-			Params:             chainParameters,
+			Log:        logging.NoLog{},
+			Sender:     sender,
+			MsgCreator: mc,
+			VM:         newTestVM(),
+			DB:         memdb.New(),
+			WAL:        wal.NewMemWAL(t),
+			SignBLS:    node.signFunc,
+			Params:     chainParameters,
 		}
 		configs = append(configs, config)
 	}

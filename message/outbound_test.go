@@ -14,23 +14,22 @@ import (
 	"github.com/ava-labs/avalanchego/utils/compression"
 )
 
-func Test_newOutboundBuilder(t *testing.T) {
+func TestCreator_GetAcceptedStateSummary(t *testing.T) {
 	t.Parallel()
-
-	mb, err := newMsgBuilder(
-		prometheus.NewRegistry(),
-		10*time.Second,
-	)
-	require.NoError(t, err)
 
 	for _, compressionType := range []compression.Type{
 		compression.TypeNone,
 		compression.TypeZstd,
 	} {
 		t.Run(compressionType.String(), func(t *testing.T) {
-			builder := newOutboundBuilder(compressionType, mb)
+			creator, err := NewCreator(
+				prometheus.NewRegistry(),
+				compressionType,
+				10*time.Second,
+			)
+			require.NoError(t, err)
 
-			outMsg, err := builder.GetAcceptedStateSummary(
+			outMsg, err := creator.GetAcceptedStateSummary(
 				ids.GenerateTestID(),
 				12345,
 				time.Hour,

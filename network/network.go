@@ -176,7 +176,7 @@ type network struct {
 func NewNetwork(
 	config *Config,
 	minCompatibleTime time.Time,
-	msgCreator message.Creator,
+	msgCreator *message.Creator,
 	metricsRegisterer prometheus.Registerer,
 	log logging.Logger,
 	listener net.Listener,

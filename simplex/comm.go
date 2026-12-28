@@ -40,16 +40,16 @@ type comm struct {
 
 	// sender is used to send messages to other nodes
 	sender     sender.ExternalSender
-	msgBuilder message.OutboundMsgBuilder
+	msgCreator *message.Creator
 }
 
-func NewComm(log logging.Logger, simplexContext SimplexChainContext, sender sender.ExternalSender, msgBuilder message.OutboundMsgBuilder) *comm {
+func NewComm(log logging.Logger, simplexContext SimplexChainContext, sender sender.ExternalSender, msgCreator *message.Creator) *comm {
 	return &comm{
 		ctx:            simplexContext,
 		connectedNodes: set.NewSet[ids.NodeID](0),
 		logger:         log,
 		sender:         sender,
-		msgBuilder:     msgBuilder,
+		msgCreator:     msgCreator,
 	}
 }
 
@@ -94,7 +94,7 @@ func (c *comm) simplexMessageToOutboundMessage(msg *simplexcommon.Message) (*mes
 		return nil, err
 	}
 
-	return c.msgBuilder.SimplexMessage(simplexMsg)
+	return c.msgCreator.SimplexMessage(simplexMsg)
 }
 
 func simplexMessageToP2P(chainID ids.ID, msg *simplexcommon.Message) (*p2p.Simplex, error) {

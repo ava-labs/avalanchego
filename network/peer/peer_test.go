@@ -47,7 +47,7 @@ type rawTestPeer struct {
 	inboundMsgChan <-chan *message.InboundMessage
 }
 
-func newMessageCreator(t *testing.T) message.Creator {
+func newMessageCreator(t *testing.T) *message.Creator {
 	t.Helper()
 
 	mc, err := message.NewCreator(

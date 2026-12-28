@@ -324,7 +324,7 @@ type Node struct {
 	health health.Health
 
 	// Build and parse messages, for both network layer and chain manager
-	msgCreator message.Creator
+	msgCreator *message.Creator
 
 	// Manages network timeouts
 	timeoutManager *timeout.Manager

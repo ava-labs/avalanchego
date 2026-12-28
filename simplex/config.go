@@ -20,8 +20,8 @@ type Config struct {
 	Ctx SimplexChainContext
 	Log logging.Logger
 
-	Sender             sender.ExternalSender
-	OutboundMsgBuilder message.OutboundMsgBuilder
+	Sender     sender.ExternalSender
+	MsgCreator *message.Creator
 
 	VM block.ChainVM
 

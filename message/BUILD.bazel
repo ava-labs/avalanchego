@@ -6,11 +6,11 @@ go_library(
     srcs = [
         "creator.go",
         "fields.go",
-        "inbound_msg_builder.go",
-        "internal_msg_builder.go",
+        "inbound.go",
+        "internal.go",
         "messages.go",
         "ops.go",
-        "outbound_msg_builder.go",
+        "outbound.go",
     ],
     importpath = "github.com/ava-labs/avalanchego/message",
     visibility = ["//visibility:public"],
@@ -31,10 +31,10 @@ go_library(
 go_test(
     name = "message_test",
     srcs = [
-        "inbound_msg_builder_test.go",
+        "inbound_test.go",
         "messages_benchmark_test.go",
         "messages_test.go",
-        "outbound_msg_builder_test.go",
+        "outbound_test.go",
     ],
     embed = [":message"],
     deps = [
