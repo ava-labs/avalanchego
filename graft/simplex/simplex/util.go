@@ -50,7 +50,7 @@ func hasSomeNodeSignedTwice(nodeIDs []common.NodeID) (common.NodeID, bool) {
 	return common.NodeID{}, false
 }
 
-func VerifyQC(qc common.QuorumCertificate, isQuorum func(signers common.NodeIDs, validators common.Nodes) bool, eligibleSigners map[common.NodeID][]byte, messageToVerify verifiableMessage, nodes common.Nodes) error {
+func VerifyQC(qc common.QuorumCertificate, eligibleSigners map[common.NodeID][]byte, messageToVerify verifiableMessage, nodes common.Nodes) error {
 	if qc == nil {
 		return fmt.Errorf("nil QuorumCertificate")
 	}
@@ -61,7 +61,7 @@ func VerifyQC(qc common.QuorumCertificate, isQuorum func(signers common.NodeIDs,
 	}
 
 	// Check enough signers signed the QuorumCertificate
-	if !isQuorum(qc.Signers(), nodes) {
+	if !common.IsQuorum(qc.Signers(), nodes) {
 		return fmt.Errorf("quorum certificate signed by insufficient (%d) nodes", len(qc.Signers()))
 	}
 
