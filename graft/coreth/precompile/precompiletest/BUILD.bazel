@@ -7,10 +7,7 @@ package(default_visibility = [
 
 go_library(
     name = "precompiletest",
-    srcs = [
-        "test_precompile.go",
-        "test_predicate.go",
-    ],
+    srcs = ["test_precompile.go"],
     importpath = "github.com/ava-labs/avalanchego/graft/coreth/precompile/precompiletest",
     deps = [
         "//graft/coreth/precompile/contract",

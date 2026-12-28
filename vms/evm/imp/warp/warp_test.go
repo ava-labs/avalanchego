@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/ava-labs/libevm/common"
@@ -15,6 +16,7 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/ava-labs/avalanchego/codec"
+	"github.com/ava-labs/avalanchego/graft/evm/precompileconfig"
 	"github.com/ava-labs/avalanchego/graft/evm/predicate"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/snow"
@@ -24,11 +26,13 @@ import (
 	"github.com/ava-labs/avalanchego/snow/validators/validatorstest"
 	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/warp/warptest"
 	"github.com/ava-labs/avalanchego/vms/platformvm/warp/payload"
 
 	corethwarp "github.com/ava-labs/avalanchego/graft/coreth/precompile/contracts/warp"
+	safemath "github.com/ava-labs/avalanchego/utils/math"
 	avalanchewarp "github.com/ava-labs/avalanchego/vms/platformvm/warp"
 )
 
@@ -526,6 +530,186 @@ func BenchmarkVerifyBlock(b *testing.B) {
 
 				predicates := numTxs * predicatesPerTx
 				b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*predicates), "ns/predicate")
+			})
+		}
+	}
+}
+
+// validatorSetTest describes a P-Chain validator set of numValidators and a
+// message signed by the first numSigners of them.
+type validatorSetTest struct {
+	name                      string
+	numValidators, numSigners int
+	weight                    func(i int) uint64                                 // nil means 20
+	publicKey                 func(all []*validators.Warp, i int) *bls.PublicKey // nil means the validator's own
+	wantValid                 bool
+	wantErr                   error
+}
+
+// validValidatorSetTests returns validator sets against which the signed
+// message is valid.
+func validValidatorSetTests() []validatorSetTest {
+	const numSigners = 10
+	heavySigners := func(i int) uint64 {
+		if i < numSigners {
+			return 10_000_000
+		}
+		return 20
+	}
+
+	var tests []validatorSetTest
+	for _, n := range []int{10, 100, 1_000, 10_000} {
+		tests = append(tests, validatorSetTest{
+			name:          fmt.Sprintf("all_%d_validators_sign", n),
+			numValidators: n,
+			numSigners:    n,
+			wantValid:     true,
+		})
+	}
+	for _, n := range []int{100, 1_000, 10_000} {
+		tests = append(tests,
+			validatorSetTest{
+				name:          fmt.Sprintf("%d_heavy_signers_of_%d", numSigners, n),
+				numValidators: n,
+				numSigners:    numSigners,
+				weight:        heavySigners,
+				wantValid:     true,
+			},
+			validatorSetTest{
+				name:          fmt.Sprintf("%d_heavy_signers_of_%d_others_without_public_key", numSigners, n),
+				numValidators: n,
+				numSigners:    numSigners,
+				weight:        heavySigners,
+				publicKey: func(all []*validators.Warp, i int) *bls.PublicKey {
+					if i < numSigners {
+						return all[i].PublicKey
+					}
+					return nil
+				},
+				wantValid: true,
+			},
+			validatorSetTest{
+				name:          fmt.Sprintf("%d_signers_of_%d_with_repeated_public_keys", numSigners, n),
+				numValidators: n,
+				numSigners:    numSigners,
+				publicKey: func(all []*validators.Warp, i int) *bls.PublicKey {
+					return all[i%numSigners].PublicKey
+				},
+				wantValid: true,
+			},
+		)
+	}
+	return tests
+}
+
+// setup returns a context serving test's validator set, flattened as the
+// P-Chain would, and msg signed by the first test.numSigners of all.
+func (test validatorSetTest) setup(
+	tb testing.TB,
+	all *warptest.Validators,
+	msg *avalanchewarp.UnsignedMessage,
+) (*precompileconfig.PredicateContext, predicate.Predicate) {
+	tb.Helper()
+
+	canonical := all.WarpSet().Validators
+	vdrs := make(map[ids.NodeID]*validators.GetValidatorOutput, test.numValidators)
+	for i, vdr := range canonical[:test.numValidators] {
+		out := &validators.GetValidatorOutput{
+			NodeID:    vdr.NodeIDs[0],
+			PublicKey: vdr.PublicKey,
+			Weight:    20,
+		}
+		if test.weight != nil {
+			out.Weight = test.weight(i)
+		}
+		if test.publicKey != nil {
+			out.PublicKey = test.publicKey(canonical, i)
+		}
+		vdrs[out.NodeID] = out
+	}
+	warpSet, err := validators.FlattenValidatorSet(vdrs)
+
+	snowContext := snowtest.Context(tb, snowtest.CChainID)
+	vdrState, ok := snowContext.ValidatorState.(*validatorstest.State)
+	require.Truef(tb, ok, "unexpected type %T for validator state", snowContext.ValidatorState)
+	vdrState.GetWarpValidatorSetsF = func(context.Context, uint64) (map[ids.ID]validators.WarpSet, error) {
+		if err != nil {
+			return nil, err
+		}
+		return map[ids.ID]validators.WarpSet{snowContext.SubnetID: warpSet}, nil
+	}
+	pc := &precompileconfig.PredicateContext{
+		SnowCtx:            snowContext,
+		ProposerVMBlockCtx: &block.Context{},
+	}
+	return pc, predicate.New(all.SignWith(tb, msg, test.numSigners).Bytes())
+}
+
+func TestVerifyMessageValidatorSets(t *testing.T) {
+	all := warptest.NewValidators(t, warptest.WithMinimum(10_000))
+	msg, _ := newAddressedCall(t)
+
+	tests := append(validValidatorSetTests(),
+		validatorSetTest{
+			name:          "more_signers_than_validators",
+			numValidators: 100,
+			numSigners:    101,
+		},
+		validatorSetTest{
+			name:       "no_validators",
+			numSigners: 1,
+		},
+		validatorSetTest{
+			name:          "weight_overflow",
+			numValidators: 2,
+			numSigners:    1,
+			weight:        func(int) uint64 { return math.MaxUint64 },
+			wantErr:       safemath.ErrOverflow,
+		},
+	)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			pc, pred := test.setup(t, all, msg)
+			got, err := verifyMessage(pc, Config{}, pred)
+			require.ErrorIs(t, err, test.wantErr, "verifyMessage()")
+			require.Equal(t, test.wantValid, got, "verifyMessage()")
+		})
+	}
+}
+
+// granite implements [precompileconfig.Rules].
+type granite bool
+
+func (granite) IsDurangoActivated() bool   { return true }
+func (g granite) IsGraniteActivated() bool { return bool(g) }
+
+// BenchmarkVerifyMessage reports the gas charged for a Warp predicate against
+// the time taken to verify it.
+func BenchmarkVerifyMessage(b *testing.B) {
+	all := warptest.NewValidators(b, warptest.WithMinimum(10_000))
+	msg, _ := newAddressedCall(b)
+
+	for _, test := range validValidatorSetTests() {
+		pc, pred := test.setup(b, all, msg)
+		for _, fork := range []struct {
+			name  string
+			rules granite
+		}{
+			{"fortuna", false},
+			{"granite", true},
+		} {
+			b.Run(fork.name+"/"+test.name, func(b *testing.B) {
+				gas, err := (&corethwarp.Config{}).PredicateGas(pred, fork.rules)
+				require.NoError(b, err, "PredicateGas()")
+				valid, err := verifyMessage(pc, Config{}, pred)
+				require.NoError(b, err, "verifyMessage()")
+				require.True(b, valid, "verifyMessage()")
+
+				for b.Loop() {
+					_, _ = verifyMessage(pc, Config{}, pred)
+				}
+				b.ReportMetric(float64(gas), "gas/op")
+				b.ReportMetric(float64(gas)*float64(b.N)/b.Elapsed().Seconds()/1e6, "mgas/s")
 			})
 		}
 	}

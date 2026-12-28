@@ -160,9 +160,8 @@ func verifyTx(
 	}
 }
 
-// verifyMessage reports whether pred is a valid Warp message. It is a copy of
-// [corethwarp.Config.VerifyPredicate] that only errors if the validator sets
-// can't be retrieved.
+// verifyMessage reports whether pred is a valid Warp message. It only errors
+// if the validator sets can't be retrieved.
 func verifyMessage(
 	pc *precompileconfig.PredicateContext,
 	cfg Config,

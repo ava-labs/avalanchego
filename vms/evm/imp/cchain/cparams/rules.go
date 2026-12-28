@@ -78,8 +78,8 @@ var (
 	//
 	// TODO(JonathanOppenheimer): Charge Warp messages directly once the shared
 	// predicate gas helper is replaced.
-	warpPredicaters = map[common.Address]precompileconfig.Predicater{
-		warp.ContractAddress: &warp.Config{},
+	warpPredicaters = map[common.Address]*warp.Config{
+		warp.ContractAddress: {},
 	}
 
 	// p256VerifyAddress is the address of the p256 signature verification precompile
