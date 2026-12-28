@@ -36,7 +36,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/logging/loggingtest"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/vms/evm/blocks"
-	"github.com/ava-labs/avalanchego/vms/evm/imp/vmconfig"
+	"github.com/ava-labs/avalanchego/vms/evm/imp/dynamic"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/vmtest"
 	"github.com/ava-labs/avalanchego/vms/evm/saetest"
 
@@ -66,8 +66,9 @@ type (
 )
 
 var (
-	withMaxAllocFor = vmtest.WithMaxAllocFor[sutConfig]
-	withVMTime      = vmtest.WithVMTime[sutConfig]
+	withMaxAllocFor    = vmtest.WithMaxAllocFor[sutConfig]
+	withVMTime         = vmtest.WithVMTime[sutConfig]
+	withMinDelayTarget = vmtest.WithMinDelayTarget[sutConfig]
 )
 
 var testStartTime = upgrade.InitiallyActiveTime.Add(time.Duration(acp226.InitialDelayExcess.Delay()) * time.Millisecond)
@@ -80,7 +81,7 @@ func newSUT(tb testing.TB, opts ...sutOption) (context.Context, *SUT) {
 	cfg := options.ApplyTo(&vmtest.SUTConfig[sutConfig]{
 		Genesis:  *testGenesis(),
 		Clock:    saetest.NewClock(testStartTime, time.Millisecond),
-		VMConfig: vmconfig.Default(),
+		VMConfig: defaultConfig().Config,
 	}, opts...)
 	vm := &VM{
 		now: cfg.Clock.Now,
@@ -270,31 +271,89 @@ func TestPrecompileActivation(t *testing.T) {
 	assert.Equal(t, *amount, sut.Balance(t, recipient), "balance(recipient) after activating block")
 }
 
-func testChain() vmtest.Chain[sutConfig, *SUT] {
-	return vmtest.Chain[sutConfig, *SUT]{
-		NewSUT:            newSUT,
-		Signer:            types.LatestSignerForChainID(big.NewInt(testChainID)),
-		EarliestBuildTime: earliestBuildTime,
-		MinDelayExcess: func(h *types.Header) *acp226.DelayExcess {
-			return customtypes.GetHeaderExtra(h).MinDelayExcess
-		},
-		SetTimeMilliseconds: func(h *types.Header, ms uint64) {
-			customtypes.GetHeaderExtra(h).TimeMilliseconds = &ms
-		},
-		ErrBelowMinBlockDelay: errBelowMinBlockDelay,
-	}
+// newTransfer returns a minimal transfer signed by wallet's first account.
+func newTransfer(tb testing.TB, wallet *saetest.Wallet) *types.Transaction {
+	tb.Helper()
+
+	return wallet.SetNonceAndSign(tb, 0, &types.DynamicFeeTx{
+		To:        &common.Address{1},
+		Gas:       ethparams.TxGas,
+		GasFeeCap: big.NewInt(1_000 * ethparams.GWei),
+		GasTipCap: big.NewInt(1),
+	})
 }
 
 func TestVerifyRejectsBlockTimeBelowMinDelay(t *testing.T) {
-	vmtest.TestVerifyRejectsBlockTimeBelowMinDelay(t, testChain())
+	wallet := saetest.NewUNSAFEWallet(t, 1, types.LatestSignerForChainID(big.NewInt(testChainID)))
+	ctx, sut := newSUT(t, withMaxAllocFor(wallet.Addresses()...))
+
+	sut.SendTx(ctx, t, newTransfer(t, wallet))
+	parent := sut.BuildVerifyAccept(ctx, t)
+	sut.SendTx(ctx, t, newTransfer(t, wallet))
+	child := sut.BuildVerify(ctx, t, parent.ID())
+
+	earlyMS := uint64(earliestBuildTime(parent).UnixMilli()) - 1
+	err := sut.VerifyTampered(ctx, t, child, func(hdr *types.Header) {
+		hdr.Time = earlyMS / 1000
+		customtypes.GetHeaderExtra(hdr).TimeMilliseconds = &earlyMS
+	})
+	require.ErrorIsf(t, err, errBelowMinBlockDelay, "%T.VerifyBlock() (block below the ACP-226 minimum delay)", sut.VM)
 }
 
 func TestWaitForEventMinDelayPacing(t *testing.T) {
-	vmtest.TestWaitForEventMinDelayPacing(t, testChain())
+	vmtest.TestWaitForEventMinDelayPacing(t, newSUT, types.LatestSignerForChainID(big.NewInt(testChainID)))
 }
 
+// TestDynamicMinDelayExcess asserts that each built block's MinDelayExcess
+// moves from its parent's toward the builder's ACP-226 vote, and that a node
+// that doesn't vote accepts the blocks.
 func TestDynamicMinDelayExcess(t *testing.T) {
-	vmtest.TestDynamicMinDelayExcess(t, testChain())
+	const maxDiff = 200 // ACP-226 per-block cap
+	tests := []struct {
+		name    string
+		desired *uint64
+		want    []dynamic.DelayExponent
+	}{
+		{
+			name: "no_vote",
+			want: []dynamic.DelayExponent{
+				dynamic.InitialDelayExponent,
+				dynamic.InitialDelayExponent,
+			},
+		},
+		{
+			name:    "vote_up_capped",
+			desired: new(uint64(4000)), // above the 2000ms initial delay
+			want: []dynamic.DelayExponent{
+				dynamic.InitialDelayExponent + maxDiff,
+				dynamic.InitialDelayExponent + 2*maxDiff,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wallet := saetest.NewUNSAFEWallet(t, 1, types.LatestSignerForChainID(big.NewInt(testChainID)))
+			timeOpt, clock := withVMTime(testStartTime)
+			opts := []sutOption{withMaxAllocFor(wallet.Addresses()...), timeOpt}
+			var (
+				ctx, builder = newSUT(t, append(opts, withMinDelayTarget(tt.desired))...)
+				_, verifier  = newSUT(t, opts...)
+			)
+
+			for _, want := range tt.want {
+				builder.SendTx(ctx, t, newTransfer(t, wallet))
+				builder.WaitForPendingTxs(ctx, t)
+				blk := builder.BuildVerifyAccept(ctx, t)
+				verifier.ParseVerifyAccept(ctx, t, blk)
+
+				he := customtypes.GetHeaderExtra(blk.Header())
+				require.NotNilf(t, he.MinDelayExcess, "block %d %T.MinDelayExcess", blk.Height(), he)
+				got := dynamic.DelayExponent(*he.MinDelayExcess)
+				assert.Equalf(t, want, got, "block %d %T.MinDelayExcess", blk.Height(), he)
+				clock.Advance(got.DelayDuration())
+			}
+		})
+	}
 }
 
 // TestStateUpgradeApplied asserts that a state upgrade activating in a block is

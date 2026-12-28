@@ -34,7 +34,6 @@ import (
 	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/database/memdb"
 	"github.com/ava-labs/avalanchego/database/prefixdb"
-	"github.com/ava-labs/avalanchego/graft/evm/acp226"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/p2p"
 	"github.com/ava-labs/avalanchego/snow"
@@ -100,12 +99,11 @@ type SUT struct {
 type (
 	// sutConfig holds the options specific to the C-Chain SUT.
 	sutConfig struct {
-		nodeID     ids.NodeID
-		networkID  uint32
-		validators *warptest.Validators
-		// vmConfig holds the C-Chain-specific options. Shared options MUST be
-		// set with [withVMConfig].
-		vmConfig     config
+		nodeID       ids.NodeID
+		networkID    uint32
+		validators   *warptest.Validators
+		priceTarget  *gas.Price
+		gasTarget    *gas.Gas
 		db           database.Database
 		chainDataDir string
 		state        snow.State
@@ -144,10 +142,11 @@ func withChainDataDir(dir string) sutOption {
 }
 
 var (
-	withMaxAllocFor = vmtest.WithMaxAllocFor[sutConfig]
-	withAccount     = vmtest.WithAccount[sutConfig]
-	withVMTime      = vmtest.WithVMTime[sutConfig]
-	withVMConfig    = vmtest.WithVMConfig[sutConfig]
+	withMaxAllocFor    = vmtest.WithMaxAllocFor[sutConfig]
+	withAccount        = vmtest.WithAccount[sutConfig]
+	withVMTime         = vmtest.WithVMTime[sutConfig]
+	withVMConfig       = vmtest.WithVMConfig[sutConfig]
+	withMinDelayTarget = vmtest.WithMinDelayTarget[sutConfig]
 )
 
 // withGenesis replaces the SUT's default genesis.
@@ -231,8 +230,8 @@ func withSnapshotDisabled() sutOption {
 	})
 }
 
-// withStateSyncDisabled clears [vmconfig.Config.StateSyncEnabled], which defaults to
-// true.
+// withStateSyncDisabled clears [vmconfig.Config.StateSyncEnabled], which
+// defaults to true.
 func withStateSyncDisabled() sutOption {
 	return withVMConfig(func(c *vmconfig.Config) {
 		c.StateSyncEnabled = false
@@ -242,13 +241,13 @@ func withStateSyncDisabled() sutOption {
 // withPriceTarget sets [config.PriceTarget] on the SUT.
 func withPriceTarget(p gas.Price) sutOption {
 	return vmtest.WithChainConfig(func(c *sutConfig) {
-		c.vmConfig.PriceTarget = &p
+		c.priceTarget = &p
 	})
 }
 
 func withGasTarget(g gas.Gas) sutOption {
 	return vmtest.WithChainConfig(func(c *sutConfig) {
-		c.vmConfig.GasTarget = &g
+		c.gasTarget = &g
 	})
 }
 
@@ -309,7 +308,6 @@ func tryNewSUT(tb testing.TB, opts ...sutOption) (*SUT, error) {
 				nodeID:       ids.GenerateTestNodeID(),
 				networkID:    constants.UnitTestID,
 				validators:   warptest.NewValidators(tb),
-				vmConfig:     defaultConfig(),
 				db:           memdb.New(),
 				chainDataDir: tb.TempDir(),
 				state:        snow.NormalOp,
@@ -344,9 +342,11 @@ func tryNewSUT(tb testing.TB, opts ...sutOption) (*SUT, error) {
 	genesisBytes, err := json.Marshal(cfg.Genesis)
 	require.NoErrorf(tb, err, "json.Marshal(%T)", cfg.Genesis)
 
-	vmConfig := cfg.Chain.vmConfig
-	require.Equal(tb, defaultConfig().Config, vmConfig.Config, "shared options MUST be set with withVMConfig")
-	vmConfig.Config = cfg.VMConfig
+	vmConfig := config{
+		Config:      cfg.VMConfig,
+		PriceTarget: cfg.Chain.priceTarget,
+		GasTarget:   cfg.Chain.gasTarget,
+	}
 	configBytes, err := json.Marshal(vmConfig)
 	require.NoErrorf(tb, err, "json.Marshal(%T)", vmConfig)
 
@@ -1566,6 +1566,57 @@ func TestDynamicTargetExponent(t *testing.T) {
 	}
 }
 
+// TestDynamicMinDelayExcess asserts that each built block's MinDelayExcess
+// moves from its parent's toward the builder's ACP-226 vote, and that a node
+// that doesn't vote accepts the blocks.
+func TestDynamicMinDelayExcess(t *testing.T) {
+	const maxDiff = 200 // ACP-226 per-block cap
+	tests := []struct {
+		name    string
+		desired *uint64
+		want    []dynamic.DelayExponent
+	}{
+		{
+			name: "no_vote",
+			want: []dynamic.DelayExponent{
+				dynamic.InitialDelayExponent,
+				dynamic.InitialDelayExponent,
+			},
+		},
+		{
+			name:    "vote_up_capped",
+			desired: new(uint64(4000)), // above the 2000ms initial delay
+			want: []dynamic.DelayExponent{
+				dynamic.InitialDelayExponent + maxDiff,
+				dynamic.InitialDelayExponent + 2*maxDiff,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			key := txtest.NewKey(t)
+			timeOpt, clock := withVMTime(testStartTime)
+			opts := []sutOption{withMaxAllocFor(key.EthAddress()), timeOpt}
+			var (
+				ctx, builder = newSUT(t, append(opts, withMinDelayTarget(tt.desired))...)
+				_, verifier  = newSUT(t, opts...)
+			)
+			w := newWallet(key, builder.ctx, builder.Client)
+
+			for _, want := range tt.want {
+				blk := builder.issueAndExecute(ctx, t, w.newMinimalTx(t))
+				verifier.ParseVerifyAccept(ctx, t, blk)
+
+				he := customtypes.GetHeaderExtra(blk.Header())
+				require.NotNilf(t, he.MinDelayExcess, "block %d %T.MinDelayExcess", blk.Height(), he)
+				got := dynamic.DelayExponent(*he.MinDelayExcess)
+				assert.Equalf(t, want, got, "block %d %T.MinDelayExcess", blk.Height(), he)
+				clock.Advance(got.DelayDuration())
+			}
+		})
+	}
+}
+
 // TestGasRefundsDisabled asserts that EVM gas refunds are disabled.
 func TestGasRefundsDisabled(t *testing.T) {
 	w := saetest.NewUNSAFEWallet(t, 1, types.LatestSigner(saetest.ChainConfig()))
@@ -1610,31 +1661,29 @@ func TestGasRefundsDisabled(t *testing.T) {
 	assert.Equalf(t, wantGasUsed, receipt.GasUsed, "gas charged (would be %d if refunds were enabled)", gasIfRefunded)
 }
 
-func testChain() vmtest.Chain[sutConfig, *SUT] {
-	return vmtest.Chain[sutConfig, *SUT]{
-		NewSUT:            newSUT,
-		Signer:            types.LatestSigner(saetest.ChainConfig()),
-		EarliestBuildTime: earliestBuildTime,
-		MinDelayExcess: func(h *types.Header) *acp226.DelayExcess {
-			return customtypes.GetHeaderExtra(h).MinDelayExcess
-		},
-		SetTimeMilliseconds: func(h *types.Header, ms uint64) {
-			customtypes.GetHeaderExtra(h).TimeMilliseconds = &ms
-		},
-		ErrBelowMinBlockDelay: errBelowMinBlockDelay,
-	}
-}
-
 func TestVerifyRejectsBlockTimeBelowMinDelay(t *testing.T) {
-	vmtest.TestVerifyRejectsBlockTimeBelowMinDelay(t, testChain())
+	key := txtest.NewKey(t)
+	timeOpt, clock := withVMTime(testStartTime)
+	ctx, sut := newSUT(t, withMaxAllocFor(key.EthAddress()), timeOpt)
+	w := newWallet(key, sut.ctx, sut.Client)
+
+	parent := sut.issueAndExecute(ctx, t, w.newMinimalTx(t))
+	clock.Set(earliestBuildTime(parent))
+	require.NoErrorf(t, sut.IssueTx(ctx, w.newMinimalTx(t)), "%T.IssueTx()", sut.Client)
+	child := sut.BuildVerify(ctx, t, sut.LastAcceptedID(ctx, t))
+
+	earlyMS := uint64(earliestBuildTime(parent).UnixMilli()) - 1
+	err := sut.VerifyTampered(ctx, t, child, func(hdr *types.Header) {
+		hdr.Time = earlyMS / 1000
+		tamperExtra(func(e *customtypes.HeaderExtra) {
+			e.TimeMilliseconds = &earlyMS
+		})(hdr)
+	})
+	require.ErrorIsf(t, err, errBelowMinBlockDelay, "%T.VerifyBlock() (block below the ACP-226 minimum delay)", sut.VM)
 }
 
 func TestWaitForEventMinDelayPacing(t *testing.T) {
-	vmtest.TestWaitForEventMinDelayPacing(t, testChain())
-}
-
-func TestDynamicMinDelayExcess(t *testing.T) {
-	vmtest.TestDynamicMinDelayExcess(t, testChain())
+	vmtest.TestWaitForEventMinDelayPacing(t, newSUT, types.LatestSigner(saetest.ChainConfig()))
 }
 
 // TestEmptyBlocksDisallowed asserts that empty blocks are not allowed.

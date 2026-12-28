@@ -81,7 +81,7 @@ func WithVMTime[C any](startTime time.Time) (SUTOption[C], *saetest.Clock) {
 // WithoutRPCTransport skips the SUT's real HTTP/WebSocket transport. Required
 // under testing/synctest, where real sockets never reach a durable block.
 //
-// The resulting SUT has no RPC surface: [SUT.EthClient] is left nil, so tests
+// The resulting SUT has no RPC surface: [SUT.EthClient] returns nil, so tests
 // using this option must drive the VM directly (e.g. via the txpool and
 // consensus methods) rather than through RPC.
 //

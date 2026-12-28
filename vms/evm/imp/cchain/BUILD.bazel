@@ -137,7 +137,6 @@ go_test(
         "//database/prefixdb",
         "//genesis",
         "//graft/coreth/precompile/contracts/warp",
-        "//graft/evm/acp226",
         "//graft/evm/predicate",
         "//ids",
         "//network/p2p",
