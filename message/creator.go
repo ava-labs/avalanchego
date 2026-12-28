@@ -17,7 +17,7 @@ type Creator struct {
 	builder         *msgBuilder
 }
 
-// NewCreator returns a [Creator] that is used to initialize instaces of
+ // NewCreator returns a [Creator] that builds outbound messages and parses inbound messages.
 // messages.
 //
 // compressionType applies only to the message types that support compression.
