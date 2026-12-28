@@ -38,7 +38,7 @@ func newTransfer(tb testing.TB, wallet *saetest.Wallet) *types.Transaction {
 // testVerifyRejectsBlockTimeBelowMinDelay asserts that the VM rejects a block
 // built before its parent's ACP-226 minimum delay has elapsed.
 func testVerifyRejectsBlockTimeBelowMinDelay(t *testing.T, chain Chain) {
-	wallet := saetest.NewUNSAFEWallet(t, 1, chain.Signer)
+	wallet := saetest.NewUNSAFEWallet(t, 1, chain.Signer())
 	ctx, sut := chain.NewSUT(t, WithMaxAllocFor(wallet.Addresses()...))
 
 	sut.SendTx(ctx, t, newTransfer(t, wallet))
@@ -51,7 +51,7 @@ func testVerifyRejectsBlockTimeBelowMinDelay(t *testing.T, chain Chain) {
 		hdr.Time = earlyMS / 1000
 		chain.SetTimeMilliseconds(hdr, earlyMS)
 	})
-	require.ErrorIsf(t, err, chain.ErrBelowMinBlockDelay, "%T.VerifyBlock() (block below the ACP-226 minimum delay)", sut)
+	require.ErrorIsf(t, err, chain.ErrBelowMinBlockDelay(), "%T.VerifyBlock() (block below the ACP-226 minimum delay)", sut)
 }
 
 // testWaitForEventMinDelayPacing asserts that [VM.WaitForEvent] doesn't report
@@ -61,7 +61,7 @@ func testWaitForEventMinDelayPacing(t *testing.T, chain Chain) {
 		// This test MUST NOT build or execute blocks. Doing so can trigger a
 		// libevm shutdown leak that [saetest.GoleakOptions] ignores, and a
 		// leaked goroutine deadlocks the synctest bubble.
-		wallet := saetest.NewUNSAFEWallet(t, 1, chain.Signer)
+		wallet := saetest.NewUNSAFEWallet(t, 1, chain.Signer())
 		timeOpt, _ := WithVMTime(upgrade.InitiallyActiveTime)
 		ctx, sut := chain.NewSUT(t, WithMaxAllocFor(wallet.Addresses()...), timeOpt, WithoutRPCTransport())
 
@@ -97,7 +97,7 @@ func testDynamicMinDelayExcess(t *testing.T, chain Chain) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			wallet := saetest.NewUNSAFEWallet(t, 1, chain.Signer)
+			wallet := saetest.NewUNSAFEWallet(t, 1, chain.Signer())
 			timeOpt, _ := WithVMTime(upgrade.InitiallyActiveTime.Add(dynamic.InitialDelayExponent.DelayDuration()))
 			opts := []SUTOption{WithMaxAllocFor(wallet.Addresses()...), timeOpt}
 			var (

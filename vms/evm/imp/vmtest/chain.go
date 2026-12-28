@@ -31,13 +31,13 @@ type ChainSUT interface {
 }
 
 // A Chain provides the VM-specific parts of the shared tests.
-type Chain struct {
-	NewSUT                func(testing.TB, ...SUTOption) (context.Context, ChainSUT)
-	Signer                types.Signer
-	EarliestBuildTime     func(*blocks.Block) time.Time
-	MinDelayExcess        func(*types.Header) *acp226.DelayExcess
-	SetTimeMilliseconds   func(*types.Header, uint64)
-	ErrBelowMinBlockDelay error
+type Chain interface {
+	NewSUT(testing.TB, ...SUTOption) (context.Context, ChainSUT)
+	Signer() types.Signer
+	EarliestBuildTime(*blocks.Block) time.Time
+	MinDelayExcess(*types.Header) *acp226.DelayExcess
+	SetTimeMilliseconds(*types.Header, uint64)
+	ErrBelowMinBlockDelay() error
 }
 
 // RunTests runs the tests shared by every VM.

@@ -274,21 +274,31 @@ func TestPrecompileActivation(t *testing.T) {
 	assert.Equal(t, *amount, sut.Balance(t, recipient), "balance(recipient) after activating block")
 }
 
+// testChain implements [vmtest.Chain] for L1s.
+type testChain struct{}
+
+func (testChain) NewSUT(tb testing.TB, opts ...sutOption) (context.Context, vmtest.ChainSUT) {
+	return newSUT(tb, opts...)
+}
+
+func (testChain) Signer() types.Signer {
+	return types.LatestSignerForChainID(big.NewInt(testChainID))
+}
+
+func (testChain) EarliestBuildTime(b *blocks.Block) time.Time { return earliestBuildTime(b) }
+
+func (testChain) MinDelayExcess(h *types.Header) *acp226.DelayExcess {
+	return customtypes.GetHeaderExtra(h).MinDelayExcess
+}
+
+func (testChain) SetTimeMilliseconds(h *types.Header, ms uint64) {
+	customtypes.GetHeaderExtra(h).TimeMilliseconds = &ms
+}
+
+func (testChain) ErrBelowMinBlockDelay() error { return errBelowMinBlockDelay }
+
 func TestShared(t *testing.T) {
-	vmtest.RunTests(t, vmtest.Chain{
-		NewSUT: func(tb testing.TB, opts ...sutOption) (context.Context, vmtest.ChainSUT) {
-			return newSUT(tb, opts...)
-		},
-		Signer:            types.LatestSignerForChainID(big.NewInt(testChainID)),
-		EarliestBuildTime: earliestBuildTime,
-		MinDelayExcess: func(h *types.Header) *acp226.DelayExcess {
-			return customtypes.GetHeaderExtra(h).MinDelayExcess
-		},
-		SetTimeMilliseconds: func(h *types.Header, ms uint64) {
-			customtypes.GetHeaderExtra(h).TimeMilliseconds = &ms
-		},
-		ErrBelowMinBlockDelay: errBelowMinBlockDelay,
-	})
+	vmtest.RunTests(t, testChain{})
 }
 
 // TestStateUpgradeApplied asserts that a state upgrade activating in a block is
