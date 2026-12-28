@@ -27,7 +27,7 @@ var (
 		Name:  Client,
 		Major: 1,
 		Minor: 15,
-		Patch: 5,
+		Patch: 6,
 	}
 	MinimumCompatibleVersion = &Application{
 		Name:  Client,
