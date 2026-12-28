@@ -76,14 +76,8 @@ func TestNodeIDsDeduplicate(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			nodes := slices.Clone(tc.nodes)
-			deduplicated := nodes.Deduplicate()
-			if len(tc.expected) == 0 {
-				require.Empty(t, deduplicated)
-			} else {
-				require.Equal(t, tc.expected, deduplicated)
-			}
-			// The input must not be modified.
-			require.Equal(t, tc.nodes, nodes)
+			require.Equal(t, tc.expected, nodes.Deduplicate())
+			require.Equal(t, tc.nodes, nodes) // input must not be modified
 		})
 	}
 }
