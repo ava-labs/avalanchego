@@ -5,6 +5,7 @@ package cb58
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -55,6 +56,30 @@ func TestEncodeDecode(t *testing.T) {
 		// Make sure we got the same bytes back
 		require.True(bytes.Equal(test.bytes, bytesResult))
 	}
+}
+
+func TestDecodeRejectsLongInput(t *testing.T) {
+	_, err := Decode(strings.Repeat("1", 1<<16), 32)
+	require.ErrorIs(t, err, ErrInputTooLong, "Decode(64 KiB string, 32)")
+}
+
+func FuzzMaxEncodedLen(f *testing.F) {
+	for _, payloadLen := range []int{0, 1, 20, 32, 65, 1024} {
+		f.Add(payloadLen)
+	}
+	f.Fuzz(func(t *testing.T, payloadLen int) {
+		if payloadLen < 0 || payloadLen > 1<<12 {
+			t.Skip()
+		}
+		data := bytes.Repeat([]byte{0xff}, payloadLen)
+		str, err := Encode(data)
+		require.NoError(t, err, "Encode(%d x 0xff)", payloadLen)
+		require.LessOrEqual(t, len(str), MaxEncodedLen(payloadLen), "MaxEncodedLen(%d)", payloadLen)
+
+		got, err := Decode(str, payloadLen)
+		require.NoError(t, err, "Decode(longest %d-byte encoding)", payloadLen)
+		require.Equal(t, data, got)
+	})
 }
 
 func FuzzEncodeDecode(f *testing.F) {

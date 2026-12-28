@@ -17,7 +17,6 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
-	"github.com/ava-labs/avalanchego/message/messagemock"
 	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
@@ -33,6 +32,7 @@ import (
 	"github.com/ava-labs/avalanchego/snow/snowtest"
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/subnets"
+	"github.com/ava-labs/avalanchego/utils/compression"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/math/meter"
@@ -716,8 +716,8 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 		failedMsgF              func(nodeID ids.NodeID) *message.InboundMessage
 		assertMsgToMyself       func(require *require.Assertions, msg *message.InboundMessage)
 		expectedResponseOp      message.Op
-		setMsgCreatorExpect     func(msgCreator *messagemock.OutboundMsgBuilder)
-		setExternalSenderExpect func(externalSender *sendermock.ExternalSender)
+		outboundMsgF            func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error)
+		setExternalSenderExpect func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage)
 		sendF                   func(require *require.Assertions, sender common.Sender, nodeIDs set.Set[ids.NodeID])
 	}
 
@@ -739,16 +739,16 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				require.Equal(uint64(deadline), innerMsg.Deadline)
 			},
 			expectedResponseOp: message.StateSummaryFrontierOp,
-			setMsgCreatorExpect: func(msgCreator *messagemock.OutboundMsgBuilder) {
-				msgCreator.EXPECT().GetStateSummaryFrontier(
+			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+				return msgCreator.GetStateSummaryFrontier(
 					ctx.ChainID,
 					requestID,
 					deadline,
-				).Return(nil, nil)
+				)
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
+			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage) {
 				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
+					outboundMsg,
 					common.SendConfig{
 						// Note [myNodeID] is not in this set
 						NodeIDs: set.Of(successNodeID, failedNodeID),
@@ -783,17 +783,17 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				require.Equal(heights, innerMsg.Heights)
 			},
 			expectedResponseOp: message.AcceptedStateSummaryOp,
-			setMsgCreatorExpect: func(msgCreator *messagemock.OutboundMsgBuilder) {
-				msgCreator.EXPECT().GetAcceptedStateSummary(
+			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+				return msgCreator.GetAcceptedStateSummary(
 					ctx.ChainID,
 					requestID,
 					deadline,
 					heights,
-				).Return(nil, nil)
+				)
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
+			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage) {
 				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
+					outboundMsg,
 					common.SendConfig{
 						// Note [myNodeID] is not in this set
 						NodeIDs: set.Of(successNodeID, failedNodeID),
@@ -823,16 +823,16 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				require.Equal(uint64(deadline), innerMsg.Deadline)
 			},
 			expectedResponseOp: message.AcceptedFrontierOp,
-			setMsgCreatorExpect: func(msgCreator *messagemock.OutboundMsgBuilder) {
-				msgCreator.EXPECT().GetAcceptedFrontier(
+			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+				return msgCreator.GetAcceptedFrontier(
 					ctx.ChainID,
 					requestID,
 					deadline,
-				).Return(nil, nil)
+				)
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
+			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage) {
 				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
+					outboundMsg,
 					common.SendConfig{
 						// Note [myNodeID] is not in this set
 						NodeIDs: set.Of(successNodeID, failedNodeID),
@@ -862,17 +862,17 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				require.Equal(uint64(deadline), innerMsg.Deadline)
 			},
 			expectedResponseOp: message.AcceptedOp,
-			setMsgCreatorExpect: func(msgCreator *messagemock.OutboundMsgBuilder) {
-				msgCreator.EXPECT().GetAccepted(
+			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+				return msgCreator.GetAccepted(
 					ctx.ChainID,
 					requestID,
 					deadline,
 					containerIDs,
-				).Return(nil, nil)
+				)
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
+			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage) {
 				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
+					outboundMsg,
 					common.SendConfig{
 						// Note [myNodeID] is not in this set
 						NodeIDs: set.Of(successNodeID, failedNodeID),
@@ -892,8 +892,17 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 			require := require.New(t)
 			ctrl := gomock.NewController(t)
 
+			msgCreator, err := message.NewCreator(
+				prometheus.NewRegistry(),
+				compression.TypeNone,
+				10*time.Second,
+			)
+			require.NoError(err)
+
+			outboundMsg, err := tt.outboundMsgF(msgCreator)
+			require.NoError(err)
+
 			var (
-				msgCreator          = messagemock.NewOutboundMsgBuilder(ctrl)
 				externalSender      = sendermock.NewExternalSender(ctrl)
 				timeoutManager      = newTimeoutManager(t, benchlist.NewNoBenchlist(), deadline)
 				testInternalHandler = &testInternalHandler{}
@@ -918,11 +927,8 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 			)
 			require.NoError(err)
 
-			// Make sure we're making the correct outbound message.
-			tt.setMsgCreatorExpect(msgCreator)
-
 			// Make sure we're sending the message
-			tt.setExternalSenderExpect(externalSender)
+			tt.setExternalSenderExpect(externalSender, outboundMsg)
 
 			tt.sendF(require, sender, nodeIDsCopy)
 
@@ -963,20 +969,20 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 	type test struct {
 		name                    string
 		assertMsgToMyself       func(require *require.Assertions, msg *message.InboundMessage)
-		setMsgCreatorExpect     func(msgCreator *messagemock.OutboundMsgBuilder)
-		setExternalSenderExpect func(externalSender *sendermock.ExternalSender)
+		outboundMsgF            func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error)
+		setExternalSenderExpect func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage)
 		sendF                   func(require *require.Assertions, sender common.Sender, nodeID ids.NodeID)
 	}
 
 	tests := []test{
 		{
 			name: "StateSummaryFrontier",
-			setMsgCreatorExpect: func(msgCreator *messagemock.OutboundMsgBuilder) {
-				msgCreator.EXPECT().StateSummaryFrontier(
+			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+				return msgCreator.StateSummaryFrontier(
 					ctx.ChainID,
 					requestID,
 					summary,
-				).Return(nil, nil) // Don't care about the message
+				)
 			},
 			assertMsgToMyself: func(require *require.Assertions, msg *message.InboundMessage) {
 				require.IsType(&p2ppb.StateSummaryFrontier{}, msg.Message)
@@ -985,9 +991,9 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 				require.Equal(requestID, innerMsg.RequestId)
 				require.Equal(summary, innerMsg.Summary)
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
+			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage) {
 				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
+					outboundMsg,
 					common.SendConfig{
 						NodeIDs: set.Of(destinationNodeID),
 					},
@@ -1001,12 +1007,12 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 		},
 		{
 			name: "AcceptedStateSummary",
-			setMsgCreatorExpect: func(msgCreator *messagemock.OutboundMsgBuilder) {
-				msgCreator.EXPECT().AcceptedStateSummary(
+			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+				return msgCreator.AcceptedStateSummary(
 					ctx.ChainID,
 					requestID,
 					summaryIDs,
-				).Return(nil, nil) // Don't care about the message
+				)
 			},
 			assertMsgToMyself: func(require *require.Assertions, msg *message.InboundMessage) {
 				require.IsType(&p2ppb.AcceptedStateSummary{}, msg.Message)
@@ -1017,9 +1023,9 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 					require.Equal(summaryID[:], innerMsg.SummaryIds[i])
 				}
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
+			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage) {
 				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
+					outboundMsg,
 					common.SendConfig{
 						NodeIDs: set.Of(destinationNodeID),
 					},
@@ -1033,12 +1039,12 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 		},
 		{
 			name: "AcceptedFrontier",
-			setMsgCreatorExpect: func(msgCreator *messagemock.OutboundMsgBuilder) {
-				msgCreator.EXPECT().AcceptedFrontier(
+			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+				return msgCreator.AcceptedFrontier(
 					ctx.ChainID,
 					requestID,
 					summaryIDs[0],
-				).Return(nil, nil) // Don't care about the message
+				)
 			},
 			assertMsgToMyself: func(require *require.Assertions, msg *message.InboundMessage) {
 				require.IsType(&p2ppb.AcceptedFrontier{}, msg.Message)
@@ -1047,9 +1053,9 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 				require.Equal(requestID, innerMsg.RequestId)
 				require.Equal(summaryIDs[0][:], innerMsg.ContainerId)
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
+			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage) {
 				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
+					outboundMsg,
 					common.SendConfig{
 						NodeIDs: set.Of(destinationNodeID),
 					},
@@ -1063,12 +1069,12 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 		},
 		{
 			name: "Accepted",
-			setMsgCreatorExpect: func(msgCreator *messagemock.OutboundMsgBuilder) {
-				msgCreator.EXPECT().Accepted(
+			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+				return msgCreator.Accepted(
 					ctx.ChainID,
 					requestID,
 					summaryIDs,
-				).Return(nil, nil) // Don't care about the message
+				)
 			},
 			assertMsgToMyself: func(require *require.Assertions, msg *message.InboundMessage) {
 				require.IsType(&p2ppb.Accepted{}, msg.Message)
@@ -1079,9 +1085,9 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 					require.Equal(summaryID[:], innerMsg.ContainerIds[i])
 				}
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender) {
+			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage) {
 				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
+					outboundMsg,
 					common.SendConfig{
 						NodeIDs: set.Of(destinationNodeID),
 					},
@@ -1100,8 +1106,17 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 			require := require.New(t)
 			ctrl := gomock.NewController(t)
 
+			msgCreator, err := message.NewCreator(
+				prometheus.NewRegistry(),
+				compression.TypeNone,
+				10*time.Second,
+			)
+			require.NoError(err)
+
+			outboundMsg, err := tt.outboundMsgF(msgCreator)
+			require.NoError(err)
+
 			var (
-				msgCreator          = messagemock.NewOutboundMsgBuilder(ctrl)
 				externalSender      = sendermock.NewExternalSender(ctrl)
 				timeoutManager      = newTimeoutManager(t, benchlist.NewNoBenchlist(), deadline)
 				testInternalHandler = &testInternalHandler{}
@@ -1129,11 +1144,8 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 
 			// Case: not sending to ourselves
 
-			// Make sure we're making the correct outbound message.
-			tt.setMsgCreatorExpect(msgCreator)
-
 			// Make sure we're sending the message
-			tt.setExternalSenderExpect(externalSender)
+			tt.setExternalSenderExpect(externalSender, outboundMsg)
 
 			tt.sendF(require, sender, destinationNodeID)
 		})
@@ -1157,8 +1169,8 @@ func TestSender_Single_Request(t *testing.T) {
 		shouldFailMessageToSelf bool
 		assertMsg               func(require *require.Assertions, msg *message.InboundMessage)
 		expectedResponseOp      message.Op
-		setMsgCreatorExpect     func(msgCreator *messagemock.OutboundMsgBuilder)
-		setExternalSenderExpect func(externalSender *sendermock.ExternalSender, sentTo set.Set[ids.NodeID])
+		outboundMsgF            func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error)
+		setExternalSenderExpect func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage, sentTo set.Set[ids.NodeID])
 		sendF                   func(require *require.Assertions, sender common.Sender, nodeID ids.NodeID)
 		expectedEngineType      p2ppb.EngineType
 	}
@@ -1183,18 +1195,18 @@ func TestSender_Single_Request(t *testing.T) {
 				require.Equal(engineType, innerMsg.EngineType)
 			},
 			expectedResponseOp: message.AncestorsOp,
-			setMsgCreatorExpect: func(msgCreator *messagemock.OutboundMsgBuilder) {
-				msgCreator.EXPECT().GetAncestors(
+			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+				return msgCreator.GetAncestors(
 					ctx.ChainID,
 					requestID,
 					deadline,
 					containerID,
 					engineType,
-				).Return(nil, nil)
+				)
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, sentTo set.Set[ids.NodeID]) {
+			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage, sentTo set.Set[ids.NodeID]) {
 				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
+					outboundMsg,
 					common.SendConfig{
 						NodeIDs: set.Of(destinationNodeID),
 					},
@@ -1224,17 +1236,17 @@ func TestSender_Single_Request(t *testing.T) {
 				require.Equal(requestID, innerMsg.RequestID)
 			},
 			expectedResponseOp: message.PutOp,
-			setMsgCreatorExpect: func(msgCreator *messagemock.OutboundMsgBuilder) {
-				msgCreator.EXPECT().Get(
+			outboundMsgF: func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error) {
+				return msgCreator.Get(
 					ctx.ChainID,
 					requestID,
 					deadline,
 					containerID,
-				).Return(nil, nil)
+				)
 			},
-			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, sentTo set.Set[ids.NodeID]) {
+			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage, sentTo set.Set[ids.NodeID]) {
 				externalSender.EXPECT().Send(
-					gomock.Any(), // Outbound message
+					outboundMsg,
 					common.SendConfig{
 						NodeIDs: set.Of(destinationNodeID),
 					},
@@ -1253,8 +1265,17 @@ func TestSender_Single_Request(t *testing.T) {
 			require := require.New(t)
 			ctrl := gomock.NewController(t)
 
+			msgCreator, err := message.NewCreator(
+				prometheus.NewRegistry(),
+				compression.TypeNone,
+				10*time.Second,
+			)
+			require.NoError(err)
+
+			outboundMsg, err := tt.outboundMsgF(msgCreator)
+			require.NoError(err)
+
 			var (
-				msgCreator          = messagemock.NewOutboundMsgBuilder(ctrl)
 				externalSender      = sendermock.NewExternalSender(ctrl)
 				bl                  = &testBenchlist{Manager: benchlist.NewNoBenchlist()}
 				timeoutManager      = newTimeoutManager(t, bl, deadline)
@@ -1301,11 +1322,8 @@ func TestSender_Single_Request(t *testing.T) {
 			{
 				bl.benched.Add(destinationNodeID)
 
-				// Make sure we're expecting the correct outbound message.
-				tt.setMsgCreatorExpect(msgCreator)
-
 				// Make sure we're sending the message to the benched node
-				tt.setExternalSenderExpect(externalSender, set.Set[ids.NodeID]{})
+				tt.setExternalSenderExpect(externalSender, outboundMsg, set.Set[ids.NodeID]{})
 
 				tt.sendF(require, sender, destinationNodeID)
 
@@ -1322,11 +1340,8 @@ func TestSender_Single_Request(t *testing.T) {
 			{
 				bl.benched.Remove(destinationNodeID)
 
-				// Make sure we're making the correct outbound message.
-				tt.setMsgCreatorExpect(msgCreator)
-
 				// Make sure we're sending the message
-				tt.setExternalSenderExpect(externalSender, set.Set[ids.NodeID]{})
+				tt.setExternalSenderExpect(externalSender, outboundMsg, set.Set[ids.NodeID]{})
 
 				tt.sendF(require, sender, destinationNodeID)
 

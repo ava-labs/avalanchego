@@ -488,6 +488,15 @@ func (m *manager) buildChain(chainParams ChainParameters, sb subnets.Subnet) (*c
 		return nil, fmt.Errorf("error while creating chain data directory %w", err)
 	}
 
+	// MkdirAll may have created both [chainDataDir] and its parent, the root
+	// chain data directory. Sync the parent of each so that neither is lost in
+	// a crash, along with the chain's data.
+	for _, dir := range []string{filepath.Dir(m.ChainDataDir), m.ChainDataDir} {
+		if err := syncDir(dir); err != nil {
+			return nil, err
+		}
+	}
+
 	// Create the log and context of the chain
 	chainLog, err := m.LogFactory.MakeChain(primaryAlias)
 	if err != nil {
@@ -914,7 +923,7 @@ func (m *manager) createAvalancheChain(
 	}
 
 	connectedBeacons := tracker.NewPeers()
-	startupTracker := tracker.NewStartup(connectedBeacons, (3*bootstrapWeight+3)/4)
+	startupTracker := tracker.NewStartup(connectedBeacons, startupWeight(bootstrapWeight))
 	vdrs.RegisterSetCallbackListener(ctx.SubnetID, startupTracker)
 
 	snowGetHandler, err := snowgetter.New(
@@ -1338,7 +1347,7 @@ func (m *manager) createSnowmanChain(
 	}
 
 	connectedBeacons := tracker.NewPeers()
-	startupTracker := tracker.NewStartup(connectedBeacons, (3*bootstrapWeight+3)/4)
+	startupTracker := tracker.NewStartup(connectedBeacons, startupWeight(bootstrapWeight))
 	beacons.RegisterSetCallbackListener(ctx.SubnetID, startupTracker)
 
 	snowGetHandler, err := snowgetter.New(
@@ -1613,6 +1622,13 @@ func (m *manager) getOrMakeVMGatherer(vmID ids.ID) (metrics.MultiGatherer, error
 	return vmGatherer, nil
 }
 
+// startupWeight returns the connected weight required before a chain starts
+// bootstrapping: 75% of bootstrapWeight, rounded up. Subtracting the
+// rounded-down quarter avoids overflowing for large validator weights.
+func startupWeight(bootstrapWeight uint64) uint64 {
+	return bootstrapWeight - bootstrapWeight/4
+}
+
 func getLastAcceptedHeight(vm block.ChainVM) (uint64, error) {
 	lastAcceptedBlock, err := vm.LastAccepted(context.Background())
 	if err != nil {
@@ -1625,4 +1641,17 @@ func getLastAcceptedHeight(vm block.ChainVM) (uint64, error) {
 	}
 
 	return lastBlock.Height(), nil
+}
+
+// syncDir flushes [dir]'s entries to persistent storage, so that directories
+// created in [dir] survive a crash.
+func syncDir(dir string) error {
+	d, err := os.Open(filepath.Clean(dir))
+	if err != nil {
+		return fmt.Errorf("failed to open directory %q: %w", dir, err)
+	}
+	if err := errors.Join(d.Sync(), d.Close()); err != nil {
+		return fmt.Errorf("failed to sync directory %q: %w", dir, err)
+	}
+	return nil
 }
