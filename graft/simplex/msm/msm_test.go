@@ -535,6 +535,25 @@ func TestMSMNormalOp(t *testing.T) {
 	}
 }
 
+func TestVerifyRejectsInnerBlockWithWrongParent(t *testing.T) {
+	blocks, sm := buildEpochChain(t, noopLogger{})
+	for i, b := range blocks {
+		if b.InnerBlock == nil {
+			continue // the zero block never has an inner block
+		}
+		t.Run(fmt.Sprintf("block%d", i+1), func(t *testing.T) {
+			block := cloneBlock(t, b)
+			sm.GetPChainHeightForVerifying = func() (uint64, error) { return block.Metadata.PChainHeight, nil }
+			require.NoError(t, sm.VerifyBlock(t.Context(), block))
+
+			inner := *b.InnerBlock.(*InnerBlock) // copy, so the shared chain isn't mutated
+			inner.parent = common.Digest{1, 2, 3}
+			block.InnerBlock = &inner
+			require.ErrorIs(t, sm.VerifyBlock(t.Context(), block), errInnerBlockParentMismatch)
+		})
+	}
+}
+
 func TestByzantinePChainHeightStallsHonestBuilders(t *testing.T) {
 	const simplexStartHeight, chainEndHeight = 5, 10
 	const minimumPChainHeight, currentPChainHeight = 100, 150
