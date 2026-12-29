@@ -166,7 +166,12 @@ type SignatureAggregator struct {
 // Aggregate aggregates the provided signatures into a quorum certificate.
 // It requires at least a quorum of signatures to succeed.
 // If any signature is from a signer not in the membership set, it returns an error.
-func (a *SignatureAggregator) Aggregate(signatures []common.Signature) (common.QuorumCertificate, error) {
+// TODO: Use the given nodes instead of the static validator set of the verifier. Currently we only check they are not empty.
+func (a *SignatureAggregator) Aggregate(signatures []common.Signature, nodes common.Nodes) (common.QuorumCertificate, error) {
+	if len(nodes) == 0 {
+		return nil, common.ErrorNoValidators
+	}
+
 	quorumSize := common.Quorum(len(a.verifier.nodeID2PK))
 	if len(signatures) < quorumSize {
 		return nil, fmt.Errorf("%w: expected %d signatures but got %d", errUnexpectedSigners, quorumSize, len(signatures))

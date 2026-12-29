@@ -114,6 +114,20 @@ func newTestBlock(config newBlockConfig) *Block {
 	return block
 }
 
+// testValidators returns the validator set of the config, sorted the way the epoch sorts it.
+func testValidators(config *Config) common.Nodes {
+	nodes := make(common.Nodes, 0, len(config.Params.InitialValidators))
+	for _, vd := range config.Params.InitialValidators {
+		nodes = append(nodes, common.Node{
+			Id:     common.NodeIDFromAvalancheID(vd.NodeID),
+			PK:     vd.PublicKey,
+			Weight: 1,
+		})
+	}
+	common.SortNodes(nodes)
+	return nodes
+}
+
 func newEngineConfig(t *testing.T, numNodes uint64) *Config {
 	return newNetworkConfigs(t, numNodes)[0]
 }
@@ -273,7 +287,7 @@ func newTestFinalization(t *testing.T, configs []*Config, bh common.BlockHeader)
 	require.NoError(t, err)
 	sigAgg := &SignatureAggregator{verifier: &verifier}
 
-	finalization, err := common.NewFinalization(sigAgg, finalizedVotes)
+	finalization, err := common.NewFinalization(sigAgg, finalizedVotes, testValidators(configs[0]))
 	require.NoError(t, err)
 	return finalization
 }

@@ -636,7 +636,7 @@ func TestReplicationResendsFinalizedBlocksThatFailedVerification(t *testing.T) {
 	block := bb.GetBuiltBlock()
 	block.VerificationError = errors.New("block verification failed")
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block, nodes[0:quorum])
 
 	// send the finalization to start the replication process
@@ -718,7 +718,7 @@ func TestReplicationResendsNotarizedBlocksThatFailedVerification(t *testing.T) {
 	block := testutil.NewTestBlock(md, emptyBlacklist)
 	block.VerificationError = errors.New("block verification failed")
 
-	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
+	sigAggr := e.SignatureAggregator
 	notarization, err := testutil.NewNotarization(conf.Logger, sigAggr, block, nodes[0:quorum])
 	require.NoError(t, err)
 
