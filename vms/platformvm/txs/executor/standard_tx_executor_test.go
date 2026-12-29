@@ -228,8 +228,6 @@ func TestAddPermissionlessDelegatorTxOverDelegated(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := newEnvironment(t, upgrade.Latest)
-			env.ctx.Lock.Lock()
-			defer env.ctx.Lock.Unlock()
 
 			if tt.maxValidatorStake > 0 {
 				env.config.MaxValidatorStake = tt.maxValidatorStake
