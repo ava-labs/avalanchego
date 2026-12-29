@@ -72,12 +72,9 @@ func TestOutboundMsgBuilderFixedLengths(t *testing.T) {
 	mc, err := NewCreator(prometheus.NewRegistry(), compression.TypeNone, 10*time.Second)
 	require.NoError(t, err)
 
-	var (
-		sig  = make([]byte, bls.SignatureLen)
-		salt = make([]byte, wire.SaltLen)
-	)
-	handshake := func(sig, salt []byte) error {
-		_, err := mc.Handshake(1, 0, netip.AddrPortFrom(netip.IPv6Loopback(), 1), "client", 1, 2, 3, 0, 0, nil, sig, nil, nil, nil, nil, salt, false)
+	salt := make([]byte, wire.SaltLen)
+	handshake := func(salt []byte) error {
+		_, err := mc.Handshake(1, 0, netip.AddrPortFrom(netip.IPv6Loopback(), 1), "client", 1, 2, 3, 0, 0, nil, [bls.SignatureLen]byte{}, nil, nil, nil, nil, salt, false)
 		return err
 	}
 	getPeerList := func(salt []byte) error {
@@ -92,16 +89,11 @@ func TestOutboundMsgBuilderFixedLengths(t *testing.T) {
 	}{
 		{
 			name:  "handshake",
-			build: func() error { return handshake(sig, salt) },
-		},
-		{
-			name:    "handshake_short_bls_signature",
-			build:   func() error { return handshake(sig[1:], salt) },
-			wantErr: errInvalidMessage,
+			build: func() error { return handshake(salt) },
 		},
 		{
 			name:    "handshake_short_salt",
-			build:   func() error { return handshake(sig, salt[1:]) },
+			build:   func() error { return handshake(salt[1:]) },
 			wantErr: errInvalidMessage,
 		},
 		{
