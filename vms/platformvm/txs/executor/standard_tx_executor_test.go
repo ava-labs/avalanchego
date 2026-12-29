@@ -126,9 +126,6 @@ func TestAddPermissionlessDelegatorTxBootstrapPreDurango(t *testing.T) {
 	env := newEnvironment(t, upgrade.Cortina)
 	env.isBootstrapped.Set(false)
 
-	env.ctx.Lock.Lock()
-	defer env.ctx.Lock.Unlock()
-
 	var (
 		wallet    = newWallet(t, env, walletConfig{})
 		startTime = env.state.GetTimestamp().Add(time.Second)
