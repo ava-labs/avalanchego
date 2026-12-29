@@ -502,6 +502,9 @@ type KeyType uint8
 const (
 	KeyTypeUndefined KeyType = iota
 	KeyTypeBLS
+	KeyTypeMLDSA44
+	KeyTypeMLDSA65
+	KeyTypeMLDSA87
 )
 
 // EncodedCryptoMaterial is a generic representation of cryptographic material (e.g., public keys, signatures).

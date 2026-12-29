@@ -5,6 +5,8 @@ package simplex
 
 import (
 	"context"
+	"crypto/mldsa"
+	"crypto/rand"
 	"testing"
 	"time"
 
@@ -69,6 +71,22 @@ func newSignFunc(sk *localsigner.LocalSigner) SignFunc {
 		}
 		return bls.SignatureToBytes(sig), metadata.KeyTypeBLS, nil
 	}
+}
+
+// newMLDSAKey returns a SignFunc and the canoto encoded public key of a fresh ML-DSA key.
+func newMLDSAKey(t testing.TB, keyType metadata.KeyType) (SignFunc, []byte) {
+	params := map[metadata.KeyType]mldsa.Parameters{
+		metadata.KeyTypeMLDSA44: mldsa.MLDSA44(),
+		metadata.KeyTypeMLDSA65: mldsa.MLDSA65(),
+		metadata.KeyTypeMLDSA87: mldsa.MLDSA87(),
+	}[keyType]
+	sk, err := mldsa.GenerateKey(params)
+	require.NoError(t, err)
+	pk := metadata.EncodedPublicKey{Type: keyType, Bytes: sk.PublicKey().Bytes()}
+	return func(msg []byte) ([]byte, metadata.KeyType, error) {
+		sig, err := sk.Sign(rand.Reader, msg, nil)
+		return sig, keyType, err
+	}, pk.MarshalCanoto()
 }
 
 type testNodeConfig struct {
