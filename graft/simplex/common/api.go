@@ -173,6 +173,7 @@ type QCDeserializer interface {
 type SignatureAggregator interface {
 	// Aggregate aggregates several signatures into a QuorumCertificate.
 	// The signers are expected to be a quorum of the given nodes.
+	// Returns ErrorNoValidators if no nodes are given.
 	Aggregate(signatures []Signature, nodes Nodes) (QuorumCertificate, error)
 }
 

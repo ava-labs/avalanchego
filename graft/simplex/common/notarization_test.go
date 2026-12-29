@@ -89,7 +89,7 @@ func TestNewNotarization(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			notarization, err := common.NewNotarization(l, tt.signatureAggregator, tt.votesForCurrentRound, tt.block.BlockHeader(), nil)
+			notarization, err := common.NewNotarization(l, tt.signatureAggregator, tt.votesForCurrentRound, tt.block.BlockHeader(), common.NodeIDs(ShortIDs(5)).EqualWeightedNodes())
 			require.ErrorIs(t, err, tt.expectError, "expected error, got nil")
 
 			if tt.expectError == nil {
@@ -103,6 +103,23 @@ func TestNewNotarization(t *testing.T) {
 		})
 	}
 
+}
+
+// TestNoValidators tests that a notarization and a finalization cannot be created without a validator set.
+func TestNoValidators(t *testing.T) {
+	block := &TestBlock{}
+	aggregator := &TestSignatureAggregator{}
+
+	vote, err := NewTestVote(block, ShortID(1))
+	require.NoError(t, err)
+	votes := map[common.NodeID]*common.Vote{ShortID(1): vote}
+
+	_, err = common.NewNotarization(MakeLogger(t, 1), aggregator, votes, block.BlockHeader(), nil)
+	require.ErrorIs(t, err, common.ErrorNoValidators)
+
+	finalizeVotes := []*common.FinalizeVote{NewTestFinalizeVote(t, block, ShortID(1))}
+	_, err = common.NewFinalization(aggregator, finalizeVotes, nil)
+	require.ErrorIs(t, err, common.ErrorNoValidators)
 }
 
 func TestNewFinalization(t *testing.T) {
@@ -164,7 +181,7 @@ func TestNewFinalization(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			finalization, err := common.NewFinalization(tt.signatureAggregator, tt.finalizeVotes, nil)
+			finalization, err := common.NewFinalization(tt.signatureAggregator, tt.finalizeVotes, common.NodeIDs(ShortIDs(5)).EqualWeightedNodes())
 			require.ErrorIs(t, err, tt.expectError, "expected error, got nil")
 
 			if tt.expectError == nil {
