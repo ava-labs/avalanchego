@@ -85,6 +85,11 @@ func NewAuth(config *Config) (Signer, Verifier, error) {
 	return s, verifier, nil
 }
 
+// encodedSimplexSignedPayload is the payload that validators sign.
+//
+// Validators sign Warp messages with the same BLS key, so the two encodings must never collide.
+// Warp messages start with their codec version, which is two zero bytes, while a non empty canoto message
+// starts with a field tag, which is never zero.
 type encodedSimplexSignedPayload struct {
 	NetworkID uint32 `canoto:"uint,1"`
 	ChainID   ids.ID `canoto:"fixed bytes,2"`

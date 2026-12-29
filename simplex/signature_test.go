@@ -4,14 +4,19 @@
 package simplex
 
 import (
+	"bytes"
+	"fmt"
 	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/ava-labs/avalanchego/codec"
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls/signer/localsigner"
+	"github.com/ava-labs/avalanchego/vms/platformvm/warp"
 
 	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 )
@@ -121,6 +126,24 @@ func TestVerifier(t *testing.T) {
 			err := verifier.VerifySignature(msg, tt.sig, tt.pk)
 			require.ErrorIs(t, err, tt.expectErr)
 		})
+	}
+}
+
+// TestSignedPayloadIsNotWarpMessage tests that the payload Simplex validators sign cannot be mistaken for a Warp message,
+// as both are signed with the same BLS key.
+func TestSignedPayloadIsNotWarpMessage(t *testing.T) {
+	// Canoto omits fields with zero values, so go over all combinations of zero and non-zero values.
+	for _, networkID := range []uint32{0, constants.UnitTestID} {
+		for _, chainID := range []ids.ID{ids.Empty, ids.GenerateTestID()} {
+			for _, msg := range [][]byte{nil, []byte("message")} {
+				t.Run(fmt.Sprintf("network=%d chain=%s message=%q", networkID, chainID, msg), func(t *testing.T) {
+					warpMessage, err := warp.NewUnsignedMessage(networkID, chainID, msg)
+					require.NoError(t, err)
+					payload := encodeMessageToSign(msg, chainID, networkID)
+					require.False(t, bytes.HasPrefix(payload, warpMessage.Bytes()[:codec.VersionSize]))
+				})
+			}
+		}
 	}
 }
 
