@@ -130,58 +130,53 @@ func TestAddPermissionlessDelegatorTxBootstrapPreDurango(t *testing.T) {
 	defer env.ctx.Lock.Unlock()
 
 	var (
-		nodeID    = ids.GenerateTestNodeID()
+		wallet    = newWallet(t, env, walletConfig{})
 		startTime = env.state.GetTimestamp().Add(time.Second)
 		endTime   = startTime.Add(defaultMinStakingDuration)
+		staker    = platform.Validator{
+			NodeID: ids.GenerateTestNodeID(),
+			Start:  uint64(startTime.Unix()),
+			End:    uint64(endTime.Unix()),
+			Wght:   max(env.config.MinValidatorStake, env.config.MinDelegatorStake),
+		}
+		rewardsOwner = &secp256k1fx.OutputOwners{}
 	)
-	require.NoError(t, env.state.PutPendingValidator(&state.Staker{
-		TxID:      ids.GenerateTestID(),
-		NodeID:    nodeID,
-		SubnetID:  constants.PrimaryNetworkID,
-		Weight:    env.config.MinValidatorStake,
-		StartTime: startTime,
-		EndTime:   endTime,
-		NextTime:  startTime,
-		Priority:  platform.PrimaryNetworkValidatorPendingPriority,
-	}))
 
-	wallet := newWallet(t, env, walletConfig{})
-	tx, err := wallet.IssueAddPermissionlessDelegatorTx(
+	validatorTx, err := wallet.IssueAddValidatorTx(
+		&staker,
+		rewardsOwner,
+		reward.PercentDenominator,
+	)
+	require.NoError(t, err)
+
+	delegatorTx, err := wallet.IssueAddPermissionlessDelegatorTx(
 		&platform.SubnetValidator{
-			Validator: platform.Validator{
-				NodeID: nodeID,
-				Start:  uint64(startTime.Unix()),
-				End:    uint64(endTime.Unix()),
-				Wght:   env.config.MinDelegatorStake,
-			},
-			Subnet: constants.PrimaryNetworkID,
+			Validator: staker,
+			Subnet:    constants.PrimaryNetworkID,
 		},
 		env.ctx.AVAXAssetID,
-		&secp256k1fx.OutputOwners{},
+		rewardsOwner,
 	)
 	require.NoError(t, err)
 
-	onAcceptState, err := state.NewDiff(lastAcceptedID, env)
+	diff, err := state.NewDiffOn(env.state)
 	require.NoError(t, err)
 
-	feeCalculator := state.PickFeeCalculator(env.config, onAcceptState)
-	_, _, _, err = StandardTx(
-		&env.backend,
-		feeCalculator,
-		tx,
-		onAcceptState,
-	)
+	feeCalculator := state.PickFeeCalculator(env.config, diff)
+	txs := []*platform.Tx{validatorTx, delegatorTx}
+	for _, tx := range txs {
+		_, _, _, err := StandardTx(&env.backend, feeCalculator, tx, diff)
+		require.NoError(t, err)
+	}
+
+	pendingStakerIterator, err := diff.GetPendingStakerIterator()
 	require.NoError(t, err)
 
-	want, err := state.NewPendingStaker(
-		tx.ID(),
-		tx.Unsigned.(platform.ScheduledStaker),
-	)
-	require.NoError(t, err)
-
-	pendingStakers, err := onAcceptState.GetPendingStakerIterator()
-	require.NoError(t, err)
-	require.Contains(t, iterator.ToSlice(pendingStakers), want)
+	pendingStakers := iterator.ToSlice(pendingStakerIterator)
+	require.Len(t, pendingStakers, len(txs))
+	for i, tx := range txs {
+		require.Equal(t, tx.ID(), pendingStakers[i].TxID)
+	}
 }
 
 // The total weight of a validator, including all of its delegators, MUST NOT
