@@ -19,7 +19,7 @@ import (
 func TestRetrieveFromStorage(t *testing.T) {
 	nodes := ShortIDs(4)
 	block := testutil.NewTestBlock(ProtocolMetadata{Seq: 0}, emptyBlacklist)
-	finalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{N: len(nodes)}, block, nodes[:Quorum(len(nodes))])
+	finalization, _ := testutil.NewFinalizationRecord(t, &testutil.TestSignatureAggregator{}, block, nodes[:Quorum(len(nodes))])
 	normalStorage := testutil.NewInMemStorage()
 	err := normalStorage.Index(context.Background(), block, finalization)
 	require.NoError(t, err)
@@ -63,7 +63,7 @@ func TestVerifyQC(t *testing.T) {
 	var nodeIDs []NodeID
 	var nodes Nodes
 	for _, nodeID := range ShortIDs(5) {
-		nodes = append(nodes, Node{Id: nodeID})
+		nodes = append(nodes, Node{Id: nodeID, Weight: 1})
 		nodeIDs = append(nodeIDs, nodeID)
 	}
 
@@ -72,12 +72,11 @@ func TestVerifyQC(t *testing.T) {
 		validatorsToPks[n.Id] = []byte{}
 	}
 	quorumSize := Quorum(len(nodes))
-	signatureAggregator := &testutil.TestSignatureAggregator{N: len(nodes)}
+	signatureAggregator := &testutil.TestSignatureAggregator{}
 	// Test
 	tests := []struct {
 		name         string
 		finalization Finalization
-		quorumSize   int
 		expectedErr  error
 		msgInvalid   bool
 	}{
@@ -88,7 +87,6 @@ func TestVerifyQC(t *testing.T) {
 				finalization, _ := testutil.NewFinalizationRecord(t, signatureAggregator, block, nodeIDs[:quorumSize])
 				return finalization
 			}(),
-			quorumSize: quorumSize,
 		}, {
 			name: "not enough signers",
 			finalization: func() Finalization {
@@ -96,7 +94,6 @@ func TestVerifyQC(t *testing.T) {
 				finalization, _ := testutil.NewFinalizationRecord(t, signatureAggregator, block, nodeIDs[:quorumSize-1])
 				return finalization
 			}(),
-			quorumSize:  quorumSize,
 			expectedErr: fmt.Errorf("quorum certificate signed by insufficient (3) nodes"),
 		},
 		{
@@ -107,13 +104,11 @@ func TestVerifyQC(t *testing.T) {
 				finalization, _ := testutil.NewFinalizationRecord(t, signatureAggregator, block, doubleNodes)
 				return finalization
 			}(),
-			quorumSize:  quorumSize,
 			expectedErr: fmt.Errorf("quorum certificate is signed by the same node (0400000000000000) more than once"),
 		},
 		{
 			name:         "quorum certificate not in finalization",
 			finalization: Finalization{Finalization: ToBeSignedFinalization{}},
-			quorumSize:   quorumSize,
 			expectedErr:  fmt.Errorf("nil QuorumCertificate"),
 		},
 		{
@@ -123,7 +118,7 @@ func TestVerifyQC(t *testing.T) {
 				signers := []NodeID{ShortID(1), ShortID(2), ShortID(3), ShortID(4), ShortID(6)}
 				finalization, _ := testutil.NewFinalizationRecord(t, signatureAggregator, block, signers)
 				return finalization
-			}(), quorumSize: quorumSize,
+			}(),
 			expectedErr: fmt.Errorf("quorum certificate contains an unknown signer (0600000000000000)"),
 		},
 		{
@@ -133,7 +128,6 @@ func TestVerifyQC(t *testing.T) {
 				finalization, _ := testutil.NewFinalizationRecord(t, signatureAggregator, block, nodeIDs[:quorumSize])
 				return finalization
 			}(),
-			quorumSize:  quorumSize,
 			msgInvalid:  true,
 			expectedErr: fmt.Errorf("invalid QC"),
 		},
@@ -141,14 +135,11 @@ func TestVerifyQC(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			isQuorum := func(signers []NodeID) bool {
-				return len(signers) >= tt.quorumSize
-			}
 			if tt.msgInvalid {
-				err := VerifyQC(tt.finalization.QC, isQuorum, validatorsToPks, &unverifiableQC{}, nodes)
+				err := VerifyQC(tt.finalization.QC, validatorsToPks, &unverifiableQC{}, nodes)
 				require.EqualError(t, err, tt.expectedErr.Error())
 			} else {
-				err := VerifyQC(tt.finalization.QC, isQuorum, validatorsToPks, &tt.finalization, nodes)
+				err := VerifyQC(tt.finalization.QC, validatorsToPks, &tt.finalization, nodes)
 				if tt.expectedErr != nil {
 					require.EqualError(t, err, tt.expectedErr.Error())
 				} else {
@@ -163,7 +154,7 @@ func TestGetHighestQuorumRound(t *testing.T) {
 	// Test
 	nodes := ShortIDs(5)
 	l := testutil.MakeLogger(t, 0)
-	signatureAggregator := &testutil.TestSignatureAggregator{N: len(nodes)}
+	signatureAggregator := &testutil.TestSignatureAggregator{}
 
 	// seq 1
 	block1 := testutil.NewTestBlock(ProtocolMetadata{
@@ -374,7 +365,7 @@ func TestBatchSequences(t *testing.T) {
 }
 
 func TestNodeIDsFromVotes(t *testing.T) {
-	nodes := ShortIDs(5)
+	nodes := NodeIDs(ShortIDs(5))
 	votes := make([]*Vote, len(nodes))
 	for i, n := range nodes {
 		votes[i] = &Vote{Signature: Signature{Signer: n}}
