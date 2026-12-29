@@ -9,8 +9,8 @@ go 1.27.5
 
 require (
 	github.com/antithesishq/antithesis-sdk-go v0.3.8
-	github.com/ava-labs/avalanchego v1.15.5
-	github.com/ava-labs/avalanchego/graft/evm v1.15.5
+	github.com/ava-labs/avalanchego v1.15.6
+	github.com/ava-labs/avalanchego/graft/evm v1.15.6
 	github.com/ava-labs/firewood-go/ffi v0.9.1
 	github.com/ava-labs/libevm v1.13.15-0.20261111112450-a335c2ecf4df
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc

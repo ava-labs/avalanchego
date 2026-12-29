@@ -1,13 +1,22 @@
 # Release Notes
 
+## [v1.15.6](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.6)
+
+### Features
+
+- Coreth functionality is no longer published at a separate tag.
+
+### APIs
+
+### Configs
+
+### Fixes
+
 ## [v1.15.5](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.5)
 
 ### Features
 
 - Updated the minimum Go version from `1.26.10` to `1.27.5`.
-- Coreth functionality is no longer published at a separate tag.
-
-### APIs
 
 ### Configs
 

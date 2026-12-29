@@ -295,6 +295,9 @@ type VMBlock interface {
 	// Digest returns a succinct representation of this block.
 	Digest() [32]byte
 
+	// Parent returns the digest of this block's parent VM block.
+	Parent() [32]byte
+
 	// Height returns the height of this block in the chain.
 	Height() uint64
 
