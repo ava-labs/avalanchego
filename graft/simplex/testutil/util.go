@@ -128,7 +128,10 @@ type TestSignatureAggregator struct {
 	Err error
 }
 
-func (t *TestSignatureAggregator) Aggregate(signatures []common.Signature, _ common.Nodes) (common.QuorumCertificate, error) {
+func (t *TestSignatureAggregator) Aggregate(signatures []common.Signature, nodes common.Nodes) (common.QuorumCertificate, error) {
+	if len(nodes) == 0 {
+		return nil, common.ErrorNoValidators
+	}
 	return TestQC(signatures), t.Err
 }
 

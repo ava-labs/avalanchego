@@ -13,6 +13,7 @@ import (
 
 var (
 	ErrorNoVotes                   = errors.New("no votes to notarize")
+	ErrorNoValidators              = errors.New("no validators to aggregate signatures of")
 	ErrorInvalidFinalizationDigest = errors.New("finalization digests do not match")
 )
 
