@@ -27,6 +27,7 @@ import (
 	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/network"
 	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowball"
 	"github.com/ava-labs/avalanchego/snow/engine/avalanche/bootstrap/queue"
@@ -63,7 +64,6 @@ import (
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 	"github.com/ava-labs/avalanchego/vms/tracedvm"
 
-	p2ppb "github.com/ava-labs/avalanchego/proto/pb/p2p"
 	smcon "github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	aveng "github.com/ava-labs/avalanchego/snow/engine/avalanche"
 	avbootstrap "github.com/ava-labs/avalanchego/snow/engine/avalanche/bootstrap"
@@ -488,6 +488,15 @@ func (m *manager) buildChain(chainParams ChainParameters, sb subnets.Subnet) (*c
 		return nil, fmt.Errorf("error while creating chain data directory %w", err)
 	}
 
+	// MkdirAll may have created both [chainDataDir] and its parent, the root
+	// chain data directory. Sync the parent of each so that neither is lost in
+	// a crash, along with the chain's data.
+	for _, dir := range []string{filepath.Dir(m.ChainDataDir), m.ChainDataDir} {
+		if err := syncDir(dir); err != nil {
+			return nil, err
+		}
+	}
+
 	// Create the log and context of the chain
 	chainLog, err := m.LogFactory.MakeChain(primaryAlias)
 	if err != nil {
@@ -619,7 +628,7 @@ func (m *manager) createAvalancheChain(
 	defer ctx.Lock.Unlock()
 
 	ctx.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_DAG,
+		Type:  wire.EngineTypeDAG,
 		State: snow.Initializing,
 	})
 
@@ -668,7 +677,7 @@ func (m *manager) createAvalancheChain(
 		m.Net,
 		m.ManagerConfig.Router,
 		m.TimeoutManager,
-		p2ppb.EngineType_ENGINE_TYPE_DAG,
+		wire.EngineTypeDAG,
 		sb,
 		avalancheMetrics,
 	)
@@ -687,7 +696,7 @@ func (m *manager) createAvalancheChain(
 		m.Net,
 		m.ManagerConfig.Router,
 		m.TimeoutManager,
-		p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		wire.EngineTypeChain,
 		sb,
 		ctx.Registerer,
 	)
@@ -914,7 +923,7 @@ func (m *manager) createAvalancheChain(
 	}
 
 	connectedBeacons := tracker.NewPeers()
-	startupTracker := tracker.NewStartup(connectedBeacons, (3*bootstrapWeight+3)/4)
+	startupTracker := tracker.NewStartup(connectedBeacons, startupWeight(bootstrapWeight))
 	vdrs.RegisterSetCallbackListener(ctx.SubnetID, startupTracker)
 
 	snowGetHandler, err := snowgetter.New(
@@ -1075,7 +1084,7 @@ func (m *manager) createSnowmanChain(
 	defer ctx.Lock.Unlock()
 
 	ctx.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		Type:  wire.EngineTypeChain,
 		State: snow.Initializing,
 	})
 
@@ -1104,7 +1113,7 @@ func (m *manager) createSnowmanChain(
 		m.Net,
 		m.ManagerConfig.Router,
 		m.TimeoutManager,
-		p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		wire.EngineTypeChain,
 		sb,
 		ctx.Registerer,
 	)
@@ -1338,7 +1347,7 @@ func (m *manager) createSnowmanChain(
 	}
 
 	connectedBeacons := tracker.NewPeers()
-	startupTracker := tracker.NewStartup(connectedBeacons, (3*bootstrapWeight+3)/4)
+	startupTracker := tracker.NewStartup(connectedBeacons, startupWeight(bootstrapWeight))
 	beacons.RegisterSetCallbackListener(ctx.SubnetID, startupTracker)
 
 	snowGetHandler, err := snowgetter.New(
@@ -1613,6 +1622,13 @@ func (m *manager) getOrMakeVMGatherer(vmID ids.ID) (metrics.MultiGatherer, error
 	return vmGatherer, nil
 }
 
+// startupWeight returns the connected weight required before a chain starts
+// bootstrapping: 75% of bootstrapWeight, rounded up. Subtracting the
+// rounded-down quarter avoids overflowing for large validator weights.
+func startupWeight(bootstrapWeight uint64) uint64 {
+	return bootstrapWeight - bootstrapWeight/4
+}
+
 func getLastAcceptedHeight(vm block.ChainVM) (uint64, error) {
 	lastAcceptedBlock, err := vm.LastAccepted(context.Background())
 	if err != nil {
@@ -1625,4 +1641,17 @@ func getLastAcceptedHeight(vm block.ChainVM) (uint64, error) {
 	}
 
 	return lastBlock.Height(), nil
+}
+
+// syncDir flushes [dir]'s entries to persistent storage, so that directories
+// created in [dir] survive a crash.
+func syncDir(dir string) error {
+	d, err := os.Open(filepath.Clean(dir))
+	if err != nil {
+		return fmt.Errorf("failed to open directory %q: %w", dir, err)
+	}
+	if err := errors.Join(d.Sync(), d.Close()); err != nil {
+		return fmt.Errorf("failed to sync directory %q: %w", dir, err)
+	}
+	return nil
 }

@@ -120,249 +120,170 @@ func TestStandardTxExecutorAddValidatorTxEmptyID(t *testing.T) {
 	}
 }
 
-func TestStandardTxExecutorAddDelegator(t *testing.T) {
-	dummyHeight := uint64(1)
-	rewardsOwner := &secp256k1fx.OutputOwners{
-		Threshold: 1,
-		Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
-	}
-	nodeID := genesistest.DefaultNodeIDs[0]
+// A delegation accepted before Durango MUST be executable while bootstrapping,
+// even though it starts after the current chain time.
+func TestAddPermissionlessDelegatorTxBootstrapPreDurango(t *testing.T) {
+	env := newEnvironment(t, upgrade.Cortina)
+	env.isBootstrapped.Set(false)
 
-	newValidatorID := ids.GenerateTestNodeID()
-	newValidatorStartTime := genesistest.DefaultValidatorStartTime.Add(5 * time.Second)
-	newValidatorEndTime := genesistest.DefaultValidatorEndTime.Add(-5 * time.Second)
+	var (
+		wallet    = newWallet(t, env, walletConfig{})
+		startTime = env.state.GetTimestamp().Add(time.Second)
+		endTime   = startTime.Add(defaultMinStakingDuration)
+		staker    = platform.Validator{
+			NodeID: ids.GenerateTestNodeID(),
+			Start:  uint64(startTime.Unix()),
+			End:    uint64(endTime.Unix()),
+			Wght:   max(env.config.MinValidatorStake, env.config.MinDelegatorStake),
+		}
+		rewardsOwner = &secp256k1fx.OutputOwners{}
+	)
 
-	// [addMinStakeValidator] adds a new validator to the primary network's
-	// pending validator set with the minimum staking amount
-	addMinStakeValidator := func(env *environment) {
-		require := require.New(t)
+	validatorTx, err := wallet.IssueAddValidatorTx(
+		&staker,
+		rewardsOwner,
+		reward.PercentDenominator,
+	)
+	require.NoError(t, err)
 
-		wallet := newWallet(t, env, walletConfig{
-			keys: genesistest.DefaultFundedKeys[:1],
-		})
-		tx, err := wallet.IssueAddValidatorTx(
-			&platform.Validator{
-				NodeID: newValidatorID,
-				Start:  uint64(newValidatorStartTime.Unix()),
-				End:    uint64(newValidatorEndTime.Unix()),
-				Wght:   env.config.MinValidatorStake,
-			},
-			rewardsOwner,
-			reward.PercentDenominator,
-		)
-		require.NoError(err)
+	delegatorTx, err := wallet.IssueAddPermissionlessDelegatorTx(
+		&platform.SubnetValidator{
+			Validator: staker,
+			Subnet:    constants.PrimaryNetworkID,
+		},
+		env.ctx.AVAXAssetID,
+		rewardsOwner,
+	)
+	require.NoError(t, err)
 
-		addValTx := tx.Unsigned.(*platform.AddValidatorTx)
-		staker, err := state.NewCurrentStaker(
-			tx.ID(),
-			addValTx,
-			newValidatorStartTime,
-			addValTx.EndTime(),
-			addValTx.Weight(),
-			0,
-		)
-		require.NoError(err)
+	diff, err := state.NewDiffOn(env.state)
+	require.NoError(t, err)
 
-		require.NoError(env.state.PutCurrentValidator(staker))
-		env.state.AddTx(tx, status.Committed)
-		env.state.SetHeight(dummyHeight)
-		require.NoError(env.state.Commit())
+	feeCalculator := state.PickFeeCalculator(env.config, diff)
+	txs := []*platform.Tx{validatorTx, delegatorTx}
+	for _, tx := range txs {
+		_, _, _, err := StandardTx(&env.backend, feeCalculator, tx, diff)
+		require.NoError(t, err)
 	}
 
-	// [addMaxStakeValidator] adds a new validator to the primary network's
-	// pending validator set with the maximum staking amount
-	addMaxStakeValidator := func(env *environment) {
-		require := require.New(t)
+	got, err := diff.GetPendingStakerIterator()
+	require.NoError(t, err)
+	require.Equal(t,
+		[]*state.Staker{
+			newPendingStaker(t, validatorTx),
+			newPendingStaker(t, delegatorTx),
+		},
+		iterator.ToSlice(got),
+	)
+}
 
-		wallet := newWallet(t, env, walletConfig{
-			keys: genesistest.DefaultFundedKeys[:1],
-		})
-		tx, err := wallet.IssueAddValidatorTx(
-			&platform.Validator{
-				NodeID: newValidatorID,
-				Start:  uint64(newValidatorStartTime.Unix()),
-				End:    uint64(newValidatorEndTime.Unix()),
-				Wght:   env.config.MaxValidatorStake,
-			},
-			rewardsOwner,
-			reward.PercentDenominator,
-		)
-		require.NoError(err)
+func newPendingStaker(tb testing.TB, tx *platform.Tx) *state.Staker {
+	tb.Helper()
 
-		addValTx := tx.Unsigned.(*platform.AddValidatorTx)
-		staker, err := state.NewCurrentStaker(
-			tx.ID(),
-			addValTx,
-			newValidatorStartTime,
-			addValTx.EndTime(),
-			addValTx.Weight(),
-			0,
-		)
-		require.NoError(err)
+	require.Implements(tb, (*platform.ScheduledStaker)(nil), tx.Unsigned)
+	s, err := state.NewPendingStaker(
+		tx.ID(),
+		tx.Unsigned.(platform.ScheduledStaker),
+	)
+	require.NoError(tb, err)
+	return s
+}
 
-		require.NoError(env.state.PutCurrentValidator(staker))
-		env.state.AddTx(tx, status.Committed)
-		env.state.SetHeight(dummyHeight)
-		require.NoError(env.state.Commit())
-	}
+// The total weight of a validator, including all of its delegators, MUST NOT
+// exceed MaxValidatorWeightFactor times its own weight or MaxValidatorStake.
+func TestAddPermissionlessDelegatorTxOverDelegated(t *testing.T) {
+	const maxDelegatedWeight = (MaxValidatorWeightFactor - 1) * genesistest.DefaultValidatorWeight
 
-	env := newEnvironment(t, upgrade.ApricotPhase5)
-	currentTimestamp := env.state.GetTimestamp()
-
-	type test struct {
-		description          string
-		stakeAmount          uint64
-		startTime            time.Time
-		endTime              time.Time
-		nodeID               ids.NodeID
-		feeKeys              []*secp256k1.PrivateKey
-		setup                func(*environment)
-		AP3Time              time.Time
-		expectedExecutionErr error
-	}
-
-	tests := []test{
+	tests := []struct {
+		name              string
+		maxValidatorStake uint64 // defaults to the environment's value
+		existingDelegated uint64
+		existingExpiring  bool // chain time is the existing delegator's end time
+		newDelegated      uint64
+		wantErr           error
+	}{
 		{
-			description:          "validator stops validating earlier than delegator",
-			stakeAmount:          env.config.MinDelegatorStake,
-			startTime:            genesistest.DefaultValidatorStartTime.Add(time.Second),
-			endTime:              genesistest.DefaultValidatorEndTime.Add(time.Second),
-			nodeID:               nodeID,
-			feeKeys:              []*secp256k1.PrivateKey{genesistest.DefaultFundedKeys[0]},
-			setup:                nil,
-			AP3Time:              genesistest.DefaultValidatorStartTime,
-			expectedExecutionErr: ErrPeriodMismatch,
+			name:         "first_delegator_at_limit",
+			newDelegated: maxDelegatedWeight,
 		},
 		{
-			description:          "validator not in the current or pending validator sets",
-			stakeAmount:          env.config.MinDelegatorStake,
-			startTime:            genesistest.DefaultValidatorStartTime.Add(5 * time.Second),
-			endTime:              genesistest.DefaultValidatorEndTime.Add(-5 * time.Second),
-			nodeID:               newValidatorID,
-			feeKeys:              []*secp256k1.PrivateKey{genesistest.DefaultFundedKeys[0]},
-			setup:                nil,
-			AP3Time:              genesistest.DefaultValidatorStartTime,
-			expectedExecutionErr: database.ErrNotFound,
+			name:         "first_delegator_over_limit",
+			newDelegated: maxDelegatedWeight + 1,
+			wantErr:      ErrOverDelegated,
 		},
 		{
-			description:          "delegator starts before validator",
-			stakeAmount:          env.config.MinDelegatorStake,
-			startTime:            newValidatorStartTime.Add(-1 * time.Second), // start validating subnet before primary network
-			endTime:              newValidatorEndTime,
-			nodeID:               newValidatorID,
-			feeKeys:              []*secp256k1.PrivateKey{genesistest.DefaultFundedKeys[0]},
-			setup:                addMinStakeValidator,
-			AP3Time:              genesistest.DefaultValidatorStartTime,
-			expectedExecutionErr: ErrPeriodMismatch,
+			name:              "additional_delegator_at_limit",
+			existingDelegated: maxDelegatedWeight / 2,
+			newDelegated:      maxDelegatedWeight / 2,
 		},
 		{
-			description:          "delegator stops before validator",
-			stakeAmount:          env.config.MinDelegatorStake,
-			startTime:            newValidatorStartTime,
-			endTime:              newValidatorEndTime.Add(time.Second), // stop validating subnet after stopping validating primary network
-			nodeID:               newValidatorID,
-			feeKeys:              []*secp256k1.PrivateKey{genesistest.DefaultFundedKeys[0]},
-			setup:                addMinStakeValidator,
-			AP3Time:              genesistest.DefaultValidatorStartTime,
-			expectedExecutionErr: ErrPeriodMismatch,
+			name:              "additional_delegator_over_limit",
+			existingDelegated: maxDelegatedWeight / 2,
+			newDelegated:      maxDelegatedWeight/2 + 1,
+			wantErr:           ErrOverDelegated,
 		},
 		{
-			description:          "valid",
-			stakeAmount:          env.config.MinDelegatorStake,
-			startTime:            newValidatorStartTime, // same start time as for primary network
-			endTime:              newValidatorEndTime,   // same end time as for primary network
-			nodeID:               newValidatorID,
-			feeKeys:              []*secp256k1.PrivateKey{genesistest.DefaultFundedKeys[0]},
-			setup:                addMinStakeValidator,
-			AP3Time:              genesistest.DefaultValidatorStartTime,
-			expectedExecutionErr: nil,
+			name:              "over_max_validator_stake",
+			maxValidatorStake: 2 * genesistest.DefaultValidatorWeight,
+			newDelegated:      genesistest.DefaultValidatorWeight + 1,
+			wantErr:           ErrOverDelegated,
 		},
 		{
-			description:          "starts delegating at current timestamp",
-			stakeAmount:          env.config.MinDelegatorStake,                              // weight
-			startTime:            currentTimestamp,                                          // start time
-			endTime:              genesistest.DefaultValidatorEndTime,                       // end time
-			nodeID:               nodeID,                                                    // node ID
-			feeKeys:              []*secp256k1.PrivateKey{genesistest.DefaultFundedKeys[0]}, // tx fee payer
-			setup:                nil,
-			AP3Time:              genesistest.DefaultValidatorStartTime,
-			expectedExecutionErr: ErrTimestampNotBeforeStartTime,
-		},
-		{
-			description: "tx fee paying key has no funds",
-			stakeAmount: env.config.MinDelegatorStake,                              // weight
-			startTime:   genesistest.DefaultValidatorStartTime.Add(time.Second),    // start time
-			endTime:     genesistest.DefaultValidatorEndTime,                       // end time
-			nodeID:      nodeID,                                                    // node ID
-			feeKeys:     []*secp256k1.PrivateKey{genesistest.DefaultFundedKeys[1]}, // tx fee payer
-			setup: func(env *environment) { // Remove all UTXOs owned by keys[1]
-				utxoIDs, err := env.state.UTXOIDs(
-					genesistest.DefaultFundedKeys[1].Address().Bytes(),
-					ids.Empty,
-					math.MaxInt32)
-				require.NoError(t, err)
-
-				for _, utxoID := range utxoIDs {
-					env.state.DeleteUTXO(utxoID)
-				}
-				env.state.SetHeight(dummyHeight)
-				require.NoError(t, env.state.Commit())
-			},
-			AP3Time:              genesistest.DefaultValidatorStartTime,
-			expectedExecutionErr: ErrFlowCheckFailed,
-		},
-		{
-			description:          "over delegation before AP3",
-			stakeAmount:          env.config.MinDelegatorStake,
-			startTime:            newValidatorStartTime, // same start time as for primary network
-			endTime:              newValidatorEndTime,   // same end time as for primary network
-			nodeID:               newValidatorID,
-			feeKeys:              []*secp256k1.PrivateKey{genesistest.DefaultFundedKeys[0]},
-			setup:                addMaxStakeValidator,
-			AP3Time:              genesistest.DefaultValidatorEndTime,
-			expectedExecutionErr: nil,
-		},
-		{
-			description:          "over delegation after AP3",
-			stakeAmount:          env.config.MinDelegatorStake,
-			startTime:            newValidatorStartTime, // same start time as for primary network
-			endTime:              newValidatorEndTime,   // same end time as for primary network
-			nodeID:               newValidatorID,
-			feeKeys:              []*secp256k1.PrivateKey{genesistest.DefaultFundedKeys[0]},
-			setup:                addMaxStakeValidator,
-			AP3Time:              genesistest.DefaultValidatorStartTime,
-			expectedExecutionErr: ErrOverDelegated,
+			// Delegators count towards the limit until they are rewarded, which
+			// happens after the other transactions in the block are executed.
+			name:              "expiring_delegator_over_limit",
+			existingDelegated: maxDelegatedWeight,
+			existingExpiring:  true,
+			newDelegated:      genesistest.DefaultValidatorWeight,
+			wantErr:           ErrOverDelegated,
 		},
 	}
-
 	for _, tt := range tests {
-		t.Run(tt.description, func(t *testing.T) {
-			require := require.New(t)
-			env := newEnvironment(t, upgrade.ApricotPhase5)
-			env.config.UpgradeConfig.ApricotPhase3Time = tt.AP3Time
+		t.Run(tt.name, func(t *testing.T) {
+			env := newEnvironment(t, upgrade.Latest)
 
-			wallet := newWallet(t, env, walletConfig{
-				keys: tt.feeKeys,
-			})
-			tx, err := wallet.IssueAddDelegatorTx(
-				&platform.Validator{
-					NodeID: tt.nodeID,
-					Start:  uint64(tt.startTime.Unix()),
-					End:    uint64(tt.endTime.Unix()),
-					Wght:   tt.stakeAmount,
-				},
-				rewardsOwner,
-			)
-			require.NoError(err)
-
-			if tt.setup != nil {
-				tt.setup(env)
+			if tt.maxValidatorStake > 0 {
+				env.config.MaxValidatorStake = tt.maxValidatorStake
 			}
 
-			onAcceptState, err := state.NewDiff(lastAcceptedID, env)
-			require.NoError(err)
+			nodeID := genesistest.DefaultNodeIDs[0]
+			existingEndTime := genesistest.DefaultValidatorStartTime.Add(defaultMinStakingDuration)
+			if tt.existingDelegated > 0 {
+				require.NoError(t, env.state.PutCurrentDelegator(&state.Staker{
+					TxID:      ids.GenerateTestID(),
+					NodeID:    nodeID,
+					SubnetID:  constants.PrimaryNetworkID,
+					Weight:    tt.existingDelegated,
+					StartTime: genesistest.DefaultValidatorStartTime,
+					EndTime:   existingEndTime,
+					NextTime:  existingEndTime,
+					Priority:  platform.PrimaryNetworkDelegatorCurrentPriority,
+				}))
+			}
+			if tt.existingExpiring {
+				env.state.SetTimestamp(existingEndTime)
+			}
 
-			env.config.UpgradeConfig.BanffTime = onAcceptState.GetTimestamp()
+			wallet := newWallet(t, env, walletConfig{})
+			tx, err := wallet.IssueAddPermissionlessDelegatorTx(
+				&platform.SubnetValidator{
+					Validator: platform.Validator{
+						NodeID: nodeID,
+						End:    genesistest.DefaultValidatorEndTimeUnix,
+						Wght:   tt.newDelegated,
+					},
+					Subnet: constants.PrimaryNetworkID,
+				},
+				env.ctx.AVAXAssetID,
+				&secp256k1fx.OutputOwners{
+					Threshold: 1,
+					Addrs:     []ids.ShortID{ids.GenerateTestShortID()},
+				},
+			)
+			require.NoError(t, err)
+
+			onAcceptState, err := state.NewDiff(lastAcceptedID, env)
+			require.NoError(t, err)
 
 			feeCalculator := state.PickFeeCalculator(env.config, onAcceptState)
 			_, _, _, err = StandardTx(
@@ -371,7 +292,7 @@ func TestStandardTxExecutorAddDelegator(t *testing.T) {
 				tx,
 				onAcceptState,
 			)
-			require.ErrorIs(err, tt.expectedExecutionErr)
+			require.ErrorIs(t, err, tt.wantErr)
 		})
 	}
 }
@@ -1043,15 +964,10 @@ func TestBanffStandardTxExecutorAddValidator(t *testing.T) {
 		)
 		require.NoError(err)
 
-		staker, err := state.NewPendingStaker(
-			tx.ID(),
-			tx.Unsigned.(*platform.AddValidatorTx),
-		)
-		require.NoError(err)
-
 		onAcceptState, err := state.NewDiff(lastAcceptedID, env)
 		require.NoError(err)
 
+		staker := newPendingStaker(t, tx)
 		require.NoError(onAcceptState.PutPendingValidator(staker))
 		onAcceptState.AddTx(tx, status.Committed)
 

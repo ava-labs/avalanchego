@@ -13,7 +13,7 @@ go_library(
     deps = [
         "//ids",
         "//message",
-        "//proto/pb/p2p",
+        "//network/wire",
         "//snow",
         "//snow/engine/common",
         "//snow/networking/router",
@@ -39,9 +39,8 @@ go_test(
     deps = [
         "//ids",
         "//message",
-        "//message/messagemock",
         "//network/p2p/peertracker",
-        "//proto/pb/p2p",
+        "//network/wire",
         "//snow",
         "//snow/engine/common",
         "//snow/engine/common/tracker",
@@ -57,6 +56,7 @@ go_test(
         "//snow/snowtest",
         "//snow/validators",
         "//subnets",
+        "//utils/compression",
         "//utils/constants",
         "//utils/logging",
         "//utils/math/meter",

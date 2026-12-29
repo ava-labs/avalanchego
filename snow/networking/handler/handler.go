@@ -21,6 +21,7 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block"
@@ -31,7 +32,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/utils/timer/mockable"
 
-	p2ppb "github.com/ava-labs/avalanchego/proto/pb/p2p"
+	simplexwire "github.com/ava-labs/avalanchego/graft/simplex/wire"
 	commontracker "github.com/ava-labs/avalanchego/snow/engine/common/tracker"
 )
 
@@ -495,8 +496,8 @@ func (h *handler) handleSyncMsg(ctx context.Context, msg Message) error {
 	// We will attempt to pass the message to the requested type for the state
 	// we are currently in.
 	currentState := h.ctx.State.Get()
-	if msg.EngineType == p2ppb.EngineType_ENGINE_TYPE_CHAIN &&
-		currentState.Type == p2ppb.EngineType_ENGINE_TYPE_DAG {
+	if msg.EngineType == wire.EngineTypeChain &&
+		currentState.Type == wire.EngineTypeDAG {
 		// The peer is requesting an engine type that hasn't been initialized
 		// yet. This means we know that this isn't a response, so we can safely
 		// drop the message.
@@ -509,9 +510,9 @@ func (h *handler) handleSyncMsg(ctx context.Context, msg Message) error {
 		return nil
 	}
 
-	var engineType p2ppb.EngineType
+	var engineType wire.EngineType
 	switch msg.EngineType {
-	case p2ppb.EngineType_ENGINE_TYPE_DAG, p2ppb.EngineType_ENGINE_TYPE_CHAIN:
+	case wire.EngineTypeDAG, wire.EngineTypeChain:
 		// The peer is requesting an engine type that has been initialized, so
 		// we should attempt to honor the request.
 		engineType = msg.EngineType
@@ -546,188 +547,80 @@ func (h *handler) handleSyncMsg(ctx context.Context, msg Message) error {
 	//            response fails.
 	switch msg := body.(type) {
 	// State messages should always be sent to the snowman engine
-	case *p2ppb.GetStateSummaryFrontier:
-		return engine.GetStateSummaryFrontier(ctx, nodeID, msg.RequestId)
+	case *wire.GetStateSummaryFrontier:
+		return engine.GetStateSummaryFrontier(ctx, nodeID, msg.RequestID)
 
-	case *p2ppb.StateSummaryFrontier:
-		return engine.StateSummaryFrontier(ctx, nodeID, msg.RequestId, msg.Summary)
+	case *wire.StateSummaryFrontier:
+		return engine.StateSummaryFrontier(ctx, nodeID, msg.RequestID, msg.Summary)
 
 	case *message.GetStateSummaryFrontierFailed:
 		return engine.GetStateSummaryFrontierFailed(ctx, nodeID, msg.RequestID)
 
-	case *p2ppb.GetAcceptedStateSummary:
+	case *wire.GetAcceptedStateSummary:
 		return engine.GetAcceptedStateSummary(
 			ctx,
 			nodeID,
-			msg.RequestId,
+			msg.RequestID,
 			set.Of(msg.Heights...),
 		)
 
-	case *p2ppb.AcceptedStateSummary:
-		summaryIDs, err := getIDs(msg.SummaryIds)
-		if err != nil {
-			h.ctx.Log.Debug("message with invalid field",
-				zap.Stringer("nodeID", nodeID),
-				zap.Stringer("messageOp", message.AcceptedStateSummaryOp),
-				zap.Uint32("requestID", msg.RequestId),
-				zap.String("field", "SummaryIDs"),
-				zap.Error(err),
-			)
-			return engine.GetAcceptedStateSummaryFailed(ctx, nodeID, msg.RequestId)
-		}
-
-		return engine.AcceptedStateSummary(ctx, nodeID, msg.RequestId, summaryIDs)
+	case *wire.AcceptedStateSummary:
+		return engine.AcceptedStateSummary(ctx, nodeID, msg.RequestID, set.Of(msg.SummaryIDs...))
 
 	case *message.GetAcceptedStateSummaryFailed:
 		return engine.GetAcceptedStateSummaryFailed(ctx, nodeID, msg.RequestID)
 
 	// Bootstrapping messages may be forwarded to either avalanche or snowman
 	// engines, depending on the EngineType field
-	case *p2ppb.GetAcceptedFrontier:
-		return engine.GetAcceptedFrontier(ctx, nodeID, msg.RequestId)
+	case *wire.GetAcceptedFrontier:
+		return engine.GetAcceptedFrontier(ctx, nodeID, msg.RequestID)
 
-	case *p2ppb.AcceptedFrontier:
-		containerID, err := ids.ToID(msg.ContainerId)
-		if err != nil {
-			h.ctx.Log.Debug("message with invalid field",
-				zap.Stringer("nodeID", nodeID),
-				zap.Stringer("messageOp", message.AcceptedFrontierOp),
-				zap.Uint32("requestID", msg.RequestId),
-				zap.String("field", "ContainerID"),
-				zap.Error(err),
-			)
-			return engine.GetAcceptedFrontierFailed(ctx, nodeID, msg.RequestId)
-		}
-
-		return engine.AcceptedFrontier(ctx, nodeID, msg.RequestId, containerID)
+	case *wire.AcceptedFrontier:
+		return engine.AcceptedFrontier(ctx, nodeID, msg.RequestID, msg.ContainerID)
 
 	case *message.GetAcceptedFrontierFailed:
 		return engine.GetAcceptedFrontierFailed(ctx, nodeID, msg.RequestID)
 
-	case *p2ppb.GetAccepted:
-		containerIDs, err := getIDs(msg.ContainerIds)
-		if err != nil {
-			h.ctx.Log.Debug("message with invalid field",
-				zap.Stringer("nodeID", nodeID),
-				zap.Stringer("messageOp", message.GetAcceptedOp),
-				zap.Uint32("requestID", msg.RequestId),
-				zap.String("field", "ContainerIDs"),
-				zap.Error(err),
-			)
-			return nil
-		}
+	case *wire.GetAccepted:
+		return engine.GetAccepted(ctx, nodeID, msg.RequestID, set.Of(msg.ContainerIDs...))
 
-		return engine.GetAccepted(ctx, nodeID, msg.RequestId, containerIDs)
-
-	case *p2ppb.Accepted:
-		containerIDs, err := getIDs(msg.ContainerIds)
-		if err != nil {
-			h.ctx.Log.Debug("message with invalid field",
-				zap.Stringer("nodeID", nodeID),
-				zap.Stringer("messageOp", message.AcceptedOp),
-				zap.Uint32("requestID", msg.RequestId),
-				zap.String("field", "ContainerIDs"),
-				zap.Error(err),
-			)
-			return engine.GetAcceptedFailed(ctx, nodeID, msg.RequestId)
-		}
-
-		return engine.Accepted(ctx, nodeID, msg.RequestId, containerIDs)
+	case *wire.Accepted:
+		return engine.Accepted(ctx, nodeID, msg.RequestID, set.Of(msg.ContainerIDs...))
 
 	case *message.GetAcceptedFailed:
 		return engine.GetAcceptedFailed(ctx, nodeID, msg.RequestID)
 
-	case *p2ppb.GetAncestors:
-		containerID, err := ids.ToID(msg.ContainerId)
-		if err != nil {
-			h.ctx.Log.Debug("dropping message with invalid field",
-				zap.Stringer("nodeID", nodeID),
-				zap.Stringer("messageOp", message.GetAncestorsOp),
-				zap.Uint32("requestID", msg.RequestId),
-				zap.String("field", "ContainerID"),
-				zap.Error(err),
-			)
-			return nil
-		}
-
-		return engine.GetAncestors(ctx, nodeID, msg.RequestId, containerID)
+	case *wire.GetAncestors:
+		return engine.GetAncestors(ctx, nodeID, msg.RequestID, msg.ContainerID)
 
 	case *message.GetAncestorsFailed:
 		return engine.GetAncestorsFailed(ctx, nodeID, msg.RequestID)
 
-	case *p2ppb.Ancestors:
-		return engine.Ancestors(ctx, nodeID, msg.RequestId, msg.Containers)
+	case *wire.Ancestors:
+		return engine.Ancestors(ctx, nodeID, msg.RequestID, msg.Containers)
 
-	case *p2ppb.Get:
-		containerID, err := ids.ToID(msg.ContainerId)
-		if err != nil {
-			h.ctx.Log.Debug("dropping message with invalid field",
-				zap.Stringer("nodeID", nodeID),
-				zap.Stringer("messageOp", message.GetOp),
-				zap.Uint32("requestID", msg.RequestId),
-				zap.String("field", "ContainerID"),
-				zap.Error(err),
-			)
-			return nil
-		}
-
-		return engine.Get(ctx, nodeID, msg.RequestId, containerID)
+	case *wire.Get:
+		return engine.Get(ctx, nodeID, msg.RequestID, msg.ContainerID)
 
 	case *message.GetFailed:
 		return engine.GetFailed(ctx, nodeID, msg.RequestID)
 
-	case *p2ppb.Put:
-		return engine.Put(ctx, nodeID, msg.RequestId, msg.Container)
+	case *wire.Put:
+		return engine.Put(ctx, nodeID, msg.RequestID, msg.Container)
 
-	case *p2ppb.PushQuery:
-		return engine.PushQuery(ctx, nodeID, msg.RequestId, msg.Container, msg.RequestedHeight)
+	case *wire.PushQuery:
+		return engine.PushQuery(ctx, nodeID, msg.RequestID, msg.Container, msg.RequestedHeight)
 
-	case *p2ppb.PullQuery:
-		containerID, err := ids.ToID(msg.ContainerId)
-		if err != nil {
-			h.ctx.Log.Debug("dropping message with invalid field",
-				zap.Stringer("nodeID", nodeID),
-				zap.Stringer("messageOp", message.PullQueryOp),
-				zap.Uint32("requestID", msg.RequestId),
-				zap.String("field", "ContainerID"),
-				zap.Error(err),
-			)
-			return nil
-		}
+	case *wire.PullQuery:
+		return engine.PullQuery(ctx, nodeID, msg.RequestID, msg.ContainerID, msg.RequestedHeight)
 
-		return engine.PullQuery(ctx, nodeID, msg.RequestId, containerID, msg.RequestedHeight)
-
-	case *p2ppb.Chits:
-		preferredIDAtHeight, err := ids.ToID(msg.PreferredIdAtHeight)
-		if err != nil {
-			h.ctx.Log.Debug("message with invalid field",
-				zap.Stringer("nodeID", nodeID),
-				zap.Stringer("messageOp", message.ChitsOp),
-				zap.Uint32("requestID", msg.RequestId),
-				zap.String("field", "PreferredIDAtHeight"),
-				zap.Error(err),
-			)
-			return engine.QueryFailed(ctx, nodeID, msg.RequestId)
-		}
-
-		acceptedID, err := ids.ToID(msg.AcceptedId)
-		if err != nil {
-			h.ctx.Log.Debug("message with invalid field",
-				zap.Stringer("nodeID", nodeID),
-				zap.Stringer("messageOp", message.ChitsOp),
-				zap.Uint32("requestID", msg.RequestId),
-				zap.String("field", "AcceptedID"),
-				zap.Error(err),
-			)
-			return engine.QueryFailed(ctx, nodeID, msg.RequestId)
-		}
-
-		return engine.Chits(ctx, nodeID, msg.RequestId, preferredIDAtHeight, acceptedID, msg.AcceptedHeight)
+	case *wire.Chits:
+		return engine.Chits(ctx, nodeID, msg.RequestID, msg.PreferredIDAtHeight, msg.AcceptedID, msg.AcceptedHeight)
 
 	case *message.QueryFailed:
 		return engine.QueryFailed(ctx, nodeID, msg.RequestID)
 
-	case *p2ppb.Simplex:
+	case *simplexwire.Simplex:
 		return engine.Simplex(ctx, nodeID, msg)
 
 	// Connection messages can be sent to the currently executing engine
@@ -820,19 +713,19 @@ func (h *handler) executeAsyncMsg(ctx context.Context, msg Message) error {
 	}
 
 	switch m := body.(type) {
-	case *p2ppb.AppRequest:
+	case *wire.AppRequest:
 		return engine.AppRequest(
 			ctx,
 			nodeID,
-			m.RequestId,
+			m.RequestID,
 			msg.Expiration,
 			m.AppBytes,
 		)
 
-	case *p2ppb.AppResponse:
-		return engine.AppResponse(ctx, nodeID, m.RequestId, m.AppBytes)
+	case *wire.AppResponse:
+		return engine.AppResponse(ctx, nodeID, m.RequestID, m.AppBytes)
 
-	case *p2ppb.AppError:
+	case *wire.AppError:
 		err := &common.AppError{
 			Code:    m.ErrorCode,
 			Message: m.ErrorMessage,
@@ -841,11 +734,11 @@ func (h *handler) executeAsyncMsg(ctx context.Context, msg Message) error {
 		return engine.AppRequestFailed(
 			ctx,
 			nodeID,
-			m.RequestId,
+			m.RequestID,
 			err,
 		)
 
-	case *p2ppb.AppGossip:
+	case *wire.AppGossip:
 		return engine.AppGossip(ctx, nodeID, m.AppBytes)
 
 	default:

@@ -157,8 +157,7 @@ func TestStateSyncGenesis(t *testing.T) {
 	_, err = state.GetPendingValidator(constants.PrimaryNetworkID, defaultValidatorNodeID)
 	require.ErrorIs(err, database.ErrNotFound)
 
-	delegatorIterator, err = state.GetPendingDelegatorIterator(constants.PrimaryNetworkID, defaultValidatorNodeID)
-	require.NoError(err)
+	delegatorIterator = getPendingDelegatorIterator(t, state, constants.PrimaryNetworkID, defaultValidatorNodeID)
 	require.Empty(
 		iterator.ToSlice(delegatorIterator),
 	)
@@ -605,8 +604,7 @@ func TestState_writeStakers(t *testing.T) {
 					iterator.ToSlice(it),
 				)
 
-				it, err = state.GetPendingDelegatorIterator(test.staker.SubnetID, test.staker.NodeID)
-				require.NoError(err)
+				it = getPendingDelegatorIterator(t, state, test.staker.SubnetID, test.staker.NodeID)
 				require.Equal(
 					test.expectedPendingDelegators,
 					iterator.ToSlice(it),
@@ -4128,11 +4126,11 @@ func TestStateAndDiffIntegration_Stakers(t *testing.T) {
 
 			var it iterator.Iterator[*Staker]
 			if pending {
-				it, err = c.GetPendingDelegatorIterator(target.SubnetID, target.NodeID)
+				it = getPendingDelegatorIterator(t, c, target.SubnetID, target.NodeID)
 			} else {
 				it, err = c.GetCurrentDelegatorIterator(target.SubnetID, target.NodeID)
+				require.NoError(t, err, msg)
 			}
-			require.NoError(t, err, msg)
 			gotDelegators := iterator.ToSlice(it)
 			require.Len(t, gotDelegators, len(want.delegators), msg)
 			for i, wantDelegator := range want.delegators {
@@ -5087,6 +5085,24 @@ func TestNestedDiffApply(t *testing.T) {
 	got, err := s.GetCurrentValidator(subnetID, val2.NodeID)
 	require.NoError(t, err)
 	require.Equal(t, val2.TxID, got.TxID)
+}
+
+func getPendingDelegatorIterator(
+	t *testing.T,
+	s PendingStakers,
+	subnetID ids.ID,
+	nodeID ids.NodeID,
+) iterator.Iterator[*Staker] {
+	t.Helper()
+
+	it, err := s.GetPendingStakerIterator()
+	require.NoError(t, err)
+
+	return iterator.Filter(it, func(staker *Staker) bool {
+		return !staker.Priority.IsPendingDelegator() ||
+			staker.SubnetID != subnetID ||
+			staker.NodeID != nodeID
+	})
 }
 
 func newDiffOn(t *testing.T, s *State) *Diff {

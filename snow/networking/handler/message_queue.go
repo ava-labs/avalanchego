@@ -12,7 +12,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow/networking/tracker"
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/utils/buffer"
@@ -29,7 +29,7 @@ type Message struct {
 	*message.InboundMessage
 	// The desired engine type to execute this message. If not specified,
 	// the current executing engine type is used.
-	EngineType p2p.EngineType
+	EngineType wire.EngineType
 }
 
 type MessageQueue interface {

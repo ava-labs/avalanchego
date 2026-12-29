@@ -24,7 +24,7 @@ go_library(
         "//message",
         "//network",
         "//network/p2p/peertracker",
-        "//proto/pb/p2p",
+        "//network/wire",
         "//snow",
         "//snow/consensus/snowball",
         "//snow/consensus/snowman",
@@ -75,7 +75,10 @@ go_library(
 
 go_test(
     name = "chains_test",
-    srcs = ["subnets_test.go"],
+    srcs = [
+        "manager_test.go",
+        "subnets_test.go",
+    ],
     embed = [":chains"],
     deps = [
         "//ids",

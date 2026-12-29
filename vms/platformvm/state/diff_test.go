@@ -531,6 +531,7 @@ func TestDiffPendingDelegator(t *testing.T) {
 		TxID:     ids.GenerateTestID(),
 		SubnetID: ids.GenerateTestID(),
 		NodeID:   ids.GenerateTestNodeID(),
+		Priority: platform.SubnetPermissionlessDelegatorPendingPriority,
 	}
 
 	state := newTestState(t, memdb.New())
@@ -542,8 +543,7 @@ func TestDiffPendingDelegator(t *testing.T) {
 	d.PutPendingDelegator(pendingDelegator)
 
 	// Assert that we get the pending delegator back
-	gotPendingDelegatorIter, err := d.GetPendingDelegatorIterator(pendingDelegator.SubnetID, pendingDelegator.NodeID)
-	require.NoError(err)
+	gotPendingDelegatorIter := getPendingDelegatorIterator(t, d, pendingDelegator.SubnetID, pendingDelegator.NodeID)
 	// The iterator should have the 1 delegator we put in [d]
 	require.True(gotPendingDelegatorIter.Next())
 	require.Equal(gotPendingDelegatorIter.Value(), pendingDelegator)
@@ -553,8 +553,7 @@ func TestDiffPendingDelegator(t *testing.T) {
 
 	// Make sure the deletion worked.
 	// The iterator should have no elements.
-	gotPendingDelegatorIter, err = d.GetPendingDelegatorIterator(pendingDelegator.SubnetID, pendingDelegator.NodeID)
-	require.NoError(err)
+	gotPendingDelegatorIter = getPendingDelegatorIterator(t, d, pendingDelegator.SubnetID, pendingDelegator.NodeID)
 	require.False(gotPendingDelegatorIter.Next())
 }
 

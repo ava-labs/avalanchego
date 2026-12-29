@@ -8,8 +8,8 @@ module github.com/ava-labs/avalanchego/graft/coreth
 go 1.27.5
 
 require (
-	github.com/ava-labs/avalanchego v1.15.5
-	github.com/ava-labs/avalanchego/graft/evm v1.15.5
+	github.com/ava-labs/avalanchego v1.15.6
+	github.com/ava-labs/avalanchego/graft/evm v1.15.6
 	github.com/ava-labs/libevm v1.13.15-0.20261111112450-a335c2ecf4df
 	github.com/holiman/uint256 v1.2.4
 	github.com/stretchr/testify v1.12.1
@@ -20,6 +20,7 @@ require (
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/StephenButtolph/canoto v1.1.0 // indirect
 	github.com/VictoriaMetrics/fastcache v1.12.1 // indirect
+	github.com/ava-labs/avalanchego/graft/simplex v1.15.6 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bits-and-blooms/bitset v1.20.0 // indirect
 	github.com/btcsuite/btcd/btcec/v2 v2.3.5 // indirect
@@ -102,4 +103,5 @@ require (
 replace (
 	github.com/ava-labs/avalanchego => ../../
 	github.com/ava-labs/avalanchego/graft/evm => ../evm
+	github.com/ava-labs/avalanchego/graft/simplex => ../simplex
 )

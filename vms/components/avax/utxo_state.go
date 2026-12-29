@@ -19,6 +19,11 @@ import (
 const (
 	utxoCacheSize  = 8192
 	indexCacheSize = 64
+
+	// maxIndexedAddresses is the maximum number of addresses a UTXO can have
+	// and still be indexed. A UTXO with more addresses is stored and can be
+	// fetched by ID, but it can't be looked up by any of its addresses.
+	maxIndexedAddresses = 4
 )
 
 var (
@@ -189,6 +194,9 @@ func (s *utxoState) PutUTXO(utxo *UTXO) error {
 	}
 
 	addresses := addressable.Addresses()
+	if len(addresses) > maxIndexedAddresses {
+		return nil
+	}
 	for _, addr := range addresses {
 		indexList := s.getIndexDB(addr)
 		if err := indexList.Put(utxoID[:], nil); err != nil {
@@ -220,6 +228,19 @@ func (s *utxoState) DeleteUTXO(utxoID ids.ID) error {
 	}
 
 	addresses := addressable.Addresses()
+	if len(addresses) > maxIndexedAddresses {
+		// A UTXO with too many addresses is only indexed if it was added
+		// before [maxIndexedAddresses] existed. It is indexed under either all
+		// of its addresses or none of them, so checking one is enough.
+		indexed, err := s.getIndexDB(addresses[0]).Has(utxoID[:])
+		if err != nil {
+			return err
+		}
+		if !indexed {
+			return nil
+		}
+	}
+
 	for _, addr := range addresses {
 		indexList := s.getIndexDB(addr)
 		if err := indexList.Delete(utxoID[:]); err != nil {

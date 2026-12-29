@@ -231,6 +231,10 @@ type innerBlock struct {
 	Prev [32]byte
 }
 
+func (i *innerBlock) Parent() [32]byte {
+	return i.Prev
+}
+
 type blockState struct {
 	block      StateMachineBlock
 	finalized  bool
@@ -456,7 +460,7 @@ func (fn *fakeNode) prepareMetadataAndPrevBlockDigest() (*common.ProtocolMetadat
 	return lastMD, lastBlockDigest
 }
 
-func (fn *fakeNode) BuildBlock(ctx context.Context, _ uint64) (common.VMBlock, error) {
+func (fn *fakeNode) BuildBlock(ctx context.Context, _ uint64, _ common.Digest) (common.VMBlock, error) {
 	if fn.mempoolEmpty {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -496,10 +500,10 @@ func (fn *fakeNode) getParentBlock() StateMachineBlock {
 func (fn *fakeNode) getLastVMBlockDigest() common.Digest {
 	for i := len(fn.blocks) - 1; i >= 0; i-- {
 		if fn.blocks[i].block.InnerBlock != nil {
-			return fn.blocks[i].block.Digest()
+			return fn.blocks[i].block.InnerBlock.Digest()
 		}
 	}
-	return genesisBlock.Digest()
+	return genesisBlock.InnerBlock.Digest()
 }
 
 func randomBuff(n int) []byte {

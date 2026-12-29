@@ -498,7 +498,7 @@ const (
 	EngineTypeChain       EngineType = 2
 )
 
-// String returns the name of the p2p.proto enum value.
+// String returns the protobuf enum name that earlier releases use.
 func (e EngineType) String() string {
 	switch e {
 	case EngineTypeUnspecified:
