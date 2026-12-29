@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/core"
 	"github.com/ava-labs/libevm/core/rawdb"
 	"github.com/ava-labs/libevm/core/state"
 	"github.com/ava-labs/libevm/core/vm"
@@ -33,18 +34,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// CanTransfer checks whether there are enough funds in the address' account to make a transfer.
-// This does not take the necessary gas in to account to make the transfer valid.
-func CanTransfer(db vm.StateDB, addr common.Address, amount *uint256.Int) bool {
-	return db.GetBalance(addr).Cmp(amount) >= 0
-}
-
-// Transfer subtracts amount from sender and adds amount to recipient using the given Db
-func Transfer(db vm.StateDB, sender, recipient common.Address, amount *uint256.Int) {
-	db.SubBalance(sender, amount)
-	db.AddBalance(recipient, amount)
-}
-
 func TestPackNativeAssetCallInput(t *testing.T) {
 	addr := common.BytesToAddress([]byte("hello"))
 	assetID := common.BytesToHash([]byte("ScoobyCoin"))
@@ -65,8 +54,8 @@ func TestStatefulPrecompile(t *testing.T) {
 	vmCtx := vm.BlockContext{
 		BlockNumber: big.NewInt(0),
 		Time:        0,
-		CanTransfer: CanTransfer,
-		Transfer:    Transfer,
+		CanTransfer: core.CanTransfer,
+		Transfer:    core.Transfer,
 		Header: &ethtypes.Header{
 			Number: big.NewInt(0),
 		},

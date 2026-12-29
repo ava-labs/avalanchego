@@ -113,7 +113,6 @@ func (test PrecompileTest) Bench(b *testing.B, precompile contract.StatefulPreco
 	}
 	gasUsed := test.SuppliedGas * uint64(b.N)
 	b.ReportMetric(float64(test.SuppliedGas), "gas/op")
-	// Keep it as uint64, multiply 100 to get two digit float later
 	mgasps := (100 * 1000 * gasUsed) / elapsed
 	b.ReportMetric(float64(mgasps)/100, "mgas/s")
 

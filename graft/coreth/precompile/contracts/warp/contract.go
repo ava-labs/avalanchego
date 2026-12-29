@@ -11,6 +11,7 @@ import (
 	"github.com/ava-labs/libevm/common/math"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/core/vm"
+	"github.com/ava-labs/libevm/params"
 
 	_ "embed"
 
@@ -40,8 +41,8 @@ var (
 		// Note: using trie write for the gas cost results in a conservative
 		// overestimate since the message is stored in a flat database that can
 		// be cleaned up after a period of time instead of the EVM trie.
-		SendWarpMessageBase: contract.LogGas + 3*contract.LogTopicGas + addWarpMessageBaseGasCost + contract.WriteGasCostPerSlot,
-		PerWarpMessageByte:  contract.LogDataGas,
+		SendWarpMessageBase: params.LogGas + 3*params.LogTopicGas + addWarpMessageBaseGasCost + contract.WriteGasCostPerSlot,
+		PerWarpMessageByte:  params.LogDataGas,
 	}
 	// graniteGasConfig updated the gas costs of warp operations to target a
 	// processing speed of around 100 mgas/s after the introduction of epoching

@@ -10,17 +10,9 @@ import (
 	"github.com/ava-labs/libevm/core/vm"
 )
 
-// Gas costs for stateful precompiles
-const (
-	WriteGasCostPerSlot = 20_000
-
-	// Per LOG operation.
-	LogGas uint64 = 375 // from params/protocol_params.go
-	// Gas cost of single topic of the LOG. Should be multiplied by the number of topics.
-	LogTopicGas uint64 = 375 // from params/protocol_params.go
-	// Per byte cost in a LOG operation's data. Should be multiplied by the byte size of the data.
-	LogDataGas uint64 = 8 // from params/protocol_params.go
-)
+// WriteGasCostPerSlot is the gas cost for a stateful precompile to write one
+// storage slot.
+const WriteGasCostPerSlot = 20_000
 
 // DeductGas tries to consume requiredGas, and if not possible, consumes all
 // available and returns [vm.ErrOutOfGas].

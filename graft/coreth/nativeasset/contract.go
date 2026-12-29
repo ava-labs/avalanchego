@@ -15,12 +15,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/coreth/precompile/contract"
 )
 
-// PrecompiledContractsApricot contains the default set of pre-compiled Ethereum
-// contracts used in the Istanbul release and the stateful precompiled contracts
-// added for the Avalanche Apricot release.
-// Apricot is incompatible with the YoloV3 Release since it does not include the
-// BLS12-381 Curve Operations added to the set of precompiled contracts
-
 var (
 	// GenesisContractAddr is the address of the deprecated native-asset
 	// genesis contract. It is the same account as the blackhole address that
@@ -160,9 +154,8 @@ func (*NativeAssetCall) Run(env contract.Environment, input []byte) ([]byte, err
 		vm.WithLegacyOutboundCallGas(),
 	}
 	ret, err := env.Call(to, callData, env.Gas(), new(uint256.Int), legacy...)
-	// When an error was returned by the EVM or when setting the creation code
-	// above we revert to the snapshot and consume any gas remaining. Additionally
-	// when we're in homestead this also counts for code storage gas errors.
+	// [vm.PrecompileEnvironment.Call] only undoes the callee's own state changes,
+	// so the asset transfer and any account creation above are undone here.
 	if err != nil {
 		stateDB.RevertToSnapshot(snapshot)
 		if err != vm.ErrExecutionReverted {

@@ -68,7 +68,6 @@ func (test PredicateTest) RunBenchmark(b *testing.B) {
 
 	gasUsed := test.Gas * uint64(b.N)
 	b.ReportMetric(float64(test.Gas), "gas/op")
-	// Keep it as uint64, multiply 100 to get two digit float later
 	mgasps := (100 * 1000 * gasUsed) / elapsed
 	b.ReportMetric(float64(mgasps)/100, "mgas/s")
 }
