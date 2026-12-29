@@ -10,11 +10,13 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/p2p/gossip"
 	"github.com/ava-labs/avalanchego/snow"
+	"github.com/ava-labs/avalanchego/utils/crypto/dilithium5"
 	"github.com/ava-labs/avalanchego/utils/crypto/secp256k1"
 	"github.com/ava-labs/avalanchego/utils/hashing"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/vms/avm/fxs"
 	"github.com/ava-labs/avalanchego/vms/components/avax"
+	"github.com/ava-labs/avalanchego/vms/dilithium5fx"
 	"github.com/ava-labs/avalanchego/vms/nftfx"
 	"github.com/ava-labs/avalanchego/vms/propertyfx"
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
@@ -151,6 +153,36 @@ func (t *Tx) SignPropertyFx(c codec.Manager, signers [][]*secp256k1.PrivateKey) 
 				return fmt.Errorf("problem creating transaction: %w", err)
 			}
 			copy(cred.Sigs[i][:], sig)
+		}
+		t.Creds = append(t.Creds, &fxs.FxCredential{Credential: cred})
+	}
+
+	signedBytes, err := c.Marshal(CodecVersion, t)
+	if err != nil {
+		return fmt.Errorf("problem creating transaction: %w", err)
+	}
+	t.SetBytes(unsignedBytes, signedBytes)
+	return nil
+}
+
+func (t *Tx) SignDILITHIUM5Fx(c codec.Manager, signers [][]*dilithium5.PrivateKey) error {
+	unsignedBytes, err := c.Marshal(CodecVersion, &t.Unsigned)
+	if err != nil {
+		return fmt.Errorf("problem creating transaction: %w", err)
+	}
+
+	hash := hashing.ComputeHash256(unsignedBytes)
+	for _, keys := range signers {
+		cred := &dilithium5fx.Credential{
+			Sigs: make([]dilithium5fx.CredTuple, len(keys)),
+		}
+		for i, key := range keys {
+			sig, err := key.SignHash(hash)
+			if err != nil {
+				return fmt.Errorf("problem creating transaction: %w", err)
+			}
+			copy(cred.Sigs[i].Sig[:], sig)
+			copy(cred.Sigs[i].PubKey[:], key.PublicKey().Bytes())
 		}
 		t.Creds = append(t.Creds, &fxs.FxCredential{Credential: cred})
 	}
