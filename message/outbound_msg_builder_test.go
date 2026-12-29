@@ -68,6 +68,7 @@ func TestSimplexMessageNil(t *testing.T) {
 	}, inMsg)
 }
 
+// TODO remove these tests once we use fixed-length arrays in the apis that accept salts.
 var saltLenTests = []struct {
 	name    string
 	salt    []byte
