@@ -62,7 +62,7 @@ func TestValidParameters(t *testing.T) {
 			name: "valid simplex parameters",
 			s: Config{
 				SimplexParameters: &simplex.Parameters{
-					InitialValidators: []simplex.ValidatorInfo{{NodeID: ids.GenerateTestNodeID(), PublicKey: []byte{0x01}, Weight: 1}},
+					InitialValidators: []simplex.ValidatorInfo{{NodeID: ids.GenerateTestNodeID(), PublicKey: []byte{0x01}}},
 				},
 				ValidatorOnly: false,
 			},
