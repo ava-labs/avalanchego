@@ -152,9 +152,10 @@ func (b *BlockDeserializer) DeserializeBlock(ctx context.Context, buff []byte) (
 }
 
 type InnerBlock struct {
-	TS          time.Time
-	BlockHeight uint64
-	Content     []byte
+	TS           time.Time
+	BlockHeight  uint64
+	Content      []byte
+	ParentDigest [32]byte
 }
 
 func (i *InnerBlock) Bytes() []byte {
@@ -163,6 +164,10 @@ func (i *InnerBlock) Bytes() []byte {
 
 func (i *InnerBlock) Digest() [32]byte {
 	return sha256.Sum256(i.Content)
+}
+
+func (i *InnerBlock) Parent() [32]byte {
+	return i.ParentDigest
 }
 
 func (i *InnerBlock) Height() uint64 {

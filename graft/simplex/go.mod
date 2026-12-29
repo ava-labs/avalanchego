@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/StephenButtolph/canoto v1.1.0
-	github.com/ava-labs/avalanchego v1.15.5
+	github.com/ava-labs/avalanchego v1.15.6
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/goleak v1.3.0
 	go.uber.org/zap v1.27.0
