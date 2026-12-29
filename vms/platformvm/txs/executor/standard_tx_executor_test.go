@@ -166,14 +166,27 @@ func TestAddPermissionlessDelegatorTxBootstrapPreDurango(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	pendingStakerIterator, err := diff.GetPendingStakerIterator()
+	got, err := diff.GetPendingStakerIterator()
 	require.NoError(t, err)
+	require.Equal(t,
+		[]*state.Staker{
+			newPendingStaker(t, validatorTx),
+			newPendingStaker(t, delegatorTx),
+		},
+		iterator.ToSlice(got),
+	)
+}
 
-	pendingStakers := iterator.ToSlice(pendingStakerIterator)
-	require.Len(t, pendingStakers, len(txs))
-	for i, tx := range txs {
-		require.Equal(t, tx.ID(), pendingStakers[i].TxID)
-	}
+func newPendingStaker(tb testing.TB, tx *platform.Tx) *state.Staker {
+	tb.Helper()
+
+	require.Implements(tb, (*platform.ScheduledStaker)(nil), tx.Unsigned)
+	s, err := state.NewPendingStaker(
+		tx.ID(),
+		tx.Unsigned.(platform.ScheduledStaker),
+	)
+	require.NoError(tb, err)
+	return s
 }
 
 // The total weight of a validator, including all of its delegators, MUST NOT
@@ -951,15 +964,10 @@ func TestBanffStandardTxExecutorAddValidator(t *testing.T) {
 		)
 		require.NoError(err)
 
-		staker, err := state.NewPendingStaker(
-			tx.ID(),
-			tx.Unsigned.(*platform.AddValidatorTx),
-		)
-		require.NoError(err)
-
 		onAcceptState, err := state.NewDiff(lastAcceptedID, env)
 		require.NoError(err)
 
+		staker := newPendingStaker(t, tx)
 		require.NoError(onAcceptState.PutPendingValidator(staker))
 		onAcceptState.AddTx(tx, status.Committed)
 
