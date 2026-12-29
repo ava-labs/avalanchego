@@ -18,17 +18,18 @@ Strategy](design/multi-module-release.md).
 For tagged releases, simply use `go get`:
 
 ```bash
-go get github.com/ava-labs/avalanchego@v1.15.5
+VERSION=vX.Y.Z # Replace with the release to depend on
+go get "github.com/ava-labs/avalanchego@$VERSION"
 ```
 
 All submodules automatically resolve to matching versions:
 
 ```bash
 $ go list -m all | grep avalanchego
-github.com/ava-labs/avalanchego v1.15.5
-github.com/ava-labs/avalanchego/graft/evm v1.15.5
-github.com/ava-labs/avalanchego/graft/simplex v1.15.5
-github.com/ava-labs/avalanchego/graft/subnet-evm v1.15.5
+github.com/ava-labs/avalanchego $VERSION
+github.com/ava-labs/avalanchego/graft/evm $VERSION
+github.com/ava-labs/avalanchego/graft/simplex $VERSION
+github.com/ava-labs/avalanchego/graft/subnet-evm $VERSION
 ```
 
 ## Depending on Development Tags
