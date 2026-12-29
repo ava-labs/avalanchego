@@ -18,6 +18,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/platformvm/reward"
 	"github.com/ava-labs/avalanchego/vms/platformvm/state"
 	"github.com/ava-labs/avalanchego/vms/platformvm/txs/fee"
+	"github.com/ava-labs/avalanchego/vms/platformvm/utxo"
 
 	safemath "github.com/ava-labs/avalanchego/utils/math"
 )
@@ -273,15 +274,11 @@ func (e *proposalTxExecutor) AddDelegatorTx(tx *platform.AddDelegatorTx) error {
 		)
 	}
 
-	onAbortOuts, err := verifyAddDelegatorTx(
-		e.backend,
-		e.feeCalculator,
-		e.onCommitState,
-		e.tx,
-		tx,
-	)
+	// AddDelegatorTxs are only executed while bootstrapping already accepted
+	// blocks, so no further verification is needed.
+	_, onAbortOuts, _, err := utxo.GetInputOutputs(tx)
 	if err != nil {
-		return err
+		return fmt.Errorf("getting utxos: %w", err)
 	}
 
 	txID := e.tx.ID()

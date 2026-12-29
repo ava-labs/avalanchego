@@ -1065,10 +1065,6 @@ func (s *State) DeletePendingValidator(staker *Staker) {
 	})
 }
 
-func (s *State) GetPendingDelegatorIterator(subnetID ids.ID, nodeID ids.NodeID) (iterator.Iterator[*Staker], error) {
-	return s.pendingStakers.GetDelegatorIterator(subnetID, nodeID), nil
-}
-
 func (s *State) PutPendingDelegator(staker *Staker) {
 	s.pendingStakers.PutDelegator(staker)
 	s.recordPendingWriteOp(func(_ bool, _ uint64) error {

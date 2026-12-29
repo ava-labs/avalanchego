@@ -480,20 +480,6 @@ func (d *Diff) DeletePendingValidator(staker *Staker) {
 	})
 }
 
-func (d *Diff) GetPendingDelegatorIterator(subnetID ids.ID, nodeID ids.NodeID) (iterator.Iterator[*Staker], error) {
-	parentState, ok := d.stateVersions.GetState(d.parentID)
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrMissingParentState, d.parentID)
-	}
-
-	parentIterator, err := parentState.GetPendingDelegatorIterator(subnetID, nodeID)
-	if err != nil {
-		return nil, err
-	}
-
-	return d.pendingStakerDiffs.GetDelegatorIterator(parentIterator, subnetID, nodeID), nil
-}
-
 func (d *Diff) PutPendingDelegator(staker *Staker) {
 	d.pendingStakerDiffs.PutDelegator(staker)
 	d.recordOp(func(c Chain) error {
