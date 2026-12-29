@@ -12,6 +12,7 @@ import (
 	"github.com/ava-labs/libevm/core/rawdb"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/ethdb"
+	"github.com/ava-labs/libevm/rpc"
 	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/database"
@@ -212,18 +213,19 @@ func (vm *VM) GetBlockIDAtHeight(ctx context.Context, height uint64) (ids.ID, er
 // IsAcceptedBlock reports whether the block is the canonical block at its
 // height.
 func (vm *VM) IsAcceptedBlock(ctx context.Context, blkID ids.ID) (bool, error) {
-	// TODO(rahulmutt-ava): only the height is needed, but GetBlock restores the whole
-	// block if it is settled and no longer in memory.
-	b, err := vm.GetBlock(ctx, blkID)
-	if errors.Is(err, database.ErrNotFound) {
+	num, hash, err := blocks.ResolveRPCNumberOrHash(
+		vm.chain(),
+		rpc.BlockNumberOrHashWithHash(common.Hash(blkID), false),
+	)
+	if errors.Is(err, blocks.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("getting block: %w", err)
+		return false, err
 	}
-	// GetBlock can return processing (non-canonical) blocks, so we MUST verify
-	// that the block is canonical for its height.
-	return ids.ID(rawdb.ReadCanonicalHash(vm.db, b.Height())) == blkID, nil
+	// Pre-SAE VMs persisted blocks before acceptance and marked preferred
+	// blocks as canonical, so neither is trusted on its own.
+	return num <= vm.last.accepted.Load().Height() && rawdb.ReadCanonicalHash(vm.db, num) == hash, nil
 }
 
 func ethBlockSource(m *syncMap[common.Hash, *blocks.Block], db ethdb.Database) saetypes.BlockSource {
