@@ -50,6 +50,8 @@ func Test_newOutboundBuilder(t *testing.T) {
 
 // Protobuf sent a nil Simplex message as an empty one. Simplex sends nil for a
 // replication response at genesis, so the canoto encoding must keep that.
+//
+// TODO remove this case where simplex sends nil messages.
 func TestSimplexMessageNil(t *testing.T) {
 	mc, err := NewCreator(prometheus.NewRegistry(), compression.TypeNone, 10*time.Second)
 	require.NoError(t, err)
