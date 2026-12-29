@@ -125,6 +125,12 @@ type Peer struct {
 
 	// lastPingSent is the milliseconds since 1970-01-01 UTC when the last ping was sent
 	lastPingSent int64
+	// numUnansweredPings is the number of pings that were sent and haven't been
+	// answered with a pong. There can be more than one, because either side may
+	// wait on its inbound message throttler for longer than
+	// [Config.PingFrequency] before it reads the next message.
+	// Must only be accessed atomically
+	numUnansweredPings int64
 
 	// getPeerListChan signals that we should attempt to send a GetPeerList to
 	// this peer
@@ -586,6 +592,7 @@ func (p *Peer) writeMessage(writer io.Writer, msg *message.OutboundMessage) {
 	}
 
 	if msg.Op == message.PingOp {
+		atomic.AddInt64(&p.numUnansweredPings, 1)
 		atomic.StoreInt64(&p.lastPingSent, p.Clock.Time().UnixMilli())
 	}
 
@@ -796,14 +803,19 @@ func (p *Peer) getUptime() uint32 {
 }
 
 func (p *Peer) handlePong(*p2p.Pong) {
-	pingSent := atomic.SwapInt64(&p.lastPingSent, 0)
-	if pingSent == 0 {
+	if atomic.AddInt64(&p.numUnansweredPings, -1) < 0 {
 		p.Log.Debug(malformedMessageLog,
 			zap.Stringer("nodeID", p.id),
 			zap.Stringer("messageOp", message.PongOp),
 			zap.String("reason", "received unexpected pong"),
 		)
 		p.StartClose()
+		return
+	}
+
+	pingSent := atomic.SwapInt64(&p.lastPingSent, 0)
+	if pingSent == 0 {
+		// An earlier pong was already measured against the last ping.
 		return
 	}
 

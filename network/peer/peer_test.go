@@ -261,6 +261,75 @@ func TestHandshakeDelayedByInboundThrottler(t *testing.T) {
 	})
 }
 
+// TestMultipleUnansweredPings tests that a peer that answers every ping stays
+// connected, even if reading its messages is delayed for so long that multiple
+// pings are unanswered. The inbound message throttler can cause such a delay.
+func TestMultipleUnansweredPings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+
+		config0 := newConfig(t)
+		config1 := newConfig(t)
+
+		rawPeer0 := newRawTestPeer(t, config0)
+		rawPeer1 := newRawTestPeer(t, config1)
+
+		peer0, peer1 := startTestPeers(rawPeer0, rawPeer1)
+		awaitReady(t, peer0, peer1)
+
+		// peer0 doesn't read any further messages until this one is received
+		// from [inboundMsgChan].
+		getMsg, err := config1.MessageCreator.Get(ids.Empty, 1, time.Second, ids.Empty)
+		require.NoError(err)
+		require.True(peer1.Send(t.Context(), getMsg))
+
+		// peer0 sends two pings in the meantime.
+		time.Sleep(2*config0.PingFrequency + time.Second)
+		<-peer0.inboundMsgChan
+
+		synctest.Wait()
+		require.False(peer0.Closed())
+		require.False(peer1.Closed())
+
+		// The peers must still be able to exchange messages.
+		sendAndFlush(t, peer1, peer0)
+
+		peer0.StartClose()
+		require.NoError(peer0.AwaitClosed(t.Context()))
+		require.NoError(peer1.AwaitClosed(t.Context()))
+	})
+}
+
+// TestUnexpectedPongDisconnects tests that a peer that sends more pongs than it
+// was sent pings is disconnected.
+func TestUnexpectedPongDisconnects(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+
+		config0 := newConfig(t)
+		config1 := newConfig(t)
+
+		rawPeer0 := newRawTestPeer(t, config0)
+		rawPeer1 := newRawTestPeer(t, config1)
+
+		peer0, peer1 := startTestPeers(rawPeer0, rawPeer1)
+		awaitReady(t, peer0, peer1)
+
+		// Wait for the first ping to be answered.
+		time.Sleep(config0.PingFrequency + time.Second)
+		synctest.Wait()
+		require.False(peer0.Closed())
+
+		pong, err := config1.MessageCreator.Pong()
+		require.NoError(err)
+		require.True(peer1.Send(t.Context(), pong))
+
+		synctest.Wait()
+		require.True(peer0.Closed())
+		require.NoError(peer1.AwaitClosed(t.Context()))
+	})
+}
+
 func TestSend(t *testing.T) {
 	require := require.New(t)
 
