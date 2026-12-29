@@ -444,11 +444,11 @@ func TestAdvanceTimeTo_PromotePendingDelegatorAndValidator(t *testing.T) {
 	_, err = s.GetPendingValidator(constants.PrimaryNetworkID, nodeID)
 	require.Equal(t, database.ErrNotFound, err)
 
-	pendingDelegatorItr, err := s.GetPendingDelegatorIterator(constants.PrimaryNetworkID, nodeID)
+	pendingStakerItr, err := s.GetPendingStakerIterator()
 	require.NoError(t, err)
-	defer pendingDelegatorItr.Release()
+	defer pendingStakerItr.Release()
 
-	require.False(t, pendingDelegatorItr.Next())
+	require.False(t, pendingStakerItr.Next())
 }
 
 // TestAdvanceTimeTo_PromotePendingDelegatorAndValidator_PreservesRewardOrder tests that promoting pending stakers mints

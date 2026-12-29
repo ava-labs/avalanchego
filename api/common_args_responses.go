@@ -95,7 +95,7 @@ type Index struct {
 
 // GetUTXOsArgs are arguments for passing into GetUTXOs.
 // Gets the UTXOs that reference at least one address in [Addresses].
-// Returns at most [limit] addresses.
+// Returns at most [limit] UTXOs.
 // If specified, [SourceChain] is the chain where the atomic UTXOs were exported from. If empty,
 // or the Chain ID of this VM is specified, then GetUTXOs fetches the native UTXOs.
 // If [limit] == 0 or > [maxUTXOsToFetch], fetches up to [maxUTXOsToFetch].

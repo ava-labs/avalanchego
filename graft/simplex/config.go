@@ -57,8 +57,9 @@ type Sender interface {
 }
 
 type VM interface {
-	// BuildBlock builds a block given the current context and the P-chain height.
-	BuildBlock(ctx context.Context, pChainHeight uint64) (common.VMBlock, error)
+	// BuildBlock builds a block given the current context and the P-chain height,
+	// on top of the VM block whose digest is [prevVMBlockDigest].
+	BuildBlock(ctx context.Context, pChainHeight uint64, prevVMBlockDigest common.Digest) (common.VMBlock, error)
 
 	// WaitForPendingBlock returns when either the given context is cancelled,
 	// or when the VM signals that a block should be built.

@@ -106,6 +106,10 @@ type SimplexEpochInfo struct {
 	// It defines the validator set of the next epoch.
 	// It is set once the first Telock is built and is copied over to subsequent Telocks.
 	SealingBlockSeq uint64 `canoto:"uint,7"`
+	// PrevVMBlockDigest is the digest of the VM block (inner block) of the block at [PrevVMBlockSeq].
+	// It is the digest of the inner block, not of the Simplex block that wraps it.
+	// If this block has an inner block, the inner block's parent must be the VM block with this digest.
+	PrevVMBlockDigest common.Digest `canoto:"fixed bytes,8"`
 
 	canotoData canotoData_SimplexEpochInfo
 }
@@ -121,6 +125,7 @@ func (sei *SimplexEpochInfo) Clone() SimplexEpochInfo {
 		BlockValidationDescriptor: sei.BlockValidationDescriptor.Clone(),
 		NextEpochApprovals:        sei.NextEpochApprovals.Clone(),
 		SealingBlockSeq:           sei.SealingBlockSeq,
+		PrevVMBlockDigest:         sei.PrevVMBlockDigest,
 	}
 }
 
@@ -155,6 +160,9 @@ func (sei *SimplexEpochInfo) Equal(other *SimplexEpochInfo) bool {
 		return false
 	}
 	if sei.PrevSealingBlockHash != other.PrevSealingBlockHash {
+		return false
+	}
+	if sei.PrevVMBlockDigest != other.PrevVMBlockDigest {
 		return false
 	}
 	if sei.BlockValidationDescriptor != nil && !sei.BlockValidationDescriptor.Equals(other.BlockValidationDescriptor) {

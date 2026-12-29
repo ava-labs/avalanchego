@@ -120,6 +120,10 @@ type BlockBuilder[T Transaction] interface {
 	//
 	// SAE will filter any transactions whose [Op] can not be safely applied to
 	// the state.
+	//
+	// Transactions SHOULD be yielded in decreasing order of [Op.GasFeeCap]. SAE
+	// stops iterating at the first transaction that exceeds the block's
+	// remaining gas or bytes, or whose fee cap is below the block's base fee.
 	PotentialEndOfBlockOps(
 		ctx context.Context,
 		header *types.Header,
