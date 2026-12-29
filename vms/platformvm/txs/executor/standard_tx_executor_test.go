@@ -120,6 +120,70 @@ func TestStandardTxExecutorAddValidatorTxEmptyID(t *testing.T) {
 	}
 }
 
+// A delegation accepted before Durango MUST be executable while bootstrapping,
+// even though it starts after the current chain time.
+func TestAddPermissionlessDelegatorTxBootstrapPreDurango(t *testing.T) {
+	env := newEnvironment(t, upgrade.Cortina)
+	env.isBootstrapped.Set(false)
+
+	env.ctx.Lock.Lock()
+	defer env.ctx.Lock.Unlock()
+
+	var (
+		nodeID    = ids.GenerateTestNodeID()
+		startTime = env.state.GetTimestamp().Add(time.Second)
+		endTime   = startTime.Add(defaultMinStakingDuration)
+	)
+	require.NoError(t, env.state.PutPendingValidator(&state.Staker{
+		TxID:      ids.GenerateTestID(),
+		NodeID:    nodeID,
+		SubnetID:  constants.PrimaryNetworkID,
+		Weight:    env.config.MinValidatorStake,
+		StartTime: startTime,
+		EndTime:   endTime,
+		NextTime:  startTime,
+		Priority:  platform.PrimaryNetworkValidatorPendingPriority,
+	}))
+
+	wallet := newWallet(t, env, walletConfig{})
+	tx, err := wallet.IssueAddPermissionlessDelegatorTx(
+		&platform.SubnetValidator{
+			Validator: platform.Validator{
+				NodeID: nodeID,
+				Start:  uint64(startTime.Unix()),
+				End:    uint64(endTime.Unix()),
+				Wght:   env.config.MinDelegatorStake,
+			},
+			Subnet: constants.PrimaryNetworkID,
+		},
+		env.ctx.AVAXAssetID,
+		&secp256k1fx.OutputOwners{},
+	)
+	require.NoError(t, err)
+
+	onAcceptState, err := state.NewDiff(lastAcceptedID, env)
+	require.NoError(t, err)
+
+	feeCalculator := state.PickFeeCalculator(env.config, onAcceptState)
+	_, _, _, err = StandardTx(
+		&env.backend,
+		feeCalculator,
+		tx,
+		onAcceptState,
+	)
+	require.NoError(t, err)
+
+	want, err := state.NewPendingStaker(
+		tx.ID(),
+		tx.Unsigned.(platform.ScheduledStaker),
+	)
+	require.NoError(t, err)
+
+	pendingStakers, err := onAcceptState.GetPendingStakerIterator()
+	require.NoError(t, err)
+	require.Contains(t, iterator.ToSlice(pendingStakers), want)
+}
+
 // The total weight of a validator, including all of its delegators, MUST NOT
 // exceed MaxValidatorWeightFactor times its own weight or MaxValidatorStake.
 func TestAddPermissionlessDelegatorTxOverDelegated(t *testing.T) {
