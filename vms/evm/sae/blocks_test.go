@@ -12,7 +12,6 @@ import (
 	"github.com/ava-labs/libevm/params"
 	"github.com/stretchr/testify/require"
 
-	"github.com/ava-labs/avalanchego/database"
 	"github.com/ava-labs/avalanchego/ids"
 )
 
@@ -29,8 +28,21 @@ func TestIsAcceptedBlock(t *testing.T) {
 	}))
 	childOfAccepted := sut.createAndVerifyBlock(t, accepted)
 
-	require.NoError(t, sut.rawVM.IsAcceptedBlock(ctx, accepted.ID()), "IsAcceptedBlock(accepted)")
-	require.ErrorIs(t, sut.rawVM.IsAcceptedBlock(ctx, sibling.ID()), errConflictingBlock, "IsAcceptedBlock(sibling of accepted)")
-	require.ErrorIs(t, sut.rawVM.IsAcceptedBlock(ctx, childOfAccepted.ID()), database.ErrNotFound, "IsAcceptedBlock(verified child of accepted)")
-	require.ErrorIs(t, sut.rawVM.IsAcceptedBlock(ctx, ids.GenerateTestID()), database.ErrNotFound, "IsAcceptedBlock(unknown)")
+	tests := []struct {
+		name string
+		id   ids.ID
+		want bool
+	}{
+		{name: "accepted", id: accepted.ID(), want: true},
+		{name: "sibling_of_accepted", id: sibling.ID()},
+		{name: "verified_child_of_accepted", id: childOfAccepted.ID()},
+		{name: "unknown", id: ids.GenerateTestID()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := sut.rawVM.IsAcceptedBlock(ctx, tt.id)
+			require.NoError(t, err, "IsAcceptedBlock()")
+			require.Equal(t, tt.want, got, "IsAcceptedBlock()")
+		})
+	}
 }
