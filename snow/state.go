@@ -6,7 +6,7 @@ package snow
 import (
 	"errors"
 
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 )
 
 const (
@@ -36,6 +36,6 @@ func (st State) String() string {
 }
 
 type EngineState struct {
-	Type  p2p.EngineType
+	Type  wire.EngineType
 	State State
 }

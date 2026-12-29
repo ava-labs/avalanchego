@@ -18,6 +18,7 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/engine/enginetest"
@@ -41,7 +42,6 @@ import (
 	"github.com/ava-labs/avalanchego/utils/timer"
 	"github.com/ava-labs/avalanchego/version"
 
-	p2ppb "github.com/ava-labs/avalanchego/proto/pb/p2p"
 	commontracker "github.com/ava-labs/avalanchego/snow/engine/common/tracker"
 
 	. "github.com/ava-labs/avalanchego/snow/networking/sender"
@@ -104,7 +104,7 @@ func TestTimeout(t *testing.T) {
 		externalSender,
 		&chainRouter,
 		tm,
-		p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		wire.EngineTypeChain,
 		subnets.New(ctx.NodeID, subnets.Config{}),
 		prometheus.NewRegistry(),
 	)
@@ -170,7 +170,7 @@ func TestTimeout(t *testing.T) {
 		},
 	})
 	ctx2.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		Type:  wire.EngineTypeChain,
 		State: snow.Bootstrapping, // assumed bootstrap is ongoing
 	})
 
@@ -363,7 +363,7 @@ func TestReliableMessages(t *testing.T) {
 		externalSender,
 		&chainRouter,
 		tm,
-		p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		wire.EngineTypeChain,
 		subnets.New(ctx.NodeID, subnets.Config{}),
 		prometheus.NewRegistry(),
 	)
@@ -439,7 +439,7 @@ func TestReliableMessages(t *testing.T) {
 		},
 	})
 	ctx2.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		Type:  wire.EngineTypeChain,
 		State: snow.Bootstrapping, // assumed bootstrap is ongoing
 	})
 
@@ -525,7 +525,7 @@ func TestReliableMessagesToMyself(t *testing.T) {
 				externalSender,
 				&chainRouter,
 				tm,
-				p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				wire.EngineTypeChain,
 				subnet,
 				prometheus.NewRegistry(),
 			)
@@ -600,7 +600,7 @@ func TestReliableMessagesToMyself(t *testing.T) {
 				},
 			})
 			ctx2.State.Set(snow.EngineState{
-				Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				Type:  wire.EngineTypeChain,
 				State: snow.Bootstrapping, // assumed bootstrap is ongoing
 			})
 
@@ -639,7 +639,7 @@ type registeredRequest struct {
 	requestID  uint32
 	op         message.Op
 	failedMsg  *message.InboundMessage
-	engineType p2ppb.EngineType
+	engineType wire.EngineType
 }
 
 func (h *testInternalHandler) RegisterRequest(
@@ -649,7 +649,7 @@ func (h *testInternalHandler) RegisterRequest(
 	requestID uint32,
 	op message.Op,
 	failedMsg *message.InboundMessage,
-	engineType p2ppb.EngineType,
+	engineType wire.EngineType,
 ) {
 	h.requests = append(h.requests, registeredRequest{
 		nodeID: nodeID, chainID: chainID, requestID: requestID,
@@ -732,10 +732,10 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				)
 			},
 			assertMsgToMyself: func(require *require.Assertions, msg *message.InboundMessage) {
-				require.IsType(&p2ppb.GetStateSummaryFrontier{}, msg.Message)
-				innerMsg := msg.Message.(*p2ppb.GetStateSummaryFrontier)
-				require.Equal(ctx.ChainID[:], innerMsg.ChainId)
-				require.Equal(requestID, innerMsg.RequestId)
+				require.IsType(&wire.GetStateSummaryFrontier{}, msg.Message)
+				innerMsg := msg.Message.(*wire.GetStateSummaryFrontier)
+				require.Equal(ctx.ChainID[:], innerMsg.ChainID)
+				require.Equal(requestID, innerMsg.RequestID)
 				require.Equal(uint64(deadline), innerMsg.Deadline)
 			},
 			expectedResponseOp: message.StateSummaryFrontierOp,
@@ -775,10 +775,10 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				)
 			},
 			assertMsgToMyself: func(require *require.Assertions, msg *message.InboundMessage) {
-				require.IsType(&p2ppb.GetAcceptedStateSummary{}, msg.Message)
-				innerMsg := msg.Message.(*p2ppb.GetAcceptedStateSummary)
-				require.Equal(ctx.ChainID[:], innerMsg.ChainId)
-				require.Equal(requestID, innerMsg.RequestId)
+				require.IsType(&wire.GetAcceptedStateSummary{}, msg.Message)
+				innerMsg := msg.Message.(*wire.GetAcceptedStateSummary)
+				require.Equal(ctx.ChainID[:], innerMsg.ChainID)
+				require.Equal(requestID, innerMsg.RequestID)
 				require.Equal(uint64(deadline), innerMsg.Deadline)
 				require.Equal(heights, innerMsg.Heights)
 			},
@@ -816,10 +816,10 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				)
 			},
 			assertMsgToMyself: func(require *require.Assertions, msg *message.InboundMessage) {
-				require.IsType(&p2ppb.GetAcceptedFrontier{}, msg.Message)
-				innerMsg := msg.Message.(*p2ppb.GetAcceptedFrontier)
-				require.Equal(ctx.ChainID[:], innerMsg.ChainId)
-				require.Equal(requestID, innerMsg.RequestId)
+				require.IsType(&wire.GetAcceptedFrontier{}, msg.Message)
+				innerMsg := msg.Message.(*wire.GetAcceptedFrontier)
+				require.Equal(ctx.ChainID[:], innerMsg.ChainID)
+				require.Equal(requestID, innerMsg.RequestID)
 				require.Equal(uint64(deadline), innerMsg.Deadline)
 			},
 			expectedResponseOp: message.AcceptedFrontierOp,
@@ -855,10 +855,10 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				)
 			},
 			assertMsgToMyself: func(require *require.Assertions, msg *message.InboundMessage) {
-				require.IsType(&p2ppb.GetAccepted{}, msg.Message)
-				innerMsg := msg.Message.(*p2ppb.GetAccepted)
-				require.Equal(ctx.ChainID[:], innerMsg.ChainId)
-				require.Equal(requestID, innerMsg.RequestId)
+				require.IsType(&wire.GetAccepted{}, msg.Message)
+				innerMsg := msg.Message.(*wire.GetAccepted)
+				require.Equal(ctx.ChainID[:], innerMsg.ChainID)
+				require.Equal(requestID, innerMsg.RequestID)
 				require.Equal(uint64(deadline), innerMsg.Deadline)
 			},
 			expectedResponseOp: message.AcceptedOp,
@@ -921,7 +921,7 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 				externalSender,
 				testInternalHandler,
 				timeoutManager,
-				p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				wire.EngineTypeChain,
 				subnets.New(ctx.NodeID, subnets.Config{}),
 				prometheus.NewRegistry(),
 			)
@@ -942,7 +942,7 @@ func TestSender_Bootstrap_Requests(t *testing.T) {
 					requestID:  requestID,
 					op:         tt.expectedResponseOp,
 					failedMsg:  tt.failedMsgF(req.nodeID),
-					engineType: p2ppb.EngineType_ENGINE_TYPE_UNSPECIFIED,
+					engineType: wire.EngineTypeUnspecified,
 				}
 
 				require.True(nodeIDs.Contains(req.nodeID))
@@ -985,10 +985,10 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 				)
 			},
 			assertMsgToMyself: func(require *require.Assertions, msg *message.InboundMessage) {
-				require.IsType(&p2ppb.StateSummaryFrontier{}, msg.Message)
-				innerMsg := msg.Message.(*p2ppb.StateSummaryFrontier)
-				require.Equal(ctx.ChainID[:], innerMsg.ChainId)
-				require.Equal(requestID, innerMsg.RequestId)
+				require.IsType(&wire.StateSummaryFrontier{}, msg.Message)
+				innerMsg := msg.Message.(*wire.StateSummaryFrontier)
+				require.Equal(ctx.ChainID[:], innerMsg.ChainID)
+				require.Equal(requestID, innerMsg.RequestID)
 				require.Equal(summary, innerMsg.Summary)
 			},
 			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage) {
@@ -1015,13 +1015,11 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 				)
 			},
 			assertMsgToMyself: func(require *require.Assertions, msg *message.InboundMessage) {
-				require.IsType(&p2ppb.AcceptedStateSummary{}, msg.Message)
-				innerMsg := msg.Message.(*p2ppb.AcceptedStateSummary)
-				require.Equal(ctx.ChainID[:], innerMsg.ChainId)
-				require.Equal(requestID, innerMsg.RequestId)
-				for i, summaryID := range summaryIDs {
-					require.Equal(summaryID[:], innerMsg.SummaryIds[i])
-				}
+				require.IsType(&wire.AcceptedStateSummary{}, msg.Message)
+				innerMsg := msg.Message.(*wire.AcceptedStateSummary)
+				require.Equal(ctx.ChainID[:], innerMsg.ChainID)
+				require.Equal(requestID, innerMsg.RequestID)
+				require.Equal(summaryIDs, innerMsg.SummaryIDs)
 			},
 			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage) {
 				externalSender.EXPECT().Send(
@@ -1047,11 +1045,11 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 				)
 			},
 			assertMsgToMyself: func(require *require.Assertions, msg *message.InboundMessage) {
-				require.IsType(&p2ppb.AcceptedFrontier{}, msg.Message)
-				innerMsg := msg.Message.(*p2ppb.AcceptedFrontier)
-				require.Equal(ctx.ChainID[:], innerMsg.ChainId)
-				require.Equal(requestID, innerMsg.RequestId)
-				require.Equal(summaryIDs[0][:], innerMsg.ContainerId)
+				require.IsType(&wire.AcceptedFrontier{}, msg.Message)
+				innerMsg := msg.Message.(*wire.AcceptedFrontier)
+				require.Equal(ctx.ChainID[:], innerMsg.ChainID)
+				require.Equal(requestID, innerMsg.RequestID)
+				require.Equal(summaryIDs[0], innerMsg.ContainerID)
 			},
 			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage) {
 				externalSender.EXPECT().Send(
@@ -1077,13 +1075,11 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 				)
 			},
 			assertMsgToMyself: func(require *require.Assertions, msg *message.InboundMessage) {
-				require.IsType(&p2ppb.Accepted{}, msg.Message)
-				innerMsg := msg.Message.(*p2ppb.Accepted)
-				require.Equal(ctx.ChainID[:], innerMsg.ChainId)
-				require.Equal(requestID, innerMsg.RequestId)
-				for i, summaryID := range summaryIDs {
-					require.Equal(summaryID[:], innerMsg.ContainerIds[i])
-				}
+				require.IsType(&wire.Accepted{}, msg.Message)
+				innerMsg := msg.Message.(*wire.Accepted)
+				require.Equal(ctx.ChainID[:], innerMsg.ChainID)
+				require.Equal(requestID, innerMsg.RequestID)
+				require.Equal(summaryIDs, innerMsg.ContainerIDs)
 			},
 			setExternalSenderExpect: func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage) {
 				externalSender.EXPECT().Send(
@@ -1128,7 +1124,7 @@ func TestSender_Bootstrap_Responses(t *testing.T) {
 				externalSender,
 				testInternalHandler,
 				timeoutManager,
-				p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+				wire.EngineTypeChain,
 				subnets.New(ctx.NodeID, subnets.Config{}),
 				prometheus.NewRegistry(),
 			)
@@ -1158,7 +1154,7 @@ func TestSender_Single_Request(t *testing.T) {
 		deadline          = time.Second
 		requestID         = uint32(1337)
 		containerID       = ids.GenerateTestID()
-		engineType        = p2ppb.EngineType_ENGINE_TYPE_CHAIN
+		engineType        = wire.EngineTypeChain
 	)
 	snowCtx := snowtest.Context(t, snowtest.PChainID)
 	ctx := snowtest.ConsensusContext(snowCtx)
@@ -1172,7 +1168,7 @@ func TestSender_Single_Request(t *testing.T) {
 		outboundMsgF            func(msgCreator message.OutboundMsgBuilder) (*message.OutboundMessage, error)
 		setExternalSenderExpect func(externalSender *sendermock.ExternalSender, outboundMsg *message.OutboundMessage, sentTo set.Set[ids.NodeID])
 		sendF                   func(require *require.Assertions, sender common.Sender, nodeID ids.NodeID)
-		expectedEngineType      p2ppb.EngineType
+		expectedEngineType      wire.EngineType
 	}
 
 	tests := []test{

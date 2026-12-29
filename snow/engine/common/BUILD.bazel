@@ -27,9 +27,9 @@ go_library(
     deps = [
         "//api/health",
         "//database",
+        "//graft/simplex/wire",
         "//ids",
         "//message",
-        "//proto/pb/p2p",
         "//snow",
         "//snow/validators",
         "//trace",

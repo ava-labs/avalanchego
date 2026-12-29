@@ -24,7 +24,7 @@ go_library(
         "//message",
         "//network",
         "//network/p2p/peertracker",
-        "//proto/pb/p2p",
+        "//network/wire",
         "//snow",
         "//snow/consensus/snowball",
         "//snow/consensus/snowman",
