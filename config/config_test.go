@@ -489,11 +489,13 @@ func TestGetSubnetConfigsFromFile(t *testing.T) {
 						"initialValidators": [
 								{
 										"nodeID": "NodeID-6ZmBHXTqjknJoZtXbnJ6x7af863rXDTwx",
-										"publicKey": "qPujvBf1geRDb3xIQ3TzVFP5PU+yCgWIS8XlQG7HtA8+QQPpk8XNeYu6TgAxHLYM"
+										"publicKey": "qPujvBf1geRDb3xIQ3TzVFP5PU+yCgWIS8XlQG7HtA8+QQPpk8XNeYu6TgAxHLYM",
+										"weight": 1
 								},
 								{
 										"nodeID": "NodeID-NF3dhwiiGHc1MoT85T7MwWk2xLF9zpgeh",
-										"publicKey": "qPujvBf1geRDb3xIQ3TzVFP5PU+yCgWIS8XlQG7HtA8+QQPpk8XNeYu6TgAxHLYM"
+										"publicKey": "qPujvBf1geRDb3xIQ3TzVFP5PU+yCgWIS8XlQG7HtA8+QQPpk8XNeYu6TgAxHLYM",
+										"weight": 1
 								}
 						]
 				}
@@ -517,6 +519,7 @@ func TestGetSubnetConfigsFromFile(t *testing.T) {
 				validator := simplex.ValidatorInfo{
 					NodeID:    nodeID,
 					PublicKey: pkBytes,
+					Weight:    1,
 				}
 				require.Equal(validator, config.SimplexParameters.InitialValidators[0])
 
@@ -525,6 +528,7 @@ func TestGetSubnetConfigsFromFile(t *testing.T) {
 				validator2 := simplex.ValidatorInfo{
 					NodeID:    nodeID2,
 					PublicKey: pkBytes,
+					Weight:    1,
 				}
 				require.Equal(validator2, config.SimplexParameters.InitialValidators[1])
 			},
