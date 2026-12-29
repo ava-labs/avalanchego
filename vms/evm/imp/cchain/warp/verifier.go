@@ -34,9 +34,9 @@ func NewVerifier(backend Backend, storage *Storage) *Verifier {
 
 // Backend that the [Verifier] depends on to look for accepted blocks.
 type Backend interface {
-	// IsAccepted returns a non-nil error if the block with the given ID is not
-	// accepted.
-	IsAccepted(ctx context.Context, blockID ids.ID) error
+	// IsAcceptedBlock returns a non-nil error if the block with the given ID
+	// is not accepted.
+	IsAcceptedBlock(ctx context.Context, blockID ids.ID) error
 }
 
 // The error codes are returned by [Verifier.Verify] to identify why a message
@@ -81,7 +81,7 @@ func (v *Verifier) Verify(ctx context.Context, m *warp.UnsignedMessage, _ []byte
 		}
 	}
 
-	if err := v.backend.IsAccepted(ctx, hash.Hash); err != nil {
+	if err := v.backend.IsAcceptedBlock(ctx, hash.Hash); err != nil {
 		return &common.AppError{
 			Code:    NotAcceptedErrCode,
 			Message: "block not marked as accepted: " + err.Error(),

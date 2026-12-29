@@ -19,22 +19,18 @@ import (
 func TestIsAcceptedBlock(t *testing.T) {
 	ctx, sut := newSUT(t, 1)
 
-	newTx := func() *types.Transaction {
-		return sut.wallet.SetNonceAndSign(t, 0, &types.DynamicFeeTx{
-			To:        &common.Address{},
-			Gas:       params.TxGas,
-			GasFeeCap: big.NewInt(1),
-		})
-	}
 	parent := sut.lastAcceptedBlock(t)
-	sibling := sut.createAndVerifyBlock(t, parent, newTx())
-	accepted := sut.runConsensusLoopOnPreference(t, parent, newTx())
-	require.Equal(t, sibling.Height(), accepted.Height(), "sibling and accepted heights")
-	require.NotEqual(t, sibling.ID(), accepted.ID(), "sibling and accepted IDs")
-	acceptedChild := sut.createAndVerifyBlock(t, accepted, newTx())
+	sibling := sut.createAndVerifyBlock(t, parent)
+	// The tx makes the accepted block differ from its empty sibling.
+	accepted := sut.runConsensusLoopOnPreference(t, parent, sut.wallet.SetNonceAndSign(t, 0, &types.DynamicFeeTx{
+		To:        &common.Address{},
+		Gas:       params.TxGas,
+		GasFeeCap: big.NewInt(1),
+	}))
+	childOfAccepted := sut.createAndVerifyBlock(t, accepted)
 
 	require.NoError(t, sut.rawVM.IsAcceptedBlock(ctx, accepted.ID()), "IsAcceptedBlock(accepted)")
 	require.ErrorIs(t, sut.rawVM.IsAcceptedBlock(ctx, sibling.ID()), errConflictingBlock, "IsAcceptedBlock(sibling of accepted)")
-	require.ErrorIs(t, sut.rawVM.IsAcceptedBlock(ctx, acceptedChild.ID()), database.ErrNotFound, "IsAcceptedBlock(verified child of accepted)")
+	require.ErrorIs(t, sut.rawVM.IsAcceptedBlock(ctx, childOfAccepted.ID()), database.ErrNotFound, "IsAcceptedBlock(verified child of accepted)")
 	require.ErrorIs(t, sut.rawVM.IsAcceptedBlock(ctx, ids.GenerateTestID()), database.ErrNotFound, "IsAcceptedBlock(unknown)")
 }

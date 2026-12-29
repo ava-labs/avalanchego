@@ -211,8 +211,11 @@ func (vm *VM) GetBlockIDAtHeight(ctx context.Context, height uint64) (ids.ID, er
 }
 
 // IsAcceptedBlock returns nil iff the block exists and is the canonical block
-// at its height.
+// at its height. It returns [database.ErrNotFound] if the block is unknown or
+// if no block has been accepted at its height.
 func (vm *VM) IsAcceptedBlock(ctx context.Context, blkID ids.ID) error {
+	// TODO(rahulmutt-ava): only the height is needed, but GetBlock restores the whole
+	// block if it is settled and no longer in memory.
 	b, err := vm.GetBlock(ctx, blkID)
 	if err != nil {
 		return fmt.Errorf("getting block: %w", err)

@@ -4,8 +4,6 @@
 package cchain
 
 import (
-	"context"
-
 	"github.com/ava-labs/avalanchego/cache/lru"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/p2p/acp118"
@@ -16,16 +14,6 @@ import (
 	avalanchewarp "github.com/ava-labs/avalanchego/vms/platformvm/warp"
 )
 
-var _ cchainwarp.Backend = (*warpBackend)(nil)
-
-type warpBackend struct {
-	vm *sae.VM
-}
-
-func (w *warpBackend) IsAccepted(ctx context.Context, blkID ids.ID) error {
-	return w.vm.IsAcceptedBlock(ctx, blkID)
-}
-
 func registerWarpHandler(
 	vm *sae.VM,
 	network *network.Network,
@@ -35,7 +23,7 @@ func registerWarpHandler(
 	const cacheSize = 512
 	handler := acp118.NewCachedHandler(
 		lru.NewCache[ids.ID, []byte](cacheSize),
-		cchainwarp.NewVerifier(&warpBackend{vm}, storage),
+		cchainwarp.NewVerifier(vm, storage),
 		signer,
 	)
 	return network.AddHandler(acp118.HandlerID, handler)
