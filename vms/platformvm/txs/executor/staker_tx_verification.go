@@ -31,7 +31,6 @@ var (
 	ErrFlowCheckFailed                 = errors.New("flow check failed")
 	ErrNotValidator                    = errors.New("isn't a current or pending validator")
 	ErrRemovePermissionlessValidator   = errors.New("attempting to remove permissionless validator")
-	ErrStakeOverflow                   = errors.New("validator stake exceeds limit")
 	ErrPeriodMismatch                  = errors.New("proposed staking period is not inside dependent staking period")
 	ErrOverDelegated                   = errors.New("validator would be over delegated")
 	ErrIsNotTransformSubnetTx          = errors.New("is not a transform subnet tx")
@@ -389,133 +388,6 @@ func verifyRemoveSubnetValidatorTx(
 	return vdr, isCurrentValidator, nil
 }
 
-// verifyAddDelegatorTx carries out the validation for an AddDelegatorTx.
-// It returns the tx outputs that should be returned if this delegator is not
-// added to the staking set.
-func verifyAddDelegatorTx(
-	backend *Backend,
-	feeCalculator fee.Calculator,
-	chainState state.Chain,
-	sTx *platform.Tx,
-	tx *platform.AddDelegatorTx,
-) (
-	[]*avax.TransferableOutput,
-	error,
-) {
-	currentTimestamp := chainState.GetTimestamp()
-	if backend.Config.UpgradeConfig.IsDurangoActivated(currentTimestamp) {
-		return nil, ErrAddDelegatorTxPostDurango
-	}
-
-	// Verify the tx is well-formed
-	if err := sTx.SyntacticVerify(backend.Ctx); err != nil {
-		return nil, err
-	}
-
-	if err := avax.VerifyMemoFieldLength(tx.Memo, false /*=isDurangoActive*/); err != nil {
-		return nil, err
-	}
-
-	var (
-		endTime   = tx.EndTime()
-		startTime = tx.StartTime()
-		duration  = endTime.Sub(startTime)
-	)
-	switch {
-	case duration < backend.Config.MinStakeDuration:
-		// Ensure staking length is not too short
-		return nil, ErrStakeTooShort
-
-	case duration > backend.Config.MaxStakeDuration:
-		// Ensure staking length is not too long
-		return nil, ErrStakeTooLong
-
-	case tx.Validator.Wght < backend.Config.MinDelegatorStake:
-		// Ensure validator is staking at least the minimum amount
-		return nil, ErrWeightTooSmall
-	}
-
-	ins, outs, producedAVAX, err := utxo.GetInputOutputs(tx)
-	if err != nil {
-		return nil, fmt.Errorf("getting utxos: %w", err)
-	}
-
-	if !backend.Bootstrapped.Get() {
-		return outs, nil
-	}
-
-	if err := verifyStakerStartTime(false /*=isDurangoActive*/, currentTimestamp, startTime); err != nil {
-		return nil, err
-	}
-
-	primaryNetworkValidator, err := GetValidator(chainState, constants.PrimaryNetworkID, tx.Validator.NodeID)
-	if err != nil {
-		return nil, fmt.Errorf(
-			"failed to fetch the primary network validator for %s: %w",
-			tx.Validator.NodeID,
-			err,
-		)
-	}
-
-	maximumWeight, err := safemath.Mul(MaxValidatorWeightFactor, primaryNetworkValidator.Weight)
-	if err != nil {
-		return nil, ErrStakeOverflow
-	}
-
-	if backend.Config.UpgradeConfig.IsApricotPhase3Activated(currentTimestamp) {
-		maximumWeight = min(maximumWeight, backend.Config.MaxValidatorStake)
-	}
-
-	if !platform.BoundedBy(
-		startTime,
-		endTime,
-		primaryNetworkValidator.StartTime,
-		primaryNetworkValidator.EndTime,
-	) {
-		return nil, ErrPeriodMismatch
-	}
-	overDelegated, err := overDelegated(
-		chainState,
-		primaryNetworkValidator,
-		maximumWeight,
-		tx.Validator.Wght,
-		startTime,
-		endTime,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if overDelegated {
-		return nil, ErrOverDelegated
-	}
-
-	// Verify the flowcheck
-	fee, err := feeCalculator.CalculateFee(tx)
-	if err != nil {
-		return nil, err
-	}
-
-	producedAVAX, err = safemath.Add(producedAVAX, fee)
-	if err != nil {
-		return nil, fmt.Errorf("adding fee: %w", err)
-	}
-
-	if err := backend.FlowChecker.VerifySpend(
-		tx,
-		chainState,
-		ins,
-		outs,
-		sTx.Creds,
-		map[ids.ID]uint64{
-			backend.Ctx.AVAXAssetID: producedAVAX,
-		},
-	); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrFlowCheckFailed, err)
-	}
-
-	return outs, nil
-}
-
 // verifyAddPermissionlessValidatorTx carries out the validation for an
 // AddPermissionlessValidatorTx.
 func verifyAddPermissionlessValidatorTx(
@@ -672,17 +544,10 @@ func verifyAddPermissionlessDelegatorTx(
 	}
 
 	var (
-		endTime   = tx.EndTime()
 		startTime = currentTimestamp
+		endTime   = tx.EndTime()
+		duration  = endTime.Sub(startTime)
 	)
-	if !isDurangoActive {
-		startTime = tx.StartTime()
-	}
-	duration := endTime.Sub(startTime)
-
-	if err := verifyStakerStartTime(isDurangoActive, currentTimestamp, startTime); err != nil {
-		return err
-	}
 
 	delegatorRules, err := getDelegatorRules(backend, chainState, tx.Subnet)
 	if err != nil {
@@ -745,8 +610,6 @@ func verifyAddPermissionlessDelegatorTx(
 		validator,
 		maximumWeight,
 		tx.Validator.Wght,
-		startTime,
-		endTime,
 	)
 	if err != nil {
 		return err

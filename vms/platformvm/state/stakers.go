@@ -90,11 +90,6 @@ type PendingStakers interface {
 	// the staker set.
 	DeletePendingValidator(staker *Staker)
 
-	// GetPendingDelegatorIterator returns the delegators associated with the
-	// validator on [subnetID] with [nodeID]. Delegators are sorted by their
-	// removal from pending staker set.
-	GetPendingDelegatorIterator(subnetID ids.ID, nodeID ids.NodeID) (iterator.Iterator[*Staker], error)
-
 	// PutPendingDelegator adds the [staker] describing a delegator to the
 	// staker set.
 	PutPendingDelegator(staker *Staker)
