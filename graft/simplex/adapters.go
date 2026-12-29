@@ -143,22 +143,17 @@ func (cs *CachedStorage) Retrieve(seq uint64, digest common.Digest) (common.Veri
 
 	legacy := seq <= cs.lastNonSimplexHeight
 
-	if digest != (common.Digest{}) {
-		// A block predating Simplex is identified by its inner block's digest, not by a Simplex block digest.
-		blockDigest := block.Digest()
-		if legacy && block.InnerBlock != nil {
-			blockDigest = common.Digest(block.InnerBlock.Digest())
-		}
-		if blockDigest != digest {
-			return nil, nil, common.ErrBlockNotFound
-		}
-	}
-
-	return &ParsedBlock{
+	pb := &ParsedBlock{
 		legacyBlock:       legacy,
 		StateMachineBlock: block,
 		msm:               cs.msm,
-	}, finalization, err
+	}
+
+	if digest != (common.Digest{}) && pb.BlockHeader().Digest != digest {
+		return nil, nil, common.ErrBlockNotFound
+	}
+
+	return pb, finalization, nil
 }
 
 func (cs *CachedStorage) Index(ctx context.Context, block common.VerifiedBlock, certificate common.Finalization) error {
