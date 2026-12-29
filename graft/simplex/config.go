@@ -43,7 +43,9 @@ type ParameterConfig struct {
 	MaxBlacklistedRounds uint16 `json:"maxBlacklistedRounds" yaml:"maxBlacklistedRounds"`
 }
 
-func (p ParameterConfig) Verify() error {
+func (p *ParameterConfig) Verify() error {
+	p.setDefaults()
+
 	if p.MaxNetworkDelay < 0 {
 		return fmt.Errorf("%w: maxNetworkDelay must not be negative", ErrInvalidParameters)
 	}

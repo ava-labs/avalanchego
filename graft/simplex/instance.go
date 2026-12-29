@@ -77,8 +77,6 @@ type Instance struct {
 }
 
 func NewInstance(config Config) *Instance {
-	config.ParameterConfig.setDefaults()
-
 	cs := NewCachedStorage(config.Storage, config.LastNonSimplexInnerBlock.Height())
 	config.PlatformChain = &ValidatorCache{
 		PlatformChain: config.PlatformChain,
