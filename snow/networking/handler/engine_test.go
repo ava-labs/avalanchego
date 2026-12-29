@@ -8,12 +8,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 )
 
 func TestEngineManager_Get(t *testing.T) {
 	type args struct {
-		engineType p2p.EngineType
+		engineType wire.EngineType
 	}
 
 	dag := &Engine{}
@@ -31,7 +31,7 @@ func TestEngineManager_Get(t *testing.T) {
 		{
 			name: "request unspecified engine",
 			args: args{
-				engineType: p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+				engineType: wire.EngineTypeUnspecified,
 			},
 			expected: expected{
 				engine: nil,
@@ -40,7 +40,7 @@ func TestEngineManager_Get(t *testing.T) {
 		{
 			name: "request dag engine",
 			args: args{
-				engineType: p2p.EngineType_ENGINE_TYPE_DAG,
+				engineType: wire.EngineTypeDAG,
 			},
 			expected: expected{
 				engine: dag,
@@ -49,7 +49,7 @@ func TestEngineManager_Get(t *testing.T) {
 		{
 			name: "request chain engine",
 			args: args{
-				engineType: p2p.EngineType_ENGINE_TYPE_CHAIN,
+				engineType: wire.EngineTypeChain,
 			},
 			expected: expected{
 				engine: chain,

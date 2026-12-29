@@ -11,11 +11,11 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/compression"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 )
 
 var (
@@ -43,37 +43,35 @@ func BenchmarkMarshalHandshake(b *testing.B) {
 	require := require.New(b)
 
 	id := ids.GenerateTestID()
-	msg := p2p.Message{
-		Message: &p2p.Message_Handshake{
-			Handshake: &p2p.Handshake{
-				NetworkId:      uint32(1337),
-				MyTime:         uint64(time.Now().Unix()),
-				IpAddr:         []byte(net.IPv4(1, 2, 3, 4).To16()),
-				IpPort:         0,
-				IpSigningTime:  uint64(time.Now().Unix()),
-				IpNodeIdSig:    []byte{'y', 'e', 'e', 't'},
-				TrackedSubnets: [][]byte{id[:]},
-				IpBlsSig:       []byte{'y', 'e', 'e', 't', '2'},
-			},
+	msg := wire.Message{
+		Handshake: &wire.Handshake{
+			NetworkID:      uint32(1337),
+			MyTime:         uint64(time.Now().Unix()),
+			IPAddr:         []byte(net.IPv4(1, 2, 3, 4).To16()),
+			IPPort:         0,
+			IPSigningTime:  uint64(time.Now().Unix()),
+			IPNodeIDSig:    []byte{'y', 'e', 'e', 't'},
+			TrackedSubnets: []ids.ID{id},
+			IPBLSSig:       [bls.SignatureLen]byte{'y', 'e', 'e', 't', '2'},
 		},
 	}
-	msgLen := proto.Size(&msg)
+	msgLen := len(msg.MarshalCanoto())
 
 	useBuilder := os.Getenv("USE_BUILDER") != ""
 
 	codec, err := newMsgBuilder(prometheus.NewRegistry(), 10*time.Second)
 	require.NoError(err)
 
-	b.Logf("proto length %d-byte (use builder %v)", msgLen, useBuilder)
+	b.Logf("canoto length %d-byte (use builder %v)", msgLen, useBuilder)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if useBuilder {
 			_, err = codec.createOutbound(&msg, compression.TypeNone, false)
+			require.NoError(err)
 		} else {
-			_, err = proto.Marshal(&msg)
+			_ = msg.MarshalCanoto()
 		}
-		require.NoError(err)
 	}
 }
 
@@ -99,23 +97,20 @@ func BenchmarkUnmarshalHandshake(b *testing.B) {
 	b.StopTimer()
 
 	id := ids.GenerateTestID()
-	msg := p2p.Message{
-		Message: &p2p.Message_Handshake{
-			Handshake: &p2p.Handshake{
-				NetworkId:      uint32(1337),
-				MyTime:         uint64(time.Now().Unix()),
-				IpAddr:         []byte(net.IPv4(1, 2, 3, 4).To16()),
-				IpPort:         0,
-				IpSigningTime:  uint64(time.Now().Unix()),
-				IpNodeIdSig:    []byte{'y', 'e', 'e', 't'},
-				TrackedSubnets: [][]byte{id[:]},
-				IpBlsSig:       []byte{'y', 'e', 'e', 't', '2'},
-			},
+	msg := wire.Message{
+		Handshake: &wire.Handshake{
+			NetworkID:      uint32(1337),
+			MyTime:         uint64(time.Now().Unix()),
+			IPAddr:         []byte(net.IPv4(1, 2, 3, 4).To16()),
+			IPPort:         0,
+			IPSigningTime:  uint64(time.Now().Unix()),
+			IPNodeIDSig:    []byte{'y', 'e', 'e', 't'},
+			TrackedSubnets: []ids.ID{id},
+			IPBLSSig:       [bls.SignatureLen]byte{'y', 'e', 'e', 't', '2'},
 		},
 	}
 
-	rawMsg, err := proto.Marshal(&msg)
-	require.NoError(err)
+	rawMsg := msg.MarshalCanoto()
 
 	useBuilder := os.Getenv("USE_BUILDER") != ""
 	codec, err := newMsgBuilder(prometheus.NewRegistry(), 10*time.Second)
@@ -127,8 +122,8 @@ func BenchmarkUnmarshalHandshake(b *testing.B) {
 			_, err = codec.parseInbound(rawMsg, dummyNodeID, dummyOnFinishedHandling)
 			require.NoError(err)
 		} else {
-			var msg p2p.Message
-			require.NoError(proto.Unmarshal(rawMsg, &msg))
+			var msg wire.Message
+			require.NoError(msg.UnmarshalCanoto(rawMsg))
 		}
 	}
 }

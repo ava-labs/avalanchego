@@ -52,7 +52,7 @@ func (ip *UnsignedIP) Sign(tlsSigner crypto.Signer, blsSigner bls.Signer) (*Sign
 		UnsignedIP:        *ip,
 		TLSSignature:      tlsSignature,
 		BLSSignature:      blsSignature,
-		BLSSignatureBytes: bls.SignatureToBytes(blsSignature),
+		BLSSignatureBytes: [bls.SignatureLen]byte(bls.SignatureToBytes(blsSignature)),
 	}, nil
 }
 
@@ -72,7 +72,7 @@ type SignedIP struct {
 	UnsignedIP
 	TLSSignature      []byte
 	BLSSignature      *bls.Signature
-	BLSSignatureBytes []byte
+	BLSSignatureBytes [bls.SignatureLen]byte
 }
 
 // Returns nil if:

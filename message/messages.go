@@ -9,10 +9,9 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/compression"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/timer/mockable"
@@ -111,16 +110,19 @@ func newMsgBuilder(
 	)
 }
 
+var errInvalidMessage = errors.New("message cannot be encoded")
+
 func (mb *msgBuilder) marshal(
-	uncompressedMsg *p2p.Message,
+	uncompressedMsg *wire.Message,
 	compressionType compression.Type,
 ) ([]byte, int, Op, error) {
-	uncompressedMsgBytes, err := proto.Marshal(uncompressedMsg)
-	if err != nil {
-		return nil, 0, 0, err
+	// Return an error if the message would not decode, for example if it sets
+	// two oneof fields.
+	if !uncompressedMsg.ValidCanoto() {
+		return nil, 0, 0, errInvalidMessage
 	}
 
-	op, err := ToOp(uncompressedMsg)
+	_, op, err := unwrap(uncompressedMsg)
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -132,8 +134,9 @@ func (mb *msgBuilder) marshal(
 	// This recursive packing allows us to avoid an extra compression on/off
 	// field in the message.
 	var (
-		startTime     = time.Now()
-		compressedMsg p2p.Message
+		startTime            = time.Now()
+		compressedMsg        wire.Message
+		uncompressedMsgBytes = uncompressedMsg.MarshalCanoto()
 	)
 	switch compressionType {
 	case compression.TypeNone:
@@ -143,19 +146,12 @@ func (mb *msgBuilder) marshal(
 		if err != nil {
 			return nil, 0, 0, err
 		}
-		compressedMsg = p2p.Message{
-			Message: &p2p.Message_CompressedZstd{
-				CompressedZstd: compressedBytes,
-			},
-		}
+		compressedMsg = wire.Message{CompressedZstd: compressedBytes}
 	default:
 		return nil, 0, 0, errUnknownCompressionType
 	}
 
-	compressedMsgBytes, err := proto.Marshal(&compressedMsg)
-	if err != nil {
-		return nil, 0, 0, err
-	}
+	compressedMsgBytes := compressedMsg.MarshalCanoto()
 	compressTook := time.Since(startTime)
 
 	labels := prometheus.Labels{
@@ -170,17 +166,17 @@ func (mb *msgBuilder) marshal(
 	return compressedMsgBytes, bytesSaved, op, nil
 }
 
-func (mb *msgBuilder) unmarshal(b []byte) (*p2p.Message, int, Op, error) {
-	m := new(p2p.Message)
-	if err := proto.Unmarshal(b, m); err != nil {
-		return nil, 0, 0, err
+func (mb *msgBuilder) unmarshal(b []byte) (fmt.Stringer, int, Op, error) {
+	m := new(wire.Message)
+	if err := wire.Unmarshal(b, m); err != nil {
+		return nil, 0, 0, fmt.Errorf("unmarshaling message: %w", err)
 	}
 
 	// Figure out what compression type, if any, was used to compress the message.
 	var (
 		compressor      compression.Compressor
 		compressedBytes []byte
-		zstdCompressed  = m.GetCompressedZstd()
+		zstdCompressed  = m.CompressedZstd
 	)
 	switch {
 	case len(zstdCompressed) > 0:
@@ -188,8 +184,8 @@ func (mb *msgBuilder) unmarshal(b []byte) (*p2p.Message, int, Op, error) {
 		compressedBytes = zstdCompressed
 	default:
 		// The message wasn't compressed
-		op, err := ToOp(m)
-		return m, 0, op, err
+		msg, op, err := unwrap(m)
+		return msg, 0, op, err
 	}
 
 	startTime := time.Now()
@@ -200,13 +196,13 @@ func (mb *msgBuilder) unmarshal(b []byte) (*p2p.Message, int, Op, error) {
 	}
 	bytesSavedCompression := len(decompressed) - len(compressedBytes)
 
-	if err := proto.Unmarshal(decompressed, m); err != nil {
+	if err := wire.Unmarshal(decompressed, m); err != nil {
 		return nil, 0, 0, err
 	}
 	decompressTook := time.Since(startTime)
 
 	// Record decompression time metric
-	op, err := ToOp(m)
+	msg, op, err := unwrap(m)
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -219,10 +215,10 @@ func (mb *msgBuilder) unmarshal(b []byte) (*p2p.Message, int, Op, error) {
 	mb.count.With(labels).Inc()
 	mb.duration.With(labels).Add(float64(decompressTook))
 
-	return m, bytesSavedCompression, op, nil
+	return msg, bytesSavedCompression, op, nil
 }
 
-func (mb *msgBuilder) createOutbound(m *p2p.Message, compressionType compression.Type, bypassThrottling bool) (*OutboundMessage, error) {
+func (mb *msgBuilder) createOutbound(m *wire.Message, compressionType compression.Type, bypassThrottling bool) (*OutboundMessage, error) {
 	b, saved, op, err := mb.marshal(m, compressionType)
 	if err != nil {
 		return nil, err
@@ -241,12 +237,7 @@ func (mb *msgBuilder) parseInbound(
 	nodeID ids.NodeID,
 	onFinishedHandling func(),
 ) (*InboundMessage, error) {
-	m, bytesSavedCompression, op, err := mb.unmarshal(bytes)
-	if err != nil {
-		return nil, err
-	}
-
-	msg, err := Unwrap(m)
+	msg, bytesSavedCompression, op, err := mb.unmarshal(bytes)
 	if err != nil {
 		return nil, err
 	}

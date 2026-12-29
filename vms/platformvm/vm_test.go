@@ -20,6 +20,7 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowball"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
@@ -61,7 +62,6 @@ import (
 	"github.com/ava-labs/avalanchego/vms/secp256k1fx"
 	"github.com/ava-labs/avalanchego/wallet/chain/p/wallet"
 
-	p2ppb "github.com/ava-labs/avalanchego/proto/pb/p2p"
 	smcon "github.com/ava-labs/avalanchego/snow/consensus/snowman"
 	smeng "github.com/ava-labs/avalanchego/snow/engine/snowman"
 	smblock "github.com/ava-labs/avalanchego/snow/engine/snowman/block"
@@ -1242,7 +1242,7 @@ func TestBootstrapPartiallyAccepted(t *testing.T) {
 		externalSender,
 		chainRouter,
 		timeoutManager,
-		p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		wire.EngineTypeChain,
 		subnet,
 		prometheus.NewRegistry(),
 	)
@@ -1373,7 +1373,7 @@ func TestBootstrapPartiallyAccepted(t *testing.T) {
 	})
 
 	consensusCtx.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		Type:  wire.EngineTypeChain,
 		State: snow.Bootstrapping,
 	})
 
@@ -1432,9 +1432,9 @@ func TestBootstrapPartiallyAccepted(t *testing.T) {
 		inMsgIntf, err := mc.Parse(msg.Bytes, ctx.NodeID, func() {})
 		require.NoError(err)
 		require.Equal(message.GetAcceptedOp, inMsgIntf.Op)
-		inMsg := inMsgIntf.Message.(*p2ppb.GetAccepted)
+		inMsg := inMsgIntf.Message.(*wire.GetAccepted)
 
-		reqID = inMsg.RequestId
+		reqID = inMsg.RequestID
 		return config.NodeIDs
 	}
 
@@ -1446,13 +1446,11 @@ func TestBootstrapPartiallyAccepted(t *testing.T) {
 		inMsgIntf, err := mc.Parse(msg.Bytes, ctx.NodeID, func() {})
 		require.NoError(err)
 		require.Equal(message.GetAncestorsOp, inMsgIntf.Op)
-		inMsg := inMsgIntf.Message.(*p2ppb.GetAncestors)
+		inMsg := inMsgIntf.Message.(*wire.GetAncestors)
 
-		reqID = inMsg.RequestId
+		reqID = inMsg.RequestID
 
-		containerID, err := ids.ToID(inMsg.ContainerId)
-		require.NoError(err)
-		require.Equal(rewardValidatorBlk.ID(), containerID)
+		require.Equal(rewardValidatorBlk.ID(), inMsg.ContainerID)
 		return config.NodeIDs
 	}
 
@@ -1481,9 +1479,9 @@ func TestBootstrapPartiallyAccepted(t *testing.T) {
 		inMsgIntf, err := mc.Parse(msg.Bytes, ctx.NodeID, func() {})
 		require.NoError(err)
 		require.Equal(message.GetAcceptedOp, inMsgIntf.Op)
-		inMsg := inMsgIntf.Message.(*p2ppb.GetAccepted)
+		inMsg := inMsgIntf.Message.(*wire.GetAccepted)
 
-		reqID = inMsg.RequestId
+		reqID = inMsg.RequestID
 		return config.NodeIDs
 	}
 

@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/api/health"
+	"github.com/ava-labs/avalanchego/graft/simplex/wire"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/utils/set"
 )
@@ -431,5 +431,5 @@ type InternalHandler interface {
 
 type SimplexHandler interface {
 	// Notify this engine of a simplex message from nodeID.
-	Simplex(ctx context.Context, nodeID ids.NodeID, msg *p2p.Simplex) error
+	Simplex(ctx context.Context, nodeID ids.NodeID, msg *wire.Simplex) error
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/engine/enginetest"
@@ -29,7 +30,6 @@ import (
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/version"
 
-	p2ppb "github.com/ava-labs/avalanchego/proto/pb/p2p"
 	commontracker "github.com/ava-labs/avalanchego/snow/engine/common/tracker"
 )
 
@@ -108,7 +108,7 @@ func TestHandlerDropsTimedOutMessages(t *testing.T) {
 		},
 	})
 	ctx.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		Type:  wire.EngineTypeChain,
 		State: snow.Bootstrapping, // assumed bootstrap is ongoing
 	})
 
@@ -120,7 +120,7 @@ func TestHandlerDropsTimedOutMessages(t *testing.T) {
 	chainID := ids.Empty
 	msg := Message{
 		InboundMessage: message.InboundGetAcceptedFrontier(chainID, reqID, 0*time.Second, nodeID),
-		EngineType:     p2ppb.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		EngineType:     wire.EngineTypeUnspecified,
 	}
 	handler.Push(t.Context(), msg)
 
@@ -130,7 +130,7 @@ func TestHandlerDropsTimedOutMessages(t *testing.T) {
 	reqID++
 	msg = Message{
 		InboundMessage: message.InboundGetAccepted(chainID, reqID, 1*time.Second, nil, nodeID),
-		EngineType:     p2ppb.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		EngineType:     wire.EngineTypeUnspecified,
 	}
 	handler.Push(t.Context(), msg)
 
@@ -232,7 +232,7 @@ func TestHandlerClosesOnError(t *testing.T) {
 	// assume bootstrapping is ongoing so that InboundGetAcceptedFrontier
 	// should normally be handled
 	ctx.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		Type:  wire.EngineTypeChain,
 		State: snow.Bootstrapping,
 	})
 
@@ -247,7 +247,7 @@ func TestHandlerClosesOnError(t *testing.T) {
 	deadline := time.Nanosecond
 	msg := Message{
 		InboundMessage: message.InboundGetAcceptedFrontier(ids.Empty, reqID, deadline, nodeID),
-		EngineType:     p2ppb.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		EngineType:     wire.EngineTypeUnspecified,
 	}
 	handler.Push(t.Context(), msg)
 
@@ -325,7 +325,7 @@ func TestHandlerDropsGossipDuringBootstrapping(t *testing.T) {
 		},
 	})
 	ctx.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		Type:  wire.EngineTypeChain,
 		State: snow.Bootstrapping, // assumed bootstrap is ongoing
 	})
 
@@ -340,7 +340,7 @@ func TestHandlerDropsGossipDuringBootstrapping(t *testing.T) {
 	reqID := uint32(1)
 	inInboundMessage := Message{
 		InboundMessage: message.InternalGetFailed(nodeID, chainID, reqID),
-		EngineType:     p2ppb.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		EngineType:     wire.EngineTypeUnspecified,
 	}
 	handler.Push(t.Context(), inInboundMessage)
 
@@ -428,7 +428,7 @@ func TestHandlerDispatchInternal(t *testing.T) {
 	})
 
 	ctx.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		Type:  wire.EngineTypeChain,
 		State: snow.NormalOp, // assumed bootstrap is done
 	})
 
@@ -450,8 +450,8 @@ func TestHandlerDispatchInternal(t *testing.T) {
 func TestDynamicEngineTypeDispatch(t *testing.T) {
 	tests := []struct {
 		name                string
-		currentEngineType   p2ppb.EngineType
-		requestedEngineType p2ppb.EngineType
+		currentEngineType   wire.EngineType
+		requestedEngineType wire.EngineType
 		setup               func(
 			h Handler,
 			b common.BootstrapableEngine,
@@ -460,8 +460,8 @@ func TestDynamicEngineTypeDispatch(t *testing.T) {
 	}{
 		{
 			name:                "current - dag, requested - unspecified",
-			currentEngineType:   p2ppb.EngineType_ENGINE_TYPE_DAG,
-			requestedEngineType: p2ppb.EngineType_ENGINE_TYPE_UNSPECIFIED,
+			currentEngineType:   wire.EngineTypeDAG,
+			requestedEngineType: wire.EngineTypeUnspecified,
 			setup: func(h Handler, b common.BootstrapableEngine, e common.Engine) {
 				h.SetEngineManager(&EngineManager{
 					DAG: &Engine{
@@ -475,8 +475,8 @@ func TestDynamicEngineTypeDispatch(t *testing.T) {
 		},
 		{
 			name:                "current - dag, requested - dag",
-			currentEngineType:   p2ppb.EngineType_ENGINE_TYPE_DAG,
-			requestedEngineType: p2ppb.EngineType_ENGINE_TYPE_DAG,
+			currentEngineType:   wire.EngineTypeDAG,
+			requestedEngineType: wire.EngineTypeDAG,
 			setup: func(h Handler, b common.BootstrapableEngine, e common.Engine) {
 				h.SetEngineManager(&EngineManager{
 					DAG: &Engine{
@@ -490,8 +490,8 @@ func TestDynamicEngineTypeDispatch(t *testing.T) {
 		},
 		{
 			name:                "current - chain, requested - unspecified",
-			currentEngineType:   p2ppb.EngineType_ENGINE_TYPE_CHAIN,
-			requestedEngineType: p2ppb.EngineType_ENGINE_TYPE_UNSPECIFIED,
+			currentEngineType:   wire.EngineTypeChain,
+			requestedEngineType: wire.EngineTypeUnspecified,
 			setup: func(h Handler, b common.BootstrapableEngine, e common.Engine) {
 				h.SetEngineManager(&EngineManager{
 					DAG: nil,
@@ -505,8 +505,8 @@ func TestDynamicEngineTypeDispatch(t *testing.T) {
 		},
 		{
 			name:                "current - chain, requested - dag",
-			currentEngineType:   p2ppb.EngineType_ENGINE_TYPE_CHAIN,
-			requestedEngineType: p2ppb.EngineType_ENGINE_TYPE_DAG,
+			currentEngineType:   wire.EngineTypeChain,
+			requestedEngineType: wire.EngineTypeDAG,
 			setup: func(h Handler, b common.BootstrapableEngine, e common.Engine) {
 				h.SetEngineManager(&EngineManager{
 					DAG: &Engine{
@@ -524,8 +524,8 @@ func TestDynamicEngineTypeDispatch(t *testing.T) {
 		},
 		{
 			name:                "current - chain, requested - chain",
-			currentEngineType:   p2ppb.EngineType_ENGINE_TYPE_CHAIN,
-			requestedEngineType: p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+			currentEngineType:   wire.EngineTypeChain,
+			requestedEngineType: wire.EngineTypeChain,
 			setup: func(h Handler, b common.BootstrapableEngine, e common.Engine) {
 				h.SetEngineManager(&EngineManager{
 					DAG: nil,
@@ -674,7 +674,7 @@ func TestHandlerStartError(t *testing.T) {
 	// handler to shutdown.
 	handler.SetEngineManager(&EngineManager{})
 	ctx.State.Set(snow.EngineState{
-		Type:  p2ppb.EngineType_ENGINE_TYPE_CHAIN,
+		Type:  wire.EngineTypeChain,
 		State: snow.Initializing,
 	})
 	handler.Start(t.Context(), false)

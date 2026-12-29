@@ -20,6 +20,7 @@ import (
 	"github.com/ava-labs/avalanchego/config"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/peer"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/proto/pb/sdk"
 	"github.com/ava-labs/avalanchego/snow/networking/router"
 	"github.com/ava-labs/avalanchego/tests"
@@ -43,7 +44,6 @@ import (
 
 	p2pmessage "github.com/ava-labs/avalanchego/message"
 	p2psdk "github.com/ava-labs/avalanchego/network/p2p"
-	p2ppb "github.com/ava-labs/avalanchego/proto/pb/p2p"
 	platformvmpb "github.com/ava-labs/avalanchego/proto/pb/platformvm"
 	snowvalidators "github.com/ava-labs/avalanchego/snow/validators"
 	platformapi "github.com/ava-labs/avalanchego/vms/platformvm/api"
@@ -907,11 +907,11 @@ func findMessage[T any](
 // unwrapWarpSignature assumes the only type of AppResponses that will be
 // received are ACP-118 compliant responses.
 func unwrapWarpSignature(msg *p2pmessage.InboundMessage) (*bls.Signature, bool, error) {
-	var appResponse *p2ppb.AppResponse
+	var appResponse *wire.AppResponse
 	switch msg := msg.Message.(type) {
-	case *p2ppb.AppResponse:
+	case *wire.AppResponse:
 		appResponse = msg
-	case *p2ppb.AppError:
+	case *wire.AppError:
 		return nil, false, errors.New(msg.ErrorMessage)
 	default:
 		return nil, false, nil

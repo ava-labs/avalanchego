@@ -6,8 +6,9 @@ package message
 import (
 	"errors"
 	"fmt"
+	"math"
 
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/set"
 )
 
@@ -17,50 +18,63 @@ type Op byte
 // Types of messages that may be sent between nodes
 // Note: If you add a new parseable Op below, you must add it to either
 // [UnrequestedOps] or [FailedToResponseOps].
+//
+// Each Op has the value of its [wire.MessageType], so unwrap can convert a
+// message type to its Op.
 const (
 	// Handshake:
-	PingOp Op = iota
-	PongOp
-	HandshakeOp
-	GetPeerListOp
-	PeerListOp
+	PingOp        = Op(wire.MessageTypePing)
+	PongOp        = Op(wire.MessageTypePong)
+	HandshakeOp   = Op(wire.MessageTypeHandshake)
+	GetPeerListOp = Op(wire.MessageTypeGetPeerList)
+	PeerListOp    = Op(wire.MessageTypePeerList)
 	// State sync:
-	GetStateSummaryFrontierOp
-	GetStateSummaryFrontierFailedOp
-	StateSummaryFrontierOp
-	GetAcceptedStateSummaryOp
-	GetAcceptedStateSummaryFailedOp
-	AcceptedStateSummaryOp
+	GetStateSummaryFrontierOp = Op(wire.MessageTypeGetStateSummaryFrontier)
+	StateSummaryFrontierOp    = Op(wire.MessageTypeStateSummaryFrontier)
+	GetAcceptedStateSummaryOp = Op(wire.MessageTypeGetAcceptedStateSummary)
+	AcceptedStateSummaryOp    = Op(wire.MessageTypeAcceptedStateSummary)
 	// Bootstrapping:
-	GetAcceptedFrontierOp
-	GetAcceptedFrontierFailedOp
-	AcceptedFrontierOp
-	GetAcceptedOp
-	GetAcceptedFailedOp
-	AcceptedOp
-	GetAncestorsOp
-	GetAncestorsFailedOp
-	AncestorsOp
+	GetAcceptedFrontierOp = Op(wire.MessageTypeGetAcceptedFrontier)
+	AcceptedFrontierOp    = Op(wire.MessageTypeAcceptedFrontier)
+	GetAcceptedOp         = Op(wire.MessageTypeGetAccepted)
+	AcceptedOp            = Op(wire.MessageTypeAccepted)
+	GetAncestorsOp        = Op(wire.MessageTypeGetAncestors)
+	AncestorsOp           = Op(wire.MessageTypeAncestors)
 	// Consensus:
-	GetOp
-	GetFailedOp
-	PutOp
-	PushQueryOp
-	PullQueryOp
-	QueryFailedOp
-	ChitsOp
+	GetOp       = Op(wire.MessageTypeGet)
+	PutOp       = Op(wire.MessageTypePut)
+	PushQueryOp = Op(wire.MessageTypePushQuery)
+	PullQueryOp = Op(wire.MessageTypePullQuery)
+	ChitsOp     = Op(wire.MessageTypeChits)
 	// Application:
-	AppRequestOp
-	AppErrorOp
-	AppResponseOp
-	AppGossipOp
+	AppRequestOp  = Op(wire.MessageTypeAppRequest)
+	AppErrorOp    = Op(wire.MessageTypeAppError)
+	AppResponseOp = Op(wire.MessageTypeAppResponse)
+	AppGossipOp   = Op(wire.MessageTypeAppGossip)
+	// Simplex
+	SimplexOp = Op(wire.MessageTypeSimplex)
+)
+
+// Types of internal messages that the node creates for itself, such as a
+// timeout. They have no [wire.MessageType], so their values count down from
+// the largest Op and do not overlap the message types. If a collision occurs,
+// [Op.String] does not compile, because two of its cases will have the same value.
+const (
+	// State sync:
+	GetStateSummaryFrontierFailedOp Op = math.MaxUint8 - iota
+	GetAcceptedStateSummaryFailedOp
+	// Bootstrapping:
+	GetAcceptedFrontierFailedOp
+	GetAcceptedFailedOp
+	GetAncestorsFailedOp
+	// Consensus:
+	GetFailedOp
+	QueryFailedOp
 	// Internal:
 	ConnectedOp
 	DisconnectedOp
 	NotifyOp
 	GossipRequestOp
-	// Simplex
-	SimplexOp
 )
 
 var (
@@ -182,122 +196,69 @@ func (op Op) String() string {
 	}
 }
 
-func Unwrap(m *p2p.Message) (fmt.Stringer, error) {
-	switch msg := m.GetMessage().(type) {
+func unwrap(m *wire.Message) (fmt.Stringer, Op, error) {
+	// The exhaustive linter reports a [wire.MessageType] that has no case here.
+	//exhaustive:enforce
+	switch t := m.WhichCanotoMessage(); t {
 	// Handshake:
-	case *p2p.Message_Ping:
-		return msg.Ping, nil
-	case *p2p.Message_Pong:
-		return msg.Pong, nil
-	case *p2p.Message_Handshake:
-		return msg.Handshake, nil
-	case *p2p.Message_GetPeerList:
-		return msg.GetPeerList, nil
-	case *p2p.Message_PeerList_:
-		return msg.PeerList_, nil
+	case wire.MessageTypePing:
+		return m.Ping, Op(t), nil
+	case wire.MessageTypePong:
+		return m.Pong, Op(t), nil
+	case wire.MessageTypeHandshake:
+		return m.Handshake, Op(t), nil
+	case wire.MessageTypeGetPeerList:
+		return m.GetPeerList, Op(t), nil
+	case wire.MessageTypePeerList:
+		return m.PeerList, Op(t), nil
 	// State sync:
-	case *p2p.Message_GetStateSummaryFrontier:
-		return msg.GetStateSummaryFrontier, nil
-	case *p2p.Message_StateSummaryFrontier_:
-		return msg.StateSummaryFrontier_, nil
-	case *p2p.Message_GetAcceptedStateSummary:
-		return msg.GetAcceptedStateSummary, nil
-	case *p2p.Message_AcceptedStateSummary_:
-		return msg.AcceptedStateSummary_, nil
+	case wire.MessageTypeGetStateSummaryFrontier:
+		return m.GetStateSummaryFrontier, Op(t), nil
+	case wire.MessageTypeStateSummaryFrontier:
+		return m.StateSummaryFrontier, Op(t), nil
+	case wire.MessageTypeGetAcceptedStateSummary:
+		return m.GetAcceptedStateSummary, Op(t), nil
+	case wire.MessageTypeAcceptedStateSummary:
+		return m.AcceptedStateSummary, Op(t), nil
 	// Bootstrapping:
-	case *p2p.Message_GetAcceptedFrontier:
-		return msg.GetAcceptedFrontier, nil
-	case *p2p.Message_AcceptedFrontier_:
-		return msg.AcceptedFrontier_, nil
-	case *p2p.Message_GetAccepted:
-		return msg.GetAccepted, nil
-	case *p2p.Message_Accepted_:
-		return msg.Accepted_, nil
-	case *p2p.Message_GetAncestors:
-		return msg.GetAncestors, nil
-	case *p2p.Message_Ancestors_:
-		return msg.Ancestors_, nil
+	case wire.MessageTypeGetAcceptedFrontier:
+		return m.GetAcceptedFrontier, Op(t), nil
+	case wire.MessageTypeAcceptedFrontier:
+		return m.AcceptedFrontier, Op(t), nil
+	case wire.MessageTypeGetAccepted:
+		return m.GetAccepted, Op(t), nil
+	case wire.MessageTypeAccepted:
+		return m.Accepted, Op(t), nil
+	case wire.MessageTypeGetAncestors:
+		return m.GetAncestors, Op(t), nil
+	case wire.MessageTypeAncestors:
+		return m.Ancestors, Op(t), nil
 	// Consensus:
-	case *p2p.Message_Get:
-		return msg.Get, nil
-	case *p2p.Message_Put:
-		return msg.Put, nil
-	case *p2p.Message_PushQuery:
-		return msg.PushQuery, nil
-	case *p2p.Message_PullQuery:
-		return msg.PullQuery, nil
-	case *p2p.Message_Chits:
-		return msg.Chits, nil
+	case wire.MessageTypeGet:
+		return m.Get, Op(t), nil
+	case wire.MessageTypePut:
+		return m.Put, Op(t), nil
+	case wire.MessageTypePushQuery:
+		return m.PushQuery, Op(t), nil
+	case wire.MessageTypePullQuery:
+		return m.PullQuery, Op(t), nil
+	case wire.MessageTypeChits:
+		return m.Chits, Op(t), nil
 	// Application:
-	case *p2p.Message_AppRequest:
-		return msg.AppRequest, nil
-	case *p2p.Message_AppResponse:
-		return msg.AppResponse, nil
-	case *p2p.Message_AppError:
-		return msg.AppError, nil
-	case *p2p.Message_AppGossip:
-		return msg.AppGossip, nil
+	case wire.MessageTypeAppRequest:
+		return m.AppRequest, Op(t), nil
+	case wire.MessageTypeAppResponse:
+		return m.AppResponse, Op(t), nil
+	case wire.MessageTypeAppError:
+		return m.AppError, Op(t), nil
+	case wire.MessageTypeAppGossip:
+		return m.AppGossip, Op(t), nil
 	// Simplex
-	case *p2p.Message_Simplex:
-		return msg.Simplex, nil
+	case wire.MessageTypeSimplex:
+		return m.Simplex, Op(t), nil
+	case wire.MessageTypeUnset, wire.MessageTypeCompressedZstd:
+		fallthrough
 	default:
-		return nil, fmt.Errorf("%w: %T", errUnknownMessageType, msg)
-	}
-}
-
-func ToOp(m *p2p.Message) (Op, error) {
-	switch msg := m.GetMessage().(type) {
-	case *p2p.Message_Ping:
-		return PingOp, nil
-	case *p2p.Message_Pong:
-		return PongOp, nil
-	case *p2p.Message_Handshake:
-		return HandshakeOp, nil
-	case *p2p.Message_GetPeerList:
-		return GetPeerListOp, nil
-	case *p2p.Message_PeerList_:
-		return PeerListOp, nil
-	case *p2p.Message_GetStateSummaryFrontier:
-		return GetStateSummaryFrontierOp, nil
-	case *p2p.Message_StateSummaryFrontier_:
-		return StateSummaryFrontierOp, nil
-	case *p2p.Message_GetAcceptedStateSummary:
-		return GetAcceptedStateSummaryOp, nil
-	case *p2p.Message_AcceptedStateSummary_:
-		return AcceptedStateSummaryOp, nil
-	case *p2p.Message_GetAcceptedFrontier:
-		return GetAcceptedFrontierOp, nil
-	case *p2p.Message_AcceptedFrontier_:
-		return AcceptedFrontierOp, nil
-	case *p2p.Message_GetAccepted:
-		return GetAcceptedOp, nil
-	case *p2p.Message_Accepted_:
-		return AcceptedOp, nil
-	case *p2p.Message_GetAncestors:
-		return GetAncestorsOp, nil
-	case *p2p.Message_Ancestors_:
-		return AncestorsOp, nil
-	case *p2p.Message_Get:
-		return GetOp, nil
-	case *p2p.Message_Put:
-		return PutOp, nil
-	case *p2p.Message_PushQuery:
-		return PushQueryOp, nil
-	case *p2p.Message_PullQuery:
-		return PullQueryOp, nil
-	case *p2p.Message_Chits:
-		return ChitsOp, nil
-	case *p2p.Message_AppRequest:
-		return AppRequestOp, nil
-	case *p2p.Message_AppResponse:
-		return AppResponseOp, nil
-	case *p2p.Message_AppError:
-		return AppErrorOp, nil
-	case *p2p.Message_AppGossip:
-		return AppGossipOp, nil
-	case *p2p.Message_Simplex:
-		return SimplexOp, nil
-	default:
-		return 0, fmt.Errorf("%w: %T", errUnknownMessageType, msg)
+		return nil, 0, fmt.Errorf("%w: field %d", errUnknownMessageType, t)
 	}
 }
