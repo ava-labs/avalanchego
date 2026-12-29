@@ -24,7 +24,6 @@ var (
 	errFailedToParseQC       = errors.New("failed to parse quorum certificate")
 	errUnexpectedSigners     = errors.New("unexpected number of signers in quorum certificate")
 	errSignatureAggregation  = errors.New("signature aggregation failed")
-	errEncodingMessageToSign = errors.New("failed to encode message to sign")
 	errDuplicateSigner       = errors.New("duplicate signer in quorum certificate")
 	errInvalidBitSet         = errors.New("bitset is invalid")
 	errFailedToFilterSigners = errors.New("failed to filter signers")
@@ -32,7 +31,7 @@ var (
 
 // QC represents a quorum certificate in the Simplex consensus protocol.
 type QC struct {
-	verifier *BLSVerifier
+	verifier *Verifier
 	sig      *bls.Signature
 	signers  []ids.NodeID
 }
@@ -94,10 +93,7 @@ func (qc *QC) Verify(msg []byte, _ common.Nodes) error {
 		return fmt.Errorf("%w: %w", errSignatureAggregation, err)
 	}
 
-	message2Verify, err := encodeMessageToSign(msg, qc.verifier.chainID, qc.verifier.networkID)
-	if err != nil {
-		return fmt.Errorf("%w: %w", errEncodingMessageToSign, err)
-	}
+	message2Verify := encodeMessageToSign(msg, qc.verifier.chainID, qc.verifier.networkID)
 
 	if !bls.Verify(aggPK, qc.sig, message2Verify) {
 		return errSignatureVerificationFailed
@@ -131,7 +127,7 @@ func (qc *QC) createSignersBitSet() []byte {
 }
 
 type QCDeserializer struct {
-	verifier *BLSVerifier
+	verifier *Verifier
 }
 
 // DeserializeQuorumCertificate deserializes a quorum certificate from bytes.
@@ -160,7 +156,7 @@ func (d *QCDeserializer) DeserializeQuorumCertificate(bytes []byte) (common.Quor
 
 // SignatureAggregator aggregates signatures into a quorum certificate.
 type SignatureAggregator struct {
-	verifier *BLSVerifier
+	verifier *Verifier
 }
 
 // Aggregate aggregates the provided signatures into a quorum certificate.
