@@ -293,8 +293,8 @@ Once enough approvals are gathered, the sealing block at sequence 40 can be buil
     block_validation_descriptor: [TGVhcm4gdG8g==, dmFsdWUgeW91cnNlbGY==, ... , XBwaW5lc3MuCg==]
     next_epoch_approvals: {
         signatures: [
-            {node_id: "7Xhw2mDxuDS4", type: 1, bytes: "erpcyBqaGUg05z=="},
-            {node_id: "MFrZFVCXPv5i", type: 1, bytes: "c2lnbmF0dXJlMg=="},
+            {node_id: {short_id: "AAAAAAAAAAAAAAAAAAAAAAAAAAA="}, signature: {type: 1, bytes: "erpcyBqaGUg05z=="}},
+            {node_id: {short_id: "AQEBAQEBAQEBAQEBAQEBAQEBAQE="}, signature: {type: 1, bytes: "c2lnbmF0dXJlMg=="}},
             ...
         ]
     }
