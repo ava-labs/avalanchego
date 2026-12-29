@@ -1458,7 +1458,7 @@ func TestEpochQCSignedByNonExistentNodes(t *testing.T) {
 	sigAggr := e.SignatureAggregatorCreator(conf.Comm.Validators())
 
 	t.Run("notarization with unknown signer isn't taken into account", func(t *testing.T) {
-		notarization, err := testutil.NewNotarization(conf.Logger, sigAggr, block, []NodeID{ShortID(2), ShortID(3), ShortID(5)})
+		notarization, err := testutil.NewNotarization(conf.Logger, sigAggr, block, []NodeID{ShortID(2), ShortID(3), ShortID(4), ShortID(5)})
 		require.NoError(t, err)
 
 		err = e.HandleMessage(&Message{
@@ -1489,7 +1489,7 @@ func TestEpochQCSignedByNonExistentNodes(t *testing.T) {
 
 	t.Run("empty notarization with unknown signer isn't taken into account", func(t *testing.T) {
 		var qc testutil.TestQC
-		for i, n := range []NodeID{ShortID(2), ShortID(3), ShortID(5)} {
+		for i, n := range []NodeID{ShortID(2), ShortID(3), ShortID(4), ShortID(5)} {
 			qc = append(qc, Signature{Signer: n, Value: []byte{byte(i)}})
 		}
 
@@ -1528,7 +1528,7 @@ func TestEpochQCSignedByNonExistentNodes(t *testing.T) {
 	})
 
 	t.Run("finalization with unknown signer isn't taken into account", func(t *testing.T) {
-		finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block, []NodeID{ShortID(2), ShortID(3), ShortID(5)})
+		finalization, _ := testutil.NewFinalizationRecord(t, sigAggr, block, []NodeID{ShortID(2), ShortID(3), ShortID(4), ShortID(5)})
 
 		err = e.HandleMessage(&Message{
 			Finalization: &finalization,
@@ -3993,8 +3993,9 @@ func TestEpochBuildsBlacklistWithValidatorWeights(t *testing.T) {
 	require.Eventually(t, verified.Load, testutil.DefaultTimeout, 10*time.Millisecond, "the epoch rejected the blacklist: %s", blacklist.String())
 	wal.AssertBlockProposal(md.Round)
 
+	// The quorum is weighted: nodes {1}, {2} and {3} only carry 60 of the 67 needed, so all validators sign.
 	sigAggr := e.SignatureAggregatorCreator(e.Comm.Validators())
-	notarization, err := testutil.NewNotarization(e.Logger, sigAggr, proposal, sortedNodes[:3])
+	notarization, err := testutil.NewNotarization(e.Logger, sigAggr, proposal, sortedNodes)
 	require.NoError(t, err)
 	testutil.InjectTestNotarization(t, e, notarization, sortedNodes[1])
 	wal.AssertNotarization(md.Round)

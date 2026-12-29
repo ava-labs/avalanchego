@@ -22,15 +22,17 @@ import (
 	"github.com/ava-labs/avalanchego/snow/engine/snowman/block/blocktest"
 	"github.com/ava-labs/avalanchego/snow/networking/sender/sendertest"
 	"github.com/ava-labs/avalanchego/utils/constants"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls/signer/localsigner"
 	"github.com/ava-labs/avalanchego/utils/logging"
 
+	metadata "github.com/ava-labs/avalanchego/graft/simplex/msm"
 	simplexparams "github.com/ava-labs/avalanchego/snow/consensus/simplex"
 )
 
 var (
-	cachedBLSKey       *localsigner.LocalSigner
-	cachedCompressedPK []byte
+	cachedKey       *localsigner.LocalSigner
+	cachedEncodedPK []byte
 )
 
 type keyReuseOption bool
@@ -42,11 +44,31 @@ const (
 
 func init() {
 	var err error
-	cachedBLSKey, err = localsigner.New()
+	cachedKey, err = localsigner.New()
 	if err != nil {
 		panic("failed to generate cached BLS key: " + err.Error())
 	}
-	cachedCompressedPK = cachedBLSKey.PublicKey().Compress()
+	cachedEncodedPK = encodePublicKey(cachedKey)
+}
+
+// encodePublicKey returns the canoto encoded BLS public key of [sk].
+func encodePublicKey(sk *localsigner.LocalSigner) []byte {
+	pk := metadata.EncodedPublicKey{
+		Type:  metadata.KeyTypeBLS,
+		Bytes: sk.PublicKey().Compress(),
+	}
+	return pk.MarshalCanoto()
+}
+
+// newSignFunc returns a SignFunc that signs messages with the BLS key [sk].
+func newSignFunc(sk *localsigner.LocalSigner) SignFunc {
+	return func(msg []byte) ([]byte, metadata.KeyType, error) {
+		sig, err := sk.Sign(msg)
+		if err != nil {
+			return nil, metadata.KeyTypeUndefined, err
+		}
+		return bls.SignatureToBytes(sig), metadata.KeyTypeBLS, nil
+	}
 }
 
 type testNodeConfig struct {
@@ -114,6 +136,31 @@ func newTestBlock(config newBlockConfig) *Block {
 	return block
 }
 
+// testValidators returns the validator set of the config, sorted the way the epoch sorts it.
+func testValidators(config *Config) common.Nodes {
+	nodes := make(common.Nodes, 0, len(config.Params.InitialValidators))
+	for _, vd := range config.Params.InitialValidators {
+		nodes = append(nodes, common.Node{
+			Id:     common.NodeIDFromAvalancheID(vd.NodeID),
+			PK:     vd.PublicKey,
+			Weight: 1,
+		})
+	}
+	common.SortNodes(nodes)
+	return nodes
+}
+
+func newTestSignatureAggregator(config *Config) *SignatureAggregator {
+	return newSignatureAggregator(config.Ctx.NetworkID, config.Ctx.ChainID, testValidators(config))
+}
+
+func newTestQCDeserializer(config *Config) *QCDeserializer {
+	return &QCDeserializer{
+		networkID: config.Ctx.NetworkID,
+		chainID:   config.Ctx.ChainID,
+	}
+}
+
 func newEngineConfig(t *testing.T, numNodes uint64) *Config {
 	return newNetworkConfigs(t, numNodes)[0]
 }
@@ -142,8 +189,8 @@ func newConfigsForQC(t testing.TB) []*Config {
 				ChainID:   chainID,
 				NetworkID: constants.UnitTestID,
 			},
-			SignBLS: node.signFunc,
-			Params:  chainParameters,
+			Sign:   node.signFunc,
+			Params: chainParameters,
 		})
 	}
 	return configs
@@ -190,7 +237,7 @@ func newNetworkConfigsWithKeyReuse(t *testing.T, numNodes uint64, reuseKeys keyR
 			VM:                 newTestVM(),
 			DB:                 memdb.New(),
 			WAL:                wal.NewMemWAL(t),
-			SignBLS:            node.signFunc,
+			Sign:               node.signFunc,
 			Params:             chainParameters,
 		}
 		configs = append(configs, config)
@@ -220,18 +267,18 @@ func generateTestNodes(t testing.TB, num uint64, opts ...testNodeConfigOption) [
 
 	nodes := make([]*testNode, num)
 	for i := uint64(0); i < num; i++ {
-		var ls *localsigner.LocalSigner
+		var sk *localsigner.LocalSigner
 		var err error
 		var pk []byte
 
 		if cfg.reuseKeys {
-			ls = cachedBLSKey
-			require.NotNil(t, ls, "cached BLS key is not available")
-			pk = cachedCompressedPK
+			sk = cachedKey
+			require.NotNil(t, sk, "cached BLS key is not available")
+			pk = cachedEncodedPK
 		} else {
-			ls, err = localsigner.New()
+			sk, err = localsigner.New()
 			require.NoError(t, err)
-			pk = ls.PublicKey().Compress()
+			pk = encodePublicKey(sk)
 		}
 
 		nodeID := ids.GenerateTestNodeID()
@@ -240,7 +287,7 @@ func generateTestNodes(t testing.TB, num uint64, opts ...testNodeConfigOption) [
 				NodeID:    nodeID,
 				PublicKey: pk,
 			},
-			signFunc: ls.Sign,
+			signFunc: newSignFunc(sk),
 		}
 	}
 	return nodes
@@ -256,7 +303,7 @@ func newTestFinalization(t *testing.T, configs []*Config, bh common.BlockHeader)
 		vote := common.ToBeSignedFinalization{
 			BlockHeader: bh,
 		}
-		signer, _, err := NewBLSAuth(config)
+		signer, _, err := NewAuth(config)
 		require.NoError(t, err)
 		sig, err := vote.Sign(&signer)
 		require.NoError(t, err)
@@ -269,9 +316,7 @@ func newTestFinalization(t *testing.T, configs []*Config, bh common.BlockHeader)
 		})
 	}
 
-	_, verifier, err := NewBLSAuth(configs[0])
-	require.NoError(t, err)
-	sigAgg := &SignatureAggregator{verifier: &verifier}
+	sigAgg := newTestSignatureAggregator(configs[0])
 
 	finalization, err := common.NewFinalization(sigAgg, finalizedVotes)
 	require.NoError(t, err)

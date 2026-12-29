@@ -203,8 +203,6 @@ func (e *epochDigestCounter) maybeObserveThresholdResponses(sealingBlockInfo *co
 		nodesByID[node.Id] = node
 	}
 
-	signatureAggregator := e.signatureAggregatorCreator(validators)
-
 	for from, other := range e.sealingBlockResponses {
 		if other != response {
 			continue
@@ -219,7 +217,7 @@ func (e *epochDigestCounter) maybeObserveThresholdResponses(sealingBlockInfo *co
 		nodes = append(nodes, node.Id)
 	}
 
-	if signatureAggregator.AboveByzantineThreshold(nodes) {
+	if common.AboveByzantineThreshold(nodes, validators) {
 		e.logger.Info("We received enough messages to validate a higher epoch",
 			zap.Stringer("EpochInfo", sealingBlockInfo),
 			zap.Stringer("nodes", nodes),
