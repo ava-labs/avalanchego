@@ -1008,7 +1008,7 @@ func (p *Peer) handleHandshake(msg *wire.Handshake, arrivalTime time.Time) {
 
 	p.gotHandshake.Set(true)
 
-	peerIPs := p.Network.Peers(p.id, p.trackedSubnets, msg.AllSubnets, knownPeers, msg.KnownPeers.Salt[:])
+	peerIPs := p.Network.Peers(p.id, p.trackedSubnets, msg.AllSubnets, knownPeers, msg.KnownPeers.Salt)
 
 	// We bypass throttling here to ensure that the handshake message is
 	// acknowledged correctly.
@@ -1057,7 +1057,7 @@ func (p *Peer) handleGetPeerList(msg *wire.GetPeerList) {
 		return
 	}
 
-	peerIPs := p.Network.Peers(p.id, p.trackedSubnets, msg.AllSubnets, filter, msg.KnownPeers.Salt[:])
+	peerIPs := p.Network.Peers(p.id, p.trackedSubnets, msg.AllSubnets, filter, msg.KnownPeers.Salt)
 	if len(peerIPs) == 0 {
 		p.Log.Debug("skipping sending of empty peer list",
 			zap.Stringer("nodeID", p.id),

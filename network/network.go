@@ -26,6 +26,7 @@ import (
 	"github.com/ava-labs/avalanchego/network/dialer"
 	"github.com/ava-labs/avalanchego/network/peer"
 	"github.com/ava-labs/avalanchego/network/throttling"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/networking/router"
 	"github.com/ava-labs/avalanchego/snow/networking/sender"
@@ -537,7 +538,7 @@ func (n *network) Disconnected(nodeID ids.NodeID) {
 	}
 }
 
-func (n *network) KnownPeers() ([]byte, []byte) {
+func (n *network) KnownPeers() ([]byte, [wire.SaltLen]byte) {
 	return n.ipTracker.Bloom()
 }
 
@@ -562,7 +563,7 @@ func (n *network) Peers(
 	trackedSubnets set.Set[ids.ID],
 	requestAllPeers bool,
 	knownPeers *bloom.ReadFilter,
-	salt []byte,
+	salt [wire.SaltLen]byte,
 ) []*ips.ClaimedIPPort {
 	_, areWeAPrimaryNetworkValidator := n.config.Validators.GetValidator(constants.PrimaryNetworkID, n.config.MyNodeID)
 	weHaveAllSubnetIPs := areWeAPrimaryNetworkValidator || n.config.ConnectToAllValidators

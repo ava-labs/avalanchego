@@ -27,8 +27,8 @@ func (testNetwork) Track([]*ips.ClaimedIPPort) error {
 
 func (testNetwork) Disconnected(ids.NodeID) {}
 
-func (testNetwork) KnownPeers() ([]byte, []byte) {
-	return bloom.EmptyFilter.Marshal(), make([]byte, wire.SaltLen)
+func (testNetwork) KnownPeers() ([]byte, [wire.SaltLen]byte) {
+	return bloom.EmptyFilter.Marshal(), [wire.SaltLen]byte{}
 }
 
 func (testNetwork) Peers(
@@ -36,7 +36,7 @@ func (testNetwork) Peers(
 	set.Set[ids.ID],
 	bool,
 	*bloom.ReadFilter,
-	[]byte,
+	[wire.SaltLen]byte,
 ) []*ips.ClaimedIPPort {
 	return nil
 }

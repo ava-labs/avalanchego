@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/utils/bloom"
 	"github.com/ava-labs/avalanchego/utils/constants"
@@ -23,7 +24,6 @@ import (
 )
 
 const (
-	saltSize                       = 32
 	minCountEstimate               = 128
 	targetFalsePositiveProbability = .001
 	maxFalsePositiveProbability    = .01
@@ -174,7 +174,7 @@ func (s *gossipableSubnet) removeGossipableIP(nodeID ids.NodeID) {
 func (s *gossipableSubnet) getGossipableIPs(
 	exceptNodeID ids.NodeID,
 	exceptIPs *bloom.ReadFilter,
-	salt []byte,
+	salt [wire.SaltLen]byte,
 	maxNumIPs int,
 	ips []*ips.ClaimedIPPort,
 	nodeIDs set.Set[ids.NodeID],
@@ -191,7 +191,7 @@ func (s *gossipableSubnet) getGossipableIPs(
 		ip := s.gossipableIPs[index]
 		if ip.NodeID == exceptNodeID ||
 			nodeIDs.Contains(ip.NodeID) ||
-			bloom.Contains(exceptIPs, ip.GossipID[:], salt) {
+			bloom.Contains(exceptIPs, ip.GossipID[:], salt[:]) {
 			continue
 		}
 
@@ -224,7 +224,7 @@ type ipTracker struct {
 	// false positives, we limit each validator to maxIPEntriesPerValidator in
 	// the bloom filter.
 	bloomAdditions map[ids.NodeID]int // Number of IPs added to the bloom
-	bloomSalt      []byte
+	bloomSalt      [wire.SaltLen]byte
 	maxBloomCount  int
 
 	// Connected tracks the information of currently connected peers, including
@@ -552,7 +552,7 @@ func (i *ipTracker) updateMostRecentTrackedIP(node *trackedNode, ip *ips.Claimed
 		return
 	}
 
-	if bloom.Add(i.bloom, ip.GossipID[:], i.bloomSalt) {
+	if bloom.Add(i.bloom, ip.GossipID[:], i.bloomSalt[:]) {
 		i.bloomAdditions[ip.NodeID] = oldCount + 1
 		i.bloomMetrics.Count.Inc()
 	}
@@ -570,7 +570,7 @@ func (i *ipTracker) ResetBloom() error {
 
 // Bloom returns the binary representation of the bloom filter along with the
 // random salt.
-func (i *ipTracker) Bloom() ([]byte, []byte) {
+func (i *ipTracker) Bloom() ([]byte, [wire.SaltLen]byte) {
 	i.lock.RLock()
 	defer i.lock.RUnlock()
 
@@ -581,8 +581,8 @@ func (i *ipTracker) Bloom() ([]byte, []byte) {
 // validator set size. This function additionally populates the new bloom filter
 // with the current most recently known IPs of validators.
 func (i *ipTracker) resetBloom() error {
-	newSalt := make([]byte, saltSize)
-	_, err := rand.Reader.Read(newSalt)
+	var newSalt [wire.SaltLen]byte
+	_, err := rand.Reader.Read(newSalt[:])
 	if err != nil {
 		return err
 	}
@@ -607,7 +607,7 @@ func (i *ipTracker) resetBloom() error {
 			continue
 		}
 
-		bloom.Add(newFilter, trackedNode.ip.GossipID[:], newSalt)
+		bloom.Add(newFilter, trackedNode.ip.GossipID[:], newSalt[:])
 		i.bloomAdditions[nodeID] = 1
 	}
 	i.bloomMetrics.Reset(newFilter, i.maxBloomCount)
@@ -620,7 +620,7 @@ func getGossipableIPs[T any](
 	allowed func(ids.ID) bool,
 	exceptNodeID ids.NodeID,
 	exceptIPs *bloom.ReadFilter,
-	salt []byte,
+	salt [wire.SaltLen]byte,
 	maxNumIPs int,
 ) []*ips.ClaimedIPPort {
 	var (
