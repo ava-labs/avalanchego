@@ -225,6 +225,9 @@ func (vm *VM) IsAcceptedBlock(ctx context.Context, blkID ids.ID) (bool, error) {
 	}
 	// Pre-SAE VMs persisted blocks before acceptance and marked preferred
 	// blocks as canonical, so neither is trusted on its own.
+	//
+	// TODO(rahulmutt-ava): assume a block found only in the database is accepted
+	// once most of the network's stake no longer stores unaccepted pre-SAE blocks.
 	return num <= vm.last.accepted.Load().Height() && rawdb.ReadCanonicalHash(vm.db, num) == hash, nil
 }
 
