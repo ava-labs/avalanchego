@@ -3062,14 +3062,12 @@ const (
 	canotoNumber_ClaimedIPPort__IPPort          = 3
 	canotoNumber_ClaimedIPPort__Timestamp       = 4
 	canotoNumber_ClaimedIPPort__Signature       = 5
-	canotoNumber_ClaimedIPPort__TxID            = 6
 
 	canotoTag_ClaimedIPPort__X509Certificate = "\x0a" // canoto.Tag(canotoNumber_ClaimedIPPort__X509Certificate, canoto.Len)
 	canotoTag_ClaimedIPPort__IPAddr          = "\x12" // canoto.Tag(canotoNumber_ClaimedIPPort__IPAddr, canoto.Len)
 	canotoTag_ClaimedIPPort__IPPort          = "\x18" // canoto.Tag(canotoNumber_ClaimedIPPort__IPPort, canoto.Varint)
 	canotoTag_ClaimedIPPort__Timestamp       = "\x20" // canoto.Tag(canotoNumber_ClaimedIPPort__Timestamp, canoto.Varint)
 	canotoTag_ClaimedIPPort__Signature       = "\x2a" // canoto.Tag(canotoNumber_ClaimedIPPort__Signature, canoto.Len)
-	canotoTag_ClaimedIPPort__TxID            = "\x32" // canoto.Tag(canotoNumber_ClaimedIPPort__TxID, canoto.Len)
 )
 
 type canotoData_ClaimedIPPort struct {
@@ -3110,12 +3108,6 @@ func (*ClaimedIPPort) DescribeCanoto(...reflect.Type) *canoto.Spec {
 			{
 				FieldNumber: canotoNumber_ClaimedIPPort__Signature,
 				Name:        "Signature",
-				OneOf:       "",
-				TypeBytes:   true,
-			},
-			{
-				FieldNumber: canotoNumber_ClaimedIPPort__TxID,
-				Name:        "TxID",
 				OneOf:       "",
 				TypeBytes:   true,
 			},
@@ -3213,17 +3205,6 @@ func (c *ClaimedIPPort) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalRe
 			if len(c.Signature) == 0 {
 				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
 			}
-		case canotoNumber_ClaimedIPPort__TxID:
-			if wireType != canoto.Len {
-				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
-			}
-
-			if err := r.ReadBytes(&c.TxID); err != nil {
-				return canoto.UnmarshalResult{}, err
-			}
-			if len(c.TxID) == 0 {
-				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
-			}
 		default:
 			if err := r.SkipUnknownField(field, wireType); err != nil {
 				return canoto.UnmarshalResult{}, err
@@ -3261,9 +3242,6 @@ func (c *ClaimedIPPort) CacheCanoto() {
 	}
 	if len(c.Signature) != 0 {
 		size += uint64(len(canotoTag_ClaimedIPPort__Signature)) + canoto.SizeBytes(c.Signature)
-	}
-	if len(c.TxID) != 0 {
-		size += uint64(len(canotoTag_ClaimedIPPort__TxID)) + canoto.SizeBytes(c.TxID)
 	}
 	canoto.CacheUint64(&c.canotoData.size, size)
 }
@@ -3328,10 +3306,6 @@ func (c *ClaimedIPPort) AppendCanoto(w canoto.Writer) canoto.Writer {
 	if len(c.Signature) != 0 {
 		w.Append(canotoTag_ClaimedIPPort__Signature)
 		w.AppendBytes(c.Signature)
-	}
-	if len(c.TxID) != 0 {
-		w.Append(canotoTag_ClaimedIPPort__TxID)
-		w.AppendBytes(c.TxID)
 	}
 	return w
 }

@@ -155,7 +155,7 @@ type Handshake struct {
 	// MyTime is the Unix timestamp when the sender created the message.
 	MyTime uint64 `canoto:"uint,2"  json:",omitempty"`
 	IPAddr []byte `canoto:"bytes,3" json:",omitempty"`
-	IPPort uint32 `canoto:"uint,4"  json:",omitempty"`
+	IPPort uint16 `canoto:"uint,4"  json:",omitempty"`
 	// UpgradeTime is the Unix timestamp, in seconds, of the most recently
 	// scheduled network upgrade, which may be in the past.
 	UpgradeTime   uint64 `canoto:"uint,5" json:",omitempty"`
@@ -211,15 +211,9 @@ type BloomFilter struct {
 type ClaimedIPPort struct {
 	X509Certificate []byte `canoto:"bytes,1" json:",omitempty"`
 	IPAddr          []byte `canoto:"bytes,2" json:",omitempty"`
-	IPPort          uint32 `canoto:"uint,3"  json:",omitempty"`
+	IPPort          uint16 `canoto:"uint,3"  json:",omitempty"`
 	Timestamp       uint64 `canoto:"uint,4"  json:",omitempty"`
 	Signature       []byte `canoto:"bytes,5" json:",omitempty"`
-	// TxID is unused. Nodes send [ids.Empty] here, and no node reads it.
-	//
-	// TODO: Replace TxID with a reserved field number 6 after canoto can skip
-	// unknown fields. Until then, removing it makes a node reject every
-	// PeerList from a node that sends it.
-	TxID []byte `canoto:"bytes,6" json:",omitempty"`
 
 	canotoData canotoData_ClaimedIPPort
 }

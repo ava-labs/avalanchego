@@ -61,7 +61,6 @@ go_library(
         "//vms/platformvm/validators/fee",
         "@com_github_google_btree//:btree",
         "@com_github_prometheus_client_golang//prometheus",
-        "@org_golang_x_exp//maps",
         "@org_uber_go_zap//:zap",
     ],
 )

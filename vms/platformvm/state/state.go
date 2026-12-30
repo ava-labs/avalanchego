@@ -15,7 +15,6 @@ import (
 	"github.com/google/btree"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
-	"golang.org/x/exp/maps"
 
 	"github.com/ava-labs/avalanchego/cache"
 	"github.com/ava-labs/avalanchego/cache/lru"
@@ -2369,7 +2368,7 @@ func (s *State) write(updateValidators bool, height uint64) error {
 	}
 	s.pendingWriteOps = nil
 	s.l1ValidatorsDiff = newL1ValidatorsDiff()
-	maps.Clear(s.modifiedStakingInfo)
+	clear(s.modifiedStakingInfo)
 
 	return errors.Join(
 		s.writeBlocks(),
