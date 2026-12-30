@@ -261,7 +261,7 @@ func (b *outMsgBuilder) Handshake(
 				NetworkID:      networkID,
 				MyTime:         myTime,
 				IPAddr:         ip.Addr().AsSlice(),
-				IPPort:         uint32(ip.Port()),
+				IPPort:         ip.Port(),
 				UpgradeTime:    upgradeTime,
 				IPSigningTime:  ipSigningTime,
 				IPNodeIDSig:    ipNodeIDSig,
@@ -325,7 +325,7 @@ func (b *outMsgBuilder) PeerList(peers []*ips.ClaimedIPPort, bypassThrottling bo
 		claimIPPorts[i] = wire.ClaimedIPPort{
 			X509Certificate: p.Cert.Raw,
 			IPAddr:          p.AddrPort.Addr().AsSlice(),
-			IPPort:          uint32(p.AddrPort.Port()),
+			IPPort:          p.AddrPort.Port(),
 			Timestamp:       p.Timestamp,
 			Signature:       p.Signature,
 		}
