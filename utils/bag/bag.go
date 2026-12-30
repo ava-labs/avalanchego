@@ -67,7 +67,6 @@ func (b *Bag[_]) Len() int {
 // List returns a list of unique elements that have been added.
 // The returned list doesn't have duplicates.
 func (b *Bag[T]) List() []T {
-	// Unlike slices.Collect, this preallocates and never returns nil.
 	return slices.AppendSeq(make([]T, 0, len(b.counts)), maps.Keys(b.counts))
 }
 
