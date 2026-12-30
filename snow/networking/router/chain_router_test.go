@@ -1052,7 +1052,7 @@ func TestValidatorOnlyMessageDrops(t *testing.T) {
 
 	snowCtx := snowtest.Context(t, snowtest.CChainID)
 	ctx := snowtest.ConsensusContext(snowCtx)
-	sb := subnets.New(ctx.NodeID, subnets.Config{ValidatorOnly: true})
+	sb := subnets.New(ctx.NodeID, subnets.Config{RequireMembership: true})
 	vdrs := validators.NewManager()
 	vID := ids.GenerateTestNodeID()
 	require.NoError(vdrs.AddStaker(ctx.SubnetID, vID, nil, ids.Empty, 1))
@@ -1217,7 +1217,7 @@ func TestValidatorOnlyAllowedNodeMessageDrops(t *testing.T) {
 	ctx := snowtest.ConsensusContext(snowCtx)
 	allowedID := ids.GenerateTestNodeID()
 	allowedSet := set.Of(allowedID)
-	sb := subnets.New(ctx.NodeID, subnets.Config{ValidatorOnly: true, AllowedNodes: allowedSet})
+	sb := subnets.New(ctx.NodeID, subnets.Config{RequireMembership: true, AllowedNodes: allowedSet})
 
 	vdrs := validators.NewManager()
 	vID := ids.GenerateTestNodeID()

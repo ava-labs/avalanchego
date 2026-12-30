@@ -2,7 +2,7 @@
 
 ## Motivation
 
-A `validatorOnly` subnet admits its validators and the node IDs in its
+A `requireMembership` subnet admits its validators and the node IDs in its
 `allowedNodes`, so admitting a non-validator (an RPC, archival or stateful node)
 means editing and restarting every validator.
 
@@ -53,7 +53,7 @@ as a PEM file path or inline PEM text:
 
 ```json
 {
-  "validatorOnly": true,
+  "requireMembership": true,
   "membershipCAPath": "/path/to/membership-ca.pem",
   "membershipCRLPath": "/path/to/membership-crl.pem"
 }
@@ -75,7 +75,7 @@ decides this on its own:
 | Add a non-validator to an N-node subnet | edit `allowedNodes` and restart N nodes | issue one certificate |
 | Remove it before it expires | edit `allowedNodes` and restart N nodes | revoke it, roll the list out and restart N nodes |
 
-- **`validatorOnly: true` is required** with a membership CA, or the node
+- **`requireMembership: true` is required** with a membership CA, or the node
   refuses to start.
 - **Membership is recorded after the TLS handshake**, which still accepts any
   certificate, as today. A peer presents its certificate chain only in the

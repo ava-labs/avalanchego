@@ -117,12 +117,12 @@ func TestSubnetConfigs(t *testing.T) {
 			config: map[ids.ID]subnets.Config{
 				constants.PrimaryNetworkID: {},
 				testSubnetID: {
-					ValidatorOnly: true,
+					RequireMembership: true,
 				},
 			},
 			subnetID: testSubnetID,
 			want: subnets.Config{
-				ValidatorOnly: true,
+				RequireMembership: true,
 			},
 		},
 	}

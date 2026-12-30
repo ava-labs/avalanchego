@@ -465,8 +465,8 @@ func TestReliableMessages(t *testing.T) {
 }
 
 func TestReliableMessagesToMyself(t *testing.T) {
-	for _, validatorOnly := range []bool{false, true} {
-		t.Run(fmt.Sprintf("validatorOnly_%v", validatorOnly), func(t *testing.T) {
+	for _, requireMembership := range []bool{false, true} {
+		t.Run(fmt.Sprintf("requireMembership_%v", requireMembership), func(t *testing.T) {
 			require := require.New(t)
 
 			benchlist := benchlist.NewNoBenchlist()
@@ -517,7 +517,7 @@ func TestReliableMessagesToMyself(t *testing.T) {
 			externalSender.Default(false)
 
 			subnet := subnets.New(ctx.NodeID, subnets.Config{
-				ValidatorOnly: validatorOnly,
+				RequireMembership: requireMembership,
 			})
 			sender, err := New(
 				ctx,

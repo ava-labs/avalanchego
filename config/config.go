@@ -1239,7 +1239,7 @@ func getSubnetConfigsFromDir(v *viper.Viper, subnetIDs []ids.ID) (map[ids.ID]sub
 func getPrimaryNetworkConfig(v *viper.Viper) subnets.Config {
 	return subnets.Config{
 		SnowParameters:              getPrimaryNetworkSnowConfig(v),
-		ValidatorOnly:               false,
+		RequireMembership:           false,
 		ProposerNumHistoricalBlocks: proposervm.DefaultNumHistoricalBlocks,
 	}
 }

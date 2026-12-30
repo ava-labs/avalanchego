@@ -11,10 +11,10 @@ import (
 )
 
 var (
-	errMembershipCAWhenNotValidatorOnly = errors.New("membershipCAPath and membershipCAContent can only be set when ValidatorOnly is true")
-	errTooManyMembershipCASources       = errors.New("only one of membershipCAPath or membershipCAContent can be set")
-	errMembershipCRLWithoutMembershipCA = errors.New("membershipCRLPath and membershipCRLContent can only be set with membershipCAPath or membershipCAContent")
-	errTooManyMembershipCRLSources      = errors.New("only one of membershipCRLPath or membershipCRLContent can be set")
+	errMembershipCAWhenMembershipNotRequired = errors.New("membershipCAPath and membershipCAContent can only be set when requireMembership is true")
+	errTooManyMembershipCASources            = errors.New("only one of membershipCAPath or membershipCAContent can be set")
+	errMembershipCRLWithoutMembershipCA      = errors.New("membershipCRLPath and membershipCRLContent can only be set with membershipCAPath or membershipCAContent")
+	errTooManyMembershipCRLSources           = errors.New("only one of membershipCRLPath or membershipCRLContent can be set")
 )
 
 // LoadMembershipCA parses MembershipCAPath or MembershipCAContent into the
@@ -64,8 +64,8 @@ func readMembershipPEM(path string, inline []string) ([]byte, error) {
 // membership CA. It reads no file; [LoadMembershipCA] does that.
 func (c *Config) validMembership() error {
 	switch {
-	case c.hasMembershipCA() && !c.ValidatorOnly:
-		return errMembershipCAWhenNotValidatorOnly
+	case c.hasMembershipCA() && !c.RequireMembership:
+		return errMembershipCAWhenMembershipNotRequired
 	case c.MembershipCAPath != "" && len(c.MembershipCAContent) > 0:
 		return errTooManyMembershipCASources
 	case c.MembershipCRLPath != "" && len(c.MembershipCRLContent) > 0:
