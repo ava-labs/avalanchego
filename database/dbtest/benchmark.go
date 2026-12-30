@@ -55,6 +55,19 @@ func SetupBenchmark(b *testing.B, count int, keySize, valueSize int) ([][]byte, 
 	return keys, values
 }
 
+// writeAll writes all pairs in one batch, because databases can sync to disk on
+// every write.
+func writeAll(b *testing.B, db database.Database, keys, values [][]byte) {
+	b.Helper()
+
+	require := require.New(b)
+	batch := db.NewBatch()
+	for i, key := range keys {
+		require.NoError(batch.Put(key, values[i]))
+	}
+	require.NoError(batch.Write())
+}
+
 // BenchmarkGet measures the time it takes to get an operation from a database.
 func BenchmarkGet(b *testing.B, db database.Database, keys, values [][]byte) {
 	require.NotEmpty(b, keys)
@@ -62,10 +75,7 @@ func BenchmarkGet(b *testing.B, db database.Database, keys, values [][]byte) {
 
 	require := require.New(b)
 
-	for i, key := range keys {
-		value := values[i]
-		require.NoError(db.Put(key, value))
-	}
+	writeAll(b, db, keys, values)
 
 	b.ResetTimer()
 
@@ -94,11 +104,7 @@ func BenchmarkDelete(b *testing.B, db database.Database, keys, values [][]byte) 
 
 	require := require.New(b)
 
-	// Writes random values of size _size_ to the database
-	for i, key := range keys {
-		value := values[i]
-		require.NoError(db.Put(key, value))
-	}
+	writeAll(b, db, keys, values)
 
 	b.ResetTimer()
 
@@ -156,10 +162,7 @@ func BenchmarkParallelGet(b *testing.B, db database.Database, keys, values [][]b
 
 	require := require.New(b)
 
-	for i, key := range keys {
-		value := values[i]
-		require.NoError(db.Put(key, value))
-	}
+	writeAll(b, db, keys, values)
 
 	b.ResetTimer()
 
@@ -190,10 +193,7 @@ func BenchmarkParallelDelete(b *testing.B, db database.Database, keys, values []
 	count := len(keys)
 
 	require := require.New(b)
-	for i, key := range keys {
-		value := values[i]
-		require.NoError(db.Put(key, value))
-	}
+	writeAll(b, db, keys, values)
 	b.ResetTimer()
 
 	b.RunParallel(func(pb *testing.PB) {

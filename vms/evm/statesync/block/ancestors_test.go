@@ -140,14 +140,16 @@ func BenchmarkGetAncestors(b *testing.B) {
 	require.NoError(b, err)
 	require.NotEmpty(b, blocks)
 
-	b.ReportAllocs()
-	for b.Loop() {
-		_, _ = GetAncestors(
-			ctx,
-			db,
-			tipNumber,
-			defaultAncestorsMaxBlockCount,
-			constants.MaxContainersLen,
-		)
-	}
+	b.Run("from_tip", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_, _ = GetAncestors(
+				ctx,
+				db,
+				tipNumber,
+				defaultAncestorsMaxBlockCount,
+				constants.MaxContainersLen,
+			)
+		}
+	})
 }
