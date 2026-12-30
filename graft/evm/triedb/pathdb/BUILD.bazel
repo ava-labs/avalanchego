@@ -36,7 +36,6 @@ go_library(
         "@com_github_ava_labs_libevm//triedb/pathdb",
         "@com_github_victoriametrics_fastcache//:fastcache",
         "@org_golang_x_crypto//sha3",
-        "@org_golang_x_exp//slices",
     ],
 )
 

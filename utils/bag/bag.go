@@ -5,9 +5,9 @@ package bag
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
-
-	"golang.org/x/exp/maps"
 
 	"github.com/ava-labs/avalanchego/utils"
 )
@@ -67,7 +67,8 @@ func (b *Bag[_]) Len() int {
 // List returns a list of unique elements that have been added.
 // The returned list doesn't have duplicates.
 func (b *Bag[T]) List() []T {
-	return maps.Keys(b.counts)
+	// Unlike slices.Collect, this preallocates and never returns nil.
+	return slices.AppendSeq(make([]T, 0, len(b.counts)), maps.Keys(b.counts))
 }
 
 // Equals returns true if the bags contain the same elements

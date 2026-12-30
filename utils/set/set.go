@@ -6,9 +6,8 @@ package set
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"slices"
-
-	"golang.org/x/exp/maps"
 
 	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
@@ -125,7 +124,8 @@ func (s *Set[_]) Clear() {
 
 // List converts this set into a list
 func (s Set[T]) List() []T {
-	return maps.Keys(s)
+	// Unlike slices.Collect, this preallocates and never returns nil.
+	return slices.AppendSeq(make([]T, 0, len(s)), maps.Keys(s))
 }
 
 // Equals returns true if the sets contain the same elements
