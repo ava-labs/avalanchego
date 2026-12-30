@@ -48,9 +48,11 @@ type Rules interface {
 // AccessListGasWithPredicates calculates intrinsic gas for an access list,
 // delegating to a Predicater for any address that has one registered and
 // using the standard per-tuple cost otherwise.
-func AccessListGasWithPredicates(
+func AccessListGasWithPredicates[P interface {
+	PredicateGas(predicate.Predicate, Rules) (uint64, error)
+}](
 	rules Rules,
-	predicaters map[common.Address]Predicater,
+	predicaters map[common.Address]P,
 	accessList libevm.AccessList,
 ) (uint64, error) {
 	var gas uint64

@@ -6,7 +6,6 @@ package warp
 // Exported for the external warp_test package.
 var (
 	ErrCannotGetNumSigners     = errCannotGetNumSigners
-	ErrFailedVerification      = errFailedVerification
 	ErrInvalidAddressedPayload = errInvalidAddressedPayload
 	ErrInvalidBlockHashPayload = errInvalidBlockHashPayload
 	ErrInvalidIndexInput       = errInvalidIndexInput

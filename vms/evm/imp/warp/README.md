@@ -29,7 +29,7 @@ flowchart TD
     subgraph RC["Receiver chain"]
         tx["Tx with signed message<br/>in its access list"]:::ext
         vb["VerifyBlock"]:::pkg
-        vp["Precompile<br/>VerifyPredicate"]:::evm
+        vp["verifyMessage"]:::pkg
         hdr["Predicate results<br/>in block header"]:::evm
         gvm["getVerifiedWarpMessage"]:::evm
     end
@@ -130,7 +130,7 @@ flowchart TD
     gvm["getVerifiedWarpMessage"]:::evm
 
     subgraph VB["VerifyBlock"]
-        vp["Warp VerifyPredicate<br/>(one goroutine per message)"]:::evm
+        vp["verifyMessage<br/>(one goroutine per message)"]:::pkg
     end
 
     tx --> fal
@@ -147,6 +147,8 @@ flowchart TD
 ```
 
 The results — which predicates failed, per transaction — are encoded into the block header, so nodes that process the block later read the recorded outcome instead of re-verifying signatures. Execution, including historical re-execution, only reads the recorded bits when a contract calls `getVerifiedWarpMessage`.
+
+`VerifyBlock` takes a per-VM [`Config`](./warp.go). `QuorumNumerator` is the stake-weight quorum out of 100; zero means the default of 67. `RequirePrimaryNetworkSigners` makes a message from a Primary Network chain other than the P-Chain need the Primary Network's validators instead of this chain's own subnet validators. The zero value is the C-Chain's.
 
 ### Easy to misunderstand
 
