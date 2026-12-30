@@ -30,6 +30,7 @@ package gasprice
 import (
 	"context"
 	"math/big"
+	"slices"
 	"sync"
 
 	"github.com/ava-labs/avalanchego/graft/evm/rpc"
@@ -44,7 +45,6 @@ import (
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/event"
 	"github.com/ava-labs/libevm/log"
-	"golang.org/x/exp/slices"
 )
 
 const (
