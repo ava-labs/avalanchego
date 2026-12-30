@@ -1793,10 +1793,9 @@ func TestComputeNewApprovals(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := computeNewApprovals(tc.prevApprovals, tc.peers, pChainHeight, auxInfoDigest, validators, logger)
-			require.NoError(t, err)
-			requireSameSignatures(t, tc.expectedSignatures, result.signatures)
-			require.Equal(t, tc.expectedCanSeal, result.canSeal)
+			result := computeNewApprovals(tc.prevApprovals, tc.peers, pChainHeight, auxInfoDigest, validators, logger)
+			requireSameSignatures(t, tc.expectedSignatures, result)
+			require.Equal(t, tc.expectedCanSeal, canSeal(result, validators))
 		})
 	}
 }

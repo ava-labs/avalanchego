@@ -1111,19 +1111,15 @@ func (sm *StateMachine) buildBlockCollectingApprovals(ctx context.Context, paren
 		return nil, fmt.Errorf("failed to check if auxiliary info history is final: %w", err)
 	}
 
-	var newApprovals *approvals
+	var newApprovalSignatures EncodedSignatures
 	if isAuxInfoReadyForEpochTransition {
-		newApprovals, err = sm.computeNewApprovals(parentBlock, validators, auxInfoHistory.LastHistoryDigest())
+		newApprovalSignatures, err = sm.computeNewApprovals(parentBlock, validators, auxInfoHistory.LastHistoryDigest())
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		// We're not ready for epoch transition yet, so putting a zero-value approvals here
-		// makes us stay in the collecting approvals state without contributing any approvals.
-		newApprovals = &approvals{}
-	}
+	} // Else, we're not ready for epoch transition yet
 
-	newSimplexEpochInfo := computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock, prevBlockSeq, newApprovals)
+	newSimplexEpochInfo := computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock, prevBlockSeq, newApprovalSignatures)
 
 	// The block being built belongs to the epoch of its parent, as the epoch only advances
 	// once the sealing block that follows is finalized.
@@ -1139,7 +1135,7 @@ func (sm *StateMachine) buildBlockCollectingApprovals(ctx context.Context, paren
 	// We might not have enough approvals to seal the current epoch,
 	// in which case we just carry over the approvals we have so far to the next block,
 	// so that eventually we'll have enough approvals to seal the epoch.
-	if !newApprovals.canSeal {
+	if !canSeal(newApprovalSignatures, validators.Nodes()) {
 		sm.Logger.Debug("Not enough approvals to seal epoch, building block without sealing the epoch")
 		return sm.buildBlockImpatiently(ctx, parentBlock, now, simplexMetadata, simplexBlacklist, newSimplexEpochInfo, pChainHeight, icmEpochInfo, auxInfo)
 	}
@@ -1181,16 +1177,14 @@ func (sm *StateMachine) verifyCollectingApprovalsBlock(ctx context.Context, pare
 		if newApprovals != nil && len(newApprovals.Signatures) > 0 {
 			return fmt.Errorf("expected no approvals when auxiliary info is not ready for epoch transition, but got some")
 		}
-		newSimplexEpochInfo := computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock, prevBlockSeq, &approvals{})
+		newSimplexEpochInfo := computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock, prevBlockSeq, nil)
 		timestamp := time.UnixMilli(int64(nextBlock.Metadata.Timestamp))
 		icmEpochInfo := computeICMEpochInfo(parentBlock, sm.ComputeICMEpoch, timestamp)
 
 		return verifyAgainstExpected(ctx, parentBlock, nextBlock.InnerBlock, newSimplexEpochInfo, parentEpoch, nextBlock.Metadata.PChainHeight, nextBlock, timestamp, icmEpochInfo, expectedAuxInfo)
 	}
 
-	newSimplexEpochInfo := computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock, prevBlockSeq, &approvals{
-		signatures: newApprovals.Signatures,
-	})
+	newSimplexEpochInfo := computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock, prevBlockSeq, newApprovals.Signatures)
 
 	err = sm.verifyNextEpochApprovalsSignature(parentBlock.Metadata, nextBlock.Metadata, validators, auxInfoDigest)
 	if err != nil {
@@ -1354,7 +1348,7 @@ func SignApproval(signer common.Signer, nextPChainReferenceHeight uint64, auxInf
 	return sig, nil
 }
 
-func computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock *StateMachineBlock, prevBlockSeq uint64, newApprovals *approvals) SimplexEpochInfo {
+func computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock *StateMachineBlock, prevBlockSeq uint64, newApprovalSignatures EncodedSignatures) SimplexEpochInfo {
 	// The P-chain reference height should remain the same until we transition to the new epoch.
 	// The next P-chain reference height should have been set in the previous block,
 	// which is the reason why we are collecting approvals in the first place.
@@ -1371,11 +1365,11 @@ func computeSimplexEpochInfoForCollectingApprovalsBlock(parentBlock *StateMachin
 		newSimplexEpochInfo.NextEpochApprovals = &NextEpochApprovals{}
 	}
 	// The node IDs and signatures are accumulated across all past and present approvals.
-	newSimplexEpochInfo.NextEpochApprovals.Signatures = newApprovals.signatures
+	newSimplexEpochInfo.NextEpochApprovals.Signatures = newApprovalSignatures
 	return newSimplexEpochInfo
 }
 
-func (sm *StateMachine) computeNewApprovals(parentBlock *StateMachineBlock, validators NodePKMappings, auxInfoDigest common.Digest) (*approvals, error) {
+func (sm *StateMachine) computeNewApprovals(parentBlock *StateMachineBlock, validators NodePKMappings, auxInfoDigest common.Digest) (EncodedSignatures, error) {
 	prevBlockNextPChainReferenceHeight := parentBlock.Metadata.SimplexEpochInfo.NextPChainReferenceHeight
 
 	// We retrieve approvals that validators have sent us for the next epoch.
@@ -1409,11 +1403,7 @@ func (sm *StateMachine) computeNewApprovals(parentBlock *StateMachineBlock, vali
 	nextPChainHeight := prevBlockNextPChainReferenceHeight
 	prevNextEpochApprovals := parentBlock.Metadata.SimplexEpochInfo.NextEpochApprovals
 
-	newApprovals, err := computeNewApprovals(prevNextEpochApprovals, approvalsFromPeers, nextPChainHeight, auxInfoDigest, validators.Nodes(), sm.Logger)
-	if err != nil {
-		return nil, err
-	}
-	return newApprovals, nil
+	return computeNewApprovals(prevNextEpochApprovals, approvalsFromPeers, nextPChainHeight, auxInfoDigest, validators.Nodes(), sm.Logger), nil
 }
 
 // buildBlockImpatiently builds a block by waiting for the VM to build a block until MaxBlockBuildingWaitTime.
@@ -1788,7 +1778,7 @@ func computeNewApprovals(
 	auxInfoDigest common.Digest,
 	validators common.Nodes,
 	logger common.Logger,
-) (*approvals, error) {
+) EncodedSignatures {
 	if prevNextEpochApprovals == nil {
 		prevNextEpochApprovals = &NextEpochApprovals{}
 	}
@@ -1806,15 +1796,7 @@ func computeNewApprovals(
 	signatures = append(signatures, prevNextEpochApprovals.Signatures...)
 	newSignatures := convertApprovalsToSignatures(approvalsFromPeers, logger)
 	signatures = append(signatures, newSignatures...)
-
-	// we check if we have enough approvals to seal the epoch by computing the relative approval ratio,
-	// which is the ratio of the total weight of approving nodes divided by the total weight of all validators.
-	canSeal := common.IsQuorum(signatures.Signers().ToNodeIDs(), validators)
-
-	return &approvals{
-		canSeal:    canSeal,
-		signatures: signatures,
-	}, nil
+	return signatures
 }
 
 func convertApprovalsToSignatures(approvalsFromPeers ValidatorSetApprovals, logger common.Logger) []EncodedSignature {
@@ -1913,7 +1895,6 @@ func areNextEpochApprovalsSignersSupersetOfApprovalsOfPrevBlock(prev SimplexEpoc
 	return nil
 }
 
-type approvals struct {
-	canSeal    bool
-	signatures []EncodedSignature
+func canSeal(signatures EncodedSignatures, validators common.Nodes) bool {
+	return common.IsQuorum(signatures.Signers().ToNodeIDs(), validators)
 }
