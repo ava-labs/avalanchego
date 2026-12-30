@@ -328,7 +328,6 @@ func (b *outMsgBuilder) PeerList(peers []*ips.ClaimedIPPort, bypassThrottling bo
 			IPPort:          uint32(p.AddrPort.Port()),
 			Timestamp:       p.Timestamp,
 			Signature:       p.Signature,
-			TxID:            ids.Empty[:],
 		}
 	}
 	return b.builder.createOutbound(
