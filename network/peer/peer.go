@@ -1117,7 +1117,7 @@ func (p *Peer) handlePeerList(msg *wire.PeerList) {
 			return
 		}
 
-		port := uint16(claimedIPPort.IPPort)
+		port := claimedIPPort.IPPort
 		if port == 0 {
 			p.Log.Debug(malformedMessageLog,
 				zap.Stringer("nodeID", p.id),
