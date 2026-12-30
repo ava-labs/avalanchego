@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	// Certificate length, signature length, IP, timestamp, tx ID
-	baseIPCertDescLen = 2*wrappers.IntLen + net.IPv6len + wrappers.ShortLen + wrappers.LongLen + ids.IDLen
+	// Certificate length, signature length, IP, port, timestamp
+	baseIPCertDescLen = 2*wrappers.IntLen + net.IPv6len + wrappers.ShortLen + wrappers.LongLen
 	preimageLen       = ids.IDLen + wrappers.LongLen
 )
 
