@@ -464,8 +464,8 @@ func TestParseMembershipCAWithCRLRefuses(t *testing.T) {
 	require.ErrorIs(err, errCriticalMembershipCRLExtension)
 }
 
-// TestConfigLoadMembershipCA checks that each CA and CRL key reaches the CA.
-func TestConfigLoadMembershipCA(t *testing.T) {
+// TestLoadMembershipCA checks that each CA and CRL key reaches the CA.
+func TestLoadMembershipCA(t *testing.T) {
 	root, intermediate := stakingtest.NewPKI(t)
 	chain := stakingtest.NodeChain(t, intermediate, "rpc-01", testLeafValidity)
 	rootPEM := []string{string(root.CertPEM())}
@@ -502,8 +502,12 @@ func TestConfigLoadMembershipCA(t *testing.T) {
 			wantCA: true,
 		},
 		"unset": {},
-		"missing file": {
+		"missing CA file": {
 			config:      Config{MembershipCAPath: filepath.Join(dir, "absent.pem")},
+			expectedErr: os.ErrNotExist,
+		},
+		"missing CRL file": {
+			config:      Config{MembershipCAContent: rootPEM, MembershipCRLPath: filepath.Join(dir, "absent.pem")},
 			expectedErr: os.ErrNotExist,
 		},
 	}
@@ -511,7 +515,7 @@ func TestConfigLoadMembershipCA(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			require := require.New(t)
 
-			ca, err := test.config.LoadMembershipCA()
+			ca, err := LoadMembershipCA(test.config)
 			require.ErrorIs(err, test.expectedErr)
 			if !test.wantCA {
 				require.Nil(ca)

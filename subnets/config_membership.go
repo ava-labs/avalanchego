@@ -19,24 +19,24 @@ var (
 
 // LoadMembershipCA parses MembershipCAPath or MembershipCAContent into the
 // roots that a peer's certificate chain must verify against to be a member of
-// this Subnet, and applies MembershipCRLPath or MembershipCRLContent to them.
+// the Subnet, and applies MembershipCRLPath or MembershipCRLContent to them.
 // It returns nil when the Subnet declares no membership CA.
 //
-// [c] must have passed [Config.ValidParameters], which settles which keys may
-// be set together; this only reads and parses them.
-func (c *Config) LoadMembershipCA() (*MembershipCA, error) {
-	if !c.hasMembershipCA() {
+// [config] must have passed [Config.ValidParameters], which settles which keys
+// may be set together; this only reads and parses them.
+func LoadMembershipCA(config Config) (*MembershipCA, error) {
+	if !config.hasMembershipCA() {
 		return nil, nil
 	}
 
-	caPEM, err := readMembershipPEM(c.MembershipCAPath, c.MembershipCAContent)
+	caPEM, err := readMembershipPEM(config.MembershipCAPath, config.MembershipCAContent)
 	if err != nil {
 		return nil, fmt.Errorf("reading membershipCAPath: %w", err)
 	}
-	if !c.hasMembershipCRL() {
+	if !config.hasMembershipCRL() {
 		return ParseMembershipCA(caPEM)
 	}
-	crlPEM, err := readMembershipPEM(c.MembershipCRLPath, c.MembershipCRLContent)
+	crlPEM, err := readMembershipPEM(config.MembershipCRLPath, config.MembershipCRLContent)
 	if err != nil {
 		return nil, fmt.Errorf("reading membershipCRLPath: %w", err)
 	}
@@ -61,7 +61,7 @@ func readMembershipPEM(path string, inline []string) ([]byte, error) {
 }
 
 // validMembership is the part of [Config.ValidParameters] that covers the
-// membership CA. It reads no file; [Config.LoadMembershipCA] does that.
+// membership CA. It reads no file; [LoadMembershipCA] does that.
 func (c *Config) validMembership() error {
 	switch {
 	case c.hasMembershipCA() && !c.ValidatorOnly:
