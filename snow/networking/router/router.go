@@ -12,7 +12,7 @@ import (
 	"github.com/ava-labs/avalanchego/api/health"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow/networking/benchlist"
 	"github.com/ava-labs/avalanchego/snow/networking/handler"
 	"github.com/ava-labs/avalanchego/snow/networking/timeout"
@@ -54,7 +54,7 @@ type InternalHandler interface {
 		requestID uint32,
 		op message.Op,
 		failedMsg *message.InboundMessage,
-		engineType p2p.EngineType,
+		engineType wire.EngineType,
 	)
 
 	// HandleInternal enqueues a message to be handled by the consensus engine

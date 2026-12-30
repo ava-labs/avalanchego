@@ -5,130 +5,83 @@ package message
 
 import (
 	"net"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/compression"
+	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 )
 
-var (
-	dummyNodeID             = ids.EmptyNodeID
-	dummyOnFinishedHandling = func() {}
-)
-
-// Benchmarks marshal-ing "Handshake" message.
-//
-// e.g.,
-//
-//	$ go install -v golang.org/x/tools/cmd/benchcmp@latest
-//	$ go install -v golang.org/x/perf/cmd/benchstat@latest
-//
-//	$ go test -run=NONE -bench=BenchmarkMarshalHandshake > /tmp/cpu.before.txt
-//	$ USE_BUILDER=true go test -run=NONE -bench=BenchmarkMarshalHandshake > /tmp/cpu.after.txt
-//	$ benchcmp /tmp/cpu.before.txt /tmp/cpu.after.txt
-//	$ benchstat -alpha 0.03 -geomean /tmp/cpu.before.txt /tmp/cpu.after.txt
-//
-//	$ go test -run=NONE -bench=BenchmarkMarshalHandshake -benchmem > /tmp/mem.before.txt
-//	$ USE_BUILDER=true go test -run=NONE -bench=BenchmarkMarshalHandshake -benchmem > /tmp/mem.after.txt
-//	$ benchcmp /tmp/mem.before.txt /tmp/mem.after.txt
-//	$ benchstat -alpha 0.03 -geomean /tmp/mem.before.txt /tmp/mem.after.txt
+// BenchmarkMarshalHandshake measures encoding a Handshake message, both with
+// the codec alone and through the message builder.
 func BenchmarkMarshalHandshake(b *testing.B) {
-	require := require.New(b)
-
-	id := ids.GenerateTestID()
-	msg := p2p.Message{
-		Message: &p2p.Message_Handshake{
-			Handshake: &p2p.Handshake{
-				NetworkId:      uint32(1337),
-				MyTime:         uint64(time.Now().Unix()),
-				IpAddr:         []byte(net.IPv4(1, 2, 3, 4).To16()),
-				IpPort:         0,
-				IpSigningTime:  uint64(time.Now().Unix()),
-				IpNodeIdSig:    []byte{'y', 'e', 'e', 't'},
-				TrackedSubnets: [][]byte{id[:]},
-				IpBlsSig:       []byte{'y', 'e', 'e', 't', '2'},
-			},
+	msg := wire.Message{
+		Handshake: &wire.Handshake{
+			NetworkID:      uint32(1337),
+			MyTime:         uint64(time.Now().Unix()),
+			IPAddr:         []byte(net.IPv4(1, 2, 3, 4).To16()),
+			IPPort:         0,
+			IPSigningTime:  uint64(time.Now().Unix()),
+			IPNodeIDSig:    []byte{'y', 'e', 'e', 't'},
+			TrackedSubnets: []ids.ID{ids.GenerateTestID()},
+			IPBLSSig:       [bls.SignatureLen]byte{'y', 'e', 'e', 't', '2'},
 		},
 	}
-	msgLen := proto.Size(&msg)
 
-	useBuilder := os.Getenv("USE_BUILDER") != ""
+	builder, err := newMsgBuilder(prometheus.NewRegistry(), 10*time.Second)
+	require.NoError(b, err)
 
-	codec, err := newMsgBuilder(prometheus.NewRegistry(), 10*time.Second)
-	require.NoError(err)
-
-	b.Logf("proto length %d-byte (use builder %v)", msgLen, useBuilder)
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if useBuilder {
-			_, err = codec.createOutbound(&msg, compression.TypeNone, false)
-		} else {
-			_, err = proto.Marshal(&msg)
+	b.Run("codec", func(b *testing.B) {
+		for b.Loop() {
+			_ = msg.MarshalCanoto()
 		}
-		require.NoError(err)
-	}
+	})
+	b.Run("builder", func(b *testing.B) {
+		for b.Loop() {
+			_, _ = builder.createOutbound(&msg, compression.TypeNone, false)
+		}
+	})
 }
 
-// Benchmarks unmarshal-ing "Version" message.
-//
-// e.g.,
-//
-//	$ go install -v golang.org/x/tools/cmd/benchcmp@latest
-//	$ go install -v golang.org/x/perf/cmd/benchstat@latest
-//
-//	$ go test -run=NONE -bench=BenchmarkUnmarshalHandshake > /tmp/cpu.before.txt
-//	$ USE_BUILDER=true go test -run=NONE -bench=BenchmarkUnmarshalHandshake > /tmp/cpu.after.txt
-//	$ benchcmp /tmp/cpu.before.txt /tmp/cpu.after.txt
-//	$ benchstat -alpha 0.03 -geomean /tmp/cpu.before.txt /tmp/cpu.after.txt
-//
-//	$ go test -run=NONE -bench=BenchmarkUnmarshalHandshake -benchmem > /tmp/mem.before.txt
-//	$ USE_BUILDER=true go test -run=NONE -bench=BenchmarkUnmarshalHandshake -benchmem > /tmp/mem.after.txt
-//	$ benchcmp /tmp/mem.before.txt /tmp/mem.after.txt
-//	$ benchstat -alpha 0.03 -geomean /tmp/mem.before.txt /tmp/mem.after.txt
+// BenchmarkUnmarshalHandshake measures decoding a Handshake message, both with
+// the codec alone and through the message builder.
 func BenchmarkUnmarshalHandshake(b *testing.B) {
-	require := require.New(b)
-
-	b.StopTimer()
-
-	id := ids.GenerateTestID()
-	msg := p2p.Message{
-		Message: &p2p.Message_Handshake{
-			Handshake: &p2p.Handshake{
-				NetworkId:      uint32(1337),
-				MyTime:         uint64(time.Now().Unix()),
-				IpAddr:         []byte(net.IPv4(1, 2, 3, 4).To16()),
-				IpPort:         0,
-				IpSigningTime:  uint64(time.Now().Unix()),
-				IpNodeIdSig:    []byte{'y', 'e', 'e', 't'},
-				TrackedSubnets: [][]byte{id[:]},
-				IpBlsSig:       []byte{'y', 'e', 'e', 't', '2'},
-			},
+	msg := wire.Message{
+		Handshake: &wire.Handshake{
+			NetworkID:      uint32(1337),
+			MyTime:         uint64(time.Now().Unix()),
+			IPAddr:         []byte(net.IPv4(1, 2, 3, 4).To16()),
+			IPPort:         0,
+			IPSigningTime:  uint64(time.Now().Unix()),
+			IPNodeIDSig:    []byte{'y', 'e', 'e', 't'},
+			TrackedSubnets: []ids.ID{ids.GenerateTestID()},
+			IPBLSSig:       [bls.SignatureLen]byte{'y', 'e', 'e', 't', '2'},
 		},
 	}
 
-	rawMsg, err := proto.Marshal(&msg)
-	require.NoError(err)
+	rawMsg := msg.MarshalCanoto()
 
-	useBuilder := os.Getenv("USE_BUILDER") != ""
-	codec, err := newMsgBuilder(prometheus.NewRegistry(), 10*time.Second)
-	require.NoError(err)
+	builder, err := newMsgBuilder(prometheus.NewRegistry(), 10*time.Second)
+	require.NoError(b, err)
 
-	b.StartTimer()
-	for i := 0; i < b.N; i++ {
-		if useBuilder {
-			_, err = codec.parseInbound(rawMsg, dummyNodeID, dummyOnFinishedHandling)
-			require.NoError(err)
-		} else {
-			var msg p2p.Message
-			require.NoError(proto.Unmarshal(rawMsg, &msg))
+	b.Run("codec", func(b *testing.B) {
+		for b.Loop() {
+			var msg wire.Message
+			_ = msg.UnmarshalCanoto(rawMsg)
 		}
-	}
+	})
+	b.Run("builder", func(b *testing.B) {
+		var (
+			dummyNodeID             = ids.EmptyNodeID
+			dummyOnFinishedHandling = func() {}
+		)
+		for b.Loop() {
+			_, _ = builder.parseInbound(rawMsg, dummyNodeID, dummyOnFinishedHandling)
+		}
+	})
 }

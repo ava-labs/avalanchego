@@ -12,7 +12,7 @@ go_library(
     deps = [
         "//database",
         "//ids",
-        "//proto/pb/p2p",
+        "//network/wire",
         "//snow",
         "//snow/engine/common",
         "//snow/engine/common/tracker",

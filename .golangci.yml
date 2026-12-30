@@ -58,6 +58,7 @@ linters:
     - durationcheck
     # - embeddedstructfieldcheck
     - errcheck
+    - exhaustive
     - forbidigo
     - goconst
     - gocheckcompilerdirectives
@@ -104,6 +105,10 @@ linters:
             # in lint.sh to produce warnings instead of errors.
             - pkg: io/ioutil
               desc: io/ioutil is deprecated. Use package io or os instead.
+    exhaustive:
+      # Check only the switches marked //exhaustive:enforce, because many
+      # existing switches do not list every value.
+      explicit-exhaustive: true
     forbidigo:
       # Forbid the following identifiers (list of regexp).
       forbid:

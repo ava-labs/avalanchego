@@ -14,7 +14,7 @@ go_library(
         "//api/metrics",
         "//chains/atomic",
         "//ids",
-        "//proto/pb/p2p",
+        "//network/wire",
         "//snow/validators",
         "//upgrade",
         "//utils",

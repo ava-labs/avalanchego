@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/compression"
 	"github.com/ava-labs/avalanchego/utils/timer/mockable"
 )
@@ -62,10 +62,10 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(nodeID, msg.NodeID)
 			require.False(msg.Expiration.Before(start.Add(deadline)))
 			require.False(end.Add(deadline).Before(msg.Expiration))
-			require.IsType(&p2p.GetStateSummaryFrontier{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.GetStateSummaryFrontier)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
+			require.IsType(&wire.GetStateSummaryFrontier{}, msg.Message)
+			innerMsg := msg.Message.(*wire.GetStateSummaryFrontier)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
 		},
 	)
 
@@ -84,10 +84,10 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(StateSummaryFrontierOp, msg.Op)
 			require.Equal(nodeID, msg.NodeID)
 			require.Equal(mockable.MaxTime, msg.Expiration)
-			require.IsType(&p2p.StateSummaryFrontier{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.StateSummaryFrontier)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
+			require.IsType(&wire.StateSummaryFrontier{}, msg.Message)
+			innerMsg := msg.Message.(*wire.StateSummaryFrontier)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
 			require.Equal(summary, innerMsg.Summary)
 		},
 	)
@@ -111,10 +111,10 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(nodeID, msg.NodeID)
 			require.False(msg.Expiration.Before(start.Add(deadline)))
 			require.False(end.Add(deadline).Before(msg.Expiration))
-			require.IsType(&p2p.GetAcceptedStateSummary{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.GetAcceptedStateSummary)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
+			require.IsType(&wire.GetAcceptedStateSummary{}, msg.Message)
+			innerMsg := msg.Message.(*wire.GetAcceptedStateSummary)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
 			require.Equal(heights, innerMsg.Heights)
 		},
 	)
@@ -134,15 +134,11 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(AcceptedStateSummaryOp, msg.Op)
 			require.Equal(nodeID, msg.NodeID)
 			require.Equal(mockable.MaxTime, msg.Expiration)
-			require.IsType(&p2p.AcceptedStateSummary{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.AcceptedStateSummary)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
-			summaryIDsBytes := make([][]byte, len(summaryIDs))
-			for i, id := range summaryIDs {
-				summaryIDsBytes[i] = id[:]
-			}
-			require.Equal(summaryIDsBytes, innerMsg.SummaryIds)
+			require.IsType(&wire.AcceptedStateSummary{}, msg.Message)
+			innerMsg := msg.Message.(*wire.AcceptedStateSummary)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
+			require.Equal(summaryIDs, innerMsg.SummaryIDs)
 		},
 	)
 
@@ -164,10 +160,10 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(nodeID, msg.NodeID)
 			require.False(msg.Expiration.Before(start.Add(deadline)))
 			require.False(end.Add(deadline).Before(msg.Expiration))
-			require.IsType(&p2p.GetAcceptedFrontier{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.GetAcceptedFrontier)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
+			require.IsType(&wire.GetAcceptedFrontier{}, msg.Message)
+			innerMsg := msg.Message.(*wire.GetAcceptedFrontier)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
 		},
 	)
 
@@ -186,11 +182,11 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(AcceptedFrontierOp, msg.Op)
 			require.Equal(nodeID, msg.NodeID)
 			require.Equal(mockable.MaxTime, msg.Expiration)
-			require.IsType(&p2p.AcceptedFrontier{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.AcceptedFrontier)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
-			require.Equal(containerIDs[0][:], innerMsg.ContainerId)
+			require.IsType(&wire.AcceptedFrontier{}, msg.Message)
+			innerMsg := msg.Message.(*wire.AcceptedFrontier)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
+			require.Equal(containerIDs[0], innerMsg.ContainerID)
 		},
 	)
 
@@ -213,10 +209,10 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(nodeID, msg.NodeID)
 			require.False(msg.Expiration.Before(start.Add(deadline)))
 			require.False(end.Add(deadline).Before(msg.Expiration))
-			require.IsType(&p2p.GetAccepted{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.GetAccepted)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
+			require.IsType(&wire.GetAccepted{}, msg.Message)
+			innerMsg := msg.Message.(*wire.GetAccepted)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
 		},
 	)
 
@@ -235,15 +231,11 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(AcceptedOp, msg.Op)
 			require.Equal(nodeID, msg.NodeID)
 			require.Equal(mockable.MaxTime, msg.Expiration)
-			require.IsType(&p2p.Accepted{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.Accepted)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
-			containerIDsBytes := make([][]byte, len(containerIDs))
-			for i, id := range containerIDs {
-				containerIDsBytes[i] = id[:]
-			}
-			require.Equal(containerIDsBytes, innerMsg.ContainerIds)
+			require.IsType(&wire.Accepted{}, msg.Message)
+			innerMsg := msg.Message.(*wire.Accepted)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
+			require.Equal(containerIDs, innerMsg.ContainerIDs)
 		},
 	)
 
@@ -267,10 +259,10 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(nodeID, msg.NodeID)
 			require.False(msg.Expiration.Before(start.Add(deadline)))
 			require.False(end.Add(deadline).Before(msg.Expiration))
-			require.IsType(&p2p.PushQuery{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.PushQuery)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
+			require.IsType(&wire.PushQuery{}, msg.Message)
+			innerMsg := msg.Message.(*wire.PushQuery)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
 			require.Equal(container, innerMsg.Container)
 			require.Equal(requestedHeight, innerMsg.RequestedHeight)
 		},
@@ -296,11 +288,11 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(nodeID, msg.NodeID)
 			require.False(msg.Expiration.Before(start.Add(deadline)))
 			require.False(end.Add(deadline).Before(msg.Expiration))
-			require.IsType(&p2p.PullQuery{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.PullQuery)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
-			require.Equal(containerIDs[0][:], innerMsg.ContainerId)
+			require.IsType(&wire.PullQuery{}, msg.Message)
+			innerMsg := msg.Message.(*wire.PullQuery)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
+			require.Equal(containerIDs[0], innerMsg.ContainerID)
 			require.Equal(requestedHeight, innerMsg.RequestedHeight)
 		},
 	)
@@ -322,13 +314,13 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(ChitsOp, msg.Op)
 			require.Equal(nodeID, msg.NodeID)
 			require.Equal(mockable.MaxTime, msg.Expiration)
-			require.IsType(&p2p.Chits{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.Chits)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
-			require.Equal(containerIDs[0][:], innerMsg.PreferredId)
-			require.Equal(containerIDs[1][:], innerMsg.PreferredIdAtHeight)
-			require.Equal(acceptedContainerID[:], innerMsg.AcceptedId)
+			require.IsType(&wire.Chits{}, msg.Message)
+			innerMsg := msg.Message.(*wire.Chits)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
+			require.Equal(containerIDs[0], innerMsg.PreferredID)
+			require.Equal(containerIDs[1], innerMsg.PreferredIDAtHeight)
+			require.Equal(acceptedContainerID, innerMsg.AcceptedID)
 		},
 	)
 
@@ -351,10 +343,10 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(nodeID, msg.NodeID)
 			require.False(msg.Expiration.Before(start.Add(deadline)))
 			require.False(end.Add(deadline).Before(msg.Expiration))
-			require.IsType(&p2p.AppRequest{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.AppRequest)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
+			require.IsType(&wire.AppRequest{}, msg.Message)
+			innerMsg := msg.Message.(*wire.AppRequest)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
 			require.Equal(appBytes, innerMsg.AppBytes)
 		},
 	)
@@ -374,10 +366,10 @@ func TestInboundMsgBuilder(t *testing.T) {
 			require.Equal(AppResponseOp, msg.Op)
 			require.Equal(nodeID, msg.NodeID)
 			require.Equal(mockable.MaxTime, msg.Expiration)
-			require.IsType(&p2p.AppResponse{}, msg.Message)
-			innerMsg := msg.Message.(*p2p.AppResponse)
-			require.Equal(chainID[:], innerMsg.ChainId)
-			require.Equal(requestID, innerMsg.RequestId)
+			require.IsType(&wire.AppResponse{}, msg.Message)
+			innerMsg := msg.Message.(*wire.AppResponse)
+			require.Equal(chainID[:], innerMsg.ChainID)
+			require.Equal(requestID, innerMsg.RequestID)
 			require.Equal(appBytes, innerMsg.AppBytes)
 		},
 	)
@@ -398,14 +390,12 @@ func TestAppError(t *testing.T) {
 	errorCode := int32(2)
 	errorMessage := "hello world"
 
-	want := &p2p.Message{
-		Message: &p2p.Message_AppError{
-			AppError: &p2p.AppError{
-				ChainId:      chainID[:],
-				RequestId:    requestID,
-				ErrorCode:    errorCode,
-				ErrorMessage: errorMessage,
-			},
+	want := &wire.Message{
+		AppError: &wire.AppError{
+			ChainID:      chainID[:],
+			RequestID:    requestID,
+			ErrorCode:    errorCode,
+			ErrorMessage: errorMessage,
 		},
 	}
 
@@ -418,7 +408,7 @@ func TestAppError(t *testing.T) {
 	require.Equal(nodeID, got.NodeID)
 	require.Equal(AppErrorOp, got.Op)
 
-	msg, ok := got.Message.(*p2p.AppError)
+	msg, ok := got.Message.(*wire.AppError)
 	require.True(ok)
 	require.Equal(errorCode, msg.ErrorCode)
 	require.Equal(errorMessage, msg.ErrorMessage)
