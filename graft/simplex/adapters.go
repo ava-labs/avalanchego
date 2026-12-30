@@ -47,10 +47,9 @@ func (s *CallbackStorage) Retrieve(seq uint64) (common.VerifiedBlock, common.Fin
 	if err != nil {
 		return nil, common.Finalization{}, err
 	}
-	parsedBlock := &ParsedBlock{
-		legacyBlock:       seq <= s.lastNonSimplexHeight,
-		msm:               s.msm,
-		StateMachineBlock: block,
+	parsedBlock, err := newParsedBlock(block, s.msm, s.lastNonSimplexHeight)
+	if err != nil {
+		return nil, common.Finalization{}, err
 	}
 	return parsedBlock, *finalization, nil
 }
@@ -141,15 +140,9 @@ func (cs *CachedStorage) Retrieve(seq uint64, digest common.Digest) (common.Veri
 		return nil, nil, err
 	}
 
-	legacy := seq <= cs.lastNonSimplexHeight
-	if legacy && block.InnerBlock == nil {
-		return nil, nil, fmt.Errorf("legacy block at seq %d has no inner block", seq)
-	}
-
-	pb := &ParsedBlock{
-		legacyBlock:       legacy,
-		StateMachineBlock: block,
-		msm:               cs.msm,
+	pb, err := newParsedBlock(block, cs.msm, cs.lastNonSimplexHeight)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	if digest != (common.Digest{}) && pb.BlockHeader().Digest != digest {
@@ -263,10 +256,9 @@ func (bw *blockBuilderWaiter) BuildBlock(ctx context.Context, metadata common.Pr
 		return nil, false
 	}
 
-	pb := &ParsedBlock{
-		legacyBlock:       metadata.Seq <= bw.cs.lastNonSimplexHeight,
-		StateMachineBlock: *block,
-		msm:               bw.msm,
+	pb, err := newParsedBlock(*block, bw.msm, bw.cs.lastNonSimplexHeight)
+	if err != nil {
+		return nil, false
 	}
 
 	// Ensure the builders block is in the cache after verification
@@ -295,18 +287,17 @@ func (bd *blockDeserializer) DeserializeBlock(ctx context.Context, bytes []byte)
 		innerBlock = block
 	}
 
-	seq := rawBlock.Metadata.SimplexProtocolMetadata.Seq
-	legacy := seq <= bd.cs.lastNonSimplexHeight
+	smBlock := metadata.StateMachineBlock{
+		InnerBlock: innerBlock,
+		Metadata:   rawBlock.Metadata,
+	}
+	pb, err := newParsedBlock(smBlock, bd.cs.msm, bd.cs.lastNonSimplexHeight)
+	if err != nil {
+		return nil, err
+	}
 
 	return &cachedBlock{
-		ParsedBlock: &ParsedBlock{
-			legacyBlock: legacy,
-			StateMachineBlock: metadata.StateMachineBlock{
-				InnerBlock: innerBlock,
-				Metadata:   rawBlock.Metadata,
-			},
-			msm: bd.cs.msm,
-		},
-		cache: bd.cs,
+		ParsedBlock: pb,
+		cache:       bd.cs,
 	}, nil
 }
