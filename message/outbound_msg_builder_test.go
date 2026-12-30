@@ -50,6 +50,8 @@ func Test_newOutboundBuilder(t *testing.T) {
 
 // Protobuf sent a nil Simplex message as an empty one. Simplex sends nil for a
 // replication response at genesis, so the canoto encoding must keep that.
+//
+// TODO remove this case where simplex sends nil messages.
 func TestSimplexMessageNil(t *testing.T) {
 	mc, err := NewCreator(prometheus.NewRegistry(), compression.TypeNone, 10*time.Second)
 	require.NoError(t, err)
@@ -68,55 +70,48 @@ func TestSimplexMessageNil(t *testing.T) {
 	}, inMsg)
 }
 
-func TestOutboundMsgBuilderFixedLengths(t *testing.T) {
+// TODO remove these tests once we use fixed-length arrays in the apis that accept salts.
+var saltLenTests = []struct {
+	name    string
+	salt    []byte
+	wantErr error
+}{
+	{
+		name: "valid",
+		salt: make([]byte, wire.SaltLen),
+	},
+	{
+		name:    "short",
+		salt:    make([]byte, wire.SaltLen-1),
+		wantErr: errInvalidMessage,
+	},
+	{
+		name:    "long",
+		salt:    make([]byte, wire.SaltLen+1),
+		wantErr: errInvalidMessage,
+	},
+}
+
+func TestHandshake(t *testing.T) {
 	mc, err := NewCreator(prometheus.NewRegistry(), compression.TypeNone, 10*time.Second)
 	require.NoError(t, err)
 
-	var (
-		sig  = make([]byte, bls.SignatureLen)
-		salt = make([]byte, wire.SaltLen)
-	)
-	handshake := func(sig, salt []byte) error {
-		_, err := mc.Handshake(1, 0, netip.AddrPortFrom(netip.IPv6Loopback(), 1), "client", 1, 2, 3, 0, 0, nil, sig, nil, nil, nil, nil, salt, false)
-		return err
-	}
-	getPeerList := func(salt []byte) error {
-		_, err := mc.GetPeerList(nil, salt, false)
-		return err
-	}
-
-	tests := []struct {
-		name    string
-		build   func() error
-		wantErr error
-	}{
-		{
-			name:  "handshake",
-			build: func() error { return handshake(sig, salt) },
-		},
-		{
-			name:    "handshake_short_bls_signature",
-			build:   func() error { return handshake(sig[1:], salt) },
-			wantErr: errInvalidMessage,
-		},
-		{
-			name:    "handshake_short_salt",
-			build:   func() error { return handshake(sig, salt[1:]) },
-			wantErr: errInvalidMessage,
-		},
-		{
-			name:  "get_peer_list",
-			build: func() error { return getPeerList(salt) },
-		},
-		{
-			name:    "get_peer_list_long_salt",
-			build:   func() error { return getPeerList(append(salt, 0)) },
-			wantErr: errInvalidMessage,
-		},
-	}
-	for _, tt := range tests {
+	for _, tt := range saltLenTests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.ErrorIs(t, tt.build(), tt.wantErr)
+			_, err := mc.Handshake(1, 0, netip.AddrPortFrom(netip.IPv6Loopback(), 1), "client", 1, 2, 3, 0, 0, nil, [bls.SignatureLen]byte{}, nil, nil, nil, nil, tt.salt, false)
+			require.ErrorIs(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestGetPeerList(t *testing.T) {
+	mc, err := NewCreator(prometheus.NewRegistry(), compression.TypeNone, 10*time.Second)
+	require.NoError(t, err)
+
+	for _, tt := range saltLenTests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := mc.GetPeerList(nil, tt.salt, false)
+			require.ErrorIs(t, err, tt.wantErr)
 		})
 	}
 }

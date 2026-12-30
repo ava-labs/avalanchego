@@ -6,6 +6,7 @@ package message
 import (
 	"bytes"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -692,81 +693,64 @@ func TestNilInboundMessage(t *testing.T) {
 // must reject it.
 func TestParseMemoryLimit(t *testing.T) {
 	// Each entry takes two bytes on the wire and a Go struct in memory.
-	emptyPeerList := func(n int) []byte {
-		msg := &wire.Message{
-			PeerList: &wire.PeerList{ClaimedIPPorts: make([]wire.ClaimedIPPort, n)},
-		}
-
-		return msg.MarshalCanoto()
+	emptyPeerList := &wire.Message{
+		PeerList: &wire.PeerList{ClaimedIPPorts: make([]wire.ClaimedIPPort, 100_000)},
 	}
 
 	tests := []struct {
 		name    string
-		bytes   func(*testing.T) []byte
+		msg     *wire.Message
 		wantErr error
 	}{
 		{
 			name: "full_peer_list",
-			bytes: func(t *testing.T) []byte {
-				certBytes, keyBytes, err := staking.NewCertAndKeyBytes()
-				require.NoError(t, err)
-				cert, err := staking.LoadTLSCertFromBytes(keyBytes, certBytes)
-				require.NoError(t, err)
-
-				txID := ids.GenerateTestID()
-				ip := &wire.ClaimedIPPort{
-					X509Certificate: cert.Certificate[0],
-					IPAddr:          []byte(net.IPv6zero),
-					IPPort:          9651,
-					Timestamp:       uint64(time.Now().Unix()),
-					Signature:       make([]byte, 65),
-					TxID:            txID[:],
-				}
-				// These records total about 2 MB, just under the maximum message size.
-				ips := make([]wire.ClaimedIPPort, 5_000)
-				for i := range ips {
-					ips[i] = *ip
-				}
-				msg := &wire.Message{PeerList: &wire.PeerList{ClaimedIPPorts: ips}}
-
-				return msg.MarshalCanoto()
+			// These records total about 2 MB, just under the maximum message size.
+			msg: &wire.Message{
+				PeerList: &wire.PeerList{
+					ClaimedIPPorts: slices.Repeat([]wire.ClaimedIPPort{{
+						X509Certificate: make([]byte, 280),
+						IPAddr:          net.IPv6zero,
+						IPPort:          9651,
+						Timestamp:       1,
+						Signature:       make([]byte, 65),
+						TxID:            ids.Empty[:],
+					}}, 5_000),
+				},
 			},
 		},
 		{
-			name: "empty_peer_list",
-			bytes: func(*testing.T) []byte {
-				return emptyPeerList(100_000)
-			},
+			name:    "empty_peer_list",
+			msg:     emptyPeerList,
 			wantErr: canoto.ErrMemoryLimitExceeded,
 		},
 		{
-			name: "compressed_empty_peer_list",
-			bytes: func(t *testing.T) []byte {
-				raw := emptyPeerList(100_000)
-				require.Less(t, len(raw), constants.DefaultMaxMessageSize/2)
-
-				zstd, err := compression.NewZstdCompressor(constants.DefaultMaxMessageSize)
-				require.NoError(t, err)
-				compressed, err := zstd.Compress(raw)
-				require.NoError(t, err)
-				msg := &wire.Message{CompressedZstd: compressed}
-
-				return msg.MarshalCanoto()
-			},
+			name:    "compressed_empty_peer_list",
+			msg:     compressMessage(t, emptyPeerList),
 			wantErr: canoto.ErrMemoryLimitExceeded,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b := tt.bytes(t)
-			require.LessOrEqual(t, len(b), constants.DefaultMaxMessageSize)
+			msgBytes := tt.msg.MarshalCanoto()
+			require.LessOrEqual(t, len(msgBytes), constants.DefaultMaxMessageSize)
 
 			mc, err := NewCreator(prometheus.NewRegistry(), compression.TypeNone, 5*time.Second)
 			require.NoError(t, err)
 
-			_, err = mc.Parse(b, ids.EmptyNodeID, func() {})
+			_, err = mc.Parse(msgBytes, ids.EmptyNodeID, func() {})
 			require.ErrorIs(t, err, tt.wantErr)
 		})
 	}
+}
+
+func compressMessage(t *testing.T, msg *wire.Message) *wire.Message {
+	t.Helper()
+
+	zstd, err := compression.NewZstdCompressor(constants.DefaultMaxMessageSize)
+	require.NoError(t, err)
+	compressed, err := zstd.Compress(msg.MarshalCanoto())
+	require.NoError(t, err)
+
+	return &wire.Message{CompressedZstd: compressed}
 }

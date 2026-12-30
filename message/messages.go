@@ -122,8 +122,6 @@ func (mb *msgBuilder) marshal(
 		return nil, 0, 0, errInvalidMessage
 	}
 
-	uncompressedMsgBytes := uncompressedMsg.MarshalCanoto()
-
 	_, op, err := unwrap(uncompressedMsg)
 	if err != nil {
 		return nil, 0, 0, err
@@ -136,8 +134,9 @@ func (mb *msgBuilder) marshal(
 	// This recursive packing allows us to avoid an extra compression on/off
 	// field in the message.
 	var (
-		startTime     = time.Now()
-		compressedMsg wire.Message
+		startTime            = time.Now()
+		compressedMsg        wire.Message
+		uncompressedMsgBytes = uncompressedMsg.MarshalCanoto()
 	)
 	switch compressionType {
 	case compression.TypeNone:

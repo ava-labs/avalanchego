@@ -5,7 +5,6 @@ package peer
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -997,9 +996,7 @@ func (p *Peer) handleHandshake(msg *wire.Handshake, arrivalTime time.Time) {
 	}
 
 	p.ip.BLSSignature = signature
-	// msg.IPBLSSig[:] points into msg, so storing it directly would keep all of
-	// msg in memory while the connection is open.
-	p.ip.BLSSignatureBytes = bytes.Clone(msg.IPBLSSig[:])
+	p.ip.BLSSignatureBytes = msg.IPBLSSig
 
 	// If the peer is running an incompatible version or has an invalid BLS
 	// signature, disconnect from them prior to marking the handshake as

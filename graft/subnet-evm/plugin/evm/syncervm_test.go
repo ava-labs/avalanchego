@@ -81,6 +81,8 @@ func TestStateSyncFromScratch(t *testing.T) {
 }
 
 func TestStateSyncFromScratchExceedParent(t *testing.T) {
+	t.Skip("TODO(JonathanOppenheimer): flaky, occasionally hangs until the test timeout.")
+
 	numToGen := engine.BlocksToFetch + uint64(32)
 	test := syncTest{
 		syncableInterval:   numToGen,

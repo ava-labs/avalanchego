@@ -655,6 +655,7 @@ const (
 	canotoNumber_SimplexEpochInfo__BlockValidationDescriptor = 5
 	canotoNumber_SimplexEpochInfo__NextEpochApprovals        = 6
 	canotoNumber_SimplexEpochInfo__SealingBlockSeq           = 7
+	canotoNumber_SimplexEpochInfo__PrevVMBlockDigest         = 8
 
 	canotoTag_SimplexEpochInfo__PChainReferenceHeight     = "\x08" // canoto.Tag(canotoNumber_SimplexEpochInfo__PChainReferenceHeight, canoto.Varint)
 	canotoTag_SimplexEpochInfo__PrevSealingBlockHash      = "\x12" // canoto.Tag(canotoNumber_SimplexEpochInfo__PrevSealingBlockHash, canoto.Len)
@@ -663,6 +664,7 @@ const (
 	canotoTag_SimplexEpochInfo__BlockValidationDescriptor = "\x2a" // canoto.Tag(canotoNumber_SimplexEpochInfo__BlockValidationDescriptor, canoto.Len)
 	canotoTag_SimplexEpochInfo__NextEpochApprovals        = "\x32" // canoto.Tag(canotoNumber_SimplexEpochInfo__NextEpochApprovals, canoto.Len)
 	canotoTag_SimplexEpochInfo__SealingBlockSeq           = "\x38" // canoto.Tag(canotoNumber_SimplexEpochInfo__SealingBlockSeq, canoto.Varint)
+	canotoTag_SimplexEpochInfo__PrevVMBlockDigest         = "\x42" // canoto.Tag(canotoNumber_SimplexEpochInfo__PrevVMBlockDigest, canoto.Len)
 )
 
 type canotoData_SimplexEpochInfo struct {
@@ -728,6 +730,12 @@ func (*SimplexEpochInfo) DescribeCanoto(types ...reflect.Type) *canoto.Spec {
 				Name:        "SealingBlockSeq",
 				OneOf:       "",
 				TypeUint:    canoto.SizeOf(zero.SealingBlockSeq),
+			},
+			{
+				FieldNumber:    canotoNumber_SimplexEpochInfo__PrevVMBlockDigest,
+				Name:           "PrevVMBlockDigest",
+				OneOf:          "",
+				TypeFixedBytes: uint64(len(zero.PrevVMBlockDigest)),
 			},
 		},
 	}
@@ -875,6 +883,33 @@ func (c *SimplexEpochInfo) UnmarshalCanotoFrom(r canoto.Reader) (canoto.Unmarsha
 			if c.SealingBlockSeq == 0 {
 				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
 			}
+		case canotoNumber_SimplexEpochInfo__PrevVMBlockDigest:
+			if wireType != canoto.Len {
+				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
+			}
+
+			const (
+				expectedLength       = len(c.PrevVMBlockDigest)
+				expectedLengthUint64 = uint64(expectedLength)
+				// Ensure this field has a constant length of at least one.
+				_ = expectedLengthUint64 - 1
+			)
+			var length uint64
+			if err := r.ReadUint(&length); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			if length != expectedLengthUint64 {
+				return canoto.UnmarshalResult{}, canoto.ErrInvalidLength
+			}
+			if expectedLength > len(r.B) {
+				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedEOF
+			}
+
+			copy((&c.PrevVMBlockDigest)[:], r.B)
+			if c.PrevVMBlockDigest == [expectedLength]byte{} {
+				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
+			}
+			r.B = r.B[expectedLength:]
 		default:
 			if err := r.SkipUnknownField(field, wireType); err != nil {
 				return canoto.UnmarshalResult{}, err
@@ -926,6 +961,12 @@ func (c *SimplexEpochInfo) CacheCanoto() {
 	if c.SealingBlockSeq != 0 {
 		size += uint64(len(canotoTag_SimplexEpochInfo__SealingBlockSeq)) + canoto.SizeUint(c.SealingBlockSeq)
 	}
+	{
+		const length = len(c.PrevVMBlockDigest)
+		if c.PrevVMBlockDigest != [length]byte{} {
+			size += uint64(len(canotoTag_SimplexEpochInfo__PrevVMBlockDigest)) + canoto.SizeBytes((&c.PrevVMBlockDigest)[:])
+		}
+	}
 	canoto.CacheUint64(&c.canotoData.size, size)
 }
 
@@ -959,6 +1000,12 @@ func (c *SimplexEpochInfo) recacheCanoto() {
 	}
 	if c.SealingBlockSeq != 0 {
 		size += uint64(len(canotoTag_SimplexEpochInfo__SealingBlockSeq)) + canoto.SizeUint(c.SealingBlockSeq)
+	}
+	{
+		const length = len(c.PrevVMBlockDigest)
+		if c.PrevVMBlockDigest != [length]byte{} {
+			size += uint64(len(canotoTag_SimplexEpochInfo__PrevVMBlockDigest)) + canoto.SizeBytes((&c.PrevVMBlockDigest)[:])
+		}
 	}
 	canoto.CacheUint64(&c.canotoData.size, size)
 }
@@ -1048,6 +1095,13 @@ func (c *SimplexEpochInfo) AppendCanoto(w canoto.Writer) canoto.Writer {
 	if c.SealingBlockSeq != 0 {
 		w.Append(canotoTag_SimplexEpochInfo__SealingBlockSeq)
 		w.AppendUint(c.SealingBlockSeq)
+	}
+	{
+		const length = len(c.PrevVMBlockDigest)
+		if c.PrevVMBlockDigest != [length]byte{} {
+			w.Append(canotoTag_SimplexEpochInfo__PrevVMBlockDigest)
+			w.AppendBytes((&c.PrevVMBlockDigest)[:])
+		}
 	}
 	return w
 }

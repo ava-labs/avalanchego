@@ -17,6 +17,11 @@ import (
 	"github.com/ava-labs/avalanchego/utils/set"
 )
 
+// maxIndexedTraits is the maximum number of traits an element can have and
+// still be indexed. An element with more traits is stored and can be fetched
+// by key, but it can't be looked up by any of its traits.
+const maxIndexedTraits = 4
+
 var (
 	errDuplicatePut    = errors.New("duplicate put")
 	errDuplicateRemove = errors.New("duplicate remove")
@@ -34,7 +39,7 @@ type dbElement struct {
 	Value []byte `serialize:"true"`
 
 	// Traits are a collection of features that can be used to lookup this
-	// element.
+	// element. Empty if the element was stored with more than [maxIndexedTraits] traits.
 	Traits [][]byte `serialize:"true"`
 }
 
@@ -76,6 +81,9 @@ func (s *state) Value(key []byte) (*Element, error) {
 // the element to its key, so that the element can be looked up by any of its
 // traits.
 //
+// If [e] has more than [maxIndexedTraits] traits, it is stored but not
+// indexed, so it can't be looked up by any of its traits.
+//
 // If the value was preemptively marked as deleted, then the operations cancel
 // and the removal marker is deleted.
 func (s *state) SetValue(e *Element) error {
@@ -97,7 +105,12 @@ func (s *state) SetValue(e *Element) error {
 		return err
 	}
 
-	for _, trait := range e.Traits {
+	var traits [][]byte
+	if len(e.Traits) <= maxIndexedTraits {
+		traits = e.Traits
+	}
+
+	for _, trait := range traits {
 		traitDB := prefixdb.New(trait, s.indexDB)
 		traitList := linkeddb.NewDefault(traitDB)
 		if err := traitList.Put(e.Key, nil); err != nil {
@@ -108,7 +121,7 @@ func (s *state) SetValue(e *Element) error {
 	dbElem := dbElement{
 		Present: true,
 		Value:   e.Value,
-		Traits:  e.Traits,
+		Traits:  traits,
 	}
 
 	valueBytes, err := Codec.Marshal(CodecVersion, &dbElem)

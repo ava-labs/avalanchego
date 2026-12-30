@@ -117,6 +117,7 @@ go_test(
         "//vms/evm/saexec",
         "//vms/evm/txgossip/txgossiptest",
         "//vms/evm/types",
+        "//vms/evm/worstcase",
         "@com_github_arr4n_shed//testerr",
         "@com_github_ava_labs_libevm//:libevm",
         "@com_github_ava_labs_libevm//accounts/abi/bind",

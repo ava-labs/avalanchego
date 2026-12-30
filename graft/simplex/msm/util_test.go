@@ -42,6 +42,7 @@ type InnerBlock struct {
 	TS          time.Time
 	BlockHeight uint64
 	bytes       []byte
+	parent      [32]byte
 }
 
 func (i *InnerBlock) Bytes() []byte {
@@ -50,6 +51,10 @@ func (i *InnerBlock) Bytes() []byte {
 
 func (i *InnerBlock) Digest() [32]byte {
 	return sha256.Sum256(i.bytes)
+}
+
+func (i *InnerBlock) Parent() [32]byte {
+	return i.parent
 }
 
 func (i *InnerBlock) Height() uint64 {
@@ -74,6 +79,7 @@ func (f *fakeVMBlock) Bytes() []byte {
 }
 
 func (f *fakeVMBlock) Digest() [32]byte                         { return [32]byte{} }
+func (f *fakeVMBlock) Parent() [32]byte                         { return [32]byte{} }
 func (f *fakeVMBlock) Height() uint64                           { return f.height }
 func (f *fakeVMBlock) Timestamp() time.Time                     { return time.Time{} }
 func (f *fakeVMBlock) Verify(_ context.Context, _ uint64) error { return nil }
@@ -150,10 +156,7 @@ func (sv *signatureVerifier) VerifySignature(message []byte, signature common.Si
 	return nil
 }
 
-type signatureAggregator struct {
-	weightByNodeID map[common.NodeID]uint64
-	totalWeight    uint64
-}
+type signatureAggregator struct{}
 
 type aggregatedSignature struct {
 	Signatures [][]byte
@@ -181,30 +184,9 @@ func (sv *signatureAggregator) AppendSignatures(existing common.SignatureBytes, 
 	return asn1.Marshal(aggregatedSignature{Signatures: all})
 }
 
-func (sv *signatureAggregator) IsQuorum(signers []common.NodeID) bool {
-	var sum uint64
-	for _, signer := range signers {
-		sum += sv.weightByNodeID[signer]
-	}
-	return sum*3 > sv.totalWeight*2
-}
-
-func (sv *signatureAggregator) AboveByzantineThreshold(signers []common.NodeID) bool {
-	var sum uint64
-	for _, signer := range signers {
-		sum += sv.weightByNodeID[signer]
-	}
-	return sum >= (sv.totalWeight/3)+1
-}
-
 func newSignatureAggregatorCreator() common.SignatureAggregatorCreator {
-	return func(weights []common.Node) common.SignatureAggregator {
-		s := &signatureAggregator{weightByNodeID: make(map[common.NodeID]uint64, len(weights))}
-		for _, nw := range weights {
-			s.weightByNodeID[nw.Id] = nw.Weight
-			s.totalWeight += nw.Weight
-		}
-		return s
+	return func([]common.Node) common.SignatureAggregator {
+		return &signatureAggregator{}
 	}
 }
 
@@ -287,7 +269,7 @@ func makeChain(t *testing.T, simplexStartHeight uint64, endHeight uint64, valida
 // its own sequence, with the given validator set as its block validation descriptor.
 func makeZeroBlock(blocks []StateMachineBlock, validatorSet NodePKMappings, round uint64, seq uint64) StateMachineBlock {
 	parent := blocks[len(blocks)-1]
-	epochInfo := constructSimplexZeroBlockSimplexEpochInfo(100, validatorSet, parent.InnerBlock.Height())
+	epochInfo := constructSimplexZeroBlockSimplexEpochInfo(100, validatorSet, parent.InnerBlock.Height(), parent.InnerBlock.Digest())
 
 	return StateMachineBlock{
 		Metadata: StateMachineMetadata{
@@ -318,6 +300,7 @@ func makeNormalSimplexBlock(t *testing.T, index int, blocks []StateMachineBlock,
 			TS:          start.Add(time.Duration(h) * time.Second),
 			BlockHeight: h,
 			bytes:       []byte{1, 2, 3},
+			parent:      computePrevVMBlockDigest(&parent),
 		},
 		Metadata: StateMachineMetadata{
 			PChainHeight: 100,
@@ -331,6 +314,7 @@ func makeNormalSimplexBlock(t *testing.T, index int, blocks []StateMachineBlock,
 				PrevSealingBlockHash:  common.Digest{},
 				PChainReferenceHeight: 100,
 				PrevVMBlockSeq:        computePrevVMBlockSeq(&parent, uint64(index-1)),
+				PrevVMBlockDigest:     computePrevVMBlockDigest(&parent),
 			},
 		},
 	}
@@ -364,7 +348,7 @@ type bb struct {
 	Err   error
 }
 
-func (bb *bb) BuildBlock(context.Context, uint64) (common.VMBlock, error) {
+func (bb *bb) BuildBlock(context.Context, uint64, common.Digest) (common.VMBlock, error) {
 	return bb.Block, bb.Err
 }
 
@@ -459,14 +443,6 @@ func (concatAggregator) AppendSignatures(existing common.SignatureBytes, sigs ..
 	return append(result, existing...), nil
 }
 
-func (concatAggregator) IsQuorum([]common.NodeID) bool {
-	return false
-}
-
-func (concatAggregator) AboveByzantineThreshold([]common.NodeID) bool {
-	return false
-}
-
 type failingAggregator struct{}
 
 func (failingAggregator) Aggregate([]common.Signature) (common.QuorumCertificate, error) {
@@ -477,14 +453,6 @@ var errTestAggregationFailed = errors.New("aggregation failed")
 
 func (failingAggregator) AppendSignatures(common.SignatureBytes, ...common.SignatureBytes) (common.SignatureBytes, error) {
 	return nil, errTestAggregationFailed
-}
-
-func (failingAggregator) IsQuorum([]common.NodeID) bool {
-	return false
-}
-
-func (failingAggregator) AboveByzantineThreshold([]common.NodeID) bool {
-	return false
 }
 
 type noopTestAuxInfoApp struct {

@@ -34,7 +34,7 @@ type OutboundMsgBuilder interface {
 		upgradeTime uint64,
 		ipSigningTime uint64,
 		ipNodeIDSig []byte,
-		ipBLSSig []byte,
+		ipBLSSig [bls.SignatureLen]byte,
 		trackedSubnets []ids.ID,
 		supportedACPs []uint32,
 		objectedACPs []uint32,
@@ -242,7 +242,7 @@ func (b *outMsgBuilder) Handshake(
 	upgradeTime uint64,
 	ipSigningTime uint64,
 	ipNodeIDSig []byte,
-	ipBLSSig []byte,
+	ipBLSSig [bls.SignatureLen]byte,
 	trackedSubnets []ids.ID,
 	supportedACPs []uint32,
 	objectedACPs []uint32,
@@ -250,10 +250,6 @@ func (b *outMsgBuilder) Handshake(
 	knownPeersSalt []byte,
 	requestAllSubnetIPs bool,
 ) (*OutboundMessage, error) {
-	if len(ipBLSSig) != bls.SignatureLen {
-		return nil, fmt.Errorf("%w: BLS signature is %d bytes, not %d", errInvalidMessage, len(ipBLSSig), bls.SignatureLen)
-	}
-
 	knownPeers, err := bloomFilter(knownPeersFilter, knownPeersSalt)
 	if err != nil {
 		return nil, err
@@ -279,7 +275,7 @@ func (b *outMsgBuilder) Handshake(
 				SupportedACPs: supportedACPs,
 				ObjectedACPs:  objectedACPs,
 				KnownPeers:    knownPeers,
-				IPBLSSig:      [bls.SignatureLen]byte(ipBLSSig),
+				IPBLSSig:      ipBLSSig,
 				AllSubnets:    requestAllSubnetIPs,
 			},
 		},
