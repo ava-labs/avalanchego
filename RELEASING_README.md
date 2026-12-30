@@ -38,27 +38,15 @@ If this release schedules or activates a network upgrade, merge a PR to master w
 
 #### Scheduling a Network Upgrade
 
-A release that schedules a new network upgrade increases the minor version (for example, `v1.16.0`). The prep PR from [step 8](#8-prepare-the-next-release) sets master to the next patch version, so change master to `$VERSION`:
+A release that schedules a new network upgrade increases the minor version (for example, `v1.16.0`). The minor version must equal the upgrade's value in the `Upgrade` enum in [`upgrade/upgrade.go`](upgrade/upgrade.go), because nodes use that value to disconnect from peers that don't support the upgrade once it activates. The prep PR from [step 8](#8-prepare-the-next-release) sets master to the next patch version, so change master to `$VERSION`:
 
-1. In [`version/constants.go`](version/constants.go), set `Current` to `$VERSION`. Bump the compatibility floor in the same file: `MinimumCompatibleVersion` to this release's minor version and `PrevMinimumCompatibleVersion` to the one before, both with `Patch: 0`:
+1. In [`version/constants.go`](version/constants.go), set `Current` to `$VERSION`:
 
    ```go
    Current = &Application{
        Name:  Client,
        Major: 1,
        Minor: 16,
-       Patch: 0,
-   }
-   MinimumCompatibleVersion = &Application{
-       Name:  Client,
-       Major: 1,
-       Minor: 16,
-       Patch: 0,
-   }
-   PrevMinimumCompatibleVersion = &Application{
-       Name:  Client,
-       Major: 1,
-       Minor: 15,
        Patch: 0,
    }
    ```

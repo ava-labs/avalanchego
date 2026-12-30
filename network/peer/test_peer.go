@@ -28,7 +28,6 @@ import (
 	"github.com/ava-labs/avalanchego/utils/math/meter"
 	"github.com/ava-labs/avalanchego/utils/resource"
 	"github.com/ava-labs/avalanchego/utils/set"
-	"github.com/ava-labs/avalanchego/version"
 )
 
 const maxMessageToSend = 1024
@@ -107,22 +106,22 @@ func StartTestPeer(
 
 	peer := Start(
 		&Config{
-			Metrics:              metrics,
-			MessageCreator:       mc,
-			Log:                  logging.NoLog{},
-			InboundMsgThrottler:  throttling.NewNoInboundThrottler(),
-			Network:              TestNetwork,
-			Router:               router,
-			VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
-			MySubnets:            set.Set[ids.ID]{},
-			Beacons:              validators.NewManager(),
-			Validators:           validators.NewManager(),
-			NetworkID:            networkID,
-			PingFrequency:        constants.DefaultPingFrequency,
-			PongTimeout:          constants.DefaultPingPongTimeout,
-			MaxClockDifference:   time.Minute,
-			ResourceTracker:      resourceTracker,
-			UptimeCalculator:     uptime.TestCalculator{},
+			Metrics:             metrics,
+			MessageCreator:      mc,
+			Log:                 logging.NoLog{},
+			InboundMsgThrottler: throttling.NewNoInboundThrottler(),
+			Network:             TestNetwork,
+			Router:              router,
+			UpgradeConfig:       upgrade.Default,
+			MySubnets:           set.Set[ids.ID]{},
+			Beacons:             validators.NewManager(),
+			Validators:          validators.NewManager(),
+			NetworkID:           networkID,
+			PingFrequency:       constants.DefaultPingFrequency,
+			PongTimeout:         constants.DefaultPingPongTimeout,
+			MaxClockDifference:  time.Minute,
+			ResourceTracker:     resourceTracker,
+			UptimeCalculator:    uptime.TestCalculator{},
 			IPSigner: NewIPSigner(
 				utils.NewAtomic(netip.AddrPortFrom(
 					netip.IPv6Loopback(),

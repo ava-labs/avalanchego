@@ -46,7 +46,6 @@ go_library(
         "//utils/set",
         "//utils/units",
         "//utils/wrappers",
-        "//version",
         "@com_github_pires_go_proxyproto//:go-proxyproto",
         "@com_github_prometheus_client_golang//prometheus",
         "@org_uber_go_zap//:zap",

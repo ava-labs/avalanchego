@@ -25,6 +25,7 @@ import (
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/staking"
 	"github.com/ava-labs/avalanchego/upgrade"
+	"github.com/ava-labs/avalanchego/upgrade/upgradetest"
 	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
@@ -76,25 +77,25 @@ func newConfig(t *testing.T) *Config {
 	require.NoError(err)
 
 	return &Config{
-		ReadBufferSize:       constants.DefaultNetworkPeerReadBufferSize,
-		WriteBufferSize:      constants.DefaultNetworkPeerWriteBufferSize,
-		Metrics:              metrics,
-		MessageCreator:       newMessageCreator(t),
-		Log:                  logging.NoLog{},
-		InboundMsgThrottler:  throttling.NewNoInboundThrottler(),
-		Network:              TestNetwork,
-		Router:               nil,
-		VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
-		MySubnets:            nil,
-		Beacons:              validators.NewManager(),
-		Validators:           validators.NewManager(),
-		NetworkID:            constants.LocalID,
-		PingFrequency:        constants.DefaultPingFrequency,
-		PongTimeout:          constants.DefaultPingPongTimeout,
-		MaxClockDifference:   time.Minute,
-		ResourceTracker:      resourceTracker,
-		UptimeCalculator:     uptime.TestCalculator{},
-		IPSigner:             nil,
+		ReadBufferSize:      constants.DefaultNetworkPeerReadBufferSize,
+		WriteBufferSize:     constants.DefaultNetworkPeerWriteBufferSize,
+		Metrics:             metrics,
+		MessageCreator:      newMessageCreator(t),
+		Log:                 logging.NoLog{},
+		InboundMsgThrottler: throttling.NewNoInboundThrottler(),
+		Network:             TestNetwork,
+		Router:              nil,
+		UpgradeConfig:       upgrade.Default,
+		MySubnets:           nil,
+		Beacons:             validators.NewManager(),
+		Validators:          validators.NewManager(),
+		NetworkID:           constants.LocalID,
+		PingFrequency:       constants.DefaultPingFrequency,
+		PongTimeout:         constants.DefaultPingPongTimeout,
+		MaxClockDifference:  time.Minute,
+		ResourceTracker:     resourceTracker,
+		UptimeCalculator:    uptime.TestCalculator{},
+		IPSigner:            nil,
 	}
 }
 
@@ -429,11 +430,13 @@ func TestInvalidBLSKeyDisconnects(t *testing.T) {
 func TestUpgradeTime(t *testing.T) {
 	require := require.New(t)
 
+	upgradeTime0 := time.Unix(123, 0)
 	sharedConfig0 := newConfig(t)
-	sharedConfig0.VersionCompatibility.UpgradeTime = time.Unix(123, 0)
+	sharedConfig0.UpgradeConfig = upgradetest.GetConfigWithUpgradeTime(upgrade.Latest, upgradeTime0)
 
+	upgradeTime1 := time.Unix(1234, 0)
 	sharedConfig1 := newConfig(t)
-	sharedConfig1.VersionCompatibility.UpgradeTime = time.Unix(1234, 0)
+	sharedConfig1.UpgradeConfig = upgradetest.GetConfigWithUpgradeTime(upgrade.Latest, upgradeTime1)
 
 	peer0, peer1 := startTestPeers(
 		newRawTestPeer(t, sharedConfig0),
@@ -442,8 +445,8 @@ func TestUpgradeTime(t *testing.T) {
 	require.NoError(peer0.AwaitReady(t.Context()))
 	require.NoError(peer1.AwaitReady(t.Context()))
 
-	require.Equal(uint64(sharedConfig1.VersionCompatibility.UpgradeTime.Unix()), peer0.Info().UpgradeTime)
-	require.Equal(uint64(sharedConfig0.VersionCompatibility.UpgradeTime.Unix()), peer1.Info().UpgradeTime)
+	require.Equal(uint64(upgradeTime1.Unix()), peer0.Info().UpgradeTime)
+	require.Equal(uint64(upgradeTime0.Unix()), peer1.Info().UpgradeTime)
 
 	peer0.StartClose()
 	peer1.StartClose()
@@ -469,8 +472,8 @@ func TestShouldDisconnect(t *testing.T) {
 			name: "peer is reporting old version",
 			initialPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
 				},
 				version: &version.Application{
 					Name:  version.Client,
@@ -481,8 +484,8 @@ func TestShouldDisconnect(t *testing.T) {
 			},
 			expectedPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
 				},
 				version: &version.Application{
 					Name:  version.Client,
@@ -497,17 +500,17 @@ func TestShouldDisconnect(t *testing.T) {
 			name: "peer is not a validator",
 			initialPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
-					Validators:           validators.NewManager(),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
+					Validators:    validators.NewManager(),
 				},
 				version: version.Current,
 			},
 			expectedPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
-					Validators:           validators.NewManager(),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
+					Validators:    validators.NewManager(),
 				},
 				version: version.Current,
 			},
@@ -517,8 +520,8 @@ func TestShouldDisconnect(t *testing.T) {
 			name: "peer is a validator without a BLS key",
 			initialPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -536,8 +539,8 @@ func TestShouldDisconnect(t *testing.T) {
 			},
 			expectedPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -559,8 +562,8 @@ func TestShouldDisconnect(t *testing.T) {
 			name: "already verified peer",
 			initialPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -579,8 +582,8 @@ func TestShouldDisconnect(t *testing.T) {
 			},
 			expectedPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -603,8 +606,8 @@ func TestShouldDisconnect(t *testing.T) {
 			name: "peer without signature",
 			initialPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -623,8 +626,8 @@ func TestShouldDisconnect(t *testing.T) {
 			},
 			expectedPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -647,8 +650,8 @@ func TestShouldDisconnect(t *testing.T) {
 			name: "peer with invalid signature",
 			initialPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -669,8 +672,8 @@ func TestShouldDisconnect(t *testing.T) {
 			},
 			expectedPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -695,8 +698,8 @@ func TestShouldDisconnect(t *testing.T) {
 			name: "peer with valid signature",
 			initialPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -717,8 +720,8 @@ func TestShouldDisconnect(t *testing.T) {
 			},
 			expectedPeer: &Peer{
 				Config: &Config{
-					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					Log:           logging.NoLog{},
+					UpgradeConfig: upgrade.Default,
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(

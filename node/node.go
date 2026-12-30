@@ -59,6 +59,7 @@ import (
 	"github.com/ava-labs/avalanchego/snow/validators"
 	"github.com/ava-labs/avalanchego/staking"
 	"github.com/ava-labs/avalanchego/trace"
+	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
@@ -641,7 +642,6 @@ func (n *Node) initNetworking(reg prometheus.Registerer) error {
 
 	n.Net, err = network.NewNetwork(
 		&n.Config.NetworkConfig,
-		n.Config.UpgradeConfig.LatestTime(),
 		n.msgCreator,
 		reg,
 		n.Log,
@@ -1539,9 +1539,10 @@ func (n *Node) initHealthAPI() error {
 	// are expensive calls. This could be rewritten as an event based monitor to
 	// avoid expensive iteration.
 	var (
-		localUpgradeTime     = n.Config.UpgradeConfig.LatestTime()
-		localUpgradeTimeUnix = uint64(localUpgradeTime.Unix())
-		lastLogTime          time.Time
+		localUpgradeTime           = n.Config.UpgradeConfig.LatestScheduledTime()
+		localUpgradeTimeUnix       = uint64(localUpgradeTime.Unix())
+		unscheduledUpgradeTimeUnix = uint64(upgrade.UnscheduledActivationTime.Unix())
+		lastLogTime                time.Time
 	)
 	futureUpgradeCheck := health.CheckerFunc(func(context.Context) (interface{}, error) {
 		var (
@@ -1562,6 +1563,12 @@ func (n *Node) initHealthAPI() error {
 			modeUpgradeWeight   uint64
 		)
 		for _, peer := range peers {
+			// v1.15.2 through v1.15.5 always report an unscheduled upgrade,
+			// which doesn't mean that this node needs to be updated.
+			if peer.UpgradeTime == unscheduledUpgradeTimeUnix {
+				continue
+			}
+
 			vdr := currentValidators[peer.ID]
 			upgradeWeight := upgradeTimes[peer.UpgradeTime]
 			upgradeWeight += vdr.Weight

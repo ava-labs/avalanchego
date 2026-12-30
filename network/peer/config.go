@@ -14,10 +14,10 @@ import (
 	"github.com/ava-labs/avalanchego/snow/networking/tracker"
 	"github.com/ava-labs/avalanchego/snow/uptime"
 	"github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/utils/timer/mockable"
-	"github.com/ava-labs/avalanchego/version"
 )
 
 type Config struct {
@@ -29,12 +29,12 @@ type Config struct {
 	Metrics         *Metrics
 	MessageCreator  message.Creator
 
-	Log                  logging.Logger
-	InboundMsgThrottler  throttling.InboundMsgThrottler
-	Network              Network
-	Router               router.InboundHandler
-	VersionCompatibility *version.Compatibility
-	MyNodeID             ids.NodeID
+	Log                 logging.Logger
+	InboundMsgThrottler throttling.InboundMsgThrottler
+	Network             Network
+	Router              router.InboundHandler
+	UpgradeConfig       upgrade.Config
+	MyNodeID            ids.NodeID
 	// MySubnets does not include the primary network ID
 	MySubnets          set.Set[ids.ID]
 	Beacons            validators.Manager

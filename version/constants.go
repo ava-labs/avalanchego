@@ -5,7 +5,6 @@ package version
 
 import (
 	"encoding/json"
-	"time"
 
 	_ "embed"
 )
@@ -29,18 +28,6 @@ var (
 		Minor: 15,
 		Patch: 6,
 	}
-	MinimumCompatibleVersion = &Application{
-		Name:  Client,
-		Major: 1,
-		Minor: 15,
-		Patch: 0,
-	}
-	PrevMinimumCompatibleVersion = &Application{
-		Name:  Client,
-		Major: 1,
-		Minor: 14,
-		Patch: 0,
-	}
 
 	//go:embed compatibility.json
 	rpcChainVMProtocolCompatibilityBytes []byte
@@ -54,14 +41,5 @@ func init() {
 	err := json.Unmarshal(rpcChainVMProtocolCompatibilityBytes, &RPCChainVMProtocolCompatibility)
 	if err != nil {
 		panic(err)
-	}
-}
-
-func GetCompatibility(upgradeTime time.Time) *Compatibility {
-	return &Compatibility{
-		Current:                   Current,
-		MinCompatibleAfterUpgrade: MinimumCompatibleVersion,
-		MinCompatible:             PrevMinimumCompatibleVersion,
-		UpgradeTime:               upgradeTime,
 	}
 }

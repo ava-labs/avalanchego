@@ -493,7 +493,6 @@ func (p *Peer) writeMessages() {
 		return
 	}
 
-	myVersion := p.VersionCompatibility.Current
 	knownPeersFilter, knownPeersSalt := p.Network.KnownPeers()
 
 	_, areWeAPrimaryNetworkValidator := p.Validators.GetValidator(constants.PrimaryNetworkID, p.MyNodeID)
@@ -502,11 +501,11 @@ func (p *Peer) writeMessages() {
 		p.NetworkID,
 		p.Clock.Unix(),
 		mySignedIP.AddrPort,
-		myVersion.Name,
-		uint32(myVersion.Major),
-		uint32(myVersion.Minor),
-		uint32(myVersion.Patch),
-		uint64(p.VersionCompatibility.UpgradeTime.Unix()),
+		version.Current.Name,
+		uint32(version.Current.Major),
+		uint32(version.Current.Minor),
+		uint32(version.Current.Patch),
+		uint64(p.UpgradeConfig.LatestScheduledTime().Unix()),
 		mySignedIP.Timestamp,
 		mySignedIP.TLSSignature,
 		mySignedIP.BLSSignatureBytes,
@@ -675,11 +674,11 @@ func (p *Peer) sendNetworkMessages() {
 // changes. It's called when sending a Ping rather than in a validator set
 // callback to avoid signature verification on the P-chain accept path.
 func (p *Peer) shouldDisconnect() bool {
-	if !p.VersionCompatibility.Compatible(p.version) {
+	if !version.Compatible(p.version, p.UpgradeConfig) {
 		p.Log.Debug(disconnectingLog,
 			zap.String("reason", "version not compatible"),
 			zap.Stringer("nodeID", p.id),
-			zap.Stringer("myVersion", p.VersionCompatibility.Current),
+			zap.Stringer("myVersion", version.Current),
 			zap.Stringer("peerVersion", p.version),
 		)
 		return true
@@ -866,14 +865,14 @@ func (p *Peer) handleHandshake(msg *wire.Handshake, arrivalTime time.Time) {
 		Patch: int(msg.Client.Patch),
 	}
 
-	if myVersion := p.VersionCompatibility.Current; myVersion.Compare(p.version) < 0 {
+	if version.Current.Compare(p.version) < 0 {
 		log := p.Log.Debug
 		if _, ok := p.Beacons.GetValidator(constants.PrimaryNetworkID, p.id); ok {
 			log = p.Log.Info
 		}
 		log("peer attempting to connect with newer version. You may want to update your client",
 			zap.Stringer("nodeID", p.id),
-			zap.Stringer("myVersion", myVersion),
+			zap.Stringer("myVersion", version.Current),
 			zap.Stringer("peerVersion", p.version),
 		)
 	}

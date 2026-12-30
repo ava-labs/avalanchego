@@ -79,6 +79,7 @@ go_test(
         "//snow/validators",
         "//staking",
         "//upgrade",
+        "//upgrade/upgradetest",
         "//utils",
         "//utils/constants",
         "//utils/crypto/bls",

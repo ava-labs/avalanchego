@@ -6,35 +6,29 @@ package version
 import (
 	"time"
 
-	"github.com/ava-labs/avalanchego/utils/timer/mockable"
+	"github.com/ava-labs/avalanchego/upgrade"
 )
 
-// Compatibility is a utility for checking whether a peers version is
-// compatible to the local version.
-type Compatibility struct {
-	// Ordering expectations are:
-	// Current >= minCompatibleAfterUpgrade >= minCompatible
-	Current                   *Application
-	MinCompatibleAfterUpgrade *Application
-	MinCompatible             *Application
-
-	UpgradeTime time.Time
-	clock       mockable.Clock
+// Compatible returns whether a node running [Current] can currently connect to
+// peer, on a network with the provided upgrade schedule.
+func Compatible(peer *Application, upgrades upgrade.Config) bool {
+	if peer.Major > Current.Major {
+		return false
+	}
+	return peer.Compare(minCompatible(upgrades)) >= 0
 }
 
-// Compatible returns whether if the provided version is compatible with the
-// locally running version.
+// minCompatible returns the first version that supports every active upgrade.
 //
-// This means that the version is connectable and that consensus messages can be
-// made to the peer.
-func (c *Compatibility) Compatible(peer *Application) bool {
-	if c.Current.Major < peer.Major {
-		return false // If we are on an older major version, we are incompatible.
+// The release that first supports an upgrade MUST be v1.N.0, where N is the
+// value of its [upgrade.Upgrade]. N is capped at the minor version of [Current]
+// because test networks can activate an upgrade before that release.
+func minCompatible(upgrades upgrade.Config) *Application {
+	latest := upgrades.LatestActivated(time.Now())
+	return &Application{
+		Name:  Client,
+		Major: 1,
+		Minor: min(int(latest), Current.Minor),
+		Patch: 0,
 	}
-
-	minCompatibleVersion := c.MinCompatibleAfterUpgrade
-	if now := c.clock.Time(); now.Before(c.UpgradeTime) {
-		minCompatibleVersion = c.MinCompatible
-	}
-	return peer.Compare(minCompatibleVersion) >= 0 // Peer must be at least the min compatible version
 }

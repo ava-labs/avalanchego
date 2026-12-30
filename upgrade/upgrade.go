@@ -6,6 +6,7 @@ package upgrade
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
@@ -141,8 +142,8 @@ type Config struct {
 	// When adding a new upgrade, follow new_upgrade_checklist.md.
 }
 
-func (c *Config) times() []time.Time {
-	return []time.Time{
+func (c *Config) times() [Latest]time.Time {
+	return [...]time.Time{
 		c.ApricotPhase1Time,
 		c.ApricotPhase2Time,
 		c.ApricotPhase3Time,
@@ -242,8 +243,35 @@ func (c *Config) IsIglooActivated(t time.Time) bool {
 	return !t.Before(c.IglooTime)
 }
 
+// LatestTime returns the activation time of the latest upgrade, even if that
+// upgrade is unscheduled.
 func (c *Config) LatestTime() time.Time {
 	return c.IglooTime
+}
+
+// LatestScheduledTime returns the activation time of the latest scheduled
+// upgrade, which may be in the past. If no upgrade is scheduled, it returns
+// [UnscheduledActivationTime].
+func (c *Config) LatestScheduledTime() time.Time {
+	times := c.times()
+	for _, t := range slices.Backward(times[:]) {
+		if !t.Equal(UnscheduledActivationTime) {
+			return t
+		}
+	}
+	return UnscheduledActivationTime
+}
+
+// LatestActivated returns the latest upgrade that is active at time t. If no
+// upgrade is active, it returns [NoUpgrades].
+func (c *Config) LatestActivated(t time.Time) Upgrade {
+	times := c.times()
+	for i, upgradeTime := range slices.Backward(times[:]) {
+		if !t.Before(upgradeTime) {
+			return Upgrade(i + 1) // times doesn't include [NoUpgrades]
+		}
+	}
+	return NoUpgrades
 }
 
 func GetConfig(networkID uint32) Config {

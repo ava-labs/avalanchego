@@ -36,7 +36,6 @@ import (
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
-	"github.com/ava-labs/avalanchego/version"
 
 	safemath "github.com/ava-labs/avalanchego/utils/math"
 )
@@ -175,7 +174,6 @@ type network struct {
 // NewNetwork returns a new Network implementation with the provided parameters.
 func NewNetwork(
 	config *Config,
-	minCompatibleTime time.Time,
 	msgCreator message.Creator,
 	metricsRegisterer prometheus.Registerer,
 	log logging.Logger,
@@ -268,7 +266,7 @@ func NewNetwork(
 		InboundMsgThrottler:    inboundMsgThrottler,
 		Network:                nil, // This is set below.
 		Router:                 router,
-		VersionCompatibility:   version.GetCompatibility(minCompatibleTime),
+		UpgradeConfig:          config.UpgradeConfig,
 		MyNodeID:               config.MyNodeID,
 		MySubnets:              config.TrackedSubnets,
 		Beacons:                config.Beacons,
