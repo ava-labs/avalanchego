@@ -142,6 +142,9 @@ func (cs *CachedStorage) Retrieve(seq uint64, digest common.Digest) (common.Veri
 	}
 
 	legacy := seq <= cs.lastNonSimplexHeight
+	if legacy && block.InnerBlock == nil {
+		return nil, nil, fmt.Errorf("legacy block at seq %d has no inner block", seq)
+	}
 
 	pb := &ParsedBlock{
 		legacyBlock:       legacy,
