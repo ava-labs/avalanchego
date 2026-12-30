@@ -6,10 +6,7 @@ go_library(
     srcs = ["bag.go"],
     importpath = "github.com/ava-labs/avalanchego/utils/bag",
     visibility = ["//visibility:public"],
-    deps = [
-        "//utils",
-        "@org_golang_x_exp//maps",
-    ],
+    deps = ["//utils"],
 )
 
 go_test(

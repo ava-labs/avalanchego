@@ -82,6 +82,5 @@ graft_go_test(
         "@com_github_holiman_uint256//:uint256",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
-        "@org_golang_x_exp//slices",
     ],
 )

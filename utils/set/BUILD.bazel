@@ -16,7 +16,6 @@ go_library(
         "//utils/json",
         "//utils/sampler",
         "//utils/wrappers",
-        "@org_golang_x_exp//maps",
     ],
 )
 
