@@ -9,6 +9,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/wire"
+	"github.com/ava-labs/avalanchego/utils/constants"
 
 	simplexwire "github.com/ava-labs/avalanchego/graft/simplex/wire"
 )
@@ -77,6 +78,24 @@ func GetChainID(m any) (ids.ID, error) {
 		return ids.Empty, errMissingField
 	}
 	chainIDBytes := msg.GetChainID()
+	// TODO: Change the canoto messages to encode chainIDs as [ids.ID] directly,
+	// rather than as []byte.
+	//
+	// The update path is:
+	// 1. Prior to Igloo, add support for converting the zero value of the
+	//    chainID to the P-chain ID.
+	//
+	// We are currently at this point in the update path.
+	//
+	// 2. After Igloo and before the J-Upgrade, send the zero value of the
+	//    chainID to indicate the P-chain ID, but still accept 32 zeros for
+	//    compatibility.
+	// 3. After the J-Upgrade, change the canoto messages to use [ids.ID]
+	//    directly, which will reject 32 zeros and require the chainID to be
+	//    omitted for the P-chain.
+	if len(chainIDBytes) == 0 {
+		return constants.PlatformChainID, nil
+	}
 	return ids.ToID(chainIDBytes)
 }
 
