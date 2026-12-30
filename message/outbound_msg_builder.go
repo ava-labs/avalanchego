@@ -261,7 +261,7 @@ func (b *outMsgBuilder) Handshake(
 				NetworkID:      networkID,
 				MyTime:         myTime,
 				IPAddr:         ip.Addr().AsSlice(),
-				IPPort:         uint32(ip.Port()),
+				IPPort:         ip.Port(),
 				UpgradeTime:    upgradeTime,
 				IPSigningTime:  ipSigningTime,
 				IPNodeIDSig:    ipNodeIDSig,

@@ -942,7 +942,7 @@ func (p *Peer) handleHandshake(msg *wire.Handshake, arrivalTime time.Time) {
 		return
 	}
 
-	port := uint16(msg.IPPort)
+	port := msg.IPPort
 	if port == 0 {
 		p.Log.Debug(malformedMessageLog,
 			zap.Stringer("nodeID", p.id),
