@@ -5,6 +5,7 @@ package simplex
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	"github.com/ava-labs/avalanchego/graft/simplex/common"
@@ -21,6 +22,22 @@ type ParsedBlock struct {
 	lock sync.Mutex
 	// size caches the length of the Bytes encoding, computed on first use
 	size int
+}
+
+// newParsedBlock wraps [block], marking it as legacy if its seq is at most [lastNonSimplexHeight].
+// It returns an error if a legacy block has no inner block.
+func newParsedBlock(block metadata.StateMachineBlock, msm *metadata.StateMachine, lastNonSimplexHeight uint64) (*ParsedBlock, error) {
+	seq := block.Metadata.SimplexProtocolMetadata.Seq
+	legacy := seq <= lastNonSimplexHeight
+	if legacy && block.InnerBlock == nil {
+		return nil, fmt.Errorf("legacy block at seq %d has no inner block", seq)
+	}
+
+	return &ParsedBlock{
+		StateMachineBlock: block,
+		msm:               msm,
+		legacyBlock:       legacy,
+	}, nil
 }
 
 func (p *ParsedBlock) Bytes() []byte {
