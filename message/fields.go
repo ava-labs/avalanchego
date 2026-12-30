@@ -87,12 +87,12 @@ func GetChainID(m any) (ids.ID, error) {
 	//
 	// We are currently at this point in the update path.
 	//
-	// 2. After the Igloo upgrade and before the J-Upgrade, send the zero value
-	//    of the chainID to indicate the P-chain ID, but still allow sending 32
-	//    zeros for compatibility.
+	// 2. After Igloo and before the J-Upgrade, send the zero value of the
+	//    chainID to indicate the P-chain ID, but still accept 32 zeros for
+	//    compatibility.
 	// 3. After the J-Upgrade, change the canoto messages to use [ids.ID]
-	//    directly, which will disallow sending 32 zeros rather than omitting
-	//    the chainID for the P-chain.
+	//    directly, which will reject 32 zeros and require the chainID to be
+	//    omitted for the P-chain.
 	if len(chainIDBytes) == 0 {
 		return constants.PlatformChainID, nil
 	}
