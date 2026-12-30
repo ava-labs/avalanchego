@@ -124,7 +124,6 @@ func (s *Set[_]) Clear() {
 
 // List converts this set into a list
 func (s Set[T]) List() []T {
-	// Unlike slices.Collect, this preallocates and never returns nil.
 	return slices.AppendSeq(make([]T, 0, len(s)), maps.Keys(s))
 }
 
