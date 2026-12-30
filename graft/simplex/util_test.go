@@ -31,7 +31,7 @@ func (s *stubStorage) GetBlock(seq uint64) (metadata.StateMachineBlock, *common.
 	return s.blocks[seq], &common.Finalization{}, nil
 }
 
-func (s *stubStorage) Index(context.Context, common.VerifiedBlock, common.Finalization) error {
+func (s *stubStorage) Index(context.Context, metadata.StateMachineBlock, common.Finalization) error {
 	return nil
 }
 
