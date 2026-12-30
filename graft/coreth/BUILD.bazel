@@ -12,5 +12,6 @@ package_group(
     packages = [
         "//vms/evm/imp/cchain/...",
         "//vms/evm/imp/emulate",
+        "//vms/evm/imp/warp",
     ],
 )
