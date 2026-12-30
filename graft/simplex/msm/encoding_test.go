@@ -352,6 +352,27 @@ func TestNextEpochApprovalsEquals(t *testing.T) {
 			b:        &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 2)}},
 			expected: false,
 		},
+		{
+			name: "different signature type",
+			a:    &NextEpochApprovals{Signatures: []EncodedSignature{testApprovalSignature(1, 1)}},
+			b: &NextEpochApprovals{Signatures: []EncodedSignature{{
+				NodeID:                EncodedNodeID{ShortID: [20]byte{1}},
+				EncodedCryptoMaterial: EncodedCryptoMaterial{Type: KeyTypeBLS, Bytes: []byte{1}},
+			}}},
+			expected: false,
+		},
+		{
+			name:     "same approvers",
+			a:        &NextEpochApprovals{Approvers: []EncodedNodeID{{ShortID: [20]byte{1}}}},
+			b:        &NextEpochApprovals{Approvers: []EncodedNodeID{{ShortID: [20]byte{1}}}},
+			expected: true,
+		},
+		{
+			name:     "different approvers",
+			a:        &NextEpochApprovals{Approvers: []EncodedNodeID{{ShortID: [20]byte{1}}}},
+			b:        &NextEpochApprovals{Approvers: []EncodedNodeID{{ShortID: [20]byte{2}}}},
+			expected: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -359,6 +380,20 @@ func TestNextEpochApprovalsEquals(t *testing.T) {
 			require.Equal(t, tt.expected, tt.a.Equals(tt.b))
 		})
 	}
+}
+
+func TestNextEpochApprovalsClone(t *testing.T) {
+	original := &NextEpochApprovals{
+		Signatures: []EncodedSignature{testApprovalSignature(1, 3, 4)},
+		Approvers:  []EncodedNodeID{{ShortID: [20]byte{1}}, {ShortID: [20]byte{2}}},
+	}
+	cloned := original.Clone()
+	require.True(t, original.Equals(cloned))
+
+	// Mutating the clone must not affect the original.
+	cloned.Approvers[0] = EncodedNodeID{ShortID: [20]byte{3}}
+	require.False(t, original.Equals(cloned))
+	require.Equal(t, EncodedNodeID{ShortID: [20]byte{1}}, original.Approvers[0])
 }
 
 func TestNodePKMappingsCompare(t *testing.T) {
@@ -424,95 +459,4 @@ func TestValidatorSetApprovalsFilter(t *testing.T) {
 		return false
 	}, logger)
 	require.Empty(t, filtered)
-}
-
-func TestEncodedNodeIDsContains(t *testing.T) {
-	n1 := NewEncodedNodeID(ShortID(1))
-	n2 := NewEncodedNodeID(ShortID(2))
-	n3 := NewEncodedNodeID(ShortID(3))
-
-	// Same ShortID as n1, but a different LongID.
-	n1WithLongID := n1.Clone()
-	n1WithLongID.LongID = [32]byte{1}
-
-	// Same ID as n1, but with populated cached serialization data.
-	n1Cached := n1.Clone()
-	n1Cached.MarshalCanoto()
-	require.NotEqual(t, n1, n1Cached)
-
-	tests := []struct {
-		name     string
-		nodeIDs  EncodedNodeIDs
-		nodeIDs2 EncodedNodeIDs
-		expected bool
-	}{
-		{
-			name:     "both empty",
-			expected: true,
-		},
-		{
-			name:     "empty is contained in non-empty",
-			nodeIDs:  EncodedNodeIDs{n1},
-			expected: true,
-		},
-		{
-			name:     "non-empty is not contained in empty",
-			nodeIDs2: EncodedNodeIDs{n1},
-			expected: false,
-		},
-		{
-			name:     "same elements in different order",
-			nodeIDs:  EncodedNodeIDs{n1, n2, n3},
-			nodeIDs2: EncodedNodeIDs{n3, n1, n2},
-			expected: true,
-		},
-		{
-			name:     "strict subset",
-			nodeIDs:  EncodedNodeIDs{n1, n2, n3},
-			nodeIDs2: EncodedNodeIDs{n3, n1},
-			expected: true,
-		},
-		{
-			name:     "strict superset",
-			nodeIDs:  EncodedNodeIDs{n1, n2},
-			nodeIDs2: EncodedNodeIDs{n1, n2, n3},
-			expected: false,
-		},
-		{
-			name:     "partial overlap",
-			nodeIDs:  EncodedNodeIDs{n1, n2},
-			nodeIDs2: EncodedNodeIDs{n2, n3},
-			expected: false,
-		},
-		{
-			name:     "disjoint",
-			nodeIDs:  EncodedNodeIDs{n1},
-			nodeIDs2: EncodedNodeIDs{n2},
-			expected: false,
-		},
-		{
-			name:     "duplicates are ignored",
-			nodeIDs:  EncodedNodeIDs{n1},
-			nodeIDs2: EncodedNodeIDs{n1, n1},
-			expected: true,
-		},
-		{
-			name:     "different LongID",
-			nodeIDs:  EncodedNodeIDs{n1},
-			nodeIDs2: EncodedNodeIDs{n1WithLongID},
-			expected: false,
-		},
-		{
-			name:     "cached serialization data is ignored",
-			nodeIDs:  EncodedNodeIDs{n1},
-			nodeIDs2: EncodedNodeIDs{n1Cached},
-			expected: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.expected, tt.nodeIDs.Contains(tt.nodeIDs2))
-		})
-	}
 }

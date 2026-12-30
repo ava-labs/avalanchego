@@ -1764,8 +1764,10 @@ func (c *AggregatedMembership) AppendCanoto(w canoto.Writer) canoto.Writer {
 
 const (
 	canotoNumber_NextEpochApprovals__Signatures = 1
+	canotoNumber_NextEpochApprovals__Approvers  = 2
 
 	canotoTag_NextEpochApprovals__Signatures = "\x0a" // canoto.Tag(canotoNumber_NextEpochApprovals__Signatures, canoto.Len)
+	canotoTag_NextEpochApprovals__Approvers  = "\x12" // canoto.Tag(canotoNumber_NextEpochApprovals__Approvers, canoto.Len)
 )
 
 type canotoData_NextEpochApprovals struct {
@@ -1786,6 +1788,16 @@ func (*NextEpochApprovals) DescribeCanoto(types ...reflect.Type) *canoto.Spec {
 				/*type inference:*/ canoto.MakeEntryNilPointer(zero.Signatures),
 				/*FieldNumber:   */ canotoNumber_NextEpochApprovals__Signatures,
 				/*Name:          */ "Signatures",
+				/*FixedLength:   */ 0,
+				/*Repeated:      */ true,
+				/*OneOf:         */ "",
+				/*Pointer:       */ false,
+				/*types:         */ types,
+			),
+			canoto.FieldTypeFromField(
+				/*type inference:*/ canoto.MakeEntryNilPointer(zero.Approvers),
+				/*FieldNumber:   */ canotoNumber_NextEpochApprovals__Approvers,
+				/*Name:          */ "Approvers",
 				/*FixedLength:   */ 0,
 				/*Repeated:      */ true,
 				/*OneOf:         */ "",
@@ -1879,6 +1891,54 @@ func (c *NextEpochApprovals) UnmarshalCanotoFrom(r canoto.Reader) (canoto.Unmars
 				}
 				r.ApplyResult(result)
 			}
+		case canotoNumber_NextEpochApprovals__Approvers:
+			if wireType != canoto.Len {
+				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
+			}
+
+			// Read the first entry manually because the tag is already
+			// stripped.
+			var msgReader canoto.Reader
+			if err := r.SubReader(&msgReader); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+
+			// Count the number of additional entries after the first entry.
+			countMinus1, err := canoto.CountBytes(r.B, canotoTag_NextEpochApprovals__Approvers)
+			if err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+
+			if err := r.MakeSlice(&c.Approvers, countMinus1+1); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			field := c.Approvers
+			additionalField := field[1:]
+			if msgReader.HasNext() {
+				msgReader.MemoryRemaining = r.MemoryRemaining
+				result, err := (&field[0]).UnmarshalCanotoFrom(msgReader)
+				if err != nil {
+					return canoto.UnmarshalResult{}, err
+				}
+				r.ApplyResult(result)
+			}
+
+			// Read the rest of the entries, stripping the tag each time.
+			for i := range additionalField {
+				r.B = r.B[len(canotoTag_NextEpochApprovals__Approvers):]
+				if err := r.SubReader(&msgReader); err != nil {
+					return canoto.UnmarshalResult{}, err
+				}
+				if !msgReader.HasNext() {
+					continue
+				}
+
+				result, err := (&additionalField[i]).UnmarshalCanotoFrom(msgReader)
+				if err != nil {
+					return canoto.UnmarshalResult{}, err
+				}
+				r.ApplyResult(result)
+			}
 		default:
 			if err := r.SkipUnknownField(field, wireType); err != nil {
 				return canoto.UnmarshalResult{}, err
@@ -1910,6 +1970,14 @@ func (c *NextEpochApprovals) CacheCanoto() {
 			size += uint64(len(canotoTag_NextEpochApprovals__Signatures)) + canoto.SizeUint(fieldSize) + fieldSize
 		}
 	}
+	{
+		field := c.Approvers
+		for i := range field {
+			(&field[i]).CacheCanoto()
+			fieldSize := (&field[i]).SizeCanoto()
+			size += uint64(len(canotoTag_NextEpochApprovals__Approvers)) + canoto.SizeUint(fieldSize) + fieldSize
+		}
+	}
 	canoto.CacheUint64(&c.canotoData.size, size)
 }
 
@@ -1923,6 +1991,13 @@ func (c *NextEpochApprovals) recacheCanoto() {
 		for i := range field {
 			fieldSize := (&field[i]).SizeCanoto()
 			size += uint64(len(canotoTag_NextEpochApprovals__Signatures)) + canoto.SizeUint(fieldSize) + fieldSize
+		}
+	}
+	{
+		field := c.Approvers
+		for i := range field {
+			fieldSize := (&field[i]).SizeCanoto()
+			size += uint64(len(canotoTag_NextEpochApprovals__Approvers)) + canoto.SizeUint(fieldSize) + fieldSize
 		}
 	}
 	canoto.CacheUint64(&c.canotoData.size, size)
@@ -1958,6 +2033,14 @@ func (c *NextEpochApprovals) CheckCanoto() bool {
 			}
 		}
 	}
+	{
+		field := c.Approvers
+		for i := range field {
+			if !(&field[i]).CheckCanoto() {
+				return false
+			}
+		}
+	}
 	return true
 }
 
@@ -1985,6 +2068,14 @@ func (c *NextEpochApprovals) AppendCanoto(w canoto.Writer) canoto.Writer {
 		field := c.Signatures
 		for i := range field {
 			w.Append(canotoTag_NextEpochApprovals__Signatures)
+			w.AppendUint((&field[i]).SizeCanoto())
+			w = (&field[i]).AppendCanoto(w)
+		}
+	}
+	{
+		field := c.Approvers
+		for i := range field {
+			w.Append(canotoTag_NextEpochApprovals__Approvers)
 			w.AppendUint((&field[i]).SizeCanoto())
 			w = (&field[i]).AppendCanoto(w)
 		}

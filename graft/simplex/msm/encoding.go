@@ -281,8 +281,12 @@ func (c *AggregatedMembership) Equals(members []NodePKMapping) bool {
 	return true
 }
 
+// NextEpochApprovals defines which validators from the next epoch have approved the epoch change.
 type NextEpochApprovals struct {
+	// Signatures is new approvals of validators from the next epoch.
 	Signatures []EncodedSignature `canoto:"repeated value,1"`
+	// Approvers are validators from the next epoch that have approved the epoch change.
+	Approvers []EncodedNodeID `canoto:"repeated value,2"`
 
 	canotoData canotoData_NextEpochApprovals
 }
@@ -293,9 +297,13 @@ func (nea *NextEpochApprovals) Clone() *NextEpochApprovals {
 	}
 	cloned := &NextEpochApprovals{
 		Signatures: make([]EncodedSignature, len(nea.Signatures)),
+		Approvers:  make([]EncodedNodeID, len(nea.Approvers)),
 	}
 	for i, sig := range nea.Signatures {
 		cloned.Signatures[i] = sig.Clone()
+	}
+	for i, approver := range nea.Approvers {
+		cloned.Approvers[i] = approver.Clone()
 	}
 	return cloned
 }
@@ -308,6 +316,8 @@ func (nea *NextEpochApprovals) Equals(other *NextEpochApprovals) bool {
 		return false
 	}
 	return slices.EqualFunc(nea.Signatures, other.Signatures, func(a, b EncodedSignature) bool {
+		return a.Equals(b)
+	}) && slices.EqualFunc(nea.Approvers, other.Approvers, func(a, b EncodedNodeID) bool {
 		return a.Equals(b)
 	})
 }
@@ -564,18 +574,6 @@ func (nodeID *EncodedNodeID) Clone() EncodedNodeID {
 }
 
 type EncodedNodeIDs []EncodedNodeID
-
-// Contains returns true if all node IDs in nodeIDs2 are present in nodeIDs.
-func (nodeIDs EncodedNodeIDs) Contains(nodeIDs2 EncodedNodeIDs) bool {
-	// nodeIDs2 ⊆ nodeIDs  ⟺ ∀ n2 ∈ nodeIDs2 : n2 ∈ nodeIDs ⟺ ¬∃ n2 ∈ nodeIDs2 : n2 ∉ nodeIDs
-
-	nodeIDsSet := nodeIDs.asSet()
-
-	return !slices.ContainsFunc(nodeIDs2, func(n2 EncodedNodeID) bool { // ¬∃ n2 ∈ nodeIDs2:
-		_, exists := nodeIDsSet[n2.ToNodeID()]
-		return !exists // n2 ∉ nodeIDs
-	})
-}
 
 func (nodeIDs EncodedNodeIDs) asSet() map[common.NodeID]struct{} {
 	nodeIDsSet := make(map[common.NodeID]struct{}, len(nodeIDs))
