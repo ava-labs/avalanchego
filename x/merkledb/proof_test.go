@@ -1992,29 +1992,28 @@ func Benchmark_RangeProofs(b *testing.B) {
 		require.NoError(b, batch.Write())
 	}
 
-	b.Run("random_ranges", func(b *testing.B) {
-		for b.Loop() {
-			start := make([]byte, rand.Intn(keyMaxLen))
-			rand.Read(start)
+	for range b.N {
+		start := make([]byte, rand.Intn(keyMaxLen))
+		rand.Read(start)
 
-			end := make([]byte, rand.Intn(keyMaxLen))
-			rand.Read(end)
+		end := make([]byte, rand.Intn(keyMaxLen))
+		rand.Read(end)
 
-			if bytes.Compare(start, end) > 0 {
-				start, end = end, start
-			}
-
-			maxLength := rand.Intn(int(maxLengthChangeProofPercentage * float64(changesPerHistory*historyChanges)))
-			if maxLength == 0 {
-				maxLength = 1
-			}
-
-			proof, err := db.GetRangeProof(b.Context(), maybe.Some(start), maybe.Some(end), maxLength)
-
-			require.NoError(b, err)
-			require.NotNil(b, proof)
+		if bytes.Compare(start, end) > 0 {
+			start, end = end, start
 		}
-	})
+
+		maxLength := rand.Intn(int(maxLengthChangeProofPercentage * float64(changesPerHistory*historyChanges)))
+		if maxLength == 0 {
+			maxLength = 1
+		}
+
+		b.StartTimer()
+		proof, err := db.GetRangeProof(b.Context(), maybe.Some(start), maybe.Some(end), maxLength)
+
+		require.NoError(b, err)
+		require.NotNil(b, proof)
+	}
 }
 
 func Benchmark_ChangeProofs(b *testing.B) {
@@ -2027,6 +2026,7 @@ func Benchmark_ChangeProofs(b *testing.B) {
 		merkleRoots = make([]ids.ID, historyChanges)
 	)
 
+	b.StopTimer()
 	rand := rand.New(rand.NewSource(time.Now().Unix()))
 
 	db, err := getBasicDB()
@@ -2049,42 +2049,41 @@ func Benchmark_ChangeProofs(b *testing.B) {
 		merkleRoots[i] = db.getMerkleRoot()
 	}
 
-	b.Run("random_ranges", func(b *testing.B) {
-		for b.Loop() {
-			start := make([]byte, rand.Intn(keyMaxLen))
-			rand.Read(start)
+	for range b.N {
+		start := make([]byte, rand.Intn(keyMaxLen))
+		rand.Read(start)
 
-			end := make([]byte, rand.Intn(keyMaxLen))
-			rand.Read(end)
+		end := make([]byte, rand.Intn(keyMaxLen))
+		rand.Read(end)
 
-			if bytes.Compare(start, end) > 0 {
-				start, end = end, start
-			}
-
-			startRootIdx := rand.Intn(len(merkleRoots))
-			endRootIdx := rand.Intn(len(merkleRoots))
-			for startRootIdx == endRootIdx {
-				// make sure we dont have the same endRootIdx
-				endRootIdx = rand.Intn(len(merkleRoots))
-			}
-
-			if startRootIdx > endRootIdx {
-				startRootIdx, endRootIdx = endRootIdx, startRootIdx
-			}
-
-			maxLength := rand.Intn(int(maxLengthChangeProofPercentage * float64(changesPerHistory*historyChanges)))
-
-			proof, err := db.GetChangeProof(
-				b.Context(),
-				merkleRoots[startRootIdx],
-				merkleRoots[endRootIdx],
-				maybe.Some(start),
-				maybe.Some(end),
-				maxLength,
-			)
-
-			require.NoError(b, err)
-			require.NotNil(b, proof)
+		if bytes.Compare(start, end) > 0 {
+			start, end = end, start
 		}
-	})
+
+		startRootIdx := rand.Intn(len(merkleRoots))
+		endRootIdx := rand.Intn(len(merkleRoots))
+		for startRootIdx == endRootIdx {
+			// make sure we dont have the same endRootIdx
+			endRootIdx = rand.Intn(len(merkleRoots))
+		}
+
+		if startRootIdx > endRootIdx {
+			startRootIdx, endRootIdx = endRootIdx, startRootIdx
+		}
+
+		maxLength := rand.Intn(int(maxLengthChangeProofPercentage * float64(changesPerHistory*historyChanges)))
+
+		b.StartTimer()
+		proof, err := db.GetChangeProof(
+			b.Context(),
+			merkleRoots[startRootIdx],
+			merkleRoots[endRootIdx],
+			maybe.Some(start),
+			maybe.Some(end),
+			maxLength,
+		)
+
+		require.NoError(b, err)
+		require.NotNil(b, proof)
+	}
 }
