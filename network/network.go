@@ -175,7 +175,6 @@ type network struct {
 // NewNetwork returns a new Network implementation with the provided parameters.
 func NewNetwork(
 	config *Config,
-	minCompatibleTime time.Time,
 	msgCreator message.Creator,
 	metricsRegisterer prometheus.Registerer,
 	log logging.Logger,
@@ -268,7 +267,7 @@ func NewNetwork(
 		InboundMsgThrottler:    inboundMsgThrottler,
 		Network:                nil, // This is set below.
 		Router:                 router,
-		VersionCompatibility:   version.GetCompatibility(minCompatibleTime),
+		VersionCompatibility:   version.GetCompatibility(config.NetworkID, config.UpgradeConfig),
 		MyNodeID:               config.MyNodeID,
 		MySubnets:              config.TrackedSubnets,
 		Beacons:                config.Beacons,

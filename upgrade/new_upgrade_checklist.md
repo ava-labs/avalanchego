@@ -61,5 +61,5 @@ This checklist ists all the required steps when when adding a new network upgrad
 
 ## After Initial Implementation
 
-Once the upgrade is scheduled for mainnet or fuji, ensure you update the config with the actual activation time respectively. 
+Once the upgrade is scheduled for mainnet or fuji, follow [Minor Version](../RELEASING_README.md#minor-version).
 

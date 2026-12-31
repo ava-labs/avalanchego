@@ -539,7 +539,7 @@ info.peers({
 - `publicIP` is the public IP of the peer.
 - `nodeID` is the prefixed Node ID of the peer.
 - `version` shows which version the peer runs on.
-- `upgradeTime` is the Unix time, in seconds, that the peer reports for its latest network upgrade. If that upgrade is not scheduled, the value is `253399622400`.
+- `upgradeTime` is the Unix time, in seconds, that the peer reports for its latest scheduled network upgrade, which may be in the past.
 - `lastSent` is the timestamp of last message sent to the peer.
 - `lastReceived` is the timestamp of last message received from the peer.
 - `benched` shows chain IDs that the peer is currently benched on.

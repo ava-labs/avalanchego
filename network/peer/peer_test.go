@@ -84,7 +84,7 @@ func newConfig(t *testing.T) *Config {
 		InboundMsgThrottler:  throttling.NewNoInboundThrottler(),
 		Network:              TestNetwork,
 		Router:               nil,
-		VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+		VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 		MySubnets:            nil,
 		Beacons:              validators.NewManager(),
 		Validators:           validators.NewManager(),
@@ -470,7 +470,7 @@ func TestShouldDisconnect(t *testing.T) {
 			initialPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 				},
 				version: &version.Application{
 					Name:  version.Client,
@@ -482,7 +482,7 @@ func TestShouldDisconnect(t *testing.T) {
 			expectedPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 				},
 				version: &version.Application{
 					Name:  version.Client,
@@ -498,7 +498,7 @@ func TestShouldDisconnect(t *testing.T) {
 			initialPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 					Validators:           validators.NewManager(),
 				},
 				version: version.Current,
@@ -506,7 +506,7 @@ func TestShouldDisconnect(t *testing.T) {
 			expectedPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 					Validators:           validators.NewManager(),
 				},
 				version: version.Current,
@@ -518,7 +518,7 @@ func TestShouldDisconnect(t *testing.T) {
 			initialPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -537,7 +537,7 @@ func TestShouldDisconnect(t *testing.T) {
 			expectedPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -560,7 +560,7 @@ func TestShouldDisconnect(t *testing.T) {
 			initialPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -580,7 +580,7 @@ func TestShouldDisconnect(t *testing.T) {
 			expectedPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -604,7 +604,7 @@ func TestShouldDisconnect(t *testing.T) {
 			initialPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -624,7 +624,7 @@ func TestShouldDisconnect(t *testing.T) {
 			expectedPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -648,7 +648,7 @@ func TestShouldDisconnect(t *testing.T) {
 			initialPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -670,7 +670,7 @@ func TestShouldDisconnect(t *testing.T) {
 			expectedPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -696,7 +696,7 @@ func TestShouldDisconnect(t *testing.T) {
 			initialPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
@@ -718,7 +718,7 @@ func TestShouldDisconnect(t *testing.T) {
 			expectedPeer: &Peer{
 				Config: &Config{
 					Log:                  logging.NoLog{},
-					VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+					VersionCompatibility: version.GetCompatibility(constants.LocalID, upgrade.Default),
 					Validators: func() validators.Manager {
 						vdrs := validators.NewManager()
 						require.NoError(t, vdrs.AddStaker(
