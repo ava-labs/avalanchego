@@ -194,3 +194,10 @@ func (m *txMetrics) RewardAutoRenewedValidatorTx(*platform.RewardAutoRenewedVali
 	}).Inc()
 	return nil
 }
+
+func (m *txMetrics) SetAutoRenewedValidatorOwnerTx(*platform.SetAutoRenewedValidatorOwnerTx) error {
+	m.numTxs.With(prometheus.Labels{
+		txLabel: "set_auto_renewed_validator_owner",
+	}).Inc()
+	return nil
+}

@@ -1560,3 +1560,102 @@ func FuzzGetValidatorFeeState(f *testing.F) {
 		require.Equal(expectedReply, reply)
 	})
 }
+
+// getCurrentValidators reports the owners in effect after a
+// SetAutoRenewedValidatorOwnerTx, even when the staker tx attributes are
+// already cached.
+func TestGetCurrentValidatorsReportsRotatedOwners(t *testing.T) {
+	require := require.New(t)
+	service, _ := defaultService(t)
+
+	newOwner := func() *secp256k1fx.OutputOwners {
+		return &secp256k1fx.OutputOwners{Threshold: 1, Addrs: []ids.ShortID{ids.GenerateTestShortID()}}
+	}
+	format := func(owner *secp256k1fx.OutputOwners) *pchainapi.Owner {
+		addr, err := service.addrManager.FormatLocalAddress(owner.Addrs[0])
+		require.NoError(err)
+		return &pchainapi.Owner{Threshold: avajson.Uint32(owner.Threshold), Addresses: []string{addr}}
+	}
+
+	nodeID := ids.GenerateTestNodeID()
+	startTime := service.vm.clock.Time()
+	endTime := startTime.Add(14 * 24 * time.Hour)
+	sk, err := localsigner.New()
+	require.NoError(err)
+	pop, err := signer.NewProofOfPossession(sk)
+	require.NoError(err)
+
+	creationRewardOwner := newOwner()
+	creationAuthority := newOwner()
+	addTx := &platform.AddAutoRenewedValidatorTx{
+		ValidatorNodeID:       types.JSONByteSlice(nodeID.Bytes()),
+		Signer:                pop,
+		ValidatorRewardsOwner: creationRewardOwner,
+		DelegatorRewardsOwner: creationRewardOwner,
+		ValidatorAuthority:    creationAuthority,
+		DelegationShares:      reward.PercentDenominator,
+		Period:                uint64((14 * 24 * time.Hour).Seconds()),
+	}
+	tx := &platform.Tx{Unsigned: addTx}
+	require.NoError(tx.Initialize(platform.Codec))
+
+	staker := &state.Staker{
+		TxID:      tx.ID(),
+		NodeID:    nodeID,
+		PublicKey: pop.Key(),
+		SubnetID:  constants.PrimaryNetworkID,
+		Weight:    service.vm.MinValidatorStake,
+		StartTime: startTime,
+		EndTime:   endTime,
+		NextTime:  endTime,
+		Priority:  addTx.CurrentPriority(),
+	}
+
+	service.vm.ctx.Lock.Lock()
+	diff, err := state.NewDiffOn(service.vm.state)
+	require.NoError(err)
+	diff.AddTx(tx, status.Committed)
+	require.NoError(diff.PutCurrentValidator(staker))
+	require.NoError(diff.SetStakingInfo(constants.PrimaryNetworkID, nodeID, state.StakingInfo{NextPeriod: addTx.Period}))
+	require.NoError(diff.Apply(service.vm.state))
+	require.NoError(service.vm.state.Commit())
+	service.vm.ctx.Lock.Unlock()
+
+	get := func() pchainapi.PermissionlessValidator {
+		reply := GetCurrentValidatorsReply{}
+		require.NoError(service.GetCurrentValidators(&http.Request{}, &GetCurrentValidatorsArgs{
+			SubnetID: constants.PrimaryNetworkID,
+			NodeIDs:  []ids.NodeID{nodeID},
+		}, &reply))
+		require.Len(reply.Validators, 1)
+		return reply.Validators[0].(pchainapi.PermissionlessValidator)
+	}
+
+	// Before rotation: creation owners. This also fills the attribute cache.
+	before := get()
+	require.Equal(format(creationRewardOwner), before.ValidationRewardOwner)
+	require.Equal(format(creationAuthority), before.AutoRenewedConfig.ValidatorAuthority)
+	require.Nil(before.AutoRenewedConfig.StakeOwner)
+
+	// Rotate the validation rewards owner, the stake owner and the authority.
+	rotated := map[platform.OwnerRole]*secp256k1fx.OutputOwners{
+		platform.ValidationRewardsOwnerRole: newOwner(),
+		platform.StakeOwnerRole:             newOwner(),
+		platform.ValidatorAuthorityRole:     newOwner(),
+	}
+	service.vm.ctx.Lock.Lock()
+	diff, err = state.NewDiffOn(service.vm.state)
+	require.NoError(err)
+	for role, owner := range rotated {
+		diff.SetAutoRenewedValidatorOwner(tx.ID(), role, owner)
+	}
+	require.NoError(diff.Apply(service.vm.state))
+	require.NoError(service.vm.state.Commit())
+	service.vm.ctx.Lock.Unlock()
+
+	after := get()
+	require.Equal(format(rotated[platform.ValidationRewardsOwnerRole]), after.ValidationRewardOwner)
+	require.Equal(format(creationRewardOwner), after.DelegationRewardOwner) // not rotated
+	require.Equal(format(rotated[platform.ValidatorAuthorityRole]), after.AutoRenewedConfig.ValidatorAuthority)
+	require.Equal(format(rotated[platform.StakeOwnerRole]), after.AutoRenewedConfig.StakeOwner)
+}

@@ -533,3 +533,9 @@ func (i *inputOutputGetter) getUTXOs(tx platform.BaseTx) {
 	i.InputUTXOs = append(i.InputUTXOs, tx.Ins...)
 	i.OutputUTXOs = append(i.OutputUTXOs, tx.Outs...)
 }
+
+func (i *inputOutputGetter) SetAutoRenewedValidatorOwnerTx(tx *platform.SetAutoRenewedValidatorOwnerTx) error {
+	i.getUTXOs(tx.BaseTx)
+
+	return nil
+}

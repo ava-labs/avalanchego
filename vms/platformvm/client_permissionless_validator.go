@@ -69,7 +69,9 @@ type ClientPermissionlessValidator struct {
 
 // ClientAutoRenewedConfig holds auto-renewed validator config fields.
 type ClientAutoRenewedConfig struct {
-	ValidatorAuthority       *ClientOwner
+	ValidatorAuthority *ClientOwner
+	// StakeOwner is set only if the stake owner was rotated.
+	StakeOwner               *ClientOwner
 	NextPeriod               uint64
 	AutoCompoundRewardShares uint32
 	// Nil if the node does not report them. See api.AutoRenewedConfig.
@@ -220,8 +222,14 @@ func apiAutoRenewedConfigToClient(cfg *api.AutoRenewedConfig) (*ClientAutoRenewe
 		return nil, err
 	}
 
+	stakeOwner, err := apiOwnerToClientOwner(cfg.StakeOwner)
+	if err != nil {
+		return nil, err
+	}
+
 	return &ClientAutoRenewedConfig{
 		ValidatorAuthority:        validatorAuthority,
+		StakeOwner:                stakeOwner,
 		NextPeriod:                uint64(cfg.NextPeriod),
 		AutoCompoundRewardShares:  uint32(cfg.AutoCompoundRewardShares),
 		RestakedValidationRewards: (*uint64)(cfg.RestakedValidationRewards),

@@ -163,3 +163,7 @@ func (e *atomicTxExecutor) atomicTx() error {
 	)
 	return err
 }
+
+func (*atomicTxExecutor) SetAutoRenewedValidatorOwnerTx(*platform.SetAutoRenewedValidatorOwnerTx) error {
+	return ErrWrongTxType
+}
