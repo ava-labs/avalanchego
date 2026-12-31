@@ -57,6 +57,12 @@ type Points interface {
 	BlockOpsProvider
 }
 
+// StateKeyTransformer is an optional interface that [Points] implementations
+// may satisfy when a [state.StateDBHooks.TransformStateKey] hook is registered.
+type StateKeyTransformer interface {
+	TransformStateKey(addr common.Address, key common.Hash) common.Hash
+}
+
 // PointsWithoutBlockOps define the subset of user-injected hook points that do
 // not depend on generic types nor non-EVM state changes.
 type PointsWithoutBlockOps interface {

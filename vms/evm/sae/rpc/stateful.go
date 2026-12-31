@@ -6,11 +6,13 @@ package rpc
 import (
 	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ava-labs/libevm/common"
@@ -301,6 +303,50 @@ func (b *blockChainAPI) CreateAccessList(ctx context.Context, args ethapi.Transa
 	}
 	res.GasUsed = max(res.GasUsed, minForBytes)
 	return res, nil
+}
+
+// GetProof overrides [ethapi.BlockChainAPI.GetProof] to apply any
+// [hook.StateKeyTransformer] registered on the chain's hooks before generating
+// storage proofs, so that proven trie paths match the keys read via
+// [state.StateDB.GetState].
+func (b *blockChainAPI) GetProof(ctx context.Context, address common.Address, storageKeys []string, blockNrOrHash rpc.BlockNumberOrHash) (any, error) {
+	if transformer, ok := b.b.Hooks().(hook.StateKeyTransformer); ok && len(storageKeys) > 0 {
+		transformed := make([]string, len(storageKeys))
+		for i, hexKey := range storageKeys {
+			key, inputLen, err := decodeProofKey(hexKey)
+			if err != nil {
+				transformed[i] = hexKey
+				continue
+			}
+			newKey := transformer.TransformStateKey(address, key)
+			switch {
+			case newKey == key:
+				transformed[i] = hexKey
+			case inputLen == common.HashLength:
+				transformed[i] = hexutil.Encode(newKey[:])
+			default:
+				transformed[i] = hexutil.EncodeBig(newKey.Big())
+			}
+		}
+		storageKeys = transformed
+	}
+	return b.BlockChainAPI.GetProof(ctx, address, storageKeys, blockNrOrHash)
+}
+
+// decodeProofKey mirrors libevm's internal ethapi.decodeHash so that key
+// length and encoding match [ethapi.BlockChainAPI.GetProof].
+func decodeProofKey(s string) (common.Hash, int, error) {
+	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
+		s = s[2:]
+	}
+	if len(s)&1 > 0 {
+		s = "0" + s
+	}
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) > common.HashLength {
+		return common.Hash{}, 0, errors.New("invalid storage key")
+	}
+	return common.BytesToHash(b), len(b), nil
 }
 
 // minGasForArgs returns the minimum gas limit that the mempool accepts for a

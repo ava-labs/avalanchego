@@ -49,7 +49,15 @@ import (
 	saetypes "github.com/ava-labs/avalanchego/vms/evm/types"
 )
 
-var _ hook.PointsG[*hookTx] = (*hooks)(nil)
+var (
+	_ hook.PointsG[*hookTx]    = (*hooks)(nil)
+	_ hook.StateKeyTransformer = (*hooks)(nil)
+)
+
+// TransformStateKey transforms key to match the C-Chain's storage partition.
+func (*hooks) TransformStateKey(addr common.Address, key common.Hash) common.Hash {
+	return extstate.TransformStateKey(addr, key)
+}
 
 type hooks struct {
 	builder

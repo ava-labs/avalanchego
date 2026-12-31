@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math/big"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +19,8 @@ import (
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/common/hexutil"
 	"github.com/ava-labs/libevm/core"
+	"github.com/ava-labs/libevm/core/types"
+	"github.com/ava-labs/libevm/core/vm"
 	"github.com/ava-labs/libevm/event"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -39,6 +42,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/tx/txtest"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/txpool"
 	"github.com/ava-labs/avalanchego/vms/evm/sae"
+	"github.com/ava-labs/avalanchego/vms/evm/saetest"
 )
 
 // TestIssueTxRejectsInvalidTransaction asserts that [Client.IssueTx] surfaces
@@ -438,4 +442,56 @@ func decodeRPCResult(tb testing.TB, raw json.RawMessage) any {
 	var v any
 	require.NoErrorf(tb, dec.Decode(&v), "decoding JSON-RPC result %s", raw)
 	return v
+}
+
+// TestGetProofOddFirstByteStorageKey is a regression test for issue #6472:
+// eth_getProof must return a valid EIP-1186 storage proof (matching the proven
+// value against storageHash) for storage slots whose first byte is odd, not
+// only those whose first byte is even.
+func TestGetProofOddFirstByteStorageKey(t *testing.T) {
+	w := saetest.NewUNSAFEWallet(t, 1, types.LatestSigner(saetest.ChainConfig()))
+
+	oddSlot := common.Hash{0xbd, 0x3a, 0x73}
+	evenSlot := common.Hash{0xd0, 0x88, 0x67}
+	oddVal := big.NewInt(0x2a)
+	evenVal := big.NewInt(0x2b)
+
+	contract := common.Address{'c', 'o', 'd', 'e'}
+	code := slices.Concat(
+		saetest.Push(t, oddVal.Bytes()),
+		saetest.Push(t, oddSlot[:]),
+		saetest.Ops(vm.SSTORE),
+		saetest.Push(t, evenVal.Bytes()),
+		saetest.Push(t, evenSlot[:]),
+		saetest.Ops(vm.SSTORE),
+		saetest.Ops(vm.STOP),
+	)
+
+	ctx, sut := newSUT(t,
+		withMaxAllocFor(w.Addresses()...),
+		withAccount(contract, types.Account{Code: code}),
+	)
+
+	tx := w.SetNonceAndSign(t, 0, &types.DynamicFeeTx{
+		To:        &contract,
+		Gas:       100_000,
+		GasTipCap: big.NewInt(1),
+		GasFeeCap: big.NewInt(1),
+	})
+	require.NoErrorf(t, sut.EthClient().SendTransaction(ctx, tx), "%T.SendTransaction()", sut.EthClient())
+	sut.WaitForPendingTxs(ctx, t, tx)
+
+	blk := sut.RunConsensusLoop(ctx, t)
+	require.Len(t, blk.Receipts(), 1, "block receipts")
+	require.Equal(t, types.ReceiptStatusSuccessful, blk.Receipts()[0].Status, "tx status")
+	require.NoError(t, blk.WaitUntilExecuted(ctx), "WaitUntilExecuted()")
+
+	got, err := sut.EthClient().GetProof(ctx, contract, []string{oddSlot.Hex(), evenSlot.Hex()}, blk.Number())
+	require.NoError(t, err, "GetProof()")
+	require.NotNil(t, got, "GetProof() result")
+
+	saetest.VerifyProof(t, blk.PostExecutionStateRoot(), got)
+	require.Len(t, got.StorageProof, 2, "len(GetProof().StorageProof)")
+	assert.Zerof(t, oddVal.Cmp(got.StorageProof[0].Value), "odd slot value: want %d, got %s", oddVal, got.StorageProof[0].Value)
+	assert.Zerof(t, evenVal.Cmp(got.StorageProof[1].Value), "even slot value: want %d, got %s", evenVal, got.StorageProof[1].Value)
 }
