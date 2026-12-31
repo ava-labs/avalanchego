@@ -151,7 +151,7 @@ var (
 
 // withGenesis replaces the SUT's default genesis.
 func withGenesis(g core.Genesis) sutOption {
-	return options.Func[vmtest.SUTConfig[sutConfig]](func(c *vmtest.SUTConfig[sutConfig]) {
+	return vmtest.OptionFunc(func(c *vmtest.SUTConfig[sutConfig]) {
 		c.Genesis = g
 	})
 }

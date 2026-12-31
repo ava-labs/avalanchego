@@ -4,8 +4,10 @@
 package vmtest
 
 import (
+	"context"
 	"maps"
 	"math/big"
+	"testing"
 	"time"
 
 	"github.com/ava-labs/libevm/common"
@@ -34,16 +36,24 @@ type SUTConfig[C any] struct {
 // A SUTOption configures a [SUTConfig].
 type SUTOption[C any] = options.Option[SUTConfig[C]]
 
+// OptionFunc returns a [SUTOption] that applies fn.
+func OptionFunc[C any](fn func(*SUTConfig[C])) SUTOption[C] {
+	return options.Func[SUTConfig[C]](fn)
+}
+
+// A NewSUT function creates a VM's SUT, along with the context to use with it.
+type NewSUT[C, S any] func(testing.TB, ...SUTOption[C]) (context.Context, S)
+
 // WithChainConfig applies fn to [SUTConfig.Chain].
 func WithChainConfig[C any](fn func(*C)) SUTOption[C] {
-	return options.Func[SUTConfig[C]](func(c *SUTConfig[C]) {
+	return OptionFunc(func(c *SUTConfig[C]) {
 		fn(&c.Chain)
 	})
 }
 
 // WithVMConfig applies fn to [SUTConfig.VMConfig].
 func WithVMConfig[C any](fn func(*vmconfig.Config)) SUTOption[C] {
-	return options.Func[SUTConfig[C]](func(c *SUTConfig[C]) {
+	return OptionFunc(func(c *SUTConfig[C]) {
 		fn(&c.VMConfig)
 	})
 }
@@ -51,7 +61,7 @@ func WithVMConfig[C any](fn func(*vmconfig.Config)) SUTOption[C] {
 // WithMaxAllocFor configures the SUT's genesis to allocate the maximum possible
 // balance to each address, leaving the rest of the genesis allocation intact.
 func WithMaxAllocFor[C any](addrs ...common.Address) SUTOption[C] {
-	return options.Func[SUTConfig[C]](func(c *SUTConfig[C]) {
+	return OptionFunc(func(c *SUTConfig[C]) {
 		maps.Copy(c.Genesis.Alloc, saetest.MaxAllocFor(addrs...))
 	})
 }
@@ -62,7 +72,7 @@ func WithAccount[C any](addr common.Address, acc types.Account) SUTOption[C] {
 	if acc.Balance == nil {
 		acc.Balance = big.NewInt(0)
 	}
-	return options.Func[SUTConfig[C]](func(c *SUTConfig[C]) {
+	return OptionFunc(func(c *SUTConfig[C]) {
 		c.Genesis.Alloc[addr] = acc
 	})
 }
@@ -72,7 +82,7 @@ func WithAccount[C any](addr common.Address, acc types.Account) SUTOption[C] {
 // clock.
 func WithVMTime[C any](startTime time.Time) (SUTOption[C], *saetest.Clock) {
 	clock := saetest.NewClock(startTime, time.Millisecond)
-	opt := options.Func[SUTConfig[C]](func(c *SUTConfig[C]) {
+	opt := OptionFunc(func(c *SUTConfig[C]) {
 		c.Clock = clock
 	})
 	return opt, clock
@@ -89,7 +99,7 @@ func WithVMTime[C any](startTime time.Time) (SUTOption[C], *saetest.Clock) {
 // net.Pipe or an in-memory listener) that stay durably blocked under
 // synctest, so RPC-driven tests can run in a bubble too.
 func WithoutRPCTransport[C any]() SUTOption[C] {
-	return options.Func[SUTConfig[C]](func(c *SUTConfig[C]) {
+	return OptionFunc(func(c *SUTConfig[C]) {
 		c.SkipRPCTransport = true
 	})
 }

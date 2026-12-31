@@ -4,7 +4,6 @@
 package vmtest
 
 import (
-	"context"
 	"testing"
 
 	"github.com/ava-labs/libevm/common"
@@ -16,11 +15,16 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/imp/vmconfig"
 )
 
+// An ethClientSUT is a VM's SUT that can be queried over RPC.
+type ethClientSUT interface {
+	EthClient() *evmclient.Client
+}
+
 // TestConfigResolvePendingToLastExecuted tests that the VM created by newSUT
 // honours [vmconfig.Config.ResolvePendingToLastExecuted].
-func TestConfigResolvePendingToLastExecuted[C any, S interface{ EthClient() *evmclient.Client }](
+func TestConfigResolvePendingToLastExecuted[C any, S ethClientSUT](
 	t *testing.T,
-	newSUT func(testing.TB, ...SUTOption[C]) (context.Context, S),
+	newSUT NewSUT[C, S],
 ) {
 	// This test only exercises plumbing of the config. A full test of
 	// functionality is performed in the SAE code.

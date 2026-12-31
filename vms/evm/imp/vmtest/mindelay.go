@@ -32,7 +32,7 @@ type pacingSUT interface {
 // a pending tx until the preferred block's ACP-226 minimum delay has elapsed.
 func TestWaitForEventMinDelayPacing[C any, S pacingSUT](
 	t *testing.T,
-	newSUT func(testing.TB, ...SUTOption[C]) (context.Context, S),
+	newSUT NewSUT[C, S],
 	signer types.Signer,
 ) {
 	synctest.Test(t, func(t *testing.T) {
