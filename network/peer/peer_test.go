@@ -164,8 +164,7 @@ func startTestPeers(
 		peer0.StartClose()
 		peer1.StartClose()
 
-		// We can't use tb.Context() here because the cleanup function is called
-		// after the context is cancelled.
+		//nolint:usetesting // tb.Context() is already canceled here
 		ctx := context.Background()
 		require.NoError(tb, peer0.AwaitClosed(ctx))
 		require.NoError(tb, peer1.AwaitClosed(ctx))
