@@ -12,12 +12,6 @@ import (
 )
 
 func TestCompatibility(t *testing.T) {
-	v := &Application{
-		Name:  Client,
-		Major: 1,
-		Minor: 4,
-		Patch: 3,
-	}
 	minCompatibleAfterUpgrade := &Application{
 		Name:  Client,
 		Major: 1,
@@ -33,7 +27,6 @@ func TestCompatibility(t *testing.T) {
 	}
 
 	compatibility := &Compatibility{
-		Current:                   v,
 		MinCompatibleAfterUpgrade: minCompatibleAfterUpgrade,
 		MinCompatible:             minCompatible,
 		UpgradeTime:               upgradeTime,

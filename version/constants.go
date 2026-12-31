@@ -59,7 +59,6 @@ func init() {
 
 func GetCompatibility(upgradeTime time.Time) *Compatibility {
 	return &Compatibility{
-		Current:                   Current,
 		MinCompatibleAfterUpgrade: MinimumCompatibleVersion,
 		MinCompatible:             PrevMinimumCompatibleVersion,
 		UpgradeTime:               upgradeTime,

@@ -493,7 +493,7 @@ func (p *Peer) writeMessages() {
 		return
 	}
 
-	myVersion := p.VersionCompatibility.Current
+	myVersion := version.Current
 	knownPeersFilter, knownPeersSalt := p.Network.KnownPeers()
 
 	_, areWeAPrimaryNetworkValidator := p.Validators.GetValidator(constants.PrimaryNetworkID, p.MyNodeID)
@@ -679,7 +679,7 @@ func (p *Peer) shouldDisconnect() bool {
 		p.Log.Debug(disconnectingLog,
 			zap.String("reason", "version not compatible"),
 			zap.Stringer("nodeID", p.id),
-			zap.Stringer("myVersion", p.VersionCompatibility.Current),
+			zap.Stringer("myVersion", version.Current),
 			zap.Stringer("peerVersion", p.version),
 		)
 		return true
@@ -866,7 +866,7 @@ func (p *Peer) handleHandshake(msg *wire.Handshake, arrivalTime time.Time) {
 		Patch: int(msg.Client.Patch),
 	}
 
-	if myVersion := p.VersionCompatibility.Current; myVersion.Compare(p.version) < 0 {
+	if myVersion := version.Current; myVersion.Compare(p.version) < 0 {
 		log := p.Log.Debug
 		if _, ok := p.Beacons.GetValidator(constants.PrimaryNetworkID, p.id); ok {
 			log = p.Log.Info
