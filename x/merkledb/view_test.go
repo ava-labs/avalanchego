@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"math/rand"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -112,7 +111,7 @@ func BenchmarkView_NewIteratorWithStartAndPrefix(b *testing.B) {
 		numKeys   = uint64(1_000_000)
 	)
 
-	rand := rand.New(rand.NewSource(time.Now().Unix()))
+	rand := rand.New(rand.NewSource(0))
 
 	db, err := getBasicDB()
 	require.NoError(b, err)

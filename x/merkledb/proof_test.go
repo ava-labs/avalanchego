@@ -1972,7 +1972,7 @@ func Benchmark_RangeProofs(b *testing.B) {
 		maxLengthChangeProofPercentage = 0.1
 	)
 
-	rand := rand.New(rand.NewSource(time.Now().Unix()))
+	rand := rand.New(rand.NewSource(0))
 
 	db, err := getBasicDB()
 	require.NoError(b, err)
@@ -2027,7 +2027,7 @@ func Benchmark_ChangeProofs(b *testing.B) {
 		merkleRoots = make([]ids.ID, historyChanges)
 	)
 
-	rand := rand.New(rand.NewSource(time.Now().Unix()))
+	rand := rand.New(rand.NewSource(0))
 
 	db, err := getBasicDB()
 	require.NoError(b, err)
