@@ -642,7 +642,6 @@ func (n *Node) initNetworking(reg prometheus.Registerer) error {
 
 	n.Net, err = network.NewNetwork(
 		&n.Config.NetworkConfig,
-		n.Config.UpgradeConfig.LatestScheduledTime(),
 		n.msgCreator,
 		reg,
 		n.Log,

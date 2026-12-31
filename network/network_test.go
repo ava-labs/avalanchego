@@ -246,7 +246,6 @@ func newFullyConnectedTestNetworkWithConfig(
 		var connected set.Set[ids.NodeID]
 		net, err := NewNetwork(
 			config,
-			upgrade.InitiallyActiveTime,
 			msgCreator,
 			registry,
 			logging.NoLog{},
@@ -603,7 +602,6 @@ func TestTrackDoesNotDialPrivateIPs(t *testing.T) {
 
 		net, err := NewNetwork(
 			config,
-			upgrade.InitiallyActiveTime,
 			msgCreator,
 			registry,
 			logging.NoLog{},
@@ -678,7 +676,6 @@ func testDialDeletesNonValidators(t *testing.T, connectToAllValidators bool) {
 
 		net, err := NewNetwork(
 			config,
-			upgrade.InitiallyActiveTime,
 			msgCreator,
 			registry,
 			logging.NoLog{},
@@ -836,7 +833,6 @@ func TestAllowConnectionAsAValidator(t *testing.T) {
 
 		net, err := NewNetwork(
 			config,
-			upgrade.InitiallyActiveTime,
 			msgCreator,
 			registry,
 			logging.NoLog{},
@@ -892,7 +888,6 @@ func TestGetAllPeers(t *testing.T) {
 	configs[0].Validators = validators.NewManager()
 	nonValidatorNetwork, err := NewNetwork(
 		configs[0],
-		upgrade.InitiallyActiveTime,
 		newMessageCreator(t),
 		prometheus.NewRegistry(),
 		logging.NoLog{},

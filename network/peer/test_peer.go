@@ -105,6 +105,7 @@ func StartTestPeer(
 		return nil, err
 	}
 
+	upgrades := upgrade.GetConfig(networkID)
 	peer := Start(
 		&Config{
 			Metrics:              metrics,
@@ -113,7 +114,7 @@ func StartTestPeer(
 			InboundMsgThrottler:  throttling.NewNoInboundThrottler(),
 			Network:              TestNetwork,
 			Router:               router,
-			VersionCompatibility: version.GetCompatibility(upgrade.InitiallyActiveTime),
+			VersionCompatibility: version.GetCompatibility(networkID, upgrades),
 			MySubnets:            set.Set[ids.ID]{},
 			Beacons:              validators.NewManager(),
 			Validators:           validators.NewManager(),
