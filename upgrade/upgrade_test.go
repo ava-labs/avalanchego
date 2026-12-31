@@ -55,3 +55,33 @@ func TestLatestTime(t *testing.T) {
 	c := upgradetest.GetConfigWithUpgradeTime(Latest, now)
 	require.Equal(t, now, c.LatestTime())
 }
+
+func TestLatestScheduledTime(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		name   string
+		config Config
+		want   time.Time
+	}{
+		{
+			name:   "latest_upgrade_scheduled",
+			config: upgradetest.GetConfigWithUpgradeTime(Latest, now),
+			want:   now,
+		},
+		{
+			name:   "latest_upgrade_unscheduled",
+			config: upgradetest.GetConfigWithUpgradeTime(Latest-1, now),
+			want:   now,
+		},
+		{
+			name:   "all_upgrades_unscheduled",
+			config: upgradetest.GetConfig(NoUpgrades),
+			want:   UnscheduledActivationTime,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, tt.config.LatestScheduledTime())
+		})
+	}
+}

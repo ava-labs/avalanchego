@@ -10,6 +10,11 @@
 
 ### Fixes
 
+- Fixed nodes accepting incompatible `v1.14.x` peers.
+- Fixed false `futureupgrade` warnings about unscheduled upgrades.
+- Fixed missing `futureupgrade` warnings about scheduled upgrades.
+- Fixed the `upgradeTime` that nodes report to their peers, shown in `info.peers`.
+
 ## [v1.15.5](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.5)
 
 ### Features
