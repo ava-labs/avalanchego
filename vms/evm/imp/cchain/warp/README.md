@@ -87,7 +87,7 @@ flowchart TD
     g{"Storage.Get"}:::pkg
     p{"payload.Parse"}:::pkg
     t{"payload type?"}:::pkg
-    a{"Backend.IsAccepted"}:::pkg
+    a{"Backend.IsAcceptedBlock"}:::pkg
     ok(["sign the message"]):::ok
     e1["StorageErrCode"]:::err
     e2["ParseErrCode"]:::err

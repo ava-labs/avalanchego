@@ -62,6 +62,7 @@ go_library(
         "@com_github_ava_labs_libevm//libevm",
         "@com_github_ava_labs_libevm//metrics",
         "@com_github_ava_labs_libevm//params",
+        "@com_github_ava_labs_libevm//rpc",
         "@com_github_ava_labs_libevm//triedb",
         "@com_github_holiman_uint256//:uint256",
         "@com_github_prometheus_client_golang//prometheus",
@@ -73,6 +74,7 @@ go_test(
     name = "sae_test",
     srcs = [
         "always_test.go",
+        "blocks_test.go",
         "health_test.go",
         "http_test.go",
         "networked_test.go",

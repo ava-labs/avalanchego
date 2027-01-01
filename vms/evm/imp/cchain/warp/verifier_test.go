@@ -5,7 +5,6 @@ package warp
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,13 +22,9 @@ var _ Backend = (*backend)(nil)
 
 type backend set.Set[ids.ID]
 
-var errBlockNotAccepted = errors.New("block not accepted")
-
-func (b backend) IsAccepted(_ context.Context, id ids.ID) error {
-	if s := set.Set[ids.ID](b); !s.Contains(id) {
-		return errBlockNotAccepted
-	}
-	return nil
+func (b backend) IsAcceptedBlock(_ context.Context, id ids.ID) (bool, error) {
+	s := set.Set[ids.ID](b)
+	return s.Contains(id), nil
 }
 
 func TestVerifier(t *testing.T) {
