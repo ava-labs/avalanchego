@@ -19,6 +19,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/database/merkle/sync/protoutils"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/p2p"
 	"github.com/ava-labs/avalanchego/network/p2p/peertracker"
 	"github.com/ava-labs/avalanchego/utils/lock"
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -433,8 +434,7 @@ func (s *Syncer[_, _]) requestChangeProof(ctx context.Context, work *workItem) {
 	}
 
 	if err := s.sendRequest(ctx, requestBytes, onResponse); err != nil {
-		s.finishWorkItem()
-		s.setError(err)
+		s.handleSendError(work, err)
 		return
 	}
 
@@ -491,8 +491,7 @@ func (s *Syncer[_, _]) requestRangeProof(ctx context.Context, work *workItem) {
 	}
 
 	if err := s.sendRequest(ctx, requestBytes, onResponse); err != nil {
-		s.finishWorkItem()
-		s.setError(err)
+		s.handleSendError(work, err)
 		return
 	}
 
@@ -515,6 +514,21 @@ func (s *Syncer[_, _]) sendRequest(
 	nodeIdx := atomic.AddUint32(&s.stateSyncNodeIdx, 1)
 	nodeID := s.config.StateSyncNodes[nodeIdx%uint32(len(s.config.StateSyncNodes))]
 	return client.AppRequest(ctx, set.Of(nodeID), requestBytes, onResponse)
+}
+
+// handleSendError handles a request for [work] that was never sent.
+//
+// Having no peers isn't fatal, because they can reconnect. The work is retried
+// until one does or the sync is canceled.
+func (s *Syncer[_, _]) handleSendError(work *workItem, err error) {
+	defer s.finishWorkItem()
+
+	if errors.Is(err, p2p.ErrNoPeers) {
+		s.config.Log.Debug("no peer available, retrying", zap.Error(err))
+		s.retryWork(work)
+		return
+	}
+	s.setError(err)
 }
 
 func (s *Syncer[_, _]) retryWork(work *workItem) {
