@@ -49,22 +49,22 @@ func TestIsAllowed(t *testing.T) {
 	require.True(s.IsAllowed(ids.GenerateTestNodeID(), true), "Validator should be allowed with no rules")
 	require.True(s.IsAllowed(ids.GenerateTestNodeID(), false), "Non-validator should be allowed with no rules")
 
-	// Test with validator only rules
+	// Test with membership required
 	s = New(myNodeID, Config{
-		ValidatorOnly: true,
+		RequireMembership: true,
 	})
-	require.True(s.IsAllowed(ids.GenerateTestNodeID(), true), "Validator should be allowed with validator only rules")
-	require.True(s.IsAllowed(myNodeID, false), "Self node should be allowed with validator only rules")
-	require.False(s.IsAllowed(ids.GenerateTestNodeID(), false), "Non-validator should not be allowed with validator only rules")
+	require.True(s.IsAllowed(ids.GenerateTestNodeID(), true), "Validator should be allowed with membership required")
+	require.True(s.IsAllowed(myNodeID, false), "Self node should be allowed with membership required")
+	require.False(s.IsAllowed(ids.GenerateTestNodeID(), false), "Non-validator should not be allowed with membership required")
 
-	// Test with validator only rules and allowed nodes
+	// Test with membership required and allowed nodes
 	allowedNodeID := ids.GenerateTestNodeID()
 	s = New(myNodeID, Config{
-		ValidatorOnly: true,
-		AllowedNodes:  set.Of(allowedNodeID),
+		RequireMembership: true,
+		AllowedNodes:      set.Of(allowedNodeID),
 	})
-	require.True(s.IsAllowed(allowedNodeID, true), "Validator should be allowed with validator only rules and allowed nodes")
-	require.True(s.IsAllowed(myNodeID, false), "Self node should be allowed with validator only rules")
-	require.False(s.IsAllowed(ids.GenerateTestNodeID(), false), "Non-validator should not be allowed with validator only rules and allowed nodes")
-	require.True(s.IsAllowed(allowedNodeID, true), "Non-validator allowed node should be allowed with validator only rules and allowed nodes")
+	require.True(s.IsAllowed(allowedNodeID, true), "Validator should be allowed with membership required and allowed nodes")
+	require.True(s.IsAllowed(myNodeID, false), "Self node should be allowed with membership required")
+	require.False(s.IsAllowed(ids.GenerateTestNodeID(), false), "Non-validator should not be allowed with membership required and allowed nodes")
+	require.True(s.IsAllowed(allowedNodeID, true), "Non-validator allowed node should be allowed with membership required and allowed nodes")
 }

@@ -45,17 +45,17 @@ func TestValidParameters(t *testing.T) {
 		{
 			name: "invalid allowed node IDs",
 			s: Config{
-				AllowedNodes:   set.Of(ids.GenerateTestNodeID()),
-				ValidatorOnly:  false,
-				SnowParameters: &validParameters,
+				AllowedNodes:      set.Of(ids.GenerateTestNodeID()),
+				RequireMembership: false,
+				SnowParameters:    &validParameters,
 			},
-			expectedErr: errAllowedNodesWhenNotValidatorOnly,
+			expectedErr: errAllowedNodesWhenMembershipNotRequired,
 		},
 		{
 			name: "valid snowball parameters",
 			s: Config{
-				SnowParameters: &validParameters,
-				ValidatorOnly:  false,
+				SnowParameters:    &validParameters,
+				RequireMembership: false,
 			},
 			expectedErr: nil,
 		},
@@ -67,7 +67,7 @@ func TestValidParameters(t *testing.T) {
 					MaxRebroadcastWait: 1 * time.Second,
 					InitialValidators:  []simplex.ValidatorInfo{{NodeID: ids.GenerateTestNodeID(), PublicKey: []byte{0x01}}},
 				},
-				ValidatorOnly: false,
+				RequireMembership: false,
 			},
 			expectedErr: nil,
 		},
@@ -85,6 +85,44 @@ func TestValidParameters(t *testing.T) {
 				},
 			},
 			expectedErr: simplex.ErrInvalidParameters,
+		},
+		{
+			name: "membershipCAContent on public subnet",
+			s: Config{
+				MembershipCAContent: []string{"-----BEGIN CERTIFICATE-----"},
+				SnowParameters:      &validParameters,
+			},
+			expectedErr: errMembershipCAWhenMembershipNotRequired,
+		},
+		{
+			name: "membershipCAPath and membershipCAContent",
+			s: Config{
+				RequireMembership:   true,
+				MembershipCAPath:    "/path/to/membership-ca.pem",
+				MembershipCAContent: []string{"-----BEGIN CERTIFICATE-----"},
+				SnowParameters:      &validParameters,
+			},
+			expectedErr: errTooManyMembershipCASources,
+		},
+		{
+			name: "membershipCRLContent without membershipCAContent",
+			s: Config{
+				RequireMembership:    true,
+				MembershipCRLContent: []string{"-----BEGIN X509 CRL-----"},
+				SnowParameters:       &validParameters,
+			},
+			expectedErr: errMembershipCRLWithoutMembershipCA,
+		},
+		{
+			name: "membershipCRLPath and membershipCRLContent",
+			s: Config{
+				RequireMembership:    true,
+				MembershipCAContent:  []string{"-----BEGIN CERTIFICATE-----"},
+				MembershipCRLPath:    "/path/to/membership-crl.pem",
+				MembershipCRLContent: []string{"-----BEGIN X509 CRL-----"},
+				SnowParameters:       &validParameters,
+			},
+			expectedErr: errTooManyMembershipCRLSources,
 		},
 	}
 	for _, tt := range tests {

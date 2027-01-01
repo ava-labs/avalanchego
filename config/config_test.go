@@ -443,7 +443,7 @@ func TestGetSubnetConfigsFromFile(t *testing.T) {
 				config, ok := given[id]
 				require.True(ok)
 
-				require.True(config.ValidatorOnly)
+				require.True(config.RequireMembership)
 				require.Equal(16, config.SnowParameters.AlphaConfidence)
 				// must still respect defaults
 				require.Equal(snowball.DefaultParameters.K, config.SnowParameters.K)
@@ -458,7 +458,7 @@ func TestGetSubnetConfigsFromFile(t *testing.T) {
 				config, ok := given[id]
 				require.True(ok)
 
-				require.True(config.ValidatorOnly)
+				require.True(config.RequireMembership)
 				require.Equal(16, config.SnowParameters.AlphaConfidence)
 				// must still respect defaults
 				require.Equal(snowball.DefaultParameters.K, config.SnowParameters.K)
@@ -503,7 +503,7 @@ func TestGetSubnetConfigsFromFile(t *testing.T) {
 				config, ok := given[id]
 				require.True(ok)
 
-				require.True(config.ValidatorOnly)
+				require.True(config.RequireMembership)
 				require.Equal(time.Duration(1000), config.SimplexParameters.MaxNetworkDelay)
 				require.Equal(time.Duration(1000), config.SimplexParameters.MaxRebroadcastWait)
 
@@ -612,7 +612,7 @@ func TestGetSubnetConfigsFromFlags(t *testing.T) {
 				config, ok := given[id]
 				require.True(ok)
 
-				require.True(config.ValidatorOnly)
+				require.True(config.RequireMembership)
 				require.Equal(time.Duration(1000), config.SimplexParameters.MaxNetworkDelay)
 				require.Equal(time.Duration(1000), config.SimplexParameters.MaxRebroadcastWait)
 
@@ -675,7 +675,7 @@ func TestGetSubnetConfigsFromFlags(t *testing.T) {
 				id, _ := ids.FromString("2Ctt6eGAeo4MLqTmGa7AdRecuVMPGWEX9wSsCLBYrLhX4a394i")
 				config, ok := given[id]
 				require.True(ok)
-				require.True(config.ValidatorOnly)
+				require.True(config.RequireMembership)
 				require.Equal(16, config.SnowParameters.AlphaPreference)
 				require.Equal(20, config.SnowParameters.AlphaConfidence)
 				require.Equal(30, config.SnowParameters.K)
@@ -713,7 +713,7 @@ func TestGetSubnetConfigsFromFlags(t *testing.T) {
 				id, _ := ids.FromString("2Ctt6eGAeo4MLqTmGa7AdRecuVMPGWEX9wSsCLBYrLhX4a394i")
 				config, ok := given[id]
 				require.True(ok)
-				require.True(config.ValidatorOnly)
+				require.True(config.RequireMembership)
 				require.Equal(16, config.SnowParameters.AlphaPreference)
 				require.Equal(20, config.SnowParameters.AlphaConfidence)
 				require.Equal(30, config.SnowParameters.K)
@@ -744,6 +744,74 @@ func TestGetSubnetConfigsFromFlags(t *testing.T) {
 	}
 }
 
+// TestSubnetConfigRequireMembership checks that a Subnet is private if either
+// requireMembership or the deprecated validatorOnly is true.
+func TestSubnetConfigRequireMembership(t *testing.T) {
+	allowedNodeID := ids.GenerateTestNodeID()
+	tests := map[string]struct {
+		givenJSON             string
+		wantRequireMembership bool
+		wantAllowed           bool // allowedNodeID is allowed
+	}{
+		"neither": {
+			givenJSON:   `{}`,
+			wantAllowed: true,
+		},
+		"requireMembership": {
+			givenJSON:             `{"requireMembership": true}`,
+			wantRequireMembership: true,
+		},
+		"validatorOnly": {
+			givenJSON:             `{"validatorOnly": true}`,
+			wantRequireMembership: true,
+		},
+		"validatorOnly in another case": {
+			givenJSON:             `{"ValidatorOnly": true}`,
+			wantRequireMembership: true,
+		},
+		"both": {
+			givenJSON:             `{"requireMembership": true, "validatorOnly": true}`,
+			wantRequireMembership: true,
+		},
+		"requireMembership contradicts validatorOnly": {
+			givenJSON:             `{"requireMembership": true, "validatorOnly": false}`,
+			wantRequireMembership: true,
+		},
+		"validatorOnly contradicts requireMembership": {
+			givenJSON:             `{"requireMembership": false, "validatorOnly": true}`,
+			wantRequireMembership: true,
+		},
+		"requireMembership with allowedNodes": {
+			givenJSON:             fmt.Sprintf(`{"requireMembership": true, "allowedNodes": [%q]}`, allowedNodeID),
+			wantRequireMembership: true,
+			wantAllowed:           true,
+		},
+		"validatorOnly with allowedNodes": {
+			givenJSON:             fmt.Sprintf(`{"validatorOnly": true, "allowedNodes": [%q]}`, allowedNodeID),
+			wantRequireMembership: true,
+			wantAllowed:           true,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+
+			v := setupViperFlags()
+			config, err := getSubnetConfigFromBytes([]byte(test.givenJSON), v)
+			require.NoError(err)
+			require.Equal(test.wantRequireMembership, config.RequireMembership)
+			// defaults must survive the custom unmarshalling
+			require.Equal(getPrimaryNetworkConfig(v).ProposerNumHistoricalBlocks, config.ProposerNumHistoricalBlocks)
+
+			subnet := subnets.New(ids.GenerateTestNodeID(), config)
+			require.True(subnet.IsAllowed(ids.GenerateTestNodeID(), true))
+			require.Equal(!test.wantRequireMembership, subnet.IsAllowed(ids.GenerateTestNodeID(), false))
+			require.Equal(test.wantAllowed, subnet.IsAllowed(allowedNodeID, false))
+		})
+	}
+}
+
 func TestConfigWithSnowQuorumSizeKey(t *testing.T) {
 	snowQuorumSize := 8
 	tests := map[string]struct {
@@ -758,7 +826,7 @@ func TestConfigWithSnowQuorumSizeKey(t *testing.T) {
 				"validatorOnly": true
 			}`,
 			testF: func(require *require.Assertions, config subnets.Config) {
-				require.True(config.ValidatorOnly)
+				require.True(config.RequireMembership)
 				require.Equal(snowQuorumSize, config.SnowParameters.AlphaPreference)
 				require.Equal(snowQuorumSize, config.SnowParameters.AlphaConfidence)
 				require.Equal(15, config.SnowParameters.K)
@@ -773,7 +841,7 @@ func TestConfigWithSnowQuorumSizeKey(t *testing.T) {
 				"validatorOnly": true
 			}`,
 			testF: func(require *require.Assertions, config subnets.Config) {
-				require.True(config.ValidatorOnly)
+				require.True(config.RequireMembership)
 				require.Equal(7, config.SnowParameters.AlphaPreference)
 				require.Equal(snowQuorumSize, config.SnowParameters.AlphaConfidence)
 			},
@@ -787,7 +855,7 @@ func TestConfigWithSnowQuorumSizeKey(t *testing.T) {
 				"validatorOnly": true
 			}`,
 			testF: func(require *require.Assertions, config subnets.Config) {
-				require.True(config.ValidatorOnly)
+				require.True(config.RequireMembership)
 				require.Equal(snowQuorumSize, config.SnowParameters.AlphaPreference)
 				require.Equal(9, config.SnowParameters.AlphaConfidence)
 			},
@@ -802,7 +870,7 @@ func TestConfigWithSnowQuorumSizeKey(t *testing.T) {
 				"validatorOnly": true
 			}`,
 			testF: func(require *require.Assertions, config subnets.Config) {
-				require.True(config.ValidatorOnly)
+				require.True(config.RequireMembership)
 				require.Equal(7, config.SnowParameters.AlphaPreference)
 				require.Equal(9, config.SnowParameters.AlphaConfidence)
 			},

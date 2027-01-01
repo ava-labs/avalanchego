@@ -16,6 +16,8 @@ import (
 	"encoding/asn1"
 	"encoding/pem"
 	"math/big"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -460,4 +462,66 @@ func TestParseMembershipCAWithCRLRefuses(t *testing.T) {
 	})
 	_, err = ParseMembershipCAWithCRL(root.CertPEM(), partial)
 	require.ErrorIs(err, errCriticalMembershipCRLExtension)
+}
+
+// TestLoadMembershipCA checks that each CA and CRL key reaches the CA.
+func TestLoadMembershipCA(t *testing.T) {
+	root, intermediate := stakingtest.NewPKI(t)
+	chain := stakingtest.NodeChain(t, intermediate, "rpc-01", testLeafValidity)
+	rootPEM := []string{string(root.CertPEM())}
+	revocations := crlPEM(t, intermediate, 1, chain[0])
+
+	dir := t.TempDir()
+	caPath := filepath.Join(dir, "membership-ca.pem")
+	require.NoError(t, os.WriteFile(caPath, root.CertPEM(), 0o600))
+	crlPath := filepath.Join(dir, "membership-crl.pem")
+	require.NoError(t, os.WriteFile(crlPath, revocations, 0o600))
+
+	tests := map[string]struct {
+		config      Config
+		expectedErr error
+		wantCA      bool // a CA is loaded
+		certifies   bool // and it certifies chain
+	}{
+		"membershipCAPath": {
+			config:    Config{MembershipCAPath: caPath},
+			wantCA:    true,
+			certifies: true,
+		},
+		"membershipCAContent": {
+			config:    Config{MembershipCAContent: rootPEM},
+			wantCA:    true,
+			certifies: true,
+		},
+		"membershipCRLPath": {
+			config: Config{MembershipCAContent: rootPEM, MembershipCRLPath: crlPath},
+			wantCA: true,
+		},
+		"membershipCRLContent": {
+			config: Config{MembershipCAContent: rootPEM, MembershipCRLContent: []string{string(revocations)}},
+			wantCA: true,
+		},
+		"unset": {},
+		"missing CA file": {
+			config:      Config{MembershipCAPath: filepath.Join(dir, "absent.pem")},
+			expectedErr: os.ErrNotExist,
+		},
+		"missing CRL file": {
+			config:      Config{MembershipCAContent: rootPEM, MembershipCRLPath: filepath.Join(dir, "absent.pem")},
+			expectedErr: os.ErrNotExist,
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+
+			ca, err := LoadMembershipCA(test.config)
+			require.ErrorIs(err, test.expectedErr)
+			if !test.wantCA {
+				require.Nil(ca)
+				return
+			}
+			require.Equal(test.certifies, verifies(ca, chain))
+		})
+	}
 }
