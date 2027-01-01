@@ -9,7 +9,6 @@ import (
 	"github.com/ava-labs/libevm/core/types"
 
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/params"
-	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/warp"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/warp/message"
 )
 
@@ -31,7 +30,7 @@ func New(vm *state.StateDB) *StateDB {
 
 func (s *StateDB) Prepare(rules params.Rules, sender, coinbase common.Address, dst *common.Address, precompiles []common.Address, list types.AccessList) {
 	if params.GetRulesExtra(rules).WarpConfig != nil {
-		s.warpMessages = warp.MessagesFromAccessList(list)
+		s.warpMessages = message.FromAccessList(list)
 	}
 	s.StateDB.Prepare(rules, sender, coinbase, dst, precompiles, list)
 }

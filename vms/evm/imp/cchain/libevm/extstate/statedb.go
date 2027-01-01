@@ -2,7 +2,7 @@
 // See the file LICENSE for licensing terms.
 
 // Package extstate extends [state.StateDB] with the C-Chain's imported X-Chain
-// asset balances and access-list predicates.
+// asset balances and Warp messages.
 package extstate
 
 import (
@@ -18,7 +18,6 @@ import (
 	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/cparams"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/libevm/customtypes"
-	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/warp"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/warp/message"
 )
 
@@ -95,7 +94,7 @@ func (s *StateDB) Prepare(
 ) {
 	rulesExtra := cparams.GetRulesExtra(rules)
 	if rulesExtra.Is(upgrade.Durango) {
-		s.warpMessages = warp.MessagesFromAccessList(list)
+		s.warpMessages = message.FromAccessList(list)
 	}
 	s.preAP1 = !rulesExtra.Is(upgrade.ApricotPhase1)
 	s.StateDB.Prepare(rules, sender, coinbase, dst, precompiles, list)
