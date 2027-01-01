@@ -266,14 +266,7 @@ func TestTrackerClose(t *testing.T) {
 
 	// The snapshot is initially generated asynchronously. We wait for that to
 	// complete here so that the later check can expect a complete snapshot.
-	require.EventuallyWithT(t,
-		func(c *assert.CollectT) {
-			assert.NoErrorf(c, tr.snaps.Verify(types.EmptyRootHash), "%T.Verify([genesis root])", tr.snaps)
-		},
-		10*time.Second,      // timeout
-		10*time.Millisecond, // polling interval
-		"genesis snapshot generation",
-	)
+	requireSnapshotEventuallyVerified(t, tr, types.EmptyRootHash)
 
 	root := writeBlock(t, tr, types.EmptyRootHash, 1)
 	require.NoErrorf(t, tr.Close(root), "%T.Close([root])", tr)
@@ -295,6 +288,76 @@ func TestTrackerClose(t *testing.T) {
 		)
 		require.NoError(t, err, "snapshot.New(NoBuild, [root])")
 	})
+}
+
+// TestTrackerCloseSnapshotAhead verifies that [Tracker.Close] succeeds when the
+// snapshot was already flattened past the root being closed, and that the
+// snapshot is only loaded again with [WithSnapshotAhead].
+func TestTrackerCloseSnapshotAhead(t *testing.T) {
+	cfg := Config{
+		CommitInterval:   DefaultCommitInterval,
+		SnapshotCacheMiB: 1,
+	}
+
+	tests := []struct {
+		name     string
+		opts     []TrackerOption
+		wantKept bool
+	}{
+		{
+			name: "regenerated_by_default",
+		},
+		{
+			name:     "kept",
+			opts:     []TrackerOption{WithSnapshotAhead()},
+			wantKept: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := rawdb.NewMemoryDatabase()
+			log := loggingtest.New(t, logging.Debug)
+
+			tr, err := NewTracker(db, cfg, types.EmptyRootHash, t.TempDir(), log)
+			require.NoError(t, err, "NewTracker()")
+			requireSnapshotEventuallyVerified(t, tr, types.EmptyRootHash)
+
+			closed := writeBlock(t, tr, types.EmptyRootHash, 1)
+			ahead := writeBlock(t, tr, closed, 2)
+			require.NoErrorf(t, tr.snaps.Cap(ahead, 0), "%T.Cap([ahead], 0)", tr.snaps)
+			require.NoErrorf(t, tr.Close(closed), "%T.Close([root behind snapshot])", tr)
+
+			tr, err = NewTracker(db, cfg, closed, t.TempDir(), log, tt.opts...)
+			require.NoError(t, err, "NewTracker() after Close()")
+
+			want := closed
+			if tt.wantKept {
+				want = ahead
+			}
+			require.Equalf(t, want, tr.snaps.DiskRoot(), "%T.DiskRoot()", tr.snaps)
+
+			// The snapshot MUST be usable once its state is executed again.
+			require.Equal(t, ahead, writeBlock(t, tr, closed, 2), "root of block executed again")
+			last := writeBlock(t, tr, ahead, 3)
+			requireSnapshotEventuallyVerified(t, tr, last)
+			require.NoErrorf(t, tr.Close(last), "%T.Close([last root])", tr)
+		})
+	}
+}
+
+// requireSnapshotEventuallyVerified waits for background snapshot generation to
+// finish and requires the snapshot to reproduce the root.
+func requireSnapshotEventuallyVerified(tb testing.TB, tr *Tracker, root common.Hash) {
+	tb.Helper()
+
+	require.EventuallyWithTf(tb,
+		func(c *assert.CollectT) {
+			assert.NoErrorf(c, tr.snaps.Verify(root), "%T.Verify(%#x)", tr.snaps, root)
+		},
+		10*time.Second,      // timeout
+		10*time.Millisecond, // polling interval
+		"snapshot verification at root %#x", root,
+	)
 }
 
 // TestTrackerMaybeCap checks that [Tracker.BlockExecuted] decreases memory

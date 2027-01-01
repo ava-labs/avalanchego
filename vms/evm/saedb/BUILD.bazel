@@ -19,6 +19,7 @@ go_library(
         "@com_github_ava_labs_libevm//core/state",
         "@com_github_ava_labs_libevm//core/state/snapshot",
         "@com_github_ava_labs_libevm//ethdb",
+        "@com_github_ava_labs_libevm//libevm/options",
         "@com_github_ava_labs_libevm//triedb",
         "@com_github_ava_labs_libevm//triedb/hashdb",
         "@org_uber_go_zap//:zap",

@@ -362,6 +362,18 @@ func (b *Block) headerBaseFee() uint64 {
 	}
 }
 
+// ReadPostExecutionStateRoot returns the state root persisted to xdb by
+// [Block.MarkExecuted] for the asynchronous block at the given height. Unlike
+// [Block.RestoreExecutionArtefacts], it reads neither the block nor its
+// receipts.
+func ReadPostExecutionStateRoot(xdb saetypes.ExecutionResults, height uint64) (common.Hash, error) {
+	e, err := loadExecutionResults(xdb, height)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	return e.stateRootPost, nil
+}
+
 func loadExecutionResults(xdb saetypes.ExecutionResults, blockNum uint64) (*executionResults, error) {
 	buf, err := xdb.Get(blockNum)
 	if err != nil {

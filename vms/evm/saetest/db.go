@@ -287,3 +287,8 @@ func (u *UnreadableOnceDB) Get(key []byte) ([]byte, error) {
 	}
 	return u.Database.Get(key)
 }
+
+// Failed returns whether the read of the key has already failed.
+func (u *UnreadableOnceDB) Failed() bool {
+	return u.failed.Load()
+}
