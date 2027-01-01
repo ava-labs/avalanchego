@@ -95,10 +95,6 @@ func NewInstance(config Config) *Instance {
 		nil,
 	)
 
-	if config.ParameterConfig.WALGCInterval == 0 {
-		config.ParameterConfig.WALGCInterval = DefaultWALGCInterval
-	}
-
 	return &Instance{
 		Config:             config,
 		stopCh:             make(chan struct{}),

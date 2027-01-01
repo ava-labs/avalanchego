@@ -6,8 +6,8 @@ package simplex
 import (
 	"errors"
 	"fmt"
-	"time"
 
+	"github.com/ava-labs/avalanchego/graft/simplex"
 	"github.com/ava-labs/avalanchego/ids"
 )
 
@@ -22,22 +22,14 @@ type ValidatorInfo struct {
 }
 
 type Parameters struct {
-	MaxNetworkDelay    time.Duration   `json:"maxNetworkDelay"    yaml:"maxNetworkDelay"`
-	MaxRebroadcastWait time.Duration   `json:"maxRebroadcastWait" yaml:"maxRebroadcastWait"`
-	InitialValidators  []ValidatorInfo `json:"initialValidators"  yaml:"initialValidators"`
-}
+	simplex.ParameterConfig `yaml:",inline"`
 
-var DefaultParameters = Parameters{
-	MaxNetworkDelay:    5 * time.Second,
-	MaxRebroadcastWait: 5 * time.Second,
+	InitialValidators []ValidatorInfo `json:"initialValidators" yaml:"initialValidators"`
 }
 
 func (p Parameters) Verify() error {
-	if p.MaxNetworkDelay <= 0 {
-		return fmt.Errorf("%w: maxNetworkDelay must be positive", ErrInvalidParameters)
-	}
-	if p.MaxRebroadcastWait <= 0 {
-		return fmt.Errorf("%w: maxRebroadcastWait must be positive", ErrInvalidParameters)
+	if err := p.ParameterConfig.Verify(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidParameters, err)
 	}
 	// TODO: we need to validate InitialValidators contains only unique nodes with valid keys.
 	// See: https://github.com/ava-labs/avalanchego/issues/5023

@@ -31,6 +31,7 @@ graft_go_test(
     name = "simplex_test",
     srcs = [
         "adapters_test.go",
+        "config_test.go",
         "external_test.go",
         "instance_helpers_test.go",
         "instance_test.go",

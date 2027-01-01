@@ -6,12 +6,18 @@ go_library(
     srcs = ["parameters.go"],
     importpath = "github.com/ava-labs/avalanchego/snow/consensus/simplex",
     visibility = ["//visibility:public"],
-    deps = ["//ids"],
+    deps = [
+        "//graft/simplex",
+        "//ids",
+    ],
 )
 
 go_test(
     name = "simplex_test",
     srcs = ["parameters_test.go"],
     embed = [":simplex"],
-    deps = ["@com_github_stretchr_testify//require"],
+    deps = [
+        "//graft/simplex",
+        "@com_github_stretchr_testify//require",
+    ],
 )

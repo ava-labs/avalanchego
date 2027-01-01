@@ -151,7 +151,7 @@ func (e *Engine) Start(_ context.Context, _ uint32) error {
 
 // getTickInterval defines a reasonable tick interval for simplex to advance time.
 func getTickInterval(params *simplexparams.Parameters) time.Duration {
-	tick := min(int64(params.MaxNetworkDelay), int64(params.MaxRebroadcastWait)) / 10
+	tick := int64(params.MaxNetworkDelay) / 10
 	return time.Duration(tick)
 }
 

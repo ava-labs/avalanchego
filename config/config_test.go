@@ -20,12 +20,14 @@ import (
 	"github.com/ava-labs/avalanchego/chains"
 	"github.com/ava-labs/avalanchego/config/node"
 	"github.com/ava-labs/avalanchego/genesis"
+	"github.com/ava-labs/avalanchego/graft/simplex"
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/snow/consensus/simplex"
 	"github.com/ava-labs/avalanchego/snow/consensus/snowball"
 	"github.com/ava-labs/avalanchego/subnets"
 	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/utils/constants"
+
+	simplexparams "github.com/ava-labs/avalanchego/snow/consensus/simplex"
 )
 
 const chainConfigFilenameExtension = ".ex"
@@ -485,7 +487,6 @@ func TestGetSubnetConfigsFromFile(t *testing.T) {
 				"validatorOnly": true,
 				"simplexParameters": {
 						"maxNetworkDelay":1000,
-						"maxRebroadcastWait":1000,
 						"initialValidators": [
 								{
 										"nodeID": "NodeID-6ZmBHXTqjknJoZtXbnJ6x7af863rXDTwx",
@@ -505,7 +506,6 @@ func TestGetSubnetConfigsFromFile(t *testing.T) {
 
 				require.True(config.ValidatorOnly)
 				require.Equal(time.Duration(1000), config.SimplexParameters.MaxNetworkDelay)
-				require.Equal(time.Duration(1000), config.SimplexParameters.MaxRebroadcastWait)
 
 				pkBytes, err := base64.StdEncoding.DecodeString(
 					"qPujvBf1geRDb3xIQ3TzVFP5PU+yCgWIS8XlQG7HtA8+QQPpk8XNeYu6TgAxHLYM",
@@ -514,7 +514,7 @@ func TestGetSubnetConfigsFromFile(t *testing.T) {
 
 				nodeID, err := ids.NodeIDFromString("NodeID-6ZmBHXTqjknJoZtXbnJ6x7af863rXDTwx")
 				require.NoError(err)
-				validator := simplex.ValidatorInfo{
+				validator := simplexparams.ValidatorInfo{
 					NodeID:    nodeID,
 					PublicKey: pkBytes,
 				}
@@ -522,11 +522,38 @@ func TestGetSubnetConfigsFromFile(t *testing.T) {
 
 				nodeID2, err := ids.NodeIDFromString("NodeID-NF3dhwiiGHc1MoT85T7MwWk2xLF9zpgeh")
 				require.NoError(err)
-				validator2 := simplex.ValidatorInfo{
+				validator2 := simplexparams.ValidatorInfo{
 					NodeID:    nodeID2,
 					PublicKey: pkBytes,
 				}
 				require.Equal(validator2, config.SimplexParameters.InitialValidators[1])
+			},
+			expectedErr: nil,
+		},
+		"simplex config with only initial validators": {
+			fileName: "2Ctt6eGAeo4MLqTmGa7AdRecuVMPGWEX9wSsCLBYrLhX4a394i.json",
+			givenJSON: `{
+				"simplexParameters": {
+						"initialValidators": [
+								{
+										"nodeID": "NodeID-6ZmBHXTqjknJoZtXbnJ6x7af863rXDTwx",
+										"publicKey": "qPujvBf1geRDb3xIQ3TzVFP5PU+yCgWIS8XlQG7HtA8+QQPpk8XNeYu6TgAxHLYM"
+								}
+						]
+				}
+			}`,
+			testF: func(require *require.Assertions, given map[ids.ID]subnets.Config) {
+				id, _ := ids.FromString("2Ctt6eGAeo4MLqTmGa7AdRecuVMPGWEX9wSsCLBYrLhX4a394i")
+				config, ok := given[id]
+				require.True(ok)
+				require.Nil(config.SnowParameters)
+				require.Len(config.SimplexParameters.InitialValidators, 1)
+
+				// Unset parameters stay zero here: the simplex instance assigns their defaults.
+				expected := simplexparams.Parameters{
+					InitialValidators: config.SimplexParameters.InitialValidators,
+				}
+				require.Equal(expected, *config.SimplexParameters)
 			},
 			expectedErr: nil,
 		},
@@ -592,7 +619,6 @@ func TestGetSubnetConfigsFromFlags(t *testing.T) {
 				"2Ctt6eGAeo4MLqTmGa7AdRecuVMPGWEX9wSsCLBYrLhX4a394i": {
 					"simplexParameters": {
 						"maxNetworkDelay":1000,
-						"maxRebroadcastWait":1000,
 						"initialValidators": [
 								{
 										"nodeID": "NodeID-6ZmBHXTqjknJoZtXbnJ6x7af863rXDTwx",
@@ -614,7 +640,6 @@ func TestGetSubnetConfigsFromFlags(t *testing.T) {
 
 				require.True(config.ValidatorOnly)
 				require.Equal(time.Duration(1000), config.SimplexParameters.MaxNetworkDelay)
-				require.Equal(time.Duration(1000), config.SimplexParameters.MaxRebroadcastWait)
 
 				pkBytes, err := base64.StdEncoding.DecodeString(
 					"qPujvBf1geRDb3xIQ3TzVFP5PU+yCgWIS8XlQG7HtA8+QQPpk8XNeYu6TgAxHLYM",
@@ -623,7 +648,7 @@ func TestGetSubnetConfigsFromFlags(t *testing.T) {
 
 				nodeID, err := ids.NodeIDFromString("NodeID-6ZmBHXTqjknJoZtXbnJ6x7af863rXDTwx")
 				require.NoError(err)
-				validator := simplex.ValidatorInfo{
+				validator := simplexparams.ValidatorInfo{
 					NodeID:    nodeID,
 					PublicKey: pkBytes,
 				}
@@ -631,7 +656,7 @@ func TestGetSubnetConfigsFromFlags(t *testing.T) {
 
 				nodeID2, err := ids.NodeIDFromString("NodeID-NF3dhwiiGHc1MoT85T7MwWk2xLF9zpgeh")
 				require.NoError(err)
-				validator2 := simplex.ValidatorInfo{
+				validator2 := simplexparams.ValidatorInfo{
 					NodeID:    nodeID2,
 					PublicKey: pkBytes,
 				}
@@ -1201,56 +1226,17 @@ func TestApplySnowballParametersDefaults(t *testing.T) {
 	}
 }
 
-func TestApplySimplexParametersDefaults(t *testing.T) {
-	var (
-		customMaxNetworkDelay    = simplex.DefaultParameters.MaxNetworkDelay + time.Second
-		customMaxRebroadcastWait = simplex.DefaultParameters.MaxRebroadcastWait + time.Second
-	)
-
-	tests := []struct {
-		name   string
-		input  *simplex.Parameters
-		verify func(*require.Assertions, *simplex.Parameters)
-	}{
-		{
-			name:  "all zero fields filled from defaults",
-			input: &simplex.Parameters{},
-			verify: func(require *require.Assertions, p *simplex.Parameters) {
-				require.Equal(simplex.DefaultParameters, *p)
-			},
-		},
-		{
-			name: "all non-zero fields preserved",
-			input: &simplex.Parameters{
-				MaxNetworkDelay:    customMaxNetworkDelay,
-				MaxRebroadcastWait: customMaxRebroadcastWait,
-			},
-			verify: func(require *require.Assertions, p *simplex.Parameters) {
-				require.Equal(customMaxNetworkDelay, p.MaxNetworkDelay)
-				require.Equal(customMaxRebroadcastWait, p.MaxRebroadcastWait)
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require := require.New(t)
-			v := setupViperFlags()
-			p := tt.input
-			applySimplexDefaults(p, v)
-			tt.verify(require, p)
-		})
-	}
-}
-
 func TestApplySubnetConfigDefaults(t *testing.T) {
 	customSnowK := snowball.DefaultParameters.K + 10
 	expectedSnow := snowball.DefaultParameters
 	expectedSnow.K = customSnowK
 
-	customSimplexNetworkDelay := simplex.DefaultParameters.MaxNetworkDelay + time.Second
-	expectedSimplex := simplex.DefaultParameters
-	expectedSimplex.MaxNetworkDelay = customSimplexNetworkDelay
+	customSimplexNetworkDelay := simplex.DefaultMaxNetworkDelay + time.Second
+	expectedSimplex := simplexparams.Parameters{
+		ParameterConfig: simplex.ParameterConfig{
+			MaxNetworkDelay: customSimplexNetworkDelay,
+		},
+	}
 
 	tests := []struct {
 		name   string
@@ -1270,8 +1256,10 @@ func TestApplySubnetConfigDefaults(t *testing.T) {
 		{
 			name: "simplex mode set",
 			input: subnets.Config{
-				SimplexParameters: &simplex.Parameters{
-					MaxNetworkDelay: customSimplexNetworkDelay,
+				SimplexParameters: &simplexparams.Parameters{
+					ParameterConfig: simplex.ParameterConfig{
+						MaxNetworkDelay: customSimplexNetworkDelay,
+					},
 				},
 			},
 			verify: func(require *require.Assertions, cfg subnets.Config) {
@@ -1336,7 +1324,7 @@ func TestResolveConsensusMode(t *testing.T) {
 		{
 			name: "simplex parameters set",
 			input: subnets.Config{
-				SimplexParameters: &simplex.Parameters{},
+				SimplexParameters: &simplexparams.Parameters{},
 			},
 			want: modeSimplex,
 		},
