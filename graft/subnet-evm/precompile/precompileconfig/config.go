@@ -10,8 +10,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/commontype"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/vms/platformvm/warp"
-
-	evmprecompileconfig "github.com/ava-labs/avalanchego/graft/evm/precompileconfig"
 )
 
 // StatefulPrecompileConfig defines the interface for a stateful precompile to
@@ -33,7 +31,10 @@ type Config interface {
 }
 
 // Rules defines the interface that provides information about the current rules of the chain.
-type Rules = evmprecompileconfig.Rules
+type Rules interface {
+	IsGraniteActivated() bool
+	IsDurangoActivated() bool
+}
 
 type WarpMessageWriter interface {
 	AddMessage(unsignedMessage *warp.UnsignedMessage) error
