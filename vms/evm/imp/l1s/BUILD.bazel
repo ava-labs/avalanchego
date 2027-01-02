@@ -93,7 +93,6 @@ go_test(
         "//graft/subnet-evm/stateupgrade",
         "//ids",
         "//snow",
-        "//snow/engine/common",
         "//snow/snowtest",
         "//upgrade",
         "//upgrade/upgradetest",
