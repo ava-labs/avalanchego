@@ -13,8 +13,7 @@ import (
 // compatible to the local version.
 type Compatibility struct {
 	// Ordering expectations are:
-	// Current >= minCompatibleAfterUpgrade >= minCompatible
-	Current                   *Application
+	// [Current] >= MinCompatibleAfterUpgrade >= MinCompatible
 	MinCompatibleAfterUpgrade *Application
 	MinCompatible             *Application
 
@@ -28,7 +27,7 @@ type Compatibility struct {
 // This means that the version is connectable and that consensus messages can be
 // made to the peer.
 func (c *Compatibility) Compatible(peer *Application) bool {
-	if c.Current.Major < peer.Major {
+	if Current.Major < peer.Major {
 		return false // If we are on an older major version, we are incompatible.
 	}
 
