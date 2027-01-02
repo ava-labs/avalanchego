@@ -67,6 +67,7 @@ type (
 		upgrades         extras.UpgradeConfig
 		vmConfig         config
 		clock            *saetest.Clock
+		state            snow.State
 		skipRPCTransport bool
 	}
 	sutOption = options.Option[sutConfig]
@@ -78,6 +79,29 @@ type (
 func withoutRPCTransport() sutOption {
 	return options.Func[sutConfig](func(c *sutConfig) {
 		c.skipRPCTransport = true
+	})
+}
+
+// withState controls the consensus state the SUT's VM is left in after
+// initialization. Defaults to [snow.NormalOp]. Note that any RPCs will not be
+// available until the node is bootstrapping.
+func withState(state snow.State) sutOption {
+	return options.Func[sutConfig](func(c *sutConfig) {
+		c.state = state
+	})
+}
+
+// withCommitInterval sets the interval at which trie roots are persisted.
+func withCommitInterval(n uint64) sutOption {
+	return options.Func[sutConfig](func(c *sutConfig) {
+		c.vmConfig.CommitInterval = n
+	})
+}
+
+// withStateSyncEnabled sets [config.StateSyncEnabled], which defaults to false.
+func withStateSyncEnabled() sutOption {
+	return options.Func[sutConfig](func(c *sutConfig) {
+		c.vmConfig.StateSyncEnabled = true
 	})
 }
 
@@ -117,8 +141,8 @@ func withMinDelayTarget(ms *uint64) sutOption {
 	})
 }
 
-// newSUT returns a new SUT in [snow.NormalOp]. The returned context is
-// cancelled if the VM logs an error.
+// newSUT returns a new SUT in the configured [snow.State], which defaults to
+// [snow.NormalOp]. The returned context is cancelled if the VM logs an error.
 func newSUT(tb testing.TB, opts ...sutOption) (context.Context, *SUT) {
 	tb.Helper()
 
@@ -126,6 +150,7 @@ func newSUT(tb testing.TB, opts ...sutOption) (context.Context, *SUT) {
 		genesis:  *testGenesis(),
 		vmConfig: defaultConfig(),
 		clock:    saetest.NewClock(testStartTime, time.Millisecond),
+		state:    snow.NormalOp,
 	}, opts...)
 	vm := &VM{
 		now: cfg.clock.Now,
@@ -133,6 +158,7 @@ func newSUT(tb testing.TB, opts ...sutOption) (context.Context, *SUT) {
 
 	snowCtx := snowtest.Context(tb, ids.GenerateTestID())
 	snowCtx.ChainDataDir = tb.TempDir()
+	snowCtx.NodeID = ids.GenerateTestNodeID() // peers MUST be distinguishable
 	snowCtx.NetworkUpgrades = upgradetest.GetConfig(upgrade.Latest)
 	log := loggingtest.New(tb, logging.Debug)
 	snowCtx.Log = log
@@ -153,7 +179,7 @@ func newSUT(tb testing.TB, opts ...sutOption) (context.Context, *SUT) {
 		Upgrades:          upgradeBytes,
 		Config:            configBytes,
 		Sender:            appSender,
-		State:             snow.NormalOp,
+		State:             cfg.state,
 		SkipRPCTransport:  cfg.skipRPCTransport,
 		Clock:             cfg.clock,
 		EarliestBuildTime: earliestBuildTime,
