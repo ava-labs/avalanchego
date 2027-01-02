@@ -221,10 +221,8 @@ func NewTestNetwork(
 		return nil, err
 	}
 
-	upgrades := upgrade.GetConfig(cfg.NetworkID)
 	return NewNetwork(
 		cfg,
-		upgrades.LatestScheduledTime(),
 		msgCreator,
 		metrics,
 		log,

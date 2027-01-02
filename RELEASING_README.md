@@ -19,51 +19,52 @@ All components follow aligned versioning:
 - Same version number - When AvalancheGo releases v1.15.0, Subnet-EVM is also v1.15.0
 - Coordinated tags - Each release creates tags for the main module and all submodules (e.g., `v1.15.0`, `graft/evm/v1.15.0`, `graft/coreth/v1.15.0`, `graft/subnet-evm/v1.15.0`)
 
+The minor version increases with every network upgrade on a production network, Fuji or Mainnet. Once the upgrade activates, nodes on that network reject peers with an older minor version, because those peers don't support it.
+
+A release candidate's `require` directives name the final version, so `go get` can't resolve it outside this repository until the release is tagged.
+
 ## Release Procedure
 
-Master always names the next version in `version.Current` and the internal `require` directives (enforced by [`check-require-directives`](#check-require-directives)). Any master commit can be tagged as a release candidate, the final release tags that same commit, and prep for the next version happens after the release.
+1. [Set the version](#1-set-the-version) on master.
+1. [Tag release candidates](#2-tag-release-candidates) until one passes testing.
+1. [Tag the release](#3-tag-the-release).
 
-### 1. Preparation
-
-This section uses `v1.15.1-rc.0` as its example. Set these variables so you can copy the commands below as-is:
+The commands below use these variables:
 
 ```bash
-export VERSION_RC=v1.15.1-rc.0
-export VERSION=v1.15.1
+export PREVIOUS_VERSION=v1.15.5
+export VERSION=v1.15.6
+export VERSION_RC="$VERSION-rc.0"
 ```
 
-### 2. Pre-Release Changes
+### 1. Set the Version
 
-If this release schedules or activates a network upgrade, merge a PR to master with the changes below before you tag the first release candidate. Otherwise, [skip to step 3](#3-create-release-candidate-tags).
+Increase the minor version if this release schedules a network upgrade on Fuji or Mainnet. Otherwise, increase the patch version.
 
-#### Scheduling a Network Upgrade
+Create a branch:
 
-A release that schedules a new network upgrade increases the minor version (for example, `v1.16.0`). The prep PR from [step 8](#8-prepare-the-next-release) sets master to the next patch version, so change master to `$VERSION`:
+```bash
+git fetch origin master --tags
+git checkout -b "release-$VERSION" origin/master
+```
 
-1. In [`version/constants.go`](version/constants.go), set `Current` to `$VERSION`. Bump the compatibility floor in the same file: `MinimumCompatibleVersion` to this release's minor version and `PrevMinimumCompatibleVersion` to the one before, both with `Patch: 0`:
+Make the [patch version](#patch-version) or [minor version](#minor-version) changes, then merge them to master:
 
-   ```go
-   Current = &Application{
-       Name:  Client,
-       Major: 1,
-       Minor: 16,
-       Patch: 0,
-   }
-   MinimumCompatibleVersion = &Application{
-       Name:  Client,
-       Major: 1,
-       Minor: 16,
-       Patch: 0,
-   }
-   PrevMinimumCompatibleVersion = &Application{
-       Name:  Client,
-       Major: 1,
-       Minor: 15,
-       Patch: 0,
-   }
-   ```
+```bash
+git commit -S -a -m "chore: set version to $VERSION"
+git push -u origin "release-$VERSION"
+gh pr create --repo github.com/ava-labs/avalanchego --base master --title "chore: set version to $VERSION"
+gh pr checks --watch
+gh pr merge "release-$VERSION" --squash --subject "chore: set version to $VERSION"
+```
+
+#### Patch Version
+
+1. In [`version/constants.go`](version/constants.go), set `Current` to `$VERSION`.
 
 1. Set [`version/current.txt`](version/current.txt) to `$VERSION`.
+
+1. In [`version/compatibility.json`](version/compatibility.json), add `$VERSION` to the list for the current `RPCChainVMProtocol`.
 
 1. Update the submodule require directives:
 
@@ -71,189 +72,10 @@ A release that schedules a new network upgrade increases the minor version (for 
    ./scripts/run_task.sh tags-update-require-directives -- "$VERSION"
    ```
 
-1. In [`version/compatibility.json`](version/compatibility.json), replace the patch version from the prep PR with `$VERSION`.
-
-1. In [`RELEASES.md`](RELEASES.md), change the version in the first section's heading and link to `$VERSION`.
-
-#### Activating a Network Upgrade on Mainnet
-
-If this release activates a new network upgrade on Mainnet:
-
-1. In [`upgrade/upgrade.go`](upgrade/upgrade.go), set the upgrade's time in `Default` — the local-network schedule — to `InitiallyActiveTime`:
-
-   ```go
-   Default = Config{
-       // ...
-       HeliconTime: InitiallyActiveTime,
-   }
-   ```
-
-   Then update any tests that pin the local network's upgrade schedule or genesis (e.g. its genesis hash).
-
-1. In [`scripts/tests.upgrade.sh`](scripts/tests.upgrade.sh), set `DEFAULT_VERSION` to `$VERSION` without the leading `v`, naming the upgrade in the comment above it:
-
-   ```bash
-   # v1.15.1 is the earliest version that activates Helicon on local networks.
-   DEFAULT_VERSION="1.15.1"
-   ```
-
-1. In [`.github/workflows/bazel.yml`](.github/workflows/bazel.yml), remove the `upgrade` entry from the `test_matrix` of the `monitored` job. The matrix is JSON, so remove the comma after the new last entry, and put the `TODO` comment above `test_matrix:`:
-
-   ```yaml
-   # TODO: Restore the upgrade entry once v1.15.1 is published:
-   # {"name": "upgrade", "task": "bazel-test-upgrade", "network_owner": "avalanchego-upgrade"}
-   test_matrix: |
-     {"include": [
-       ...
-       {"name": "load", "task": "bazel-test-load-ci"}
-     ]}
-   ```
-
-The upgrade test runs the published `DEFAULT_VERSION` binary, which doesn't exist until `$VERSION` is released. [Step 8](#8-prepare-the-next-release) turns it back on.
-
-### 3. Create Release Candidate Tags
-
-Tag a commit on master:
-
-```bash
-git fetch origin master
-git checkout --detach origin/master  # or any other commit on master
-# Double check this is the expected commit
-git log -1
-./scripts/run_task.sh tags-create -- "$VERSION_RC"
-./scripts/run_task.sh tags-push -- "$VERSION_RC"
-```
-
-The `require` directives at this commit reference `$VERSION`, which is not tagged yet. So `go get github.com/ava-labs/avalanchego@$VERSION_RC` does not resolve outside the repository.
-
-### 4. Test the Release Candidate
-
-Deploy `$VERSION_RC` to canary nodes on Fuji and Mainnet, then to all nodes on both networks. Monitor the nodes' logs and metrics. Look for crashes, stalled block production, and new errors or warnings compared to the previous version.
-
-The final release tags the same commit, so nodes on `$VERSION_RC` do not need to be redeployed after the release is published.
-
-#### Fixing Issues Found in the Release Candidate
-
-If testing finds a bug, merge the fix to master. Then set `VERSION_RC` to the next release candidate (e.g. `v1.15.1-rc.1`) and go back to [step 3](#3-create-release-candidate-tags).
-
-### 5. Create Final Release Tags
-
-Tag the same commit as the release candidate that passed testing:
-
-```bash
-git fetch origin --tags
-git checkout --detach "$VERSION_RC"
-./scripts/run_task.sh tags-create -- "$VERSION"
-./scripts/run_task.sh tags-push -- "$VERSION"
-```
-
-Optionally verify from a fresh directory (to avoid local replace directives):
-
-```bash
-cd $(mktemp -d)
-go mod init test
-go get github.com/ava-labs/avalanchego@"$VERSION"
-go list -m all | grep avalanchego
-```
-
-All submodules should resolve to matching versions.
-
-### 6. Automated Builds
-
-The tag push from [step 5](#5-create-final-release-tags) triggers these workflows automatically. Wait for them to finish before creating the GitHub release:
-
-- `build-linux-binaries.yml` - Linux amd64/arm64 tarballs
-- `build-macos-release.yml` - macOS zip
-- `build-linux-packages.yml` - Linux RPM/DEB packages (`.deb`s are also published to S3)
-- `publish_docker_image.yml` - Docker images
-
-Artifacts produced:
-
-**Binaries:**
-
-- `avalanchego-linux-amd64-$VERSION.tar.gz`
-- `avalanchego-linux-arm64-$VERSION.tar.gz`
-- `avalanchego-macos-$VERSION.zip`
-- `subnet-evm-linux-amd64-$VERSION.tar.gz`
-- `subnet-evm-linux-arm64-$VERSION.tar.gz`
-- `subnet-evm-macos-$VERSION.zip`
-
-**Docker Images** (linux/amd64 and linux/arm64):
-
-- `avaplatform/avalanchego:$VERSION`
-- `avaplatform/subnet-evm:$VERSION`
-- `avaplatform/bootstrap-monitor:$VERSION`
-
-### 7. Create GitHub Release
-
-Create a release at [github.com/ava-labs/avalanchego/releases/new](https://github.com/ava-labs/avalanchego/releases/new):
-
-1. Select tag `$VERSION`
-1. Set title to `$VERSION`
-1. For the release notes, copy the `$VERSION` section of [`RELEASES.md`](RELEASES.md) without its heading or any empty sections, and end it with the full changelog link:
-
-    ```markdown
-    This release schedules the activation of the Helicon network upgrade...
-
-    ### Features
-    ...
-
-    ### APIs
-    ...
-
-    ### Configs
-    ...
-
-    ### Fixes
-    ...
-
-    **Full Changelog**: https://github.com/ava-labs/avalanchego/compare/v1.14.2...v1.15.0
-    ```
-
-1. Attach the **Binaries** listed in [step 6](#6-automated-builds), downloaded from the artifacts of the tag's `build-linux-binaries.yml` and `build-macos-release.yml` runs
-1. Check "Set as the latest release"
-1. Publish
-
-### 8. Prepare the Next Release
-
-Update master so that it describes the next release:
-
-```bash
-export NEXT_VERSION=v1.15.2
-```
-
-1. Create branch:
-
-   ```bash
-   git fetch origin master
-   git checkout -b "prep-$NEXT_VERSION-release" origin/master
-   ```
-
-1. Update `Current` in [`version/constants.go`](version/constants.go):
-
-   ```go
-   Current = &Application{
-       Name:  Client,
-       Major: 1,
-       Minor: 15,
-       Patch: 2,
-   }
-   ```
-
-1. Set [`version/current.txt`](version/current.txt) to `$NEXT_VERSION`.
-
-1. Update the submodule require directives:
-
-   ```bash
-   ./scripts/run_task.sh tags-update-require-directives -- "$NEXT_VERSION"
-   ```
-
-1. In [`version/compatibility.json`](version/compatibility.json), add `$NEXT_VERSION` to the list for the current `RPCChainVMProtocol`.
-
-1. At the top of [`RELEASES.md`](RELEASES.md), add a section for the next release:
+1. At the top of [`RELEASES.md`](RELEASES.md), add a section for `$VERSION`:
 
    ```markdown
-   ## [v1.15.2](https://github.com/ava-labs/avalanchego/releases/tag/v1.15.2)
+   ## [$VERSION](https://github.com/ava-labs/avalanchego/releases/tag/$VERSION)
 
    ### Features
 
@@ -264,26 +86,108 @@ export NEXT_VERSION=v1.15.2
    ### Fixes
    ```
 
-1. PRs merged after the release candidate commit may have added notes to the `$VERSION` section of [`RELEASES.md`](RELEASES.md). Check with this diff, and move any you find to `$NEXT_VERSION`:
+1. Move any release notes added since `$PREVIOUS_VERSION` was tagged into the new section:
 
    ```bash
-   git diff "$VERSION" origin/master -- RELEASES.md
+   git diff "$PREVIOUS_VERSION" origin/master -- RELEASES.md
    ```
 
-1. If you removed the `upgrade` entry in [step 2](#activating-a-network-upgrade-on-mainnet), restore it to the `monitored` job's `test_matrix` in [`.github/workflows/bazel.yml`](.github/workflows/bazel.yml). Add a comma after the preceding entry and delete the `TODO` comment.
+1. If the upgrade test is paused, restore the `upgrade` entry in [`.github/workflows/bazel.yml`](.github/workflows/bazel.yml) and delete its `TODO` comment.
 
-1. Create PR and merge:
+#### Minor Version
+
+Make the [patch version](#patch-version) changes, except for restoring the upgrade test. Then schedule the network upgrade:
+
+1. In [`upgrade/upgrade.go`](upgrade/upgrade.go), set the upgrade's activation time in `Fuji` or `Mainnet`.
+
+1. In [`version/constants.go`](version/constants.go), update the same network in `GetCompatibility`. Set `MinCompatible` to the old `MinCompatibleAfterUpgrade`, then set `MinCompatibleAfterUpgrade` to the new minor version.
+
+1. If this release schedules the upgrade on Mainnet, activate it on local networks. In [`upgrade/upgrade.go`](upgrade/upgrade.go), set its time in `Default` to `InitiallyActiveTime`, then update any tests that pin the local upgrade schedule or genesis.
+
+1. In [`scripts/tests.upgrade.sh`](scripts/tests.upgrade.sh), set `DEFAULT_VERSION` to `$VERSION` without the leading `v`, and update the comment above it.
+
+1. Pause the upgrade test until `$VERSION` is published. In [`.github/workflows/bazel.yml`](.github/workflows/bazel.yml), remove the `upgrade` entry from the `monitored` job's `test_matrix`, along with the comma before it. Add this comment above `test_matrix:`, replacing `$VERSION`:
+
+   ```yaml
+   # TODO: Restore the upgrade entry once $VERSION is published:
+   # {"name": "upgrade", "task": "bazel-test-upgrade", "network_owner": "avalanchego-upgrade"}
+   ```
+
+### 2. Tag Release Candidates
+
+1. Tag a commit on master:
 
    ```bash
-   git add .
-   git commit -S -m "chore: prep next release $NEXT_VERSION"
-   git push -u origin "prep-$NEXT_VERSION-release"
-   gh pr create --repo github.com/ava-labs/avalanchego --base master --title "chore: prep next release $NEXT_VERSION"
-   gh pr checks --watch
-   gh pr merge "prep-$NEXT_VERSION-release" --squash --subject "chore: prep next release $NEXT_VERSION"
+   git fetch origin master
+   git checkout --detach origin/master  # or any other commit on master
+   # Double check this is the expected commit
+   git log -1
+   ./scripts/run_task.sh tags-create -- "$VERSION_RC"
+   ./scripts/run_task.sh tags-push -- "$VERSION_RC"
    ```
 
-1. Pat yourself on the back for a job well done
+1. Deploy `$VERSION_RC` to canary nodes on Fuji and Mainnet, then to all nodes on both networks.
+
+1. Monitor the nodes' logs and metrics. Look for crashes, stalled block production, and new errors or warnings compared to the previous version.
+
+If testing finds a bug, merge the fix to master, increase the number at the end of `VERSION_RC`, and repeat this step.
+
+### 3. Tag the Release
+
+1. Tag the same commit as the release candidate that passed testing:
+
+   ```bash
+   git fetch origin --tags
+   git checkout --detach "$VERSION_RC"
+   ./scripts/run_task.sh tags-create -- "$VERSION"
+   ./scripts/run_task.sh tags-push -- "$VERSION"
+   ```
+
+   Nodes on `$VERSION_RC` do not need to be redeployed.
+
+1. Optionally, verify from a fresh directory that all submodules resolve to `$VERSION`:
+
+   ```bash
+   cd $(mktemp -d)
+   go mod init test
+   go get github.com/ava-labs/avalanchego@"$VERSION"
+   go list -m all | grep avalanchego
+   ```
+
+1. Wait for the workflows that the tag triggered to finish:
+
+   - `build-linux-binaries.yml` - Linux amd64/arm64 tarballs
+   - `build-macos-release.yml` - macOS zip
+   - `build-linux-packages.yml` - Linux RPM/DEB packages (`.deb`s are also published to S3)
+   - `publish_docker_image.yml` - Docker images for linux/amd64 and linux/arm64:
+     - `avaplatform/avalanchego:$VERSION`
+     - `avaplatform/subnet-evm:$VERSION`
+     - `avaplatform/bootstrap-monitor:$VERSION`
+
+1. Download these binaries from the artifacts of the `build-linux-binaries.yml` and `build-macos-release.yml` runs:
+
+   - `avalanchego-linux-amd64-$VERSION.tar.gz`
+   - `avalanchego-linux-arm64-$VERSION.tar.gz`
+   - `avalanchego-macos-$VERSION.zip`
+   - `subnet-evm-linux-amd64-$VERSION.tar.gz`
+   - `subnet-evm-linux-arm64-$VERSION.tar.gz`
+   - `subnet-evm-macos-$VERSION.zip`
+
+1. Create a [GitHub release](https://github.com/ava-labs/avalanchego/releases/new):
+
+   1. Select tag `$VERSION`.
+   1. Set the title to `$VERSION`.
+   1. Copy the `$VERSION` section of [`RELEASES.md`](RELEASES.md) into the release notes, without its heading or any empty sections. End with the full changelog link:
+
+      ```markdown
+      **Full Changelog**: https://github.com/ava-labs/avalanchego/compare/$PREVIOUS_VERSION...$VERSION
+      ```
+
+   1. Attach the binaries.
+   1. Check "Set as the latest release".
+   1. Publish.
+
+1. Pat yourself on the back for a job well done.
 
 ## RPC Chain VM Protocol Version
 
@@ -301,7 +205,7 @@ When the protocol version changes:
    "47": ["v1.15.2"]
    ```
 
-   The version listed is the one master is preparing (`version.Current`).
+   The version listed is `version.Current`.
 
 To verify compatibility:
 
@@ -369,12 +273,14 @@ To recover, re-run the push — git push is idempotent for tags that already exi
 ./scripts/run_task.sh tags-push -- "$VERSION"
 ```
 
-If a tag was pushed pointing to the wrong commit, delete the remote tag and re-push:
+### Wrong Commit Tagged
 
-```bash
-git push origin :refs/tags/graft/evm/v1.15.1
-./scripts/run_task.sh tags-push -- "$VERSION"
-```
+Never delete or move a tag that has been pushed. The Go module proxy and checksum database may have already recorded it permanently.
+
+Use a new version instead:
+
+- For a release candidate, increase the number at the end of `VERSION_RC` and [tag it](#2-tag-release-candidates).
+- For a release, start over from [step 1](#1-set-the-version) with the next patch version.
 
 ### Require Directive Update Failure
 

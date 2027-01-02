@@ -5,9 +5,11 @@ package version
 
 import (
 	"encoding/json"
-	"time"
 
 	_ "embed"
+
+	"github.com/ava-labs/avalanchego/upgrade"
+	"github.com/ava-labs/avalanchego/utils/constants"
 )
 
 const (
@@ -29,18 +31,6 @@ var (
 		Minor: 15,
 		Patch: 6,
 	}
-	MinimumCompatibleVersion = &Application{
-		Name:  Client,
-		Major: 1,
-		Minor: 15,
-		Patch: 0,
-	}
-	PrevMinimumCompatibleVersion = &Application{
-		Name:  Client,
-		Major: 1,
-		Minor: 14,
-		Patch: 0,
-	}
 
 	//go:embed compatibility.json
 	rpcChainVMProtocolCompatibilityBytes []byte
@@ -57,10 +47,32 @@ func init() {
 	}
 }
 
-func GetCompatibility(upgradeTime time.Time) *Compatibility {
-	return &Compatibility{
-		MinCompatibleAfterUpgrade: MinimumCompatibleVersion,
-		MinCompatible:             PrevMinimumCompatibleVersion,
-		UpgradeTime:               upgradeTime,
+// GetCompatibility returns the versions that [Current] can connect to on the
+// provided network.
+func GetCompatibility(networkID uint32, upgrades upgrade.Config) *Compatibility {
+	c := &Compatibility{
+		UpgradeTime: upgrades.LatestScheduledTime(),
 	}
+	minorVersion := func(minor int) *Application {
+		return &Application{
+			Name:  Current.Name,
+			Major: Current.Major,
+			Minor: minor,
+			Patch: 0,
+		}
+	}
+	// Scheduling an upgrade on Mainnet or Fuji MUST update that network's
+	// versions.
+	switch networkID {
+	case constants.MainnetID:
+		c.MinCompatible = minorVersion(14)
+		c.MinCompatibleAfterUpgrade = minorVersion(15)
+	case constants.FujiID:
+		c.MinCompatible = minorVersion(14)
+		c.MinCompatibleAfterUpgrade = minorVersion(15)
+	default:
+		c.MinCompatible = minorVersion(Current.Minor)
+		c.MinCompatibleAfterUpgrade = c.MinCompatible
+	}
+	return c
 }

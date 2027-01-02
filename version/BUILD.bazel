@@ -12,7 +12,11 @@ go_library(
     embedsrcs = ["compatibility.json"],
     importpath = "github.com/ava-labs/avalanchego/version",
     visibility = ["//visibility:public"],
-    deps = ["//utils/timer/mockable"],
+    deps = [
+        "//upgrade",
+        "//utils/constants",
+        "//utils/timer/mockable",
+    ],
 )
 
 go_test(
@@ -25,5 +29,9 @@ go_test(
     ],
     embed = [":version"],
     embedsrcs = ["current.txt"],
-    deps = ["@com_github_stretchr_testify//require"],
+    deps = [
+        "//upgrade",
+        "//utils/constants",
+        "@com_github_stretchr_testify//require",
+    ],
 )
