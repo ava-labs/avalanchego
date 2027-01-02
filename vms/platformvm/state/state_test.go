@@ -5151,6 +5151,129 @@ func (m *stakeMetrics) SetTotalStake(s uint64) {
 	m.total = s
 }
 
+func TestLocalL1ValidatorMetrics(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	m, err := metrics.New(registry)
+	require.NoError(t, err)
+
+	sk, err := localsigner.New()
+	require.NoError(t, err)
+	local := L1Validator{
+		ValidationID:      ids.GenerateTestID(),
+		SubnetID:          ids.GenerateTestID(),
+		NodeID:            ids.GenerateTestNodeID(),
+		PublicKey:         bls.PublicKeyToUncompressedBytes(sk.PublicKey()),
+		Weight:            1,
+		EndAccumulatedFee: 100,
+	}
+	s := newTestState(t, memdb.New(),
+		withLocalNodeID(local.NodeID),
+		withMetrics(m),
+	)
+	update := func(vdr L1Validator, want map[string]float64) {
+		t.Helper()
+		d := newDiffOn(t, s)
+		require.NoError(t, d.PutL1Validator(vdr))
+		applyDiffAndCommit(t, s, d)
+
+		requireLocalL1ValidatorMetrics(t, registry, want)
+	}
+
+	subnetID := local.SubnetID.String()
+	update(local, map[string]float64{subnetID: 100})
+
+	remote := local
+	remote.ValidationID = ids.GenerateTestID()
+	remote.NodeID = ids.GenerateTestNodeID()
+	remote.EndAccumulatedFee = 200
+	update(remote, map[string]float64{subnetID: 100})
+
+	local.EndAccumulatedFee = 150
+	update(local, map[string]float64{subnetID: 150})
+	local.EndAccumulatedFee = 0
+	update(local, map[string]float64{subnetID: 0})
+	local.EndAccumulatedFee = 300
+	update(local, map[string]float64{subnetID: 300})
+
+	other := local
+	other.ValidationID = ids.GenerateTestID()
+	other.SubnetID = ids.GenerateTestID()
+	other.EndAccumulatedFee = 400
+	update(other, map[string]float64{subnetID: 300, other.SubnetID.String(): 400})
+
+	local.Weight = 0
+	update(local, map[string]float64{other.SubnetID.String(): 400})
+	other.Weight = 0
+	update(other, map[string]float64{})
+}
+
+func TestLocalL1ValidatorMetricsReload(t *testing.T) {
+	db := memdb.New()
+	s := newTestState(t, db)
+	sk, err := localsigner.New()
+	require.NoError(t, err)
+	active := L1Validator{
+		ValidationID:      ids.GenerateTestID(),
+		SubnetID:          ids.GenerateTestID(),
+		NodeID:            ids.GenerateTestNodeID(),
+		PublicKey:         bls.PublicKeyToUncompressedBytes(sk.PublicKey()),
+		Weight:            1,
+		EndAccumulatedFee: 100,
+	}
+	inactive := active
+	inactive.ValidationID = ids.GenerateTestID()
+	inactive.SubnetID = ids.GenerateTestID()
+	inactive.EndAccumulatedFee = 0
+
+	remote := inactive
+	remote.ValidationID = ids.GenerateTestID()
+	remote.SubnetID = ids.GenerateTestID()
+	remote.NodeID = ids.GenerateTestNodeID()
+
+	// Inactive weight on the same L1 must not overwrite the local active fee.
+	remoteOnActive := remote
+	remoteOnActive.ValidationID = ids.GenerateTestID()
+	remoteOnActive.SubnetID = active.SubnetID
+
+	d := newDiffOn(t, s)
+	for _, vdr := range []L1Validator{active, inactive, remote, remoteOnActive} {
+		require.NoError(t, d.PutL1Validator(vdr))
+	}
+	applyDiffAndCommit(t, s, d)
+
+	registry := prometheus.NewRegistry()
+	m, err := metrics.New(registry)
+	require.NoError(t, err)
+	newTestState(t, db,
+		withLocalNodeID(active.NodeID),
+		withMetrics(m),
+	)
+	requireLocalL1ValidatorMetrics(t, registry, map[string]float64{
+		active.SubnetID.String():   100,
+		inactive.SubnetID.String(): 0,
+	})
+}
+
+func requireLocalL1ValidatorMetrics(t *testing.T, registry *prometheus.Registry, want map[string]float64) {
+	t.Helper()
+	families, err := registry.Gather()
+	require.NoError(t, err)
+	got := make(map[string]float64)
+	for _, family := range families {
+		if family.GetName() != "local_l1_validator_end_accumulated_fee" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			labels := metric.GetLabel()
+			require.Len(t, labels, 1)
+			require.Equal(t, "subnetID", labels[0].GetName())
+			require.NotNil(t, metric.GetGauge())
+			got[labels[0].GetValue()] = metric.GetGauge().GetValue()
+		}
+	}
+	require.Equal(t, want, got)
+}
+
 func TestStakeMetricsDelegated(t *testing.T) {
 	require := require.New(t)
 
