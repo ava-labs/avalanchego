@@ -10,6 +10,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/staking"
+	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/utils/hashing"
 	"github.com/ava-labs/avalanchego/utils/wrappers"
 )
@@ -30,7 +31,7 @@ type Block interface {
 	Bytes() []byte
 
 	initialize(bytes []byte) error
-	verify(chainID ids.ID) error
+	verify(chainID ids.ID, upgrades upgrade.Config) error
 }
 
 type SignedBlock interface {
@@ -105,12 +106,21 @@ func (m *statelessBlockMetadata) verify(
 	b *statelessUnsignedBlock,
 	sig []byte,
 	chainID ids.ID,
+	upgrades upgrade.Config,
 ) error {
 	if len(b.Certificate) == 0 {
 		if len(sig) > 0 {
 			return errUnexpectedSignature
 		}
 		return nil
+	}
+
+	// Nodes without Igloo support reject some certificates, so earlier blocks
+	// MUST NOT use them.
+	if !upgrades.IsIglooActivated(m.timestamp) {
+		if err := staking.ValidatePreIglooCertificate(m.cert); err != nil {
+			return err
+		}
 	}
 
 	header, err := BuildHeader(chainID, b.ParentID, m.id)
@@ -123,6 +133,7 @@ func (m *statelessBlockMetadata) verify(
 		m.cert,
 		headerBytes,
 		sig,
+		staking.BlockContext,
 	)
 }
 
@@ -168,8 +179,8 @@ func (b *statelessBlock) initialize(bytes []byte) error {
 	return b.statelessBlockMetadata.initialize(&b.StatelessBlock, b.Signature, bytes)
 }
 
-func (b *statelessBlock) verify(chainID ids.ID) error {
-	return b.statelessBlockMetadata.verify(&b.StatelessBlock, b.Signature, chainID)
+func (b *statelessBlock) verify(chainID ids.ID, upgrades upgrade.Config) error {
+	return b.statelessBlockMetadata.verify(&b.StatelessBlock, b.Signature, chainID, upgrades)
 }
 
 func (b *statelessBlock) PChainHeight() uint64 {
@@ -200,9 +211,9 @@ func (b *statelessGraniteBlock) initialize(bytes []byte) error {
 	return b.statelessBlockMetadata.initialize(&b.StatelessGraniteBlock.StatelessBlock, b.Signature, bytes)
 }
 
-func (b *statelessGraniteBlock) verify(chainID ids.ID) error {
+func (b *statelessGraniteBlock) verify(chainID ids.ID, upgrades upgrade.Config) error {
 	if b.StatelessGraniteBlock.Epoch == (Epoch{}) {
 		return errZeroEpoch
 	}
-	return b.statelessBlockMetadata.verify(&b.StatelessGraniteBlock.StatelessBlock, b.Signature, chainID)
+	return b.statelessBlockMetadata.verify(&b.StatelessGraniteBlock.StatelessBlock, b.Signature, chainID, upgrades)
 }

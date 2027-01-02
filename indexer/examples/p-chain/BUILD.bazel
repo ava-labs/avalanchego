@@ -6,6 +6,7 @@ go_library(
     importpath = "github.com/ava-labs/avalanchego/indexer/examples/p-chain",
     visibility = ["//visibility:private"],
     deps = [
+        "//api/info",
         "//indexer",
         "//utils/constants",
         "//vms/platformvm/platform",

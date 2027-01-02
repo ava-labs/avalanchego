@@ -6,6 +6,12 @@ package network
 import (
 	"context"
 	"crypto"
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"math/big"
+	"net"
 	"net/netip"
 	"sync"
 	"testing"
@@ -28,6 +34,7 @@ import (
 	"github.com/ava-labs/avalanchego/staking"
 	"github.com/ava-labs/avalanchego/subnets"
 	"github.com/ava-labs/avalanchego/upgrade"
+	"github.com/ava-labs/avalanchego/upgrade/upgradetest"
 	"github.com/ava-labs/avalanchego/utils"
 	"github.com/ava-labs/avalanchego/utils/bloom"
 	"github.com/ava-labs/avalanchego/utils/constants"
@@ -160,18 +167,59 @@ func newDefaultResourceTracker() tracker.ResourceTracker {
 	return tracker
 }
 
+// newTestTLSCerts returns count newly generated staking certificates.
+func newTestTLSCerts(t *testing.T, count int) []*tls.Certificate {
+	tlsCerts := make([]*tls.Certificate, count)
+	for i := range tlsCerts {
+		tlsCert, err := staking.NewTLSCert()
+		require.NoError(t, err)
+		tlsCerts[i] = tlsCert
+	}
+	return tlsCerts
+}
+
+// newMLDSATLSCert returns a staking certificate self-signed by a newly
+// generated ML-DSA key with the given parameters.
+func newMLDSATLSCert(t *testing.T, params mldsa.Parameters) *tls.Certificate {
+	key, err := mldsa.GenerateKey(params)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(0),
+		NotBefore:             time.Date(2000, time.January, 0, 0, 0, 0, 0, time.UTC),
+		NotAfter:              time.Now().AddDate(100, 0, 0),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+	}
+	certBytes, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
+	require.NoError(t, err)
+
+	leaf, err := x509.ParseCertificate(certBytes)
+	require.NoError(t, err)
+
+	return &tls.Certificate{
+		Certificate: [][]byte{certBytes},
+		PrivateKey:  key,
+		Leaf:        leaf,
+	}
+}
+
 func newTestNetwork(t *testing.T, count int, baseConfig Config) (*testDialer, []*testListener, []ids.NodeID, []*Config) {
+	return newTestNetworkWithTLSCerts(t, newTestTLSCerts(t, count), baseConfig)
+}
+
+// newTestNetworkWithTLSCerts returns the configs for one node per certificate
+// in tlsCerts, each using that certificate as its staking key.
+func newTestNetworkWithTLSCerts(t *testing.T, tlsCerts []*tls.Certificate, baseConfig Config) (*testDialer, []*testListener, []ids.NodeID, []*Config) {
 	var (
+		count     = len(tlsCerts)
 		dialer    = newTestDialer()
 		listeners = make([]*testListener, count)
 		nodeIDs   = make([]ids.NodeID, count)
 		configs   = make([]*Config, count)
 	)
-	for i := 0; i < count; i++ {
+	for i, tlsCert := range tlsCerts {
 		ip, listener := dialer.NewListener()
-
-		tlsCert, err := staking.NewTLSCert()
-		require.NoError(t, err)
 
 		cert, err := staking.ParseCertificate(tlsCert.Leaf.Raw)
 		require.NoError(t, err)
@@ -216,9 +264,21 @@ func newFullyConnectedTestNetworkWithConfig(
 	handlers []router.InboundHandler,
 	baseConfig Config,
 ) ([]ids.NodeID, []*network, *errgroup.Group) {
+	return newFullyConnectedTestNetworkWithTLSCerts(t, handlers, newTestTLSCerts(t, len(handlers)), baseConfig)
+}
+
+// newFullyConnectedTestNetworkWithTLSCerts starts one node per handler, where
+// handlers[i] uses tlsCerts[i] as its staking key, and returns once every node
+// is connected to every other node.
+func newFullyConnectedTestNetworkWithTLSCerts(
+	t *testing.T,
+	handlers []router.InboundHandler,
+	tlsCerts []*tls.Certificate,
+	baseConfig Config,
+) ([]ids.NodeID, []*network, *errgroup.Group) {
 	require := require.New(t)
 
-	dialer, listeners, nodeIDs, configs := newTestNetwork(t, len(handlers), baseConfig)
+	dialer, listeners, nodeIDs, configs := newTestNetworkWithTLSCerts(t, tlsCerts, baseConfig)
 
 	var (
 		networks = make([]*network, len(configs))
@@ -310,6 +370,30 @@ func newFullyConnectedTestNetworkWithConfig(
 func TestNewNetwork(t *testing.T) {
 	require := require.New(t)
 	_, networks, eg := newFullyConnectedTestNetwork(t, []router.InboundHandler{nil, nil, nil})
+	for _, net := range networks {
+		net.StartClose()
+	}
+	require.NoError(eg.Wait())
+}
+
+// After Igloo, nodes with ML-DSA-87 staking keys, which have the largest
+// supported certificates, MUST become fully connected. Nodes other than the
+// first only learn of each other through peer-list gossip.
+func TestNewNetworkMLDSA(t *testing.T) {
+	require := require.New(t)
+
+	config := defaultConfig
+	config.UpgradeConfig = upgradetest.GetConfig(upgrade.Igloo)
+	_, networks, eg := newFullyConnectedTestNetworkWithTLSCerts(
+		t,
+		[]router.InboundHandler{nil, nil, nil},
+		[]*tls.Certificate{
+			newMLDSATLSCert(t, mldsa.MLDSA87()),
+			newMLDSATLSCert(t, mldsa.MLDSA87()),
+			newMLDSATLSCert(t, mldsa.MLDSA87()),
+		},
+		config,
+	)
 	for _, net := range networks {
 		net.StartClose()
 	}
@@ -571,6 +655,101 @@ func TestTrackVerifiesSignatures(t *testing.T) {
 
 	network.peersLock.RLock()
 	require.Empty(network.trackedIPs)
+	network.peersLock.RUnlock()
+
+	for _, net := range networks {
+		net.StartClose()
+	}
+	require.NoError(eg.Wait())
+}
+
+// certUpgrader is an [peer.Upgrader] that completes every upgrade as the
+// holder of cert.
+type certUpgrader struct {
+	cert *staking.Certificate
+}
+
+func (u certUpgrader) Upgrade(conn net.Conn) (ids.NodeID, net.Conn, *staking.Certificate, error) {
+	return ids.NodeIDFromCert(u.cert), conn, u.cert, nil
+}
+
+// Before Igloo, connections from peers with ML-DSA certificates MUST be
+// rejected.
+func TestUpgradeRejectsPreIglooCertificates(t *testing.T) {
+	require := require.New(t)
+
+	config := defaultConfig
+	config.UpgradeConfig = upgradetest.GetConfig(upgrade.Helicon)
+	_, networks, eg := newFullyConnectedTestNetworkWithConfig(t, []router.InboundHandler{nil}, config)
+	network := networks[0]
+
+	mldsaCert, err := staking.ParseCertificate(newMLDSATLSCert(t, mldsa.MLDSA44()).Leaf.Raw)
+	require.NoError(err)
+
+	// Every ML-DSA certificate exceeds the pre-Igloo size limit.
+	conn, _ := net.Pipe()
+	err = network.upgrade(conn, certUpgrader{cert: mldsaCert}, true)
+	require.ErrorIs(err, staking.ErrPreIglooCertificateTooLarge)
+
+	for _, net := range networks {
+		net.StartClose()
+	}
+	require.NoError(eg.Wait())
+}
+
+// newClaimedIPPort returns addrPort claimed and signed by the holder of tlsCert.
+func newClaimedIPPort(t *testing.T, tlsCert *tls.Certificate, addrPort netip.AddrPort) *ips.ClaimedIPPort {
+	t.Helper()
+
+	blsKey, err := localsigner.New()
+	require.NoError(t, err)
+
+	unsignedIP := peer.UnsignedIP{
+		AddrPort:  addrPort,
+		Timestamp: 1000,
+	}
+	signedIP, err := unsignedIP.Sign(tlsCert.PrivateKey.(crypto.Signer), blsKey)
+	require.NoError(t, err)
+
+	cert, err := staking.ParseCertificate(tlsCert.Leaf.Raw)
+	require.NoError(t, err)
+
+	return ips.NewClaimedIPPort(
+		cert,
+		addrPort,
+		unsignedIP.Timestamp,
+		signedIP.TLSSignature,
+	)
+}
+
+// Before Igloo, gossiped IPs of validators with ML-DSA certificates MUST NOT be
+// tracked, and MUST NOT prevent tracking the other gossiped IPs.
+func TestTrackSkipsPreIglooCertificates(t *testing.T) {
+	require := require.New(t)
+
+	config := defaultConfig
+	config.UpgradeConfig = upgradetest.GetConfig(upgrade.Helicon)
+	_, networks, eg := newFullyConnectedTestNetworkWithConfig(t, []router.InboundHandler{nil}, config)
+	network := networks[0]
+
+	ecdsaTLSCert, err := staking.NewTLSCert()
+	require.NoError(err)
+	ecdsaIP := newClaimedIPPort(t, ecdsaTLSCert, netip.MustParseAddrPort("123.132.123.123:10000"))
+
+	mldsaIP := newClaimedIPPort(t, newMLDSATLSCert(t, mldsa.MLDSA44()), netip.MustParseAddrPort("123.132.123.124:10000"))
+
+	claimedIPs := []*ips.ClaimedIPPort{
+		mldsaIP,
+		ecdsaIP,
+	}
+	for _, ip := range claimedIPs {
+		require.NoError(network.config.Validators.AddStaker(constants.PrimaryNetworkID, ip.NodeID, nil, ids.Empty, 1))
+	}
+	require.NoError(network.Track(claimedIPs))
+
+	network.peersLock.RLock()
+	require.Contains(network.trackedIPs, ecdsaIP.NodeID)
+	require.NotContains(network.trackedIPs, mldsaIP.NodeID)
 	network.peersLock.RUnlock()
 
 	for _, net := range networks {

@@ -8,7 +8,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/api/info"
 	"github.com/ava-labs/avalanchego/indexer"
 	"github.com/ava-labs/avalanchego/vms/proposervm/block"
 	"github.com/ava-labs/avalanchego/wallet/chain/x/builder"
@@ -19,12 +19,20 @@ import (
 // and prints the ID of the block and its transactions.
 func main() {
 	var (
-		uri       = primary.LocalAPIURI + "/ext/index/X/block"
-		xChainID  = ids.FromStringOrPanic("2eNy1mUFdmaxXNj1eQHUe7Np4gju9sJsEtWQ4MX3ToiNKuADed")
-		client    = indexer.NewClient(uri)
+		uri       = primary.LocalAPIURI
+		client    = indexer.NewClient(uri + "/ext/index/X/block")
 		ctx       = context.Background()
 		nextIndex uint64
 	)
+	infoClient := info.NewClient(uri)
+	xChainID, err := infoClient.GetBlockchainID(ctx, "X")
+	if err != nil {
+		log.Fatalf("failed to fetch X-Chain ID: %s\n", err)
+	}
+	upgrades, err := infoClient.Upgrades(ctx)
+	if err != nil {
+		log.Fatalf("failed to fetch upgrades: %s\n", err)
+	}
 	for {
 		container, err := client.GetContainerByIndex(ctx, nextIndex)
 		if err != nil {
@@ -33,7 +41,7 @@ func main() {
 			continue
 		}
 
-		proposerVMBlock, err := block.Parse(container.Bytes, xChainID)
+		proposerVMBlock, err := block.Parse(container.Bytes, xChainID, *upgrades)
 		if err != nil {
 			log.Fatalf("failed to parse proposervm block: %s\n", err)
 		}

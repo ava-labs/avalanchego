@@ -82,6 +82,7 @@ go_test(
         "//staking",
         "//subnets",
         "//upgrade",
+        "//upgrade/upgradetest",
         "//utils",
         "//utils/bloom",
         "//utils/constants",

@@ -4,12 +4,22 @@
 package node
 
 import (
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"math/big"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
 	"github.com/ava-labs/avalanchego/config"
+	"github.com/ava-labs/avalanchego/config/node"
+	"github.com/ava-labs/avalanchego/staking"
+	"github.com/ava-labs/avalanchego/upgrade"
+	"github.com/ava-labs/avalanchego/upgrade/upgradetest"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/vms/evm/imp/cchain/libevm"
 )
@@ -58,4 +68,37 @@ func TestShutdownLeaksNoGoroutines(t *testing.T) {
 		goleak.IgnoreTopFunction("gopkg.in/natefinch/lumberjack%2ev2.(*Logger).millRun"),
 	}
 	goleak.VerifyNone(t, opts...)
+}
+
+// Before Igloo, a node MUST NOT start with a staking certificate that peers
+// reject.
+func TestNewRejectsPreIglooStakingCertificate(t *testing.T) {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(0),
+		NotBefore:             time.Date(2000, time.January, 0, 0, 0, 0, 0, time.UTC),
+		NotAfter:              time.Now().AddDate(100, 0, 0),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+	}
+	certBytes, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
+	require.NoError(t, err)
+
+	leaf, err := x509.ParseCertificate(certBytes)
+	require.NoError(t, err)
+
+	cfg := &node.Config{
+		StakingTLSCert: tls.Certificate{
+			Certificate: [][]byte{certBytes},
+			PrivateKey:  key,
+			Leaf:        leaf,
+		},
+		UpgradeConfig: upgradetest.GetConfig(upgrade.Helicon),
+	}
+
+	// Every ML-DSA certificate exceeds the pre-Igloo size limit.
+	_, err = New(cfg, nil, logging.NoLog{})
+	require.ErrorIs(t, err, staking.ErrPreIglooCertificateTooLarge)
 }

@@ -6,6 +6,7 @@ package peer
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/tls"
 	"errors"
@@ -44,7 +45,8 @@ func TLSConfig(cert tls.Certificate, keyLogWriter io.Writer) *tls.Config {
 	}
 }
 
-// ValidateCertificate validates TLS certificates according their public keys on the leaf certificate in the certification chain.
+// ValidateCertificate validates TLS certificates according their public keys on
+// the leaf certificate in the certification chain.
 func ValidateCertificate(cs tls.ConnectionState) error {
 	if len(cs.PeerCertificates) == 0 {
 		return ErrNoCertsSent
@@ -67,6 +69,11 @@ func ValidateCertificate(cs tls.ConnectionState) error {
 		return nil
 	case *rsa.PublicKey:
 		return staking.ValidateRSAPublicKeyIsWellFormed(key)
+	case *mldsa.PublicKey:
+		if key == nil {
+			return ErrEmptyPublicKey
+		}
+		return nil
 	default:
 		return ErrUnsupportedKeyType
 	}

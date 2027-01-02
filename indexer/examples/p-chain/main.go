@@ -8,6 +8,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/ava-labs/avalanchego/api/info"
 	"github.com/ava-labs/avalanchego/indexer"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/vms/platformvm/platform"
@@ -20,11 +21,15 @@ import (
 // and prints the ID of the block and its transactions.
 func main() {
 	var (
-		uri       = primary.LocalAPIURI + "/ext/index/P/block"
-		client    = indexer.NewClient(uri)
+		uri       = primary.LocalAPIURI
+		client    = indexer.NewClient(uri + "/ext/index/P/block")
 		ctx       = context.Background()
 		nextIndex uint64
 	)
+	upgrades, err := info.NewClient(uri).Upgrades(ctx)
+	if err != nil {
+		log.Fatalf("failed to fetch upgrades: %s\n", err)
+	}
 	for {
 		container, err := client.GetContainerByIndex(ctx, nextIndex)
 		if err != nil {
@@ -34,7 +39,7 @@ func main() {
 		}
 
 		platformvmBlockBytes := container.Bytes
-		proposerVMBlock, err := proposervmblock.Parse(container.Bytes, constants.PlatformChainID)
+		proposerVMBlock, err := proposervmblock.Parse(container.Bytes, constants.PlatformChainID, *upgrades)
 		if err == nil {
 			platformvmBlockBytes = proposerVMBlock.Block()
 		}

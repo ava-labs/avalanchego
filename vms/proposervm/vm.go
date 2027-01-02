@@ -723,7 +723,7 @@ func (vm *VM) parsePostForkBlock(ctx context.Context, b []byte, verifySignature 
 	)
 
 	if verifySignature {
-		statelessBlock, err = statelessblock.Parse(b, vm.ctx.ChainID)
+		statelessBlock, err = statelessblock.Parse(b, vm.ctx.ChainID, vm.ctx.NetworkUpgrades)
 	} else {
 		statelessBlock, err = statelessblock.ParseWithoutVerification(b)
 	}

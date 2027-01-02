@@ -7,6 +7,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"encoding/asn1"
 	"errors"
@@ -21,7 +22,7 @@ import (
 )
 
 const (
-	MaxCertificateLen = 2 * units.KiB
+	MaxCertificateLen = 8 * units.KiB
 
 	allowedRSASmallModulusLen     = 2048
 	allowedRSALargeModulusLen     = 4096
@@ -49,6 +50,7 @@ var (
 	ErrRSAModulusIsEven                      = errors.New("staking: RSA modulus is an even number")
 	ErrUnsupportedRSAPublicExponent          = errors.New("staking: unsupported RSA public exponent")
 	ErrFailedUnmarshallingEllipticCurvePoint = errors.New("staking: failed to unmarshal elliptic curve point")
+	ErrInvalidMLDSAPublicKey                 = errors.New("staking: invalid ML-DSA public key")
 	ErrUnknownPublicKeyAlgorithm             = errors.New("staking: unknown public key algorithm")
 )
 
@@ -151,9 +153,47 @@ func parsePublicKey(oid asn1.ObjectIdentifier, publicKey asn1.BitString) (crypto
 			X:     x,
 			Y:     y,
 		}, nil
+	case oid.Equal(oidPublicKeyMLDSA44):
+		return parseMLDSAPublicKey(mldsa.MLDSA44(), der)
+	case oid.Equal(oidPublicKeyMLDSA65):
+		return parseMLDSAPublicKey(mldsa.MLDSA65(), der)
+	case oid.Equal(oidPublicKeyMLDSA87):
+		return parseMLDSAPublicKey(mldsa.MLDSA87(), der)
 	default:
 		return nil, ErrUnknownPublicKeyAlgorithm
 	}
+}
+
+// Ref: https://github.com/golang/go/blob/go1.27.5/src/crypto/x509/parser.go#L366-L374
+func parseMLDSAPublicKey(params mldsa.Parameters, der []byte) (crypto.PublicKey, error) {
+	pub, err := mldsa.NewPublicKey(params, der)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidMLDSAPublicKey, err)
+	}
+	return pub, nil
+}
+
+// MaxPreIglooCertificateLen is the largest certificate allowed before Igloo.
+const MaxPreIglooCertificateLen = 2 * units.KiB
+
+var (
+	ErrPreIglooCertificateTooLarge = fmt.Errorf("staking: certificate length is greater than %d before Igloo", MaxPreIglooCertificateLen)
+	ErrMLDSANotActivated           = errors.New("staking: ML-DSA is not allowed before Igloo")
+)
+
+// ValidatePreIglooCertificate returns an error if cert is not allowed before
+// Igloo. Nodes without Igloo support reject certificates larger than
+// [MaxPreIglooCertificateLen] and certificates with ML-DSA keys.
+//
+// TODO: Remove this function once Igloo is activated on all networks.
+func ValidatePreIglooCertificate(cert *Certificate) error {
+	if len(cert.Raw) > MaxPreIglooCertificateLen {
+		return fmt.Errorf("%w: %d", ErrPreIglooCertificateTooLarge, len(cert.Raw))
+	}
+	if _, ok := cert.PublicKey.(*mldsa.PublicKey); ok {
+		return ErrMLDSANotActivated
+	}
+	return nil
 }
 
 // ValidateRSAPublicKeyIsWellFormed validates the given RSA public key

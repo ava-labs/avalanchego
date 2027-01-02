@@ -5,6 +5,7 @@ package staking
 
 import (
 	"crypto"
+	"crypto/mldsa"
 	"crypto/rand"
 	"testing"
 
@@ -12,6 +13,33 @@ import (
 
 	"github.com/ava-labs/avalanchego/utils/hashing"
 )
+
+func TestCheckSignatureMLDSA(t *testing.T) {
+	msg := []byte("msg")
+	for _, params := range mldsaParameters {
+		t.Run(params.String(), func(t *testing.T) {
+			sk, err := mldsa.GenerateKey(params)
+			require.NoError(t, err)
+
+			cert, err := ParseCertificate(newMLDSACertificate(t, sk))
+			require.NoError(t, err)
+
+			signature, err := sk.Sign(rand.Reader, msg, &mldsa.Options{Context: IPClaimContext})
+			require.NoError(t, err)
+			require.NoError(t, CheckSignature(cert, msg, signature, IPClaimContext))
+
+			// The signature is bound to its context.
+			err = CheckSignature(cert, msg, signature, BlockContext)
+			require.ErrorIs(t, err, ErrMLDSAVerificationFailure)
+
+			// Unlike RSA and ECDSA, ML-DSA signs msg without pre-hashing.
+			hashSignature, err := sk.Sign(rand.Reader, hashing.ComputeHash256(msg), &mldsa.Options{Context: IPClaimContext})
+			require.NoError(t, err)
+			err = CheckSignature(cert, msg, hashSignature, IPClaimContext)
+			require.ErrorIs(t, err, ErrMLDSAVerificationFailure)
+		})
+	}
+}
 
 func BenchmarkSign(b *testing.B) {
 	tlsCert, err := NewTLSCert()
@@ -47,7 +75,7 @@ func BenchmarkVerify(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		err := CheckSignature(cert, msg, signature)
+		err := CheckSignature(cert, msg, signature, IPClaimContext)
 		require.NoError(b, err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/upgrade"
 )
 
 type ParseResult struct {
@@ -17,7 +18,7 @@ type ParseResult struct {
 
 // ParseBlocks parses the given raw blocks into tuples of (Block, error).
 // Each ParseResult is returned in the same order as its corresponding bytes in the input.
-func ParseBlocks(blks [][]byte, chainID ids.ID) []ParseResult {
+func ParseBlocks(blks [][]byte, chainID ids.ID, upgrades upgrade.Config) []ParseResult {
 	results := make([]ParseResult, len(blks))
 
 	var wg sync.WaitGroup
@@ -26,7 +27,7 @@ func ParseBlocks(blks [][]byte, chainID ids.ID) []ParseResult {
 	for i, blk := range blks {
 		go func(i int, blkBytes []byte) {
 			defer wg.Done()
-			results[i].Block, results[i].Err = Parse(blkBytes, chainID)
+			results[i].Block, results[i].Err = Parse(blkBytes, chainID, upgrades)
 		}(i, blk)
 	}
 
@@ -37,13 +38,13 @@ func ParseBlocks(blks [][]byte, chainID ids.ID) []ParseResult {
 
 // Parse a block and verify that the signature attached to the block is valid
 // for the certificate provided in the block and that the block has a valid
-// representation.
-func Parse(bytes []byte, chainID ids.ID) (Block, error) {
+// representation under the upgrades active at its timestamp.
+func Parse(bytes []byte, chainID ids.ID, upgrades upgrade.Config) (Block, error) {
 	block, err := ParseWithoutVerification(bytes)
 	if err != nil {
 		return nil, err
 	}
-	return block, block.verify(chainID)
+	return block, block.verify(chainID, upgrades)
 }
 
 // ParseWithoutVerification parses a block without verifying that the signature

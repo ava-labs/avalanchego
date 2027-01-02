@@ -5,6 +5,7 @@ package block
 
 import (
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/upgrade"
 	"github.com/ava-labs/avalanchego/utils/hashing"
 )
 
@@ -38,6 +39,6 @@ func (b *option) initialize(bytes []byte) error {
 	return nil
 }
 
-func (*option) verify(ids.ID) error {
+func (*option) verify(ids.ID, upgrade.Config) error {
 	return nil
 }
