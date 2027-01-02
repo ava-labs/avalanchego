@@ -12,6 +12,7 @@ import (
 	"github.com/ava-labs/libevm/common/hexutil"
 	"github.com/ava-labs/libevm/common/math"
 	"github.com/ava-labs/libevm/core/vm"
+	"github.com/ava-labs/libevm/event"
 	"github.com/ava-labs/libevm/libevm/ethapi"
 	"github.com/ava-labs/libevm/params"
 	"github.com/ava-labs/libevm/rpc"
@@ -157,50 +158,31 @@ type customSubscriptionAPI struct {
 
 // NewAcceptedTransactions creates a subscription that is notified each time a
 // transaction is accepted by consensus (prior to execution). If fullTx is true
-// the full tx is sent to the client, otherwise only the hash is sent.
+// the full tx is sent to the client, otherwise only the hash is sent. Any slow
+// reader of the connection will be removed from the subscription.
 func (c *customSubscriptionAPI) NewAcceptedTransactions(ctx context.Context, fullTx *bool) (*rpc.Subscription, error) {
-	notifier, supported := rpc.NotifierFromContext(ctx)
-	if !supported {
-		return nil, rpc.ErrNotificationsUnsupported
-	}
-
-	sub := notifier.CreateSubscription()
-
-	// [event.FeedOf.Send] blocks until all subscribers receive the value, so a
-	// slow reader can stall the sender. An ample buffer avoids this in practice.
-	// See https://github.com/ava-labs/libevm/blob/3d7f8934ee6c/event/feedof.go#L49-L50
-	const acceptedBlocksBuf = 128
-
-	ch := make(chan *blocks.Block, acceptedBlocksBuf)
-	blockSub := c.b.SubscribeAcceptedBlocks(ch)
 	chainConfig := c.b.ChainConfig()
-
-	go func() {
-		defer blockSub.Unsubscribe()
-		for {
-			select {
-			case block := <-ch:
-				hash := block.Hash()
-				num := block.NumberU64()
-				buildTime := block.BuildTime()
-				baseFee := block.EthBlock().BaseFee()
-				for i, tx := range block.Transactions() {
-					var data any
-					if fullTx != nil && *fullTx {
-						data = ethapi.NewRPCTransaction(tx, hash, num, buildTime, uint64(i), baseFee, chainConfig)
-					} else {
-						data = tx.Hash()
-					}
-					if err := notifier.Notify(sub.ID, data); err != nil {
-						return
-					}
+	return subscribe(ctx, c.b.Logger(),
+		func(ch chan *blocks.Block) (event.Subscription, error) {
+			return c.b.SubscribeAcceptedBlocks(ch), nil
+		},
+		func(send func(any) error, block *blocks.Block) error {
+			hash := block.Hash()
+			num := block.NumberU64()
+			buildTime := block.BuildTime()
+			baseFee := block.EthBlock().BaseFee()
+			for i, tx := range block.Transactions() {
+				var data any
+				if fullTx != nil && *fullTx {
+					data = ethapi.NewRPCTransaction(tx, hash, num, buildTime, uint64(i), baseFee, chainConfig)
+				} else {
+					data = tx.Hash()
 				}
-			case <-sub.Err(): //nolint:errcheck // any error ends the subscription
-				return
-			case <-notifier.Closed():
-				return
+				if err := send(data); err != nil {
+					return err
+				}
 			}
-		}
-	}()
-	return sub, nil
+			return nil
+		},
+	)
 }

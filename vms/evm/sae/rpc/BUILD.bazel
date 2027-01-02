@@ -74,10 +74,12 @@ go_test(
     srcs = [
         "custom_test.go",
         "headers_test.go",
+        "subscription_test.go",
     ],
     embed = [":rpc"],
     deps = [
         "@com_github_ava_labs_libevm//common/hexutil",
+        "@com_github_ava_labs_libevm//event",
         "@com_github_ava_labs_libevm//params",
         "@com_github_stretchr_testify//require",
     ],

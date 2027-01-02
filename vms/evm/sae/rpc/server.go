@@ -75,7 +75,7 @@ type apiService struct {
 	name      API
 	namespace string
 	defaultOn bool
-	receiver  func(b *backend, filter *filters.FilterAPI) any
+	receiver  func(b *backend, filter *filters.FilterAPI, events *filters.EventSystem) any
 }
 
 // apiServices is every registerable service. Enabling an [API] registers every
@@ -89,7 +89,7 @@ var apiServices = []apiService{
 		// - web3_clientVersion
 		// - web3_sha3
 		name: APIWeb3, namespace: "web3", defaultOn: true,
-		receiver: func(*backend, *filters.FilterAPI) any { return newWeb3API() },
+		receiver: func(*backend, *filters.FilterAPI, *filters.EventSystem) any { return newWeb3API() },
 	},
 	{
 		// Standard Ethereum node APIs:
@@ -97,7 +97,7 @@ var apiServices = []apiService{
 		// - net_peerCount
 		// - net_version
 		name: APINet, namespace: "net", defaultOn: true,
-		receiver: func(b *backend, _ *filters.FilterAPI) any {
+		receiver: func(b *backend, _ *filters.FilterAPI, _ *filters.EventSystem) any {
 			return newNetAPI(b.Peers(), b.ChainConfig().ChainID.Uint64())
 		},
 	},
@@ -108,7 +108,7 @@ var apiServices = []apiService{
 		// - txpool_inspect
 		// - txpool_status
 		name: APITxPool, namespace: "txpool", defaultOn: true,
-		receiver: func(b *backend, _ *filters.FilterAPI) any { return ethapi.NewTxPoolAPI(b) },
+		receiver: func(b *backend, _ *filters.FilterAPI, _ *filters.EventSystem) any { return ethapi.NewTxPoolAPI(b) },
 	},
 	{
 		// Standard Ethereum node APIs:
@@ -117,7 +117,7 @@ var apiServices = []apiService{
 		// - eth_feeHistory
 		// - eth_syncing
 		name: APIPrice, namespace: ethNamespace, defaultOn: true,
-		receiver: func(b *backend, _ *filters.FilterAPI) any { return ethapi.NewEthereumAPI(b) },
+		receiver: func(b *backend, _ *filters.FilterAPI, _ *filters.EventSystem) any { return ethapi.NewEthereumAPI(b) },
 	},
 	{
 		// Standard Ethereum node APIs:
@@ -144,7 +144,7 @@ var apiServices = []apiService{
 		// Undocumented APIs:
 		// - eth_getBlockReceipts
 		name: APIChain, namespace: ethNamespace, defaultOn: true,
-		receiver: func(b *backend, _ *filters.FilterAPI) any {
+		receiver: func(b *backend, _ *filters.FilterAPI, _ *filters.EventSystem) any {
 			return &blockChainAPI{ethapi.NewBlockChainAPI(b), b}
 		},
 	},
@@ -170,7 +170,7 @@ var apiServices = []apiService{
 		// - eth_pendingTransactions
 		// - eth_resend
 		name: APITx, namespace: ethNamespace, defaultOn: true,
-		receiver: func(b *backend, _ *filters.FilterAPI) any {
+		receiver: func(b *backend, _ *filters.FilterAPI, _ *filters.EventSystem) any {
 			return immediateReceipts{b.RecentReceipt, ethapi.NewTransactionAPI(b, new(ethapi.AddrLocker))}
 		},
 	},
@@ -181,14 +181,16 @@ var apiServices = []apiService{
 		//  - newPendingTransactions
 		//  - logs
 		name: APISubscription, namespace: ethNamespace, defaultOn: true,
-		receiver: func(_ *backend, filter *filters.FilterAPI) any { return &subscriptionAPI{filter} },
+		receiver: func(b *backend, _ *filters.FilterAPI, events *filters.EventSystem) any {
+			return &subscriptionAPI{b, events}
+		},
 	},
 	{
 		// Avalanche-custom eth extensions:
 		// - eth_subscribe
 		//  - newAcceptedTransactions
 		name: APISubscription, namespace: ethNamespace, defaultOn: true,
-		receiver: func(b *backend, _ *filters.FilterAPI) any { return &customSubscriptionAPI{b} },
+		receiver: func(b *backend, _ *filters.FilterAPI, _ *filters.EventSystem) any { return &customSubscriptionAPI{b} },
 	},
 	{
 		// Standard Ethereum node APIs:
@@ -199,13 +201,15 @@ var apiServices = []apiService{
 		// - eth_newPendingTransactionFilter
 		// - eth_uninstallFilter
 		name: APIFilter, namespace: ethNamespace, defaultOn: true,
-		receiver: func(_ *backend, filter *filters.FilterAPI) any { return &pollingFilterAPI{filter} },
+		receiver: func(_ *backend, filter *filters.FilterAPI, _ *filters.EventSystem) any {
+			return &pollingFilterAPI{filter}
+		},
 	},
 	{
 		// Standard Ethereum node APIs:
 		// - eth_getLogs
 		name: APILogs, namespace: ethNamespace, defaultOn: true,
-		receiver: func(b *backend, filter *filters.FilterAPI) any { return &logsAPI{filter, b} },
+		receiver: func(b *backend, filter *filters.FilterAPI, _ *filters.EventSystem) any { return &logsAPI{filter, b} },
 	},
 	{
 		// Avalanche-custom eth extensions:
@@ -214,7 +218,7 @@ var apiServices = []apiService{
 		// - eth_getChainConfig
 		// - eth_suggestPriceOptions
 		name: APIAvalanche, namespace: ethNamespace, defaultOn: true,
-		receiver: func(b *backend, _ *filters.FilterAPI) any { return &customAPI{b} },
+		receiver: func(b *backend, _ *filters.FilterAPI, _ *filters.EventSystem) any { return &customAPI{b} },
 	},
 	{
 		// geth-specific APIs:
@@ -230,7 +234,7 @@ var apiServices = []apiService{
 		// - debug_printBlock
 		// - debug_setHead          (no-op, logs info)
 		name: APIDB, namespace: debugNamespace, // raw database access
-		receiver: func(b *backend, _ *filters.FilterAPI) any { return ethapi.NewDebugAPI(b) },
+		receiver: func(b *backend, _ *filters.FilterAPI, _ *filters.EventSystem) any { return ethapi.NewDebugAPI(b) },
 	},
 	{
 		// geth-specific APIs:
@@ -255,7 +259,7 @@ var apiServices = []apiService{
 		// - debug_writeMemProfile
 		// - debug_writeMutexProfile
 		name: APIProfile, namespace: debugNamespace, // process introspection
-		receiver: func(*backend, *filters.FilterAPI) any { return debug.Handler },
+		receiver: func(*backend, *filters.FilterAPI, *filters.EventSystem) any { return debug.Handler },
 	},
 	{
 		// geth-specific APIs:
@@ -272,8 +276,14 @@ var apiServices = []apiService{
 		//  - traceChain // TODO(JonathanOppenheimer): test this RPC
 		// - debug_traceTransaction
 		name: APITrace, namespace: debugNamespace, defaultOn: true,
-		receiver: func(b *backend, _ *filters.FilterAPI) any { return newTracerAPI(b) },
+		receiver: func(b *backend, _ *filters.FilterAPI, _ *filters.EventSystem) any { return newTracerAPI(b) },
 	},
+}
+
+// Server returns the [rpc.Server] that serves every enabled [API]. It is
+// stopped by [Provider.Close].
+func (p *Provider) Server() *rpc.Server {
+	return p.server
 }
 
 // HTTPHandler returns the handler for JSON-RPC over HTTP, serving every enabled
@@ -288,7 +298,7 @@ func (p *Provider) WebsocketHandler(allowedOrigins []string) http.Handler {
 	return p.server.WebsocketHandler(allowedOrigins)
 }
 
-func (b *backend) server(filter *filters.FilterAPI) (*rpc.Server, error) {
+func (b *backend) server(filter *filters.FilterAPI, events *filters.EventSystem) (*rpc.Server, error) {
 	// Taken as the default from geth / libevm's `node.DefaultConfig`.
 	const batchResponseMaxSize = 25 * 1000 * 1000 // 25 MB
 
@@ -299,7 +309,7 @@ func (b *backend) server(filter *filters.FilterAPI) (*rpc.Server, error) {
 		if !b.config.APIs.Contains(svc.name) {
 			continue
 		}
-		r := svc.receiver(b, filter)
+		r := svc.receiver(b, filter, events)
 		if err := s.RegisterName(svc.namespace, r); err != nil {
 			return nil, fmt.Errorf("%T.RegisterName(%q, %T): %v", s, svc.namespace, r, err)
 		}

@@ -11,9 +11,13 @@ import (
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/eth/filters"
+	"github.com/ava-labs/libevm/event"
+	"github.com/ava-labs/libevm/libevm/ethapi"
 	"github.com/ava-labs/libevm/rpc"
 
 	"github.com/ava-labs/avalanchego/vms/evm/blocks"
+
+	ethereum "github.com/ava-labs/libevm"
 )
 
 // A filterBackend is a [backend] that hides accepted blocks until they are
@@ -41,13 +45,65 @@ func (b filterBackend) executed(h *types.Header, err error) (*types.Header, erro
 // subscriptionAPI serves the eth_subscribe methods of a [filters.FilterAPI].
 // Only the methods of [subscriptionMethods] are served.
 type subscriptionAPI struct {
-	subscriptionMethods
+	b      *backend
+	events *filters.EventSystem
 }
 
-type subscriptionMethods interface {
-	NewHeads(context.Context) (*rpc.Subscription, error)
-	NewPendingTransactions(_ context.Context, fullTx *bool) (*rpc.Subscription, error)
-	Logs(context.Context, filters.FilterCriteria) (*rpc.Subscription, error)
+// NewHeads is the same as [filters.FilterAPI.NewHeads], except a slow reader of the
+// connection won't block the source.
+func (api *subscriptionAPI) NewHeads(ctx context.Context) (*rpc.Subscription, error) {
+	return subscribe(ctx, api.b.Logger(),
+		func(ch chan *types.Header) (event.Subscription, error) {
+			return api.events.SubscribeNewHeads(ch), nil
+		},
+		func(send func(any) error, h *types.Header) error {
+			return send(h)
+		},
+	)
+}
+
+// NewPendingTransactions is the same as [filters.FilterAPI.NewPendingTransactions],
+// except a slow reader of the connection won't block the source.
+func (api *subscriptionAPI) NewPendingTransactions(ctx context.Context, fullTx *bool) (*rpc.Subscription, error) {
+	chainConfig := api.b.ChainConfig()
+	return subscribe(ctx, api.b.Logger(),
+		func(ch chan []*types.Transaction) (event.Subscription, error) {
+			return api.events.SubscribePendingTxs(ch), nil
+		},
+		func(send func(any) error, txs []*types.Transaction) error {
+			latest := api.b.CurrentHeader()
+			for _, tx := range txs {
+				var data any
+				if fullTx != nil && *fullTx {
+					data = ethapi.NewRPCPendingTransaction(tx, latest, chainConfig)
+				} else {
+					data = tx.Hash()
+				}
+				if err := send(data); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	)
+}
+
+// Logs is the same as [filters.FilterAPI.Logs], except a slow reader of the
+// connection won't block the source.
+func (api *subscriptionAPI) Logs(ctx context.Context, crit filters.FilterCriteria) (*rpc.Subscription, error) {
+	return subscribe(ctx, api.b.Logger(),
+		func(ch chan []*types.Log) (event.Subscription, error) {
+			return api.events.SubscribeLogs(ethereum.FilterQuery(crit), ch)
+		},
+		func(send func(any) error, logs []*types.Log) error {
+			for _, l := range logs {
+				if err := send(l); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	)
 }
 
 // logsAPI serves eth_getLogs of a [filters.FilterAPI], bounded by
