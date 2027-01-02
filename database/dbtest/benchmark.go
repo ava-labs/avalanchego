@@ -55,17 +55,32 @@ func SetupBenchmark(b *testing.B, count int, keySize, valueSize int) ([][]byte, 
 	return keys, values
 }
 
-// BenchmarkGet measures the time it takes to get an operation from a database.
+// writeAndCompact writes all pairs in one batch, because databases can sync to
+// disk on every write, and then compacts to move them out of any memtables.
+func writeAndCompact(b *testing.B, db database.Database, keys, values [][]byte) {
+	b.Helper()
+
+	require := require.New(b)
+	batch := db.NewBatch()
+	for i, key := range keys {
+		require.NoError(batch.Put(key, values[i]))
+	}
+	require.NoError(batch.Write())
+	require.NoError(db.Compact(nil, nil))
+}
+
+// BenchmarkGet measures cached reads from SSTables, where nearly all of a node's
+// data is.
+//
+// TODO(JonathanOppenheimer): Consider adding memtable, uncached and missing-key
+// reads.
 func BenchmarkGet(b *testing.B, db database.Database, keys, values [][]byte) {
 	require.NotEmpty(b, keys)
 	count := len(keys)
 
 	require := require.New(b)
 
-	for i, key := range keys {
-		value := values[i]
-		require.NoError(db.Put(key, value))
-	}
+	writeAndCompact(b, db, keys, values)
 
 	b.ResetTimer()
 
@@ -87,18 +102,15 @@ func BenchmarkPut(b *testing.B, db database.Database, keys, values [][]byte) {
 	}
 }
 
-// BenchmarkDelete measures the time it takes to delete a (k, v) from a database.
+// BenchmarkDelete measures individual deletes. It cycles through the keys, so
+// most iterations delete a key that was already deleted.
 func BenchmarkDelete(b *testing.B, db database.Database, keys, values [][]byte) {
 	require.NotEmpty(b, keys)
 	count := len(keys)
 
 	require := require.New(b)
 
-	// Writes random values of size _size_ to the database
-	for i, key := range keys {
-		value := values[i]
-		require.NoError(db.Put(key, value))
-	}
+	writeAndCompact(b, db, keys, values)
 
 	b.ResetTimer()
 
@@ -149,17 +161,14 @@ func BenchmarkBatchWrite(b *testing.B, db database.Database, keys, values [][]by
 	}
 }
 
-// BenchmarkParallelGet measures the time it takes to read in parallel.
+// BenchmarkParallelGet is the parallel equivalent of [BenchmarkGet].
 func BenchmarkParallelGet(b *testing.B, db database.Database, keys, values [][]byte) {
 	require.NotEmpty(b, keys)
 	count := len(keys)
 
 	require := require.New(b)
 
-	for i, key := range keys {
-		value := values[i]
-		require.NoError(db.Put(key, value))
-	}
+	writeAndCompact(b, db, keys, values)
 
 	b.ResetTimer()
 
@@ -184,16 +193,13 @@ func BenchmarkParallelPut(b *testing.B, db database.Database, keys, values [][]b
 	})
 }
 
-// BenchmarkParallelDelete measures the time it takes to delete a (k, v) from the db.
+// BenchmarkParallelDelete is the parallel equivalent of [BenchmarkDelete].
 func BenchmarkParallelDelete(b *testing.B, db database.Database, keys, values [][]byte) {
 	require.NotEmpty(b, keys)
 	count := len(keys)
 
 	require := require.New(b)
-	for i, key := range keys {
-		value := values[i]
-		require.NoError(db.Put(key, value))
-	}
+	writeAndCompact(b, db, keys, values)
 	b.ResetTimer()
 
 	b.RunParallel(func(pb *testing.PB) {
