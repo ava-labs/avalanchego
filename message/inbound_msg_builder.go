@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/timer/mockable"
+
+	simplexwire "github.com/ava-labs/avalanchego/graft/simplex/wire"
 )
 
 var _ InboundMsgBuilder = (*inMsgBuilder)(nil)
@@ -45,9 +47,9 @@ func InboundGetStateSummaryFrontier(
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     GetStateSummaryFrontierOp,
-		Message: &p2p.GetStateSummaryFrontier{
-			ChainId:   chainID[:],
-			RequestId: requestID,
+		Message: &wire.GetStateSummaryFrontier{
+			ChainID:   chainID[:],
+			RequestID: requestID,
 			Deadline:  uint64(deadline),
 		},
 		Expiration: time.Now().Add(deadline),
@@ -63,9 +65,9 @@ func InboundStateSummaryFrontier(
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     StateSummaryFrontierOp,
-		Message: &p2p.StateSummaryFrontier{
-			ChainId:   chainID[:],
-			RequestId: requestID,
+		Message: &wire.StateSummaryFrontier{
+			ChainID:   chainID[:],
+			RequestID: requestID,
 			Summary:   summary,
 		},
 		Expiration: mockable.MaxTime,
@@ -82,9 +84,9 @@ func InboundGetAcceptedStateSummary(
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     GetAcceptedStateSummaryOp,
-		Message: &p2p.GetAcceptedStateSummary{
-			ChainId:   chainID[:],
-			RequestId: requestID,
+		Message: &wire.GetAcceptedStateSummary{
+			ChainID:   chainID[:],
+			RequestID: requestID,
 			Deadline:  uint64(deadline),
 			Heights:   heights,
 		},
@@ -98,15 +100,13 @@ func InboundAcceptedStateSummary(
 	summaryIDs []ids.ID,
 	nodeID ids.NodeID,
 ) *InboundMessage {
-	summaryIDBytes := make([][]byte, len(summaryIDs))
-	encodeIDs(summaryIDs, summaryIDBytes)
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     AcceptedStateSummaryOp,
-		Message: &p2p.AcceptedStateSummary{
-			ChainId:    chainID[:],
-			RequestId:  requestID,
-			SummaryIds: summaryIDBytes,
+		Message: &wire.AcceptedStateSummary{
+			ChainID:    chainID[:],
+			RequestID:  requestID,
+			SummaryIDs: summaryIDs,
 		},
 		Expiration: mockable.MaxTime,
 	}
@@ -121,9 +121,9 @@ func InboundGetAcceptedFrontier(
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     GetAcceptedFrontierOp,
-		Message: &p2p.GetAcceptedFrontier{
-			ChainId:   chainID[:],
-			RequestId: requestID,
+		Message: &wire.GetAcceptedFrontier{
+			ChainID:   chainID[:],
+			RequestID: requestID,
 			Deadline:  uint64(deadline),
 		},
 		Expiration: time.Now().Add(deadline),
@@ -139,10 +139,10 @@ func InboundAcceptedFrontier(
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     AcceptedFrontierOp,
-		Message: &p2p.AcceptedFrontier{
-			ChainId:     chainID[:],
-			RequestId:   requestID,
-			ContainerId: containerID[:],
+		Message: &wire.AcceptedFrontier{
+			ChainID:     chainID[:],
+			RequestID:   requestID,
+			ContainerID: containerID,
 		},
 		Expiration: mockable.MaxTime,
 	}
@@ -155,16 +155,14 @@ func InboundGetAccepted(
 	containerIDs []ids.ID,
 	nodeID ids.NodeID,
 ) *InboundMessage {
-	containerIDBytes := make([][]byte, len(containerIDs))
-	encodeIDs(containerIDs, containerIDBytes)
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     GetAcceptedOp,
-		Message: &p2p.GetAccepted{
-			ChainId:      chainID[:],
-			RequestId:    requestID,
+		Message: &wire.GetAccepted{
+			ChainID:      chainID[:],
+			RequestID:    requestID,
 			Deadline:     uint64(deadline),
-			ContainerIds: containerIDBytes,
+			ContainerIDs: containerIDs,
 		},
 		Expiration: time.Now().Add(deadline),
 	}
@@ -176,15 +174,13 @@ func InboundAccepted(
 	containerIDs []ids.ID,
 	nodeID ids.NodeID,
 ) *InboundMessage {
-	containerIDBytes := make([][]byte, len(containerIDs))
-	encodeIDs(containerIDs, containerIDBytes)
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     AcceptedOp,
-		Message: &p2p.Accepted{
-			ChainId:      chainID[:],
-			RequestId:    requestID,
-			ContainerIds: containerIDBytes,
+		Message: &wire.Accepted{
+			ChainID:      chainID[:],
+			RequestID:    requestID,
+			ContainerIDs: containerIDs,
 		},
 		Expiration: mockable.MaxTime,
 	}
@@ -201,9 +197,9 @@ func InboundPushQuery(
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     PushQueryOp,
-		Message: &p2p.PushQuery{
-			ChainId:         chainID[:],
-			RequestId:       requestID,
+		Message: &wire.PushQuery{
+			ChainID:         chainID[:],
+			RequestID:       requestID,
 			Deadline:        uint64(deadline),
 			Container:       container,
 			RequestedHeight: requestedHeight,
@@ -223,11 +219,11 @@ func InboundPullQuery(
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     PullQueryOp,
-		Message: &p2p.PullQuery{
-			ChainId:         chainID[:],
-			RequestId:       requestID,
+		Message: &wire.PullQuery{
+			ChainID:         chainID[:],
+			RequestID:       requestID,
 			Deadline:        uint64(deadline),
-			ContainerId:     containerID[:],
+			ContainerID:     containerID,
 			RequestedHeight: requestedHeight,
 		},
 		Expiration: time.Now().Add(deadline),
@@ -245,12 +241,12 @@ func InboundChits(
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     ChitsOp,
-		Message: &p2p.Chits{
-			ChainId:             chainID[:],
-			RequestId:           requestID,
-			PreferredId:         preferredID[:],
-			PreferredIdAtHeight: preferredIDAtHeight[:],
-			AcceptedId:          acceptedID[:],
+		Message: &wire.Chits{
+			ChainID:             chainID[:],
+			RequestID:           requestID,
+			PreferredID:         preferredID,
+			PreferredIDAtHeight: preferredIDAtHeight,
+			AcceptedID:          acceptedID,
 		},
 		Expiration: mockable.MaxTime,
 	}
@@ -266,9 +262,9 @@ func InboundAppRequest(
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     AppRequestOp,
-		Message: &p2p.AppRequest{
-			ChainId:   chainID[:],
-			RequestId: requestID,
+		Message: &wire.AppRequest{
+			ChainID:   chainID[:],
+			RequestID: requestID,
 			Deadline:  uint64(deadline),
 			AppBytes:  msg,
 		},
@@ -286,9 +282,9 @@ func InboundAppError(
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     AppErrorOp,
-		Message: &p2p.AppError{
-			ChainId:      chainID[:],
-			RequestId:    requestID,
+		Message: &wire.AppError{
+			ChainID:      chainID[:],
+			RequestID:    requestID,
 			ErrorCode:    errorCode,
 			ErrorMessage: errorMessage,
 		},
@@ -305,9 +301,9 @@ func InboundAppResponse(
 	return &InboundMessage{
 		NodeID: nodeID,
 		Op:     AppResponseOp,
-		Message: &p2p.AppResponse{
-			ChainId:   chainID[:],
-			RequestId: requestID,
+		Message: &wire.AppResponse{
+			ChainID:   chainID[:],
+			RequestID: requestID,
 			AppBytes:  msg,
 		},
 		Expiration: mockable.MaxTime,
@@ -317,18 +313,12 @@ func InboundAppResponse(
 // InboundSimplexMessage creates a new InboundMessage for simplex messages.
 func InboundSimplexMessage(
 	nodeID ids.NodeID,
-	msg *p2p.Simplex,
+	msg *simplexwire.Simplex,
 ) *InboundMessage {
 	return &InboundMessage{
 		NodeID:     nodeID,
 		Op:         SimplexOp,
 		Message:    msg,
 		Expiration: mockable.MaxTime,
-	}
-}
-
-func encodeIDs(ids []ids.ID, result [][]byte) {
-	for i, id := range ids {
-		result[i] = id[:]
 	}
 }

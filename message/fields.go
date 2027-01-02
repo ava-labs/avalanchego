@@ -8,65 +8,68 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
+	"github.com/ava-labs/avalanchego/utils/constants"
+
+	simplexwire "github.com/ava-labs/avalanchego/graft/simplex/wire"
 )
 
 var (
 	errMissingField = errors.New("message missing field")
 
-	_ chainIDGetter = (*p2p.GetStateSummaryFrontier)(nil)
-	_ chainIDGetter = (*p2p.StateSummaryFrontier)(nil)
-	_ chainIDGetter = (*p2p.GetAcceptedStateSummary)(nil)
-	_ chainIDGetter = (*p2p.AcceptedStateSummary)(nil)
-	_ chainIDGetter = (*p2p.GetAcceptedFrontier)(nil)
-	_ chainIDGetter = (*p2p.AcceptedFrontier)(nil)
-	_ chainIDGetter = (*p2p.GetAccepted)(nil)
-	_ chainIDGetter = (*p2p.Accepted)(nil)
-	_ chainIDGetter = (*p2p.GetAncestors)(nil)
-	_ chainIDGetter = (*p2p.Ancestors)(nil)
-	_ chainIDGetter = (*p2p.Get)(nil)
-	_ chainIDGetter = (*p2p.Put)(nil)
-	_ chainIDGetter = (*p2p.PushQuery)(nil)
-	_ chainIDGetter = (*p2p.PullQuery)(nil)
-	_ chainIDGetter = (*p2p.Chits)(nil)
-	_ chainIDGetter = (*p2p.AppRequest)(nil)
-	_ chainIDGetter = (*p2p.AppResponse)(nil)
-	_ chainIDGetter = (*p2p.AppGossip)(nil)
-	_ chainIDGetter = (*p2p.Simplex)(nil)
+	_ chainIDGetter = (*wire.GetStateSummaryFrontier)(nil)
+	_ chainIDGetter = (*wire.StateSummaryFrontier)(nil)
+	_ chainIDGetter = (*wire.GetAcceptedStateSummary)(nil)
+	_ chainIDGetter = (*wire.AcceptedStateSummary)(nil)
+	_ chainIDGetter = (*wire.GetAcceptedFrontier)(nil)
+	_ chainIDGetter = (*wire.AcceptedFrontier)(nil)
+	_ chainIDGetter = (*wire.GetAccepted)(nil)
+	_ chainIDGetter = (*wire.Accepted)(nil)
+	_ chainIDGetter = (*wire.GetAncestors)(nil)
+	_ chainIDGetter = (*wire.Ancestors)(nil)
+	_ chainIDGetter = (*wire.Get)(nil)
+	_ chainIDGetter = (*wire.Put)(nil)
+	_ chainIDGetter = (*wire.PushQuery)(nil)
+	_ chainIDGetter = (*wire.PullQuery)(nil)
+	_ chainIDGetter = (*wire.Chits)(nil)
+	_ chainIDGetter = (*wire.AppRequest)(nil)
+	_ chainIDGetter = (*wire.AppResponse)(nil)
+	_ chainIDGetter = (*wire.AppGossip)(nil)
+	_ chainIDGetter = (*simplexwire.Simplex)(nil)
 
-	_ requestIDGetter = (*p2p.GetStateSummaryFrontier)(nil)
-	_ requestIDGetter = (*p2p.StateSummaryFrontier)(nil)
-	_ requestIDGetter = (*p2p.GetAcceptedStateSummary)(nil)
-	_ requestIDGetter = (*p2p.AcceptedStateSummary)(nil)
-	_ requestIDGetter = (*p2p.GetAcceptedFrontier)(nil)
-	_ requestIDGetter = (*p2p.AcceptedFrontier)(nil)
-	_ requestIDGetter = (*p2p.GetAccepted)(nil)
-	_ requestIDGetter = (*p2p.Accepted)(nil)
-	_ requestIDGetter = (*p2p.GetAncestors)(nil)
-	_ requestIDGetter = (*p2p.Ancestors)(nil)
-	_ requestIDGetter = (*p2p.Get)(nil)
-	_ requestIDGetter = (*p2p.Put)(nil)
-	_ requestIDGetter = (*p2p.PushQuery)(nil)
-	_ requestIDGetter = (*p2p.PullQuery)(nil)
-	_ requestIDGetter = (*p2p.Chits)(nil)
-	_ requestIDGetter = (*p2p.AppRequest)(nil)
-	_ requestIDGetter = (*p2p.AppResponse)(nil)
+	_ requestIDGetter = (*wire.GetStateSummaryFrontier)(nil)
+	_ requestIDGetter = (*wire.StateSummaryFrontier)(nil)
+	_ requestIDGetter = (*wire.GetAcceptedStateSummary)(nil)
+	_ requestIDGetter = (*wire.AcceptedStateSummary)(nil)
+	_ requestIDGetter = (*wire.GetAcceptedFrontier)(nil)
+	_ requestIDGetter = (*wire.AcceptedFrontier)(nil)
+	_ requestIDGetter = (*wire.GetAccepted)(nil)
+	_ requestIDGetter = (*wire.Accepted)(nil)
+	_ requestIDGetter = (*wire.GetAncestors)(nil)
+	_ requestIDGetter = (*wire.Ancestors)(nil)
+	_ requestIDGetter = (*wire.Get)(nil)
+	_ requestIDGetter = (*wire.Put)(nil)
+	_ requestIDGetter = (*wire.PushQuery)(nil)
+	_ requestIDGetter = (*wire.PullQuery)(nil)
+	_ requestIDGetter = (*wire.Chits)(nil)
+	_ requestIDGetter = (*wire.AppRequest)(nil)
+	_ requestIDGetter = (*wire.AppResponse)(nil)
 
-	_ engineTypeGetter = (*p2p.GetAncestors)(nil)
+	_ engineTypeGetter = (*wire.GetAncestors)(nil)
 
-	_ deadlineGetter = (*p2p.GetStateSummaryFrontier)(nil)
-	_ deadlineGetter = (*p2p.GetAcceptedStateSummary)(nil)
-	_ deadlineGetter = (*p2p.GetAcceptedFrontier)(nil)
-	_ deadlineGetter = (*p2p.GetAccepted)(nil)
-	_ deadlineGetter = (*p2p.GetAncestors)(nil)
-	_ deadlineGetter = (*p2p.Get)(nil)
-	_ deadlineGetter = (*p2p.PushQuery)(nil)
-	_ deadlineGetter = (*p2p.PullQuery)(nil)
-	_ deadlineGetter = (*p2p.AppRequest)(nil)
+	_ deadlineGetter = (*wire.GetStateSummaryFrontier)(nil)
+	_ deadlineGetter = (*wire.GetAcceptedStateSummary)(nil)
+	_ deadlineGetter = (*wire.GetAcceptedFrontier)(nil)
+	_ deadlineGetter = (*wire.GetAccepted)(nil)
+	_ deadlineGetter = (*wire.GetAncestors)(nil)
+	_ deadlineGetter = (*wire.Get)(nil)
+	_ deadlineGetter = (*wire.PushQuery)(nil)
+	_ deadlineGetter = (*wire.PullQuery)(nil)
+	_ deadlineGetter = (*wire.AppRequest)(nil)
 )
 
 type chainIDGetter interface {
-	GetChainId() []byte
+	GetChainID() []byte
 }
 
 func GetChainID(m any) (ids.ID, error) {
@@ -74,29 +77,47 @@ func GetChainID(m any) (ids.ID, error) {
 	if !ok {
 		return ids.Empty, errMissingField
 	}
-	chainIDBytes := msg.GetChainId()
+	chainIDBytes := msg.GetChainID()
+	// TODO: Change the canoto messages to encode chainIDs as [ids.ID] directly,
+	// rather than as []byte.
+	//
+	// The update path is:
+	// 1. Prior to Igloo, add support for converting the zero value of the
+	//    chainID to the P-chain ID.
+	//
+	// We are currently at this point in the update path.
+	//
+	// 2. After Igloo and before the J-Upgrade, send the zero value of the
+	//    chainID to indicate the P-chain ID, but still accept 32 zeros for
+	//    compatibility.
+	// 3. After the J-Upgrade, change the canoto messages to use [ids.ID]
+	//    directly, which will reject 32 zeros and require the chainID to be
+	//    omitted for the P-chain.
+	if len(chainIDBytes) == 0 {
+		return constants.PlatformChainID, nil
+	}
 	return ids.ToID(chainIDBytes)
 }
 
 type requestIDGetter interface {
-	GetRequestId() uint32
+	GetRequestID() uint32
 }
 
 func GetRequestID(m any) (uint32, bool) {
 	if msg, ok := m.(requestIDGetter); ok {
-		return msg.GetRequestId(), true
+		return msg.GetRequestID(), true
 	}
 	return 0, false
 }
 
 type engineTypeGetter interface {
-	GetEngineType() p2p.EngineType
+	GetEngineType() wire.EngineType
 }
 
-func GetEngineType(m any) (p2p.EngineType, bool) {
+func GetEngineType(m any) (wire.EngineType, bool) {
 	msg, ok := m.(engineTypeGetter)
 	if !ok {
-		return p2p.EngineType_ENGINE_TYPE_UNSPECIFIED, false
+		return wire.EngineTypeUnspecified, false
 	}
 	return msg.GetEngineType(), true
 }

@@ -149,10 +149,26 @@ func startTestPeer(self *rawTestPeer, peer *rawTestPeer, conn net.Conn) *testPee
 	}
 }
 
-func startTestPeers(rawPeer0 *rawTestPeer, rawPeer1 *rawTestPeer) (*testPeer, *testPeer) {
+func startTestPeers(
+	tb testing.TB,
+	rawPeer0 *rawTestPeer,
+	rawPeer1 *rawTestPeer,
+) (*testPeer, *testPeer) {
+	tb.Helper()
+
 	conn0, conn1 := net.Pipe()
 	peer0 := startTestPeer(rawPeer0, rawPeer1, conn0)
 	peer1 := startTestPeer(rawPeer1, rawPeer0, conn1)
+
+	tb.Cleanup(func() {
+		peer0.StartClose()
+		peer1.StartClose()
+
+		//nolint:usetesting // tb.Context() is already canceled here
+		ctx := context.Background()
+		require.NoError(tb, peer0.AwaitClosed(ctx))
+		require.NoError(tb, peer1.AwaitClosed(ctx))
+	})
 	return peer0, peer1
 }
 
@@ -245,7 +261,7 @@ func TestHandshakeDelayedByInboundThrottler(t *testing.T) {
 		rawPeer0 := newRawTestPeer(t, config0)
 		rawPeer1 := newRawTestPeer(t, config1)
 
-		peer0, peer1 := startTestPeers(rawPeer0, rawPeer1)
+		peer0, peer1 := startTestPeers(t, rawPeer0, rawPeer1)
 
 		// Both peers read the same clock, so there is no real clock skew and
 		// the handshake should succeed despite the throttler delay.
@@ -254,10 +270,6 @@ func TestHandshakeDelayedByInboundThrottler(t *testing.T) {
 			"peer0 rejected a handshake that was only delayed by its own inbound throttler",
 		)
 		require.NoError(peer1.AwaitReady(t.Context()))
-
-		peer0.StartClose()
-		require.NoError(peer0.AwaitClosed(t.Context()))
-		require.NoError(peer1.AwaitClosed(t.Context()))
 	})
 }
 
@@ -274,7 +286,7 @@ func TestMultipleUnansweredPings(t *testing.T) {
 		rawPeer0 := newRawTestPeer(t, config0)
 		rawPeer1 := newRawTestPeer(t, config1)
 
-		peer0, peer1 := startTestPeers(rawPeer0, rawPeer1)
+		peer0, peer1 := startTestPeers(t, rawPeer0, rawPeer1)
 		awaitReady(t, peer0, peer1)
 
 		// peer0 doesn't read any further messages until this one is received
@@ -293,10 +305,6 @@ func TestMultipleUnansweredPings(t *testing.T) {
 
 		// The peers must still be able to exchange messages.
 		sendAndFlush(t, peer1, peer0)
-
-		peer0.StartClose()
-		require.NoError(peer0.AwaitClosed(t.Context()))
-		require.NoError(peer1.AwaitClosed(t.Context()))
 	})
 }
 
@@ -312,7 +320,7 @@ func TestUnexpectedPongDisconnects(t *testing.T) {
 		rawPeer0 := newRawTestPeer(t, config0)
 		rawPeer1 := newRawTestPeer(t, config1)
 
-		peer0, peer1 := startTestPeers(rawPeer0, rawPeer1)
+		peer0, peer1 := startTestPeers(t, rawPeer0, rawPeer1)
 		awaitReady(t, peer0, peer1)
 
 		// Wait for the first ping to be answered.
@@ -339,7 +347,7 @@ func TestSend(t *testing.T) {
 	rawPeer0 := newRawTestPeer(t, config0)
 	rawPeer1 := newRawTestPeer(t, config1)
 
-	peer0, peer1 := startTestPeers(rawPeer0, rawPeer1)
+	peer0, peer1 := startTestPeers(t, rawPeer0, rawPeer1)
 	awaitReady(t, peer0, peer1)
 
 	outboundGetMsg, err := config0.MessageCreator.Get(ids.Empty, 1, time.Second, ids.Empty)
@@ -349,10 +357,6 @@ func TestSend(t *testing.T) {
 
 	inboundGetMsg := <-peer1.inboundMsgChan
 	require.Equal(message.GetOp, inboundGetMsg.Op)
-
-	peer1.StartClose()
-	require.NoError(peer0.AwaitClosed(t.Context()))
-	require.NoError(peer1.AwaitClosed(t.Context()))
 }
 
 func TestPingUptimes(t *testing.T) {
@@ -366,14 +370,9 @@ func TestPingUptimes(t *testing.T) {
 
 	require := require.New(t)
 
-	peer0, peer1 := startTestPeers(rawPeer0, rawPeer1)
+	peer0, peer1 := startTestPeers(t, rawPeer0, rawPeer1)
 	awaitReady(t, peer0, peer1)
-	defer func() {
-		peer1.StartClose()
-		peer0.StartClose()
-		require.NoError(peer0.AwaitClosed(t.Context()))
-		require.NoError(peer1.AwaitClosed(t.Context()))
-	}()
+
 	pingMsg, err := config0.MessageCreator.Ping(1)
 	require.NoError(err)
 	require.True(peer0.Send(t.Context(), pingMsg))
@@ -432,19 +431,12 @@ func TestTrackedSubnets(t *testing.T) {
 			require := require.New(t)
 
 			rawPeer0.config.MySubnets = set.Of(test.trackedSubnets...)
-			peer0, peer1 := startTestPeers(rawPeer0, rawPeer1)
+			peer0, peer1 := startTestPeers(t, rawPeer0, rawPeer1)
 			if test.shouldDisconnect {
 				require.NoError(peer0.AwaitClosed(t.Context()))
 				require.NoError(peer1.AwaitClosed(t.Context()))
 				return
 			}
-
-			defer func() {
-				peer1.StartClose()
-				peer0.StartClose()
-				require.NoError(peer0.AwaitClosed(t.Context()))
-				require.NoError(peer1.AwaitClosed(t.Context()))
-			}()
 
 			awaitReady(t, peer0, peer1)
 
@@ -485,7 +477,7 @@ func TestInvalidBLSKeyDisconnects(t *testing.T) {
 		1,
 	))
 
-	peer0, peer1 := startTestPeers(rawPeer0, rawPeer1)
+	peer0, peer1 := startTestPeers(t, rawPeer0, rawPeer1)
 
 	// Because peer1 thinks that peer0 is using the wrong BLS key, they should
 	// disconnect from each other.
@@ -505,6 +497,7 @@ func TestUpgradeTime(t *testing.T) {
 	sharedConfig1.VersionCompatibility.UpgradeTime = time.Unix(1234, 0)
 
 	peer0, peer1 := startTestPeers(
+		t,
 		newRawTestPeer(t, sharedConfig0),
 		newRawTestPeer(t, sharedConfig1),
 	)
@@ -513,12 +506,6 @@ func TestUpgradeTime(t *testing.T) {
 
 	require.Equal(uint64(sharedConfig1.VersionCompatibility.UpgradeTime.Unix()), peer0.Info().UpgradeTime)
 	require.Equal(uint64(sharedConfig0.VersionCompatibility.UpgradeTime.Unix()), peer1.Info().UpgradeTime)
-
-	peer0.StartClose()
-	peer1.StartClose()
-
-	require.NoError(peer0.AwaitClosed(t.Context()))
-	require.NoError(peer1.AwaitClosed(t.Context()))
 }
 
 func TestShouldDisconnect(t *testing.T) {

@@ -76,7 +76,6 @@ func newTestEpochs(tc *testChain, msgQueue *messageQueue, maxSeqWindow uint64) *
 		conf, _, _ := testutil.DefaultTestNodeEpochConfig(tc.t, epochNodeID, comm, testutil.NewTestBlockBuilder())
 		conf.MaxRoundWindow = maxSeqWindow
 		conf.Storage = tc
-		conf.SignatureAggregatorCreator = tc.signatureAggregatorCreator
 		conf.ReplicationEnabled = true
 
 		epoch, err := simplex.NewEpoch(conf)

@@ -12,6 +12,7 @@ import (
 	"github.com/ava-labs/libevm/core/rawdb"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/ethdb"
+	"github.com/ava-labs/libevm/rpc"
 	"go.uber.org/zap"
 
 	"github.com/ava-labs/avalanchego/database"
@@ -207,6 +208,27 @@ func (vm *VM) GetBlockIDAtHeight(ctx context.Context, height uint64) (ids.ID, er
 		return id, database.ErrNotFound
 	}
 	return id, nil
+}
+
+// IsAcceptedBlock reports whether the block is the canonical block at its
+// height.
+func (vm *VM) IsAcceptedBlock(ctx context.Context, blkID ids.ID) (bool, error) {
+	num, hash, err := blocks.ResolveRPCNumberOrHash(
+		vm.chain(),
+		rpc.BlockNumberOrHashWithHash(common.Hash(blkID), false),
+	)
+	if errors.Is(err, blocks.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// Pre-SAE VMs persisted blocks before acceptance and marked preferred
+	// blocks as canonical, so neither is trusted on its own.
+	//
+	// TODO(rahulmutt-ava): assume a block found only in the database is accepted
+	// once most of the network's stake no longer stores unaccepted pre-SAE blocks.
+	return num <= vm.last.accepted.Load().Height() && rawdb.ReadCanonicalHash(vm.db, num) == hash, nil
 }
 
 func ethBlockSource(m *syncMap[common.Hash, *blocks.Block], db ethdb.Database) saetypes.BlockSource {

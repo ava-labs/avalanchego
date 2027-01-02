@@ -61,10 +61,6 @@ func TestNewEpochs(t *testing.T) {
 		{Id: ShortID(4)},
 	}
 
-	sigAggCreator := func(n []common.Node) common.SignatureAggregator {
-		return &testutil.TestSignatureAggregator{N: len(n)}
-	}
-
 	tests := []struct {
 		name          string
 		blocks        []indexedBlock
@@ -131,7 +127,7 @@ func TestNewEpochs(t *testing.T) {
 				require.NoError(t, storage.Index(context.Background(), block, common.Finalization{}))
 			}
 
-			epochs, err := newEpochs(storage, sigAggCreator)
+			epochs, err := newEpochs(storage)
 			require.ErrorIs(t, err, tt.expectedErr)
 			if err != nil {
 				return
@@ -152,7 +148,6 @@ func TestNewEpochs(t *testing.T) {
 				_, ok := meta.eligibleSigners[n.Id]
 				require.True(t, ok)
 			}
-			require.NotNil(t, meta.signatureAggregator)
 		})
 	}
 }
@@ -211,11 +206,7 @@ func TestCanValidate(t *testing.T) {
 	e3, e4, e5 := tc.appendSealing(testNodes), tc.appendSealing(testNodes), tc.appendSealing(testNodes)
 	b6 := tc.appendBlock()
 
-	sigAggCreator := func(n []common.Node) common.SignatureAggregator {
-		return &testutil.TestSignatureAggregator{N: len(n)}
-	}
-
-	epochs, err := newEpochs(tc, sigAggCreator)
+	epochs, err := newEpochs(tc)
 	require.NoError(t, err)
 
 	// should not be able to validate anything yet
@@ -225,7 +216,7 @@ func TestCanValidate(t *testing.T) {
 	require.False(t, epochs.canValidate(e3))
 
 	// say epoch 5 has been seen f + 1 times
-	epochs[e5.Metadata.Seq] = newEpochMetadata(e5.Metadata.Seq, e5.SealingBlockInfo(), sigAggCreator)
+	epochs[e5.Metadata.Seq] = newEpochMetadata(e5.Metadata.Seq, e5.SealingBlockInfo())
 
 	// we should be able to validate backwards now
 	require.False(t, epochs.canValidate(b6))
@@ -233,7 +224,7 @@ func TestCanValidate(t *testing.T) {
 	require.True(t, epochs.canValidate(e4))
 	require.False(t, epochs.canValidate(e3))
 
-	epochs[e4.Metadata.Seq] = newEpochMetadata(e4.Metadata.Seq, e4.SealingBlockInfo(), sigAggCreator)
+	epochs[e4.Metadata.Seq] = newEpochMetadata(e4.Metadata.Seq, e4.SealingBlockInfo())
 	require.False(t, epochs.canValidate(b6))
 	require.False(t, epochs.canValidate(e5))
 	require.False(t, epochs.canValidate(e4)) // cannot validate twice
@@ -275,11 +266,11 @@ func TestCollectedQuorumRound(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			voters := tt.qr.Block.SealingBlockInfo().ValidatorSet
 			// votes required to confirm the epoch.
-			threshold := common.F(len(voters)) + 1
+			threshold := byzantineThreshold(len(voters))
 			require.GreaterOrEqual(t, len(voters), threshold, "need at least threshold validators to vote with")
 			e := newEpochReplicator(testutil.MakeLogger(t, 1), func() common.Nodes {
 				return voters
-			}, countSignatureAggregatorCreator)
+			})
 
 			// Each distinct vote below the threshold leaves the epoch unconfirmed.
 			for i := 0; i < threshold-1; i++ {
@@ -301,7 +292,7 @@ func TestCollectedSealingBlockInfoOneResponsePerValidator(t *testing.T) {
 	validators := info.ValidatorSet
 	e := newEpochReplicator(testutil.MakeLogger(t, 1), func() common.Nodes {
 		return validators
-	}, countSignatureAggregatorCreator)
+	})
 
 	seq5 := newSealingTestBlock(5, 1, common.Digest{}, info).BlockHeader()
 	seq6 := newSealingTestBlock(6, 1, common.Digest{}, info).BlockHeader()
@@ -324,7 +315,7 @@ func TestCollectedSealingBlockInfoIgnoresRemovedValidators(t *testing.T) {
 	latest := validators
 	e := newEpochReplicator(testutil.MakeLogger(t, 1), func() common.Nodes {
 		return latest
-	}, countSignatureAggregatorCreator)
+	})
 
 	bh := qr.Block.BlockHeader()
 	require.False(t, e.maybeObserveThresholdResponses(info, bh, validators[0].Id))
@@ -361,7 +352,7 @@ func TestCollectedSealingBlockInfoWeightedByStake(t *testing.T) {
 		reports    []report
 	}{
 		{
-			name:       "F+1 low-stake reporters are not enough",
+			name:       "more than a third of the validators holding little stake are not enough",
 			validators: weightedNodes(100, 100, 100, 100, 1, 1, 1),
 			reports: []report{
 				{from: 5, header: sealingBlock},
@@ -400,7 +391,7 @@ func TestCollectedSealingBlockInfoWeightedByStake(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEpochReplicator(testutil.MakeLogger(t, 1), func() common.Nodes {
 				return tc.validators
-			}, weightedSignatureAggregatorCreator)
+			})
 
 			for i, r := range tc.reports {
 				accepted := e.maybeObserveThresholdResponses(info, r.header, common.NodeID{ShortID: ids.ShortID{r.from}})
@@ -419,7 +410,7 @@ func TestCollectedSealingBlockInfoUsesLatestStake(t *testing.T) {
 	latest := weightedNodes(100, 100, 100, 100)
 	e := newEpochReplicator(testutil.MakeLogger(t, 1), func() common.Nodes {
 		return latest
-	}, weightedSignatureAggregatorCreator)
+	})
 
 	// 100 of 400
 	require.False(t, e.maybeObserveThresholdResponses(info, bh, ShortID(1)))

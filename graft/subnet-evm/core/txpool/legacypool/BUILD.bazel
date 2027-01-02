@@ -33,7 +33,6 @@ go_library(
         "@com_github_ava_labs_libevm//metrics",
         "@com_github_ava_labs_libevm//rlp",
         "@com_github_holiman_uint256//:uint256",
-        "@org_golang_x_exp//slices",
     ],
 )
 

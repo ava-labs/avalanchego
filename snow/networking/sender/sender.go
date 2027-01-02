@@ -11,7 +11,7 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
-	"github.com/ava-labs/avalanchego/proto/pb/p2p"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/networking/router"
@@ -45,7 +45,7 @@ type sender struct {
 	// Counts how many request have failed because the node was benched
 	failedDueToBench *prometheus.CounterVec // op
 
-	engineType p2p.EngineType
+	engineType wire.EngineType
 	subnet     subnets.Subnet
 }
 
@@ -55,7 +55,7 @@ func New(
 	externalSender ExternalSender,
 	router router.InternalHandler,
 	timeouts *timeout.Manager,
-	engineType p2p.EngineType,
+	engineType wire.EngineType,
 	subnet subnets.Subnet,
 	reg prometheus.Registerer,
 ) (common.Sender, error) {
@@ -92,7 +92,7 @@ func (s *sender) SendGetStateSummaryFrontier(ctx context.Context, nodeIDs set.Se
 				s.ctx.ChainID,
 				requestID,
 			),
-			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+			wire.EngineTypeUnspecified,
 		)
 	}
 
@@ -174,7 +174,7 @@ func (s *sender) SendGetAcceptedStateSummary(ctx context.Context, nodeIDs set.Se
 				s.ctx.ChainID,
 				requestID,
 			),
-			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+			wire.EngineTypeUnspecified,
 		)
 	}
 
@@ -259,7 +259,7 @@ func (s *sender) SendGetAcceptedFrontier(ctx context.Context, nodeIDs set.Set[id
 				s.ctx.ChainID,
 				requestID,
 			),
-			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+			wire.EngineTypeUnspecified,
 		)
 	}
 
@@ -341,7 +341,7 @@ func (s *sender) SendGetAccepted(ctx context.Context, nodeIDs set.Set[ids.NodeID
 				s.ctx.ChainID,
 				requestID,
 			),
-			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+			wire.EngineTypeUnspecified,
 		)
 	}
 
@@ -494,7 +494,7 @@ func (s *sender) SendGet(ctx context.Context, nodeID ids.NodeID, requestID uint3
 		requestID,
 		message.PutOp,
 		getFailed,
-		p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+		wire.EngineTypeUnspecified,
 	)
 
 	// Sending a Get to myself always fails.
@@ -567,7 +567,7 @@ func (s *sender) SendPushQuery(
 				s.ctx.ChainID,
 				requestID,
 			),
-			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+			wire.EngineTypeUnspecified,
 		)
 	}
 
@@ -648,7 +648,7 @@ func (s *sender) SendPullQuery(
 				s.ctx.ChainID,
 				requestID,
 			),
-			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+			wire.EngineTypeUnspecified,
 		)
 	}
 
@@ -772,7 +772,7 @@ func (s *sender) SendAppRequest(ctx context.Context, nodeIDs set.Set[ids.NodeID]
 				common.ErrTimeout.Code,
 				common.ErrTimeout.Message,
 			),
-			p2p.EngineType_ENGINE_TYPE_UNSPECIFIED,
+			wire.EngineTypeUnspecified,
 		)
 	}
 

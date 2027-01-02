@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -57,7 +58,6 @@ import (
 	"github.com/ava-labs/libevm/ethdb"
 	"github.com/ava-labs/libevm/libevm/ethtest"
 	ethparams "github.com/ava-labs/libevm/params"
-	"golang.org/x/exp/slices"
 )
 
 var (
