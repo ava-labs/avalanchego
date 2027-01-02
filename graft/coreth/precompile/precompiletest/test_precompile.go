@@ -82,6 +82,7 @@ func (test PrecompileTest) Bench(b *testing.B, precompile contract.StatefulPreco
 	state := newTestStateDB(b, test.WarpMessages)
 	env := test.setup(b, state)
 
+	snapshot := state.Snapshot()
 	ret, err := precompile.Run(env, input)
 	require.ErrorIs(b, err, test.ExpectedErr)
 	require.Zero(b, env.Gas(), "remaining gas")
@@ -95,7 +96,6 @@ func (test PrecompileTest) Bench(b *testing.B, precompile contract.StatefulPreco
 	start := time.Now()
 	b.ResetTimer()
 
-	snapshot := state.Snapshot()
 	for i := 0; i < b.N; i++ {
 		// Revert to the previous snapshot and take a new snapshot, so we can reset the state after execution
 		state.RevertToSnapshot(snapshot)
