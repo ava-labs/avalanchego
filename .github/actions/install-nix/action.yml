@@ -27,6 +27,16 @@ runs:
       with:
         request-cache-save: ${{ inputs.request_nix_cache_save }}
 
+    - name: Install xz
+      # The Nix installer needs xz, which some ARC runner containers do not have.
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        if ! command -v xz &> /dev/null; then
+          sudo apt-get update
+          sudo apt-get install -y xz-utils
+        fi
+
     - uses: cachix/install-nix-action@02a151ada4993995686f9ed4f1be7cfbb229e56f # v31
       with:
         github_access_token: ${{ inputs.github_token }}
