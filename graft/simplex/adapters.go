@@ -156,7 +156,11 @@ func (cs *CachedStorage) Index(ctx context.Context, block common.VerifiedBlock, 
 	cs.lock.Lock()
 	defer cs.lock.Unlock()
 
-	err := cs.Storage.Index(ctx, block, certificate)
+	parsed, ok := block.(*ParsedBlock)
+	if !ok {
+		return fmt.Errorf("expected ParsedBlock, got %T", block)
+	}
+	err := cs.Storage.Index(ctx, parsed.StateMachineBlock, certificate)
 
 	if err == nil {
 		// We delete the block from the cache after it has been indexed because now that it is persisted,

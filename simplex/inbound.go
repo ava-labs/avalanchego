@@ -52,7 +52,7 @@ func finalizationMessageFromP2P(finalization *wire.QuorumCertificate, qcDeserial
 	}, nil
 }
 
-func blockProposalFromP2P(ctx context.Context, blockProposal *wire.BlockProposal, deserializer *blockDeserializer) (*common.Message, error) {
+func blockProposalFromP2P(ctx context.Context, blockProposal *wire.BlockProposal, deserializer common.BlockDeserializer) (*common.Message, error) {
 	if len(blockProposal.Block) == 0 {
 		return nil, errNilField
 	}
@@ -128,7 +128,7 @@ func replicationRequestFromP2P(replicationRequest *wire.ReplicationRequest) *com
 	}
 }
 
-func replicationResponseFromP2P(ctx context.Context, replicationResponse *wire.ReplicationResponse, blockDeserializer *blockDeserializer, qcDeserializer *QCDeserializer) (*common.Message, error) {
+func replicationResponseFromP2P(ctx context.Context, replicationResponse *wire.ReplicationResponse, blockDeserializer common.BlockDeserializer, qcDeserializer *QCDeserializer) (*common.Message, error) {
 	latestRound, err := maybeQuorumRoundFromP2P(ctx, replicationResponse.LatestRound, blockDeserializer, qcDeserializer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert latest round: %w", err)
@@ -317,7 +317,7 @@ func finalizationFromP2P(finalization *wire.QuorumCertificate, qcDeserializer *Q
 }
 
 // maybeQuorumRoundFromP2P returns nil if qr is nil.
-func maybeQuorumRoundFromP2P(ctx context.Context, qr *wire.QuorumRound, blockDeserializer *blockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
+func maybeQuorumRoundFromP2P(ctx context.Context, qr *wire.QuorumRound, blockDeserializer common.BlockDeserializer, qcDeserializer *QCDeserializer) (*common.QuorumRound, error) {
 	if qr == nil {
 		return nil, nil
 	}
@@ -327,7 +327,7 @@ func maybeQuorumRoundFromP2P(ctx context.Context, qr *wire.QuorumRound, blockDes
 func quorumRoundFromP2P(
 	ctx context.Context,
 	qr wire.QuorumRound,
-	blockDeserializer *blockDeserializer,
+	blockDeserializer common.BlockDeserializer,
 	qcDeserializer *QCDeserializer,
 ) (*common.QuorumRound, error) {
 	var block common.Block

@@ -4,7 +4,6 @@ load("//.bazel:defs.bzl", "go_test")
 go_library(
     name = "simplex",
     srcs = [
-        "block.canoto.go",
         "block.go",
         "block_builder.go",
         "bls.go",
@@ -44,7 +43,6 @@ go_library(
         "//subnets",
         "//utils",
         "//utils/crypto/bls",
-        "//utils/hashing",
         "//utils/logging",
         "//utils/set",
         "//utils/tree",
@@ -72,6 +70,7 @@ go_test(
     deps = [
         "//database",
         "//database/memdb",
+        "//graft/simplex",
         "//graft/simplex/common",
         "//graft/simplex/msm",
         "//graft/simplex/testutil",
@@ -83,8 +82,6 @@ go_test(
         "//snow/consensus/snowman",
         "//snow/consensus/snowman/snowmantest",
         "//snow/engine/common",
-        "//snow/engine/enginetest",
-        "//snow/engine/snowman/block",
         "//snow/engine/snowman/block/blocktest",
         "//snow/networking/sender/sendertest",
         "//snow/snowtest",
@@ -99,7 +96,6 @@ go_test(
         "//utils/set",
         "//version",
         "@com_github_prometheus_client_golang//prometheus",
-        "@com_github_stephenbuttolph_canoto//:canoto",
         "@com_github_stretchr_testify//require",
     ],
 )

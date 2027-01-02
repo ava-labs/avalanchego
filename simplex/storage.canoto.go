@@ -21,34 +21,51 @@ const (
 )
 
 const (
-	canotoNumber_canotoFinalization__Finalization = 1
-	canotoNumber_canotoFinalization__QC           = 2
+	canotoNumber_canotoIndexedBlock__Finalization = 1
+	canotoNumber_canotoIndexedBlock__QC           = 2
+	canotoNumber_canotoIndexedBlock__Metadata     = 3
+	canotoNumber_canotoIndexedBlock__InnerBlockID = 4
 
-	canotoTag_canotoFinalization__Finalization = "\x0a" // canoto.Tag(canotoNumber_canotoFinalization__Finalization, canoto.Len)
-	canotoTag_canotoFinalization__QC           = "\x12" // canoto.Tag(canotoNumber_canotoFinalization__QC, canoto.Len)
+	canotoTag_canotoIndexedBlock__Finalization = "\x0a" // canoto.Tag(canotoNumber_canotoIndexedBlock__Finalization, canoto.Len)
+	canotoTag_canotoIndexedBlock__QC           = "\x12" // canoto.Tag(canotoNumber_canotoIndexedBlock__QC, canoto.Len)
+	canotoTag_canotoIndexedBlock__Metadata     = "\x1a" // canoto.Tag(canotoNumber_canotoIndexedBlock__Metadata, canoto.Len)
+	canotoTag_canotoIndexedBlock__InnerBlockID = "\x22" // canoto.Tag(canotoNumber_canotoIndexedBlock__InnerBlockID, canoto.Len)
 )
 
-type canotoData_canotoFinalization struct {
+type canotoData_canotoIndexedBlock struct {
 	size uint64
 }
 
 // DescribeCanoto returns a [canoto.Spec] describing the fields of this
 // message and their wire types.
-func (*canotoFinalization) DescribeCanoto(...reflect.Type) *canoto.Spec {
+func (*canotoIndexedBlock) DescribeCanoto(...reflect.Type) *canoto.Spec {
+	var zero canotoIndexedBlock
 	return &canoto.Spec{
-		Name: "canotoFinalization",
+		Name: "canotoIndexedBlock",
 		Fields: []canoto.FieldType{
 			{
-				FieldNumber: canotoNumber_canotoFinalization__Finalization,
+				FieldNumber: canotoNumber_canotoIndexedBlock__Finalization,
 				Name:        "Finalization",
 				OneOf:       "",
 				TypeBytes:   true,
 			},
 			{
-				FieldNumber: canotoNumber_canotoFinalization__QC,
+				FieldNumber: canotoNumber_canotoIndexedBlock__QC,
 				Name:        "QC",
 				OneOf:       "",
 				TypeBytes:   true,
+			},
+			{
+				FieldNumber: canotoNumber_canotoIndexedBlock__Metadata,
+				Name:        "Metadata",
+				OneOf:       "",
+				TypeBytes:   true,
+			},
+			{
+				FieldNumber:    canotoNumber_canotoIndexedBlock__InnerBlockID,
+				Name:           "InnerBlockID",
+				OneOf:          "",
+				TypeFixedBytes: uint64(len(zero.InnerBlockID)),
 			},
 		},
 	}
@@ -57,7 +74,7 @@ func (*canotoFinalization) DescribeCanoto(...reflect.Type) *canoto.Spec {
 // UnmarshalCanoto unmarshals a Canoto-encoded byte slice into the struct.
 //
 // During parsing, the canoto cache is saved.
-func (c *canotoFinalization) UnmarshalCanoto(bytes []byte) error {
+func (c *canotoIndexedBlock) UnmarshalCanoto(bytes []byte) error {
 	r := canoto.Reader{
 		B:               bytes,
 		MemoryRemaining: canoto.DefaultMemoryLimit,
@@ -73,9 +90,9 @@ func (c *canotoFinalization) UnmarshalCanoto(bytes []byte) error {
 // During parsing, the canoto cache is saved.
 //
 // This function enables configuration of reader options.
-func (c *canotoFinalization) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalResult, error) {
+func (c *canotoIndexedBlock) UnmarshalCanotoFrom(r canoto.Reader) (canoto.UnmarshalResult, error) {
 	// Zero the struct before unmarshaling.
-	*c = canotoFinalization{}
+	*c = canotoIndexedBlock{}
 	atomic.StoreUint64(&c.canotoData.size, uint64(len(r.B)))
 
 	var minField uint32
@@ -89,7 +106,7 @@ func (c *canotoFinalization) UnmarshalCanotoFrom(r canoto.Reader) (canoto.Unmars
 		}
 
 		switch field {
-		case canotoNumber_canotoFinalization__Finalization:
+		case canotoNumber_canotoIndexedBlock__Finalization:
 			if wireType != canoto.Len {
 				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
 			}
@@ -100,7 +117,7 @@ func (c *canotoFinalization) UnmarshalCanotoFrom(r canoto.Reader) (canoto.Unmars
 			if len(c.Finalization) == 0 {
 				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
 			}
-		case canotoNumber_canotoFinalization__QC:
+		case canotoNumber_canotoIndexedBlock__QC:
 			if wireType != canoto.Len {
 				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
 			}
@@ -111,6 +128,44 @@ func (c *canotoFinalization) UnmarshalCanotoFrom(r canoto.Reader) (canoto.Unmars
 			if len(c.QC) == 0 {
 				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
 			}
+		case canotoNumber_canotoIndexedBlock__Metadata:
+			if wireType != canoto.Len {
+				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
+			}
+
+			if err := r.ReadBytes(&c.Metadata); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			if len(c.Metadata) == 0 {
+				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
+			}
+		case canotoNumber_canotoIndexedBlock__InnerBlockID:
+			if wireType != canoto.Len {
+				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedWireType
+			}
+
+			const (
+				expectedLength       = len(c.InnerBlockID)
+				expectedLengthUint64 = uint64(expectedLength)
+				// Ensure this field has a constant length of at least one.
+				_ = expectedLengthUint64 - 1
+			)
+			var length uint64
+			if err := r.ReadUint(&length); err != nil {
+				return canoto.UnmarshalResult{}, err
+			}
+			if length != expectedLengthUint64 {
+				return canoto.UnmarshalResult{}, canoto.ErrInvalidLength
+			}
+			if expectedLength > len(r.B) {
+				return canoto.UnmarshalResult{}, canoto.ErrUnexpectedEOF
+			}
+
+			copy((&c.InnerBlockID)[:], r.B)
+			if c.InnerBlockID == [expectedLength]byte{} {
+				return canoto.UnmarshalResult{}, canoto.ErrZeroValue
+			}
+			r.B = r.B[expectedLength:]
 		default:
 			if err := r.SkipUnknownField(field, wireType); err != nil {
 				return canoto.UnmarshalResult{}, err
@@ -132,13 +187,22 @@ func (c *canotoFinalization) UnmarshalCanotoFrom(r canoto.Reader) (canoto.Unmars
 
 // CacheCanoto populates size and OneOf caches based on the current values in
 // the struct.
-func (c *canotoFinalization) CacheCanoto() {
+func (c *canotoIndexedBlock) CacheCanoto() {
 	var size uint64
 	if len(c.Finalization) != 0 {
-		size += uint64(len(canotoTag_canotoFinalization__Finalization)) + canoto.SizeBytes(c.Finalization)
+		size += uint64(len(canotoTag_canotoIndexedBlock__Finalization)) + canoto.SizeBytes(c.Finalization)
 	}
 	if len(c.QC) != 0 {
-		size += uint64(len(canotoTag_canotoFinalization__QC)) + canoto.SizeBytes(c.QC)
+		size += uint64(len(canotoTag_canotoIndexedBlock__QC)) + canoto.SizeBytes(c.QC)
+	}
+	if len(c.Metadata) != 0 {
+		size += uint64(len(canotoTag_canotoIndexedBlock__Metadata)) + canoto.SizeBytes(c.Metadata)
+	}
+	{
+		const length = len(c.InnerBlockID)
+		if c.InnerBlockID != [length]byte{} {
+			size += uint64(len(canotoTag_canotoIndexedBlock__InnerBlockID)) + canoto.SizeBytes((&c.InnerBlockID)[:])
+		}
 	}
 	canoto.CacheUint64(&c.canotoData.size, size)
 }
@@ -148,26 +212,26 @@ func (c *canotoFinalization) CacheCanoto() {
 //
 // If CacheCanoto has not yet been called, or the struct has been modified
 // since the last call to CacheCanoto, the returned size may be incorrect.
-func (c *canotoFinalization) SizeCanoto() uint64 {
+func (c *canotoIndexedBlock) SizeCanoto() uint64 {
 	return atomic.LoadUint64(&c.canotoData.size)
 }
 
 // ValidCanoto validates that the struct can be correctly marshaled into the
 // Canoto format.
-func (c *canotoFinalization) ValidCanoto() bool {
+func (c *canotoIndexedBlock) ValidCanoto() bool {
 	return c.CheckCanoto()
 }
 
 // CheckCanoto validates that the struct can be correctly marshaled into the
 // Canoto format. Most users should just use ValidCanoto.
-func (c *canotoFinalization) CheckCanoto() bool {
+func (c *canotoIndexedBlock) CheckCanoto() bool {
 	return true
 }
 
 // MarshalCanoto returns the Canoto representation of this struct.
 //
 // It is assumed that this struct is ValidCanoto.
-func (c *canotoFinalization) MarshalCanoto() []byte {
+func (c *canotoIndexedBlock) MarshalCanoto() []byte {
 	c.CacheCanoto()
 	w := canoto.Writer{
 		B: make([]byte, 0, c.SizeCanoto()),
@@ -183,14 +247,25 @@ func (c *canotoFinalization) MarshalCanoto() []byte {
 // to this struct.
 //
 // It is assumed that this struct is ValidCanoto.
-func (c *canotoFinalization) AppendCanoto(w canoto.Writer) canoto.Writer {
+func (c *canotoIndexedBlock) AppendCanoto(w canoto.Writer) canoto.Writer {
 	if len(c.Finalization) != 0 {
-		w.Append(canotoTag_canotoFinalization__Finalization)
+		w.Append(canotoTag_canotoIndexedBlock__Finalization)
 		w.AppendBytes(c.Finalization)
 	}
 	if len(c.QC) != 0 {
-		w.Append(canotoTag_canotoFinalization__QC)
+		w.Append(canotoTag_canotoIndexedBlock__QC)
 		w.AppendBytes(c.QC)
+	}
+	if len(c.Metadata) != 0 {
+		w.Append(canotoTag_canotoIndexedBlock__Metadata)
+		w.AppendBytes(c.Metadata)
+	}
+	{
+		const length = len(c.InnerBlockID)
+		if c.InnerBlockID != [length]byte{} {
+			w.Append(canotoTag_canotoIndexedBlock__InnerBlockID)
+			w.AppendBytes((&c.InnerBlockID)[:])
+		}
 	}
 	return w
 }
