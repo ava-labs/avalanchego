@@ -5,7 +5,6 @@ package precompiletest
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -55,22 +54,10 @@ func RunPredicateTests(t *testing.T, tests []PredicateTest) {
 
 func (test PredicateTest) RunBenchmark(b *testing.B) {
 	b.ReportAllocs()
-	start := time.Now()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		test.Run(b)
 	}
-	b.StopTimer()
-	elapsed := uint64(time.Since(start))
-	if elapsed < 1 {
-		elapsed = 1
-	}
-
-	gasUsed := test.Gas * uint64(b.N)
-	b.ReportMetric(float64(test.Gas), "gas/op")
-	// Keep it as uint64, multiply 100 to get two digit float later
-	mgasps := (100 * 1000 * gasUsed) / elapsed
-	b.ReportMetric(float64(mgasps)/100, "mgas/s")
 }
 
 func RunPredicateBenchmarks(b *testing.B, tests []PredicateTest) {

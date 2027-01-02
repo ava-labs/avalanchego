@@ -9,7 +9,10 @@ fi
 
 # Root-level directories to exclude from linting
 EXCLUDE_DIRS=(
-  graft    # Grafted modules have their own lint config
+  # Nested modules have their own lint config
+  graft/evm
+  graft/simplex
+  graft/subnet-evm
   .direnv  # direnv cache
   .idea    # GoLand
   bazel-*  # Bazel output/symlink dirs at repo root
@@ -62,6 +65,10 @@ _addlicense_flags=${ADDLICENSE_FLAGS:-"--verify --debug"}
 # rest of the repository.
 SAE_L1_DIR='./vms/evm/imp/l1s'
 
+# File derived from go-ethereum, which must carry the upstream (LGPL) license
+# header instead of the default one.
+UPSTREAM_FILE='./graft/coreth/nativeasset/contract.go'
+
 # Checks the license headers of all Go files matched by the extra `find`
 # arguments passed after the config file.
 #
@@ -99,9 +106,10 @@ function _check_license_header {
 }
 
 function test_license_header {
-  # Both checks are always run so that all offending files are reported.
+  # All checks are always run so that all offending files are reported.
   local result=0
-  _check_license_header ./header.yml ! -path "${SAE_L1_DIR}/*" || result=1
+  _check_license_header ./header.yml ! -path "${SAE_L1_DIR}/*" ! -path "${UPSTREAM_FILE}" || result=1
+  _check_license_header ./header_upstream.yml -path "${UPSTREAM_FILE}" || result=1
   _check_license_header ./header_sael1.yml -path "${SAE_L1_DIR}/*" || result=1
   return "${result}"
 }

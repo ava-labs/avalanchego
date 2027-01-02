@@ -1,4 +1,4 @@
-# Shared golangci-lint config for graft modules (coreth, subnet-evm, evm).
+# Shared golangci-lint config for graft modules (subnet-evm, evm).
 #
 # This is a relaxed config that runs on all files, including legacy geth code.
 # A second pass using avalanchego's stricter config (../../.golangci.yml) runs

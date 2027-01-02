@@ -17,7 +17,6 @@ if [[ -n "${NO_RACE:-}" ]]; then
   race=""
 fi
 
-readonly coreth_prefix="github.com/ava-labs/avalanchego/graft/coreth"
 readonly evm_prefix="github.com/ava-labs/avalanchego/graft/evm"
 readonly subnet_evm_prefix="github.com/ava-labs/avalanchego/graft/subnet-evm"
 
@@ -27,8 +26,6 @@ trap 'rm -f "${package_list_file}"' EXIT
 
 (
   cd "${repo_root}"
-  go list ./...
-  cd "${repo_root}/graft/coreth"
   go list ./...
   cd "${repo_root}/graft/evm"
   go list ./...
@@ -46,7 +43,7 @@ while IFS= read -r package; do
     "${subnet_evm_prefix}/tests"|"${subnet_evm_prefix}/tests/"*)
       continue
       ;;
-    "${coreth_prefix}"|"${coreth_prefix}/"*|"${subnet_evm_prefix}"|"${subnet_evm_prefix}/"*)
+    "${subnet_evm_prefix}"|"${subnet_evm_prefix}/"*)
       ;;
     */mocks*|*proto*|*/tests/e2e*|*/tests/upgrade*|*/tests/fixture/bootstrapmonitor/e2e*|*/tests/reexecute*)
       continue

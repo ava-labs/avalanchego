@@ -264,21 +264,6 @@ jobs:
       - name: Runs all lint checks
         run: ./scripts/run_task.sh lint-all-ci
 
-  lint-coreth:
-    needs: setup-cache-linux-amd64
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        shell: nix develop --command bash -x {0}
-        working-directory: ./graft/coreth
-    steps:
-      - uses: actions/checkout@v5
-      - uses: ./.github/actions/install-nix
-      - name: Run all lint checks
-        run: ./scripts/run_task.sh lint-all-ci
-      - name: Check go.mod and go.sum are up-to-date
-        run: ./scripts/run_task.sh check-go-mod-tidy
-
   lint-evm:
     needs: setup-cache-linux-amd64
     runs-on: ubuntu-24.04

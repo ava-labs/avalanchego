@@ -27,7 +27,6 @@ ROOT_MODULE="github.com/ava-labs/avalanchego"
 # Canonical list of release module prefixes. Update when adding or removing modules.
 TAG_PREFIXES=(
     ""
-    "graft/coreth/"
     "graft/evm/"
     "graft/simplex/"
     "graft/subnet-evm/"

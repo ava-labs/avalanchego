@@ -6,7 +6,6 @@ package precompiletest
 import (
 	"math/big"
 	"testing"
-	"time"
 
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core/rawdb"
@@ -92,7 +91,6 @@ func (test PrecompileTest) Bench(b *testing.B, precompile contract.StatefulPreco
 	}
 
 	b.ReportAllocs()
-	start := time.Now()
 	b.ResetTimer()
 
 	snapshot := state.Snapshot()
@@ -106,16 +104,6 @@ func (test PrecompileTest) Bench(b *testing.B, precompile contract.StatefulPreco
 		_, _ = precompile.Run(env, input)
 	}
 	b.StopTimer()
-
-	elapsed := uint64(time.Since(start))
-	if elapsed < 1 {
-		elapsed = 1
-	}
-	gasUsed := test.SuppliedGas * uint64(b.N)
-	b.ReportMetric(float64(test.SuppliedGas), "gas/op")
-	// Keep it as uint64, multiply 100 to get two digit float later
-	mgasps := (100 * 1000 * gasUsed) / elapsed
-	b.ReportMetric(float64(mgasps)/100, "mgas/s")
 
 	// Execute the test one final time to ensure that if our RevertToSnapshot logic breaks such that each run is actually failing or resulting in unexpected behavior
 	// the benchmark should catch the error here.

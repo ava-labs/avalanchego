@@ -85,7 +85,7 @@ For example, this workflow step runs the unit-test task:
 
 ### Keep Go CI unified
 
-Go CI checks the avalanchego, Coreth, EVM, and Subnet-EVM modules. These modules
+Go CI checks the avalanchego, EVM, Simplex, and Subnet-EVM modules. These modules
 must remain available to downstream consumers through Go tooling.
 
 Use one task to run unit tests for all four modules. Do not add a unit-test job

@@ -4,6 +4,8 @@
 
 ### Features
 
+- `graft/coreth/v*` tags are no longer pushed. If you rely on `coreth` as a dependency, you need to depend on `avalanchego` directly.
+
 ### APIs
 
 ### Configs
