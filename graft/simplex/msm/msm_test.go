@@ -4,9 +4,13 @@
 package metadata
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"math"
@@ -17,7 +21,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/simplex/simplex"
 	"github.com/ava-labs/avalanchego/graft/simplex/testutil"
 	. "github.com/ava-labs/avalanchego/graft/simplex/testutil/ids"
-	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/stretchr/testify/require"
 )
 
@@ -818,8 +821,6 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 				ICMEpochInfo: testCase.firstBlockICMEpochInfo,
 			}}, nil)
 
-			aggr := &signatureAggregator{}
-
 			// ----- Step 1: Build zero epoch block (first simplex block) -----
 			tc.blockBuilder.Block = nextBlock(1, testCase.firstBlockBeforeSimplex)
 			md := common.ProtocolMetadata{
@@ -920,18 +921,13 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 
 			// ----- Step 4: First collecting block (approval weight 1/4, not enough to seal) -----
 
-			sig1 := signApproval(pChainHeight2, emptyAuxInfoDigest)
+			sig1 := signApproval(common.NodeID{ShortID: node1}, pChainHeight2, emptyAuxInfoDigest)
 			sm.HandleApproval(&common.ValidatorSetApproval{
 				NodeID:        common.NodeID{ShortID: node1},
 				PChainHeight:  pChainHeight2,
 				AuxInfoDigest: emptyAuxInfoDigest,
 				Signature:     sig1,
 			})
-
-			// node1 is at index 0 in validatorSet2 → bitmask bit 0 → {1}
-			bitmask := []byte{1}
-			sig, err := aggr.AppendSignatures(nil, sig1)
-			require.NoError(t, err)
 
 			currentTime = startTime.Add(time.Second + 4*time.Millisecond)
 			inner4 := nextBlock(4, inner3)
@@ -951,8 +947,7 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 						PrevVMBlockDigest:         inner3.Digest(),
 						NextPChainReferenceHeight: pChainHeight2,
 						NextEpochApprovals: &NextEpochApprovals{
-							NodeIDs:   bitmask,
-							Signature: sig,
+							Signatures: []EncodedSignature{decodeTestSignature(t, sig1)},
 						},
 					},
 					ICMEpochInfo: icmEpoch2,
@@ -963,18 +958,13 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 			require.NoError(t, smVerify.VerifyBlock(context.Background(), block4))
 
 			// ----- Step 5: Second collecting block (approval weight 2/4, still not enough since a quorum needs 3/4) -----
-			sig2 := signApproval(pChainHeight2, emptyAuxInfoDigest)
+			sig2 := signApproval(common.NodeID{ShortID: node2}, pChainHeight2, emptyAuxInfoDigest)
 			sm.HandleApproval(&common.ValidatorSetApproval{
 				NodeID:        common.NodeID{ShortID: node2},
 				PChainHeight:  pChainHeight2,
 				AuxInfoDigest: emptyAuxInfoDigest,
 				Signature:     sig2,
 			})
-
-			// node2 is at index 1 → bitmask bits 0,1 → {3}
-			sig, err = aggr.AppendSignatures(sig, sig2)
-			require.NoError(t, err)
-			bitmask = []byte{3}
 
 			currentTime = startTime.Add(time.Second + 5*time.Millisecond)
 			inner5 := nextBlock(5, inner4)
@@ -994,8 +984,8 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 						PrevVMBlockDigest:         inner4.Digest(),
 						NextPChainReferenceHeight: pChainHeight2,
 						NextEpochApprovals: &NextEpochApprovals{
-							NodeIDs:   bitmask,
-							Signature: sig,
+							Signatures: []EncodedSignature{decodeTestSignature(t, sig2)},
+							Approvers:  []EncodedNodeID{{ShortID: node1}},
 						},
 					},
 					ICMEpochInfo: icmEpoch2,
@@ -1006,18 +996,13 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 			require.NoError(t, smVerify.VerifyBlock(context.Background(), block5))
 
 			// ----- Step 6: Sealing block (approval weight 4/4, enough to seal) -----
-			sig3 := signApproval(pChainHeight2, emptyAuxInfoDigest)
+			sig3 := signApproval(common.NodeID{ShortID: node3}, pChainHeight2, emptyAuxInfoDigest)
 			sm.HandleApproval(&common.ValidatorSetApproval{
 				NodeID:        common.NodeID{ShortID: node3},
 				PChainHeight:  pChainHeight2,
 				AuxInfoDigest: emptyAuxInfoDigest,
 				Signature:     sig3,
 			})
-
-			// node3 is at index 2 → bitmask bits 0,1,2 → {7}
-			sig6, err := aggr.AppendSignatures(sig, sig3)
-			require.NoError(t, err)
-			bitmask = []byte{7}
 
 			currentTime = startTime.Add(time.Second + 6*time.Millisecond)
 			inner6 := nextBlock(6, inner5)
@@ -1044,8 +1029,8 @@ func TestMSMFullEpochLifecycle(t *testing.T) {
 							},
 						},
 						NextEpochApprovals: &NextEpochApprovals{
-							NodeIDs:   bitmask,
-							Signature: sig6,
+							Signatures: []EncodedSignature{decodeTestSignature(t, sig3)},
+							Approvers:  []EncodedNodeID{{ShortID: node1}, {ShortID: node2}},
 						},
 					},
 					ICMEpochInfo: icmEpoch2,
@@ -1199,52 +1184,6 @@ func TestIdentifyCurrentState(t *testing.T) {
 	}
 }
 
-func TestAreNextEpochApprovalsSignersSupersetOfApprovalsOfPrevBlock(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		prev SimplexEpochInfo
-		next SimplexEpochInfo
-		err  error
-	}{
-		{
-			name: "prev has nil approvals",
-			prev: SimplexEpochInfo{},
-			next: SimplexEpochInfo{NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{3}}},
-		},
-		{
-			name: "next is superset of prev",
-			prev: SimplexEpochInfo{NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1}}},
-			next: SimplexEpochInfo{NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{3}}},
-		},
-		{
-			name: "next equals prev",
-			prev: SimplexEpochInfo{NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{3}}},
-			next: SimplexEpochInfo{NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{3}}},
-		},
-		{
-			name: "next is missing a signer from prev",
-			prev: SimplexEpochInfo{NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{3}}},
-			next: SimplexEpochInfo{NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1}}},
-			err:  errSignerSetShrunk,
-		},
-		{
-			name: "prev has approvals but next has nil approvals",
-			prev: SimplexEpochInfo{NextEpochApprovals: &NextEpochApprovals{NodeIDs: []byte{1}}},
-			next: SimplexEpochInfo{},
-			err:  errNextEpochApprovalsShrunk,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := areNextEpochApprovalsSignersSupersetOfApprovalsOfPrevBlock(tc.prev, tc.next)
-			if tc.err != nil {
-				require.ErrorIs(t, err, tc.err)
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
-}
-
 func TestVerifyNextPChainRefHeightNormal(t *testing.T) {
 	const (
 		prevPChainRefHeight = uint64(50)
@@ -1388,7 +1327,7 @@ func TestVerifyDoesNotInitializeApprovalStore(t *testing.T) {
 	tc.blockStore[md.Seq] = &outerBlock{block: *block}
 
 	// nextBlockApprovers checks the approvals the state machine has processed by building the next block
-	nextBlockApprovers := func() set.Bits {
+	nextBlockApprovers := func() common.NodeIDs {
 		next := md
 		next.Seq++
 		next.Round++
@@ -1396,7 +1335,11 @@ func TestVerifyDoesNotInitializeApprovalStore(t *testing.T) {
 		tc.blockBuilder.Block = &testutil.InnerBlock{TS: blockTime, BlockHeight: block.InnerBlock.Height() + 1, ParentDigest: block.InnerBlock.Digest()}
 		collecting, err := sm.BuildBlock(context.Background(), next, common.NewBlacklist(simplex.DefaultMaxBlacklistedRounds))
 		require.NoError(t, err)
-		return set.BitsFromBytes(collecting.Metadata.SimplexEpochInfo.NextEpochApprovals.NodeIDs)
+		approvals := collecting.Metadata.SimplexEpochInfo.NextEpochApprovals
+		if approvals == nil {
+			return nil
+		}
+		return EncodedSignatures(approvals.Signatures).Signers().ToNodeIDs()
 	}
 
 	var auxInfoDigest common.Digest
@@ -1404,27 +1347,26 @@ func TestVerifyDoesNotInitializeApprovalStore(t *testing.T) {
 		NodeID:        common.NodeID{ShortID: [20]byte{3}},
 		PChainHeight:  newPChainHeight,
 		AuxInfoDigest: auxInfoDigest,
-		Signature:     signApproval(newPChainHeight, auxInfoDigest),
+		Signature:     signApproval(common.NodeID{ShortID: [20]byte{3}}, newPChainHeight, auxInfoDigest),
 	}
-	const node3Index = 1
 
 	// Send an approval for the block we verified above.
 	// Because we have only verified but not indexed the transition block, we should not
 	// process the approval
 	sm.HandleApproval(approval)
 	approvers := nextBlockApprovers()
-	require.Zero(t, approvers.Len())
+	require.Empty(t, approvers)
 
 	// Indexing the block initialized the store, which should allow approvals to be processed
 	require.NoError(t, sm.OnBlockIndex(*block))
 	sm.HandleApproval(approval)
 	approvers = nextBlockApprovers()
-	require.True(t, approvers.Contains(node3Index))
+	require.Contains(t, approvers, approval.NodeID)
 
 	// Indexing another transition block should keep the store
 	require.NoError(t, sm.OnBlockIndex(*block))
 	approvers = nextBlockApprovers()
-	require.True(t, approvers.Contains(node3Index))
+	require.Contains(t, approvers, approval.NodeID)
 
 	// We index a block where the pchain height has a different validator set.
 	// This should cause an error since, a transition should always reference
@@ -1443,7 +1385,7 @@ func TestVerifyDoesNotInitializeApprovalStore(t *testing.T) {
 	require.NoError(t, err)
 	sm.HandleApproval(approval)
 	approvers = nextBlockApprovers()
-	require.True(t, approvers.Contains(node3Index))
+	require.Contains(t, approvers, approval.NodeID)
 }
 
 func TestVerifyPChainHeight(t *testing.T) {
@@ -1634,10 +1576,10 @@ func TestSanitizeApprovals(t *testing.T) {
 	node2 := ShortID(2)
 	node3 := ShortID(3)
 
-	nodeID2Index := map[common.NodeID]int{
-		node0: 0,
-		node1: 1,
-		node2: 2,
+	validators := common.Nodes{
+		{Id: node0, Weight: 1},
+		{Id: node1, Weight: 1},
+		{Id: node2, Weight: 1},
 	}
 
 	logger := testutil.MakeLogger(t)
@@ -1647,8 +1589,7 @@ func TestSanitizeApprovals(t *testing.T) {
 			{NodeID: node0, PChainHeight: 100},
 			{NodeID: node1, PChainHeight: 200},
 		}
-		oldApproving := set.BitsFromBytes(nil)
-		result := sanitizeApprovals(approvals, 100, common.Digest{}, nodeID2Index, oldApproving, logger)
+		result := sanitizeApprovals(approvals, 100, common.Digest{}, nil, validators, logger)
 		require.Len(t, result, 1)
 		require.Equal(t, node0, result[0].NodeID)
 	})
@@ -1658,8 +1599,7 @@ func TestSanitizeApprovals(t *testing.T) {
 			{NodeID: node0, PChainHeight: 100, AuxInfoDigest: common.Digest{0xAA}},
 			{NodeID: node1, PChainHeight: 100, AuxInfoDigest: common.Digest{0xBB}},
 		}
-		oldApproving := set.BitsFromBytes(nil)
-		result := sanitizeApprovals(approvals, 100, common.Digest{0xAA}, nodeID2Index, oldApproving, logger)
+		result := sanitizeApprovals(approvals, 100, common.Digest{0xAA}, nil, validators, logger)
 		require.Len(t, result, 1)
 		require.Equal(t, node0, result[0].NodeID)
 	})
@@ -1669,8 +1609,7 @@ func TestSanitizeApprovals(t *testing.T) {
 			{NodeID: node0, PChainHeight: 100},
 			{NodeID: node1, PChainHeight: 100},
 		}
-		oldApproving := set.BitsFromBytes([]byte{1})
-		result := sanitizeApprovals(approvals, 100, common.Digest{}, nodeID2Index, oldApproving, logger)
+		result := sanitizeApprovals(approvals, 100, common.Digest{}, EncodedNodeIDs{NewEncodedNodeID(node0)}, validators, logger)
 		require.Len(t, result, 1)
 		require.Equal(t, node1, result[0].NodeID)
 	})
@@ -1680,8 +1619,7 @@ func TestSanitizeApprovals(t *testing.T) {
 			{NodeID: node3, PChainHeight: 100},
 			{NodeID: node2, PChainHeight: 100},
 		}
-		oldApproving := set.BitsFromBytes(nil)
-		result := sanitizeApprovals(approvals, 100, common.Digest{}, nodeID2Index, oldApproving, logger)
+		result := sanitizeApprovals(approvals, 100, common.Digest{}, nil, validators, logger)
 		require.Len(t, result, 1)
 		require.Equal(t, node2, result[0].NodeID)
 	})
@@ -1691,143 +1629,188 @@ func TestSanitizeApprovals(t *testing.T) {
 			{NodeID: node0, PChainHeight: 100},
 			{NodeID: node0, PChainHeight: 100},
 		}
-		oldApproving := set.BitsFromBytes(nil)
-		result := sanitizeApprovals(approvals, 100, common.Digest{}, nodeID2Index, oldApproving, logger)
+		result := sanitizeApprovals(approvals, 100, common.Digest{}, nil, validators, logger)
 		require.Len(t, result, 1)
 	})
 }
 
-func TestComputeNewApproverSignaturesAndSigners(t *testing.T) {
+func TestComputeNewApprovals(t *testing.T) {
 	node0 := ShortID(0)
 	node1 := ShortID(1)
 	node2 := ShortID(2)
 
-	nodeID2Index := map[common.NodeID]int{
-		node0: 0,
-		node1: 1,
-		node2: 2,
+	// Three validators of equal weight, so a quorum is any two of them.
+	validators := common.Nodes{
+		{Id: node0, Weight: 1},
+		{Id: node1, Weight: 1},
+		{Id: node2, Weight: 1},
 	}
+
+	const pChainHeight = uint64(100)
+	var auxInfoDigest common.Digest
 
 	logger := testutil.MakeLogger(t)
 
-	t.Run("duplicate peer with already-approved node does not double-aggregate", func(t *testing.T) {
-		// node0 is already in the previous approvals (bit 0 set). A duplicate peer
-		// entry for node0 must not append node0's signature to the new aggregate
-		// (the prior aggregate already covers it via prevApprovals.Signature).
-		prevApprovals := &NextEpochApprovals{
-			NodeIDs:   []byte{1}, // bit 0
-			Signature: []byte("existing"),
+	// approval returns an approval of the given node, along with the signature it is expected to contribute.
+	approval := func(nodeID common.NodeID) (common.ValidatorSetApproval, EncodedSignature) {
+		sig := signApproval(nodeID, pChainHeight, auxInfoDigest)
+		return common.ValidatorSetApproval{
+			NodeID:        nodeID,
+			PChainHeight:  pChainHeight,
+			AuxInfoDigest: auxInfoDigest,
+			Signature:     sig,
+		}, decodeTestSignature(t, sig)
+	}
+
+	approval0, sig0 := approval(node0)
+	approval1, sig1 := approval(node1)
+	approval2, sig2 := approval(node2)
+
+	for _, tc := range []struct {
+		name          string
+		prevApprovals *NextEpochApprovals
+		peers         ValidatorSetApprovals
+		// expectedSignatures are only the new signatures, never the ones of previous blocks.
+		expectedSignatures []EncodedSignature
+	}{
+		{
+			name:               "nil previous approvals are treated as empty",
+			peers:              ValidatorSetApprovals{approval0},
+			expectedSignatures: []EncodedSignature{sig0},
+		},
+		{
+			name:               "new approvals are kept in the order they were received",
+			prevApprovals:      &NextEpochApprovals{},
+			peers:              ValidatorSetApprovals{approval1, approval0},
+			expectedSignatures: []EncodedSignature{sig1, sig0},
+		},
+		{
+			name:               "duplicate peers are deduplicated",
+			prevApprovals:      &NextEpochApprovals{},
+			peers:              ValidatorSetApprovals{approval1, approval1},
+			expectedSignatures: []EncodedSignature{sig1},
+		},
+		{
+			name:          "node that approved in the parent block is not added again",
+			prevApprovals: &NextEpochApprovals{Signatures: []EncodedSignature{sig0}},
+			peers:         ValidatorSetApprovals{approval0, approval0},
+		},
+		{
+			name:          "node that approved before the parent block is not added again",
+			prevApprovals: &NextEpochApprovals{Approvers: []EncodedNodeID{NewEncodedNodeID(node0)}},
+			peers:         ValidatorSetApprovals{approval0},
+		},
+		{
+			name: "only the new approval is returned",
+			prevApprovals: &NextEpochApprovals{
+				Signatures: []EncodedSignature{sig1},
+				Approvers:  []EncodedNodeID{NewEncodedNodeID(node0)},
+			},
+			peers:              ValidatorSetApprovals{approval0, approval1, approval2},
+			expectedSignatures: []EncodedSignature{sig2},
+		},
+		{
+			name:          "no new approvals returns no signatures",
+			prevApprovals: &NextEpochApprovals{Signatures: []EncodedSignature{sig0}},
+		},
+		{
+			name:          "peer not in validator set is skipped",
+			prevApprovals: &NextEpochApprovals{},
+			peers: ValidatorSetApprovals{
+				{NodeID: ShortID(99), PChainHeight: pChainHeight, Signature: signApproval(ShortID(99), pChainHeight, auxInfoDigest)},
+				approval0,
+			},
+			expectedSignatures: []EncodedSignature{sig0},
+		},
+		{
+			name:          "approval whose signature cannot be decoded is skipped",
+			prevApprovals: &NextEpochApprovals{},
+			peers: ValidatorSetApprovals{
+				{NodeID: node1, PChainHeight: pChainHeight, AuxInfoDigest: auxInfoDigest, Signature: bytes.Repeat([]byte{0xff}, 96)},
+				approval0,
+			},
+			expectedSignatures: []EncodedSignature{sig0},
+		},
+		{
+			name:          "peer approving a different p-chain height is skipped",
+			prevApprovals: &NextEpochApprovals{},
+			peers: ValidatorSetApprovals{
+				{NodeID: node1, PChainHeight: pChainHeight + 1, Signature: signApproval(node1, pChainHeight+1, auxInfoDigest)},
+				approval0,
+			},
+			expectedSignatures: []EncodedSignature{sig0},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := computeNewApprovals(tc.prevApprovals, tc.peers, pChainHeight, auxInfoDigest, validators, logger)
+			requireSameSignatures(t, tc.expectedSignatures, result)
+		})
+	}
+}
+
+// TestCollectingApprovalsBlockCarriesOverApprovers asserts that the signers of the parent block's
+// signatures are appended to the approvers it carried, and that its signatures are not copied.
+func TestCollectingApprovalsBlockCarriesOverApprovers(t *testing.T) {
+	encodedIDs := func(ids ...byte) []EncodedNodeID {
+		var result []EncodedNodeID
+		for _, id := range ids {
+			result = append(result, NewEncodedNodeID(ShortID(id)))
 		}
-		oldApproving := set.BitsFromBytes([]byte{1})
+		return result
+	}
 
-		peers := ValidatorSetApprovals{
-			{NodeID: node0, Signature: []byte("sig0")},
-			{NodeID: node0, Signature: []byte("sig0")},
-		}
+	for _, tc := range []struct {
+		name          string
+		prev          *NextEpochApprovals
+		newSignatures EncodedSignatures
+		expected      *NextEpochApprovals
+	}{
+		{
+			name: "no approvals at all",
+		},
+		{
+			name: "empty parent approvals and no new ones",
+			prev: &NextEpochApprovals{},
+		},
+		{
+			name:          "first approval",
+			newSignatures: approvalsOf(1).Signatures,
+			expected:      approvalsOf(1),
+		},
+		{
+			name:     "parent signers become approvers",
+			prev:     approvalsOf(1, 2),
+			expected: &NextEpochApprovals{Approvers: encodedIDs(1, 2)},
+		},
+		{
+			name:     "approvers are carried over without new approvals",
+			prev:     &NextEpochApprovals{Approvers: encodedIDs(2, 1)},
+			expected: &NextEpochApprovals{Approvers: encodedIDs(2, 1)},
+		},
+		{
+			name:          "parent signers are appended after its approvers",
+			prev:          &NextEpochApprovals{Approvers: encodedIDs(3), Signatures: approvalsOf(1).Signatures},
+			newSignatures: approvalsOf(2).Signatures,
+			expected:      &NextEpochApprovals{Approvers: encodedIDs(3, 1), Signatures: approvalsOf(2).Signatures},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := &StateMachineBlock{Metadata: StateMachineMetadata{SimplexEpochInfo: SimplexEpochInfo{NextEpochApprovals: tc.prev}}}
+			prevBefore := tc.prev.Clone()
 
-		aggSig, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, concatAggregator{}, logger)
-		require.NoError(t, err)
-		require.True(t, newApproving.Contains(0))
-		require.Equal(t, 1, newApproving.Len())
-		// Only the existing aggregate should remain; node0's sig is already covered by it.
-		require.Equal(t, []byte("existing"), aggSig)
-	})
-
-	t.Run("nil approvals", func(t *testing.T) {
-		oldApproving := set.BitsFromBytes(nil)
-
-		peers := ValidatorSetApprovals{
-			{NodeID: node0, Signature: []byte("sig0")},
-			{NodeID: node1, Signature: []byte("sig1")},
-		}
-
-		_, _, err := computeNewApproverSignaturesAndSigners(nil, peers, oldApproving, nodeID2Index, concatAggregator{}, logger)
-		require.Error(t, err)
-	})
-
-	t.Run("new approvals with no previous", func(t *testing.T) {
-		prevApprovals := &NextEpochApprovals{}
-		oldApproving := set.BitsFromBytes(nil)
-
-		peers := ValidatorSetApprovals{
-			{NodeID: node0, Signature: []byte("sig0")},
-			{NodeID: node1, Signature: []byte("sig1")},
-		}
-
-		aggSig, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, concatAggregator{}, logger)
-		require.NoError(t, err)
-		require.True(t, newApproving.Contains(0))
-		require.True(t, newApproving.Contains(1))
-		require.False(t, newApproving.Contains(2))
-		require.Equal(t, []byte("sig0sig1"), aggSig)
-	})
-
-	t.Run("new approvals added to existing", func(t *testing.T) {
-		prevApprovals := &NextEpochApprovals{
-			NodeIDs:   []byte{1}, // bit 0
-			Signature: []byte("existing"),
-		}
-		oldApproving := set.BitsFromBytes([]byte{1}) // node0 already approved
-
-		peers := ValidatorSetApprovals{
-			{NodeID: node2, Signature: []byte("sig2")},
-		}
-
-		aggSig, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, concatAggregator{}, logger)
-		require.NoError(t, err)
-		require.True(t, newApproving.Contains(0))  // preserved from old
-		require.True(t, newApproving.Contains(2))  // newly added
-		require.False(t, newApproving.Contains(1)) // not approved
-		require.Equal(t, []byte("sig2existing"), aggSig)
-	})
-
-	t.Run("no new approvals with existing signature", func(t *testing.T) {
-		prevApprovals := &NextEpochApprovals{
-			NodeIDs:   []byte{1},
-			Signature: []byte("existing"),
-		}
-		oldApproving := set.BitsFromBytes([]byte{1})
-
-		aggSig, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, nil, oldApproving, nodeID2Index, concatAggregator{}, logger)
-		require.NoError(t, err)
-		require.True(t, newApproving.Contains(0))
-		require.Equal(t, []byte("existing"), aggSig)
-	})
-
-	t.Run("peer not in validator set is skipped", func(t *testing.T) {
-		prevApprovals := &NextEpochApprovals{}
-		oldApproving := set.BitsFromBytes(nil)
-		unknownNode := ShortID(99)
-
-		peers := ValidatorSetApprovals{
-			{NodeID: unknownNode, Signature: []byte("unknown")},
-			{NodeID: node0, Signature: []byte("sig0")},
-		}
-
-		aggSig, newApproving, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, concatAggregator{}, logger)
-		require.NoError(t, err)
-		require.True(t, newApproving.Contains(0))
-		require.Equal(t, 1, newApproving.Len())
-		require.Equal(t, []byte("sig0"), aggSig)
-	})
-
-	t.Run("aggregation error propagated", func(t *testing.T) {
-		prevApprovals := &NextEpochApprovals{}
-		oldApproving := set.BitsFromBytes(nil)
-		peers := ValidatorSetApprovals{
-			{NodeID: node0, Signature: []byte("sig0")},
-		}
-
-		_, _, err := computeNewApproverSignaturesAndSigners(prevApprovals, peers, oldApproving, nodeID2Index, failingAggregator{}, logger)
-		require.ErrorIs(t, err, errTestAggregationFailed)
-	})
+			got := computeSimplexEpochInfoForCollectingApprovalsBlock(parent, 1, tc.newSignatures).NextEpochApprovals
+			require.True(t, tc.expected.Equals(got), "expected %+v, got %+v", tc.expected, got)
+			require.True(t, prevBefore.Equals(tc.prev), "the parent block must not be modified")
+		})
+	}
 }
 
 // TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds drives BuildBlock
-// twice in the collecting-approvals state with no peer approvals at any point,
+// repeatedly in the collecting-approvals state with no peer approvals at any point,
 // and verifies that the optimistic self-sign added on each round is deduplicated:
-// the approval bitmask carried in NextEpochApprovals does not grow between the
-// first and second built block.
+// the first block carries the signature, and the next ones only carry the approver.
+// A block without new approvals must still verify, otherwise the chain stalls until
+// another approval arrives.
 func TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds(t *testing.T) {
 	sm, tc := newStateMachine(t)
 
@@ -1835,13 +1818,7 @@ func TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds(t *testing.T
 	// is always final so approvals are collected from the first collecting round
 	// (the builder only collects approvals once the aux info history is ready).
 	sm.AuxiliaryInfoApp = &noopTestAuxInfoApp{}
-
-	// Use concatAggregator so that AppendSignatures(existing) with zero new
-	// signatures returns `existing` verbatim. This makes signature equality
-	// a direct witness that no new signature was aggregated in.
-	sm.SignatureAggregatorCreator = func(_ []common.Node) common.SignatureAggregator {
-		return concatAggregator{}
-	}
+	sm.GetPChainHeightForVerifying = func() (uint64, error) { return 200, nil }
 
 	// Place MyNodeID at index 0 of a 3-node validator set so quorum is not
 	// reachable from a single approval (canSeal stays false on both rounds).
@@ -1880,29 +1857,151 @@ func TestBuildBlockCollectingApprovalsDedupsOwnApprovalAcrossRounds(t *testing.T
 	require.NotNil(t, block1.Metadata.SimplexEpochInfo.NextEpochApprovals,
 		"first block in collecting-approvals state must carry NextEpochApprovals")
 
-	firstNodeIDs := block1.Metadata.SimplexEpochInfo.NextEpochApprovals.NodeIDs
-	firstSig := block1.Metadata.SimplexEpochInfo.NextEpochApprovals.Signature
-	require.Equal(t, []byte{1}, firstNodeIDs, "only MyNodeID (bit 0) should be set after the first round")
-	require.NotEmpty(t, firstSig)
+	firstSig := block1.Metadata.SimplexEpochInfo.NextEpochApprovals.Signatures
+	firstSigners := EncodedSignatures(firstSig).Signers().ToNodeIDs()
+	require.Equal(t, common.NodeIDs{sm.MyNodeID}, firstSigners, "only MyNodeID should approve after the first round")
 
-	// Make block1 the parent of the next call.
+	require.Empty(t, block1.Metadata.SimplexEpochInfo.NextEpochApprovals.Approvers)
+	require.NoError(t, sm.VerifyBlock(context.Background(), block1))
 	tc.blockStore[md1.Seq] = &outerBlock{block: *block1}
 
-	// ----- Round 2: another collecting-approvals block, still no peer approvals -----
-	tc.blockBuilder.Block = &testutil.InnerBlock{TS: time.Now(), BlockHeight: 3, Content: []byte{0x02}, ParentDigest: block1.InnerBlock.Digest()}
-	md2 := common.ProtocolMetadata{Seq: md1.Seq + 1, Round: 7, Epoch: 1, Prev: block1.Digest()}
-	block2, err := sm.BuildBlock(context.Background(), md2, emptyBlacklist)
-	require.NoError(t, err)
-	require.NotNil(t, block2.Metadata.SimplexEpochInfo.NextEpochApprovals)
+	// ----- Next rounds: more collecting-approvals blocks, still no peer approvals -----
+	prev, prevMD := block1, md1
+	// The first iteration's parent has our approval in Signatures, the second's has it in Approvers.
+	for i := range 2 {
+		tc.blockBuilder.Block = &testutil.InnerBlock{TS: time.Now(), BlockHeight: uint64(3 + i), Content: []byte{byte(2 + i)}, ParentDigest: prev.InnerBlock.Digest()}
+		md := common.ProtocolMetadata{Seq: prevMD.Seq + 1, Round: prevMD.Round + 1, Epoch: 1, Prev: prev.Digest()}
+		block, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
+		require.NoError(t, err)
 
-	// The optimistic self-sign on round 2 must be deduplicated against the
-	// prior NextEpochApprovals — the approver set must not have grown.
-	require.Equal(t, firstNodeIDs, block2.Metadata.SimplexEpochInfo.NextEpochApprovals.NodeIDs,
-		"approver bitmask must be unchanged after a second self-sign with no peer approvals")
-	// And with concatAggregator, AppendSignatures(existing) returns existing
-	// when no new signatures were aggregated, so the bytes must match exactly.
-	require.Equal(t, firstSig, block2.Metadata.SimplexEpochInfo.NextEpochApprovals.Signature,
-		"aggregated signature must be unchanged when no new approvals were aggregated")
+		approvals := block.Metadata.SimplexEpochInfo.NextEpochApprovals
+		require.NotNil(t, approvals)
+		require.Empty(t, approvals.Signatures, "MyNodeID already approved, so its signature must not be included again")
+		require.Equal(t, common.NodeIDs{sm.MyNodeID}, EncodedNodeIDs(approvals.Approvers).ToNodeIDs())
+		require.NoError(t, sm.VerifyBlock(context.Background(), block))
+
+		tc.blockStore[md.Seq] = &outerBlock{block: *block}
+		prev, prevMD = block, md
+	}
+}
+
+// newCollectingApprovalsChain returns a state machine of the node with ID myNodeID whose next epoch has the given validators,
+// a parent block that started the epoch transition, and a function that builds and verifies a child of the given block.
+func newCollectingApprovalsChain(t *testing.T, myNodeID common.NodeID, validators NodePKMappings) (*StateMachine, *StateMachineBlock, func(*StateMachineBlock) *StateMachineBlock) {
+	sm, tc := newStateMachine(t)
+	sm.MyNodeID = myNodeID
+	sm.AuxiliaryInfoApp = &noopTestAuxInfoApp{}
+	sm.GetPChainHeightForVerifying = func() (uint64, error) { return 200, nil }
+	tc.validatorSetRetriever.result = validators
+	// The epoch number is the sequence of the previous sealing block, which is retrieved upon sealing.
+	tc.blockStore[1] = &outerBlock{finalization: &common.Finalization{}}
+
+	parent := &StateMachineBlock{
+		InnerBlock: &testutil.InnerBlock{TS: time.Now(), BlockHeight: 1, Content: []byte{0xAA}},
+		Metadata: StateMachineMetadata{
+			PChainHeight:            200,
+			SimplexProtocolMetadata: common.ProtocolMetadata{Seq: 10, Round: 5, Epoch: 1},
+			SimplexEpochInfo: SimplexEpochInfo{
+				PChainReferenceHeight:     100,
+				NextPChainReferenceHeight: 200,
+				PrevVMBlockSeq:            9,
+			},
+		},
+	}
+
+	buildAndVerify := func(prev *StateMachineBlock) *StateMachineBlock {
+		prevMD := prev.Metadata.SimplexProtocolMetadata
+		tc.blockStore[prevMD.Seq] = &outerBlock{block: *prev}
+		tc.blockBuilder.Block = &testutil.InnerBlock{TS: time.Now(), BlockHeight: prevMD.Seq, Content: []byte{byte(prevMD.Seq)}, ParentDigest: prev.InnerBlock.Digest()}
+		md := common.ProtocolMetadata{Seq: prevMD.Seq + 1, Round: prevMD.Round + 1, Epoch: prevMD.Epoch, Prev: prev.Digest()}
+		block, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
+		require.NoError(t, err)
+		require.NoError(t, sm.VerifyBlock(context.Background(), block))
+		return block
+	}
+	return sm, parent, buildAndVerify
+}
+
+// TestCollectingApprovalsBuilderNotInNextValidatorSet asserts that a node that isn't a validator of the next epoch
+// builds valid blocks even when it has no approvals to include, and seals the epoch once it receives enough of them.
+func TestCollectingApprovalsBuilderNotInNextValidatorSet(t *testing.T) {
+	node1, node2, node3 := ShortID(1), ShortID(2), ShortID(3)
+	// A quorum is any two of the three validators.
+	sm, parent, buildAndVerify := newCollectingApprovalsChain(t, ShortID(99), NodePKMappings{
+		{NodeID: NewEncodedNodeID(node1), PubKey: []byte{1}, Weight: 1},
+		{NodeID: NewEncodedNodeID(node2), PubKey: []byte{2}, Weight: 1},
+		{NodeID: NewEncodedNodeID(node3), PubKey: []byte{3}, Weight: 1},
+	})
+	require.NoError(t, sm.OnBlockIndex(*parent))
+
+	approve := func(nodeID common.NodeID) {
+		sm.HandleApproval(&common.ValidatorSetApproval{
+			NodeID:       nodeID,
+			PChainHeight: 200,
+			Signature:    signApproval(nodeID, 200, common.Digest{}),
+		})
+	}
+	requireApprovals := func(block *StateMachineBlock, signers, approvers common.NodeIDs) {
+		approvals := block.Metadata.SimplexEpochInfo.NextEpochApprovals
+		require.NotNil(t, approvals)
+		require.Equal(t, signers, EncodedSignatures(approvals.Signatures).Signers().ToNodeIDs())
+		require.Equal(t, approvers, EncodedNodeIDs(approvals.Approvers).ToNodeIDs())
+	}
+
+	block := buildAndVerify(parent)
+	require.Nil(t, block.Metadata.SimplexEpochInfo.NextEpochApprovals)
+	block = buildAndVerify(block)
+	require.Nil(t, block.Metadata.SimplexEpochInfo.NextEpochApprovals)
+
+	approve(node1)
+	block = buildAndVerify(block)
+	requireApprovals(block, common.NodeIDs{node1}, common.NodeIDs{})
+	require.Nil(t, block.Metadata.SimplexEpochInfo.BlockValidationDescriptor)
+
+	approve(node2)
+	block = buildAndVerify(block)
+	requireApprovals(block, common.NodeIDs{node2}, common.NodeIDs{node1})
+	require.NotNil(t, block.Metadata.SimplexEpochInfo.BlockValidationDescriptor, "two of three validators approved, so the epoch should be sealed")
+}
+
+// TestCollectingApprovalsSealsByWeight asserts that sealing depends on the weight of the approvers and not on their number.
+func TestCollectingApprovalsSealsByWeight(t *testing.T) {
+	heavy, light1, light2 := ShortID(1), ShortID(2), ShortID(3)
+	// The total weight is 12, so a quorum is a weight of 8.
+	validators := NodePKMappings{
+		{NodeID: NewEncodedNodeID(heavy), PubKey: []byte{1}, Weight: 10},
+		{NodeID: NewEncodedNodeID(light1), PubKey: []byte{2}, Weight: 1},
+		{NodeID: NewEncodedNodeID(light2), PubKey: []byte{3}, Weight: 1},
+	}
+
+	for _, tt := range []struct {
+		name string
+		// builder always approves in the block it builds.
+		builder common.NodeID
+		peers   common.NodeIDs
+		sealed  bool
+	}{
+		{name: "heavy validator alone", builder: heavy, sealed: true},
+		{name: "light validator alone", builder: light1},
+		{name: "majority of validators without the heavy one", builder: light1, peers: common.NodeIDs{light2}},
+		{name: "light validator and the heavy one", builder: light1, peers: common.NodeIDs{heavy}, sealed: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sm, parent, buildAndVerify := newCollectingApprovalsChain(t, tt.builder, validators)
+			require.NoError(t, sm.OnBlockIndex(*parent))
+			for _, peer := range tt.peers {
+				sm.HandleApproval(&common.ValidatorSetApproval{
+					NodeID:       peer,
+					PChainHeight: 200,
+					Signature:    signApproval(peer, 200, common.Digest{}),
+				})
+			}
+
+			block := buildAndVerify(parent)
+			require.Len(t, block.Metadata.SimplexEpochInfo.NextEpochApprovals.Signatures, len(tt.peers)+1)
+			require.Equal(t, tt.sealed, block.Metadata.SimplexEpochInfo.BlockValidationDescriptor != nil)
+		})
+	}
 }
 
 func TestVerifyCollectingApprovalsNotReady(t *testing.T) {
@@ -1961,8 +2060,7 @@ func TestVerifyCollectingApprovalsNotReady(t *testing.T) {
 		// No auxiliary info was received and the history isn't ready, so the builder collects
 		// neither auxiliary info (nil batch) nor approvals.
 		require.Nil(t, block.Metadata.AuxiliaryInfoBatch)
-		require.Empty(t, block.Metadata.SimplexEpochInfo.NextEpochApprovals.NodeIDs)
-		require.Empty(t, block.Metadata.SimplexEpochInfo.NextEpochApprovals.Signature)
+		require.Nil(t, block.Metadata.SimplexEpochInfo.NextEpochApprovals)
 
 		require.NoError(t, sm.VerifyBlock(context.Background(), block))
 	})
@@ -1973,19 +2071,15 @@ func TestVerifyCollectingApprovalsNotReady(t *testing.T) {
 		block.Metadata.SimplexEpochInfo.NextEpochApprovals = nil
 
 		// The regression: verifying a not-ready block with nil approvals must not panic.
-		// (The digest no longer matches, so an error is expected — just not a panic.)
 		require.NotPanics(t, func() {
-			_ = sm.verifyCollectingApprovalsBlock(context.Background(), &parent, block, parentSeq)
+			require.NoError(t, sm.verifyCollectingApprovalsBlock(context.Background(), &parent, block, parentSeq))
 		})
 	})
 
 	t.Run("approvals before aux info is ready are rejected", func(t *testing.T) {
 		sm, tc, parent := newSM(t)
 		block := build(t, sm, tc, parent)
-		block.Metadata.SimplexEpochInfo.NextEpochApprovals = &NextEpochApprovals{
-			NodeIDs:   []byte{1},
-			Signature: []byte("sig"),
-		}
+		block.Metadata.SimplexEpochInfo.NextEpochApprovals = approvalsOf(1)
 
 		err := sm.verifyCollectingApprovalsBlock(context.Background(), &parent, block, parentSeq)
 		require.ErrorContains(t, err, "expected no approvals")
@@ -2080,7 +2174,7 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 	// block1: history empty, not final -> generates vote1, collects no approvals.
 	block1 := buildAndVerify(parentSeq+1, parent)
 	requireAuxInfo(&AuxiliaryInfoBatch{data: []common.AuxiliaryInfo{firstAuxInfo}}, block1.Metadata.AuxiliaryInfoBatch)
-	require.Empty(t, approvals(block1).NodeIDs)
+	require.Nil(t, approvals(block1))
 
 	// we get another auxiliary info sent
 	auxInfoHistory, err := GetAuxiliaryHistory(block1, parentSeq+1, sm.GetBlock, auxVersionId)
@@ -2096,7 +2190,7 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 	// block2: history [vote1], still not final -> generates vote2, collects no approvals.
 	block2 := buildAndVerify(parentSeq+2, *block1)
 	requireAuxInfo(&AuxiliaryInfoBatch{data: []common.AuxiliaryInfo{secondAuxInfo}, PrevAuxInfoSeq: parentSeq + 1}, block2.Metadata.AuxiliaryInfoBatch)
-	require.Empty(t, approvals(block2).NodeIDs)
+	require.Nil(t, approvals(block2))
 
 	block3 := buildAndVerify(parentSeq+3, *block2)
 	requireAuxInfo(&AuxiliaryInfoBatch{PrevAuxInfoSeq: parentSeq + 2}, block3.Metadata.AuxiliaryInfoBatch)
@@ -2106,8 +2200,11 @@ func TestCollectingApprovalsAuxInfoGating(t *testing.T) {
 	// of the final auxiliary info history, which is sha256 of the last vote (vote2).
 	wantSigned, err := assembleApprovalToBeSigned(nextPChainRefHeight, sha256.Sum256(vote2))
 	require.NoError(t, err)
-	require.NoError(t, (&signatureVerifier{}).VerifySignature(wantSigned, approvals(block3).Signature, nil),
-		"NextEpochApprovals signature must verify against P-chain height 200 and the digest of vote2")
+	require.NotEmpty(t, approvals(block3).Signatures)
+	for _, signature := range approvals(block3).Signatures {
+		require.NoError(t, (&signatureVerifier{}).VerifySignature(wantSigned, signature.MarshalCanoto(), nil),
+			"NextEpochApprovals signatures must verify against P-chain height 200 and the digest of vote2")
+	}
 
 	// block4: built on the empty-Info block3 while still collecting approvals (1/3 is below
 	// quorum). Its PrevAuxInfoSeq must SKIP the empty block3 and point at block2 (parentSeq+2),
@@ -2840,6 +2937,178 @@ func TestGetCurrentValidatorSet(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, testCase.expected, got)
+		})
+	}
+}
+
+func TestVerifyNextEpochApprovals(t *testing.T) {
+	sm := &StateMachine{Config: &Config{SignatureVerifier: &signatureVerifier{}, Logger: testutil.MakeLogger(t)}}
+	toBeSigned, err := assembleApprovalToBeSigned(100, common.Digest{})
+	require.NoError(t, err)
+
+	// Each validator has its own key, so a signature verifies only against its own validator's key.
+	validators := make(NodePKMappings, 3)
+	sigs := make([]EncodedSignature, len(validators))
+	for i := range validators {
+		sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		nodeID := ShortID(byte(i + 1))
+		validators[i].NodeID = NewEncodedNodeID(nodeID)
+		validators[i].PubKey, err = x509.MarshalPKIXPublicKey(&sk.PublicKey)
+		require.NoError(t, err)
+		sig, err := ecdsa.SignASN1(rand.Reader, sk, toBeSigned)
+		require.NoError(t, err)
+		sigs[i] = decodeTestSignature(t, encodeTestSignature(nodeID, sig))
+	}
+
+	// The signature of the first validator, but claimed by the third validator.
+	forged := sigs[0].Clone()
+	forged.NodeID = sigs[2].NodeID
+
+	unknownSigner := sigs[0].Clone()
+	unknownSigner.NodeID = NewEncodedNodeID(ShortID(99))
+
+	for _, tt := range []struct {
+		name string
+		prev *NextEpochApprovals
+		next *NextEpochApprovals
+		err  error
+	}{
+		{
+			name: "nil approvals",
+		},
+		{
+			name: "no approvals",
+			next: &NextEpochApprovals{},
+		},
+		{
+			name: "new approvals only",
+			next: &NextEpochApprovals{Signatures: []EncodedSignature{sigs[0], sigs[2]}},
+		},
+		{
+			name: "new approvals in any order",
+			next: &NextEpochApprovals{Signatures: []EncodedSignature{sigs[2], sigs[0]}},
+		},
+		{
+			name: "past approver and a new approval",
+			prev: &NextEpochApprovals{Signatures: []EncodedSignature{sigs[0]}},
+			next: &NextEpochApprovals{
+				Signatures: []EncodedSignature{sigs[1]},
+				Approvers:  []EncodedNodeID{sigs[0].NodeID},
+			},
+		},
+		{
+			name: "past approver and no new approvals",
+			prev: &NextEpochApprovals{Signatures: []EncodedSignature{sigs[0]}},
+			next: &NextEpochApprovals{Approvers: []EncodedNodeID{sigs[0].NodeID}},
+		},
+		{
+			name: "invalid new approval",
+			prev: &NextEpochApprovals{Signatures: []EncodedSignature{sigs[0]}},
+			next: &NextEpochApprovals{
+				Signatures: []EncodedSignature{forged},
+				Approvers:  []EncodedNodeID{sigs[0].NodeID},
+			},
+			err: errInvalidTestSignature,
+		},
+		{
+			name: "duplicate new approval",
+			next: &NextEpochApprovals{Signatures: []EncodedSignature{sigs[0], sigs[0]}},
+			err:  errDuplicateApprover,
+		},
+		{
+			name: "signer already approved in the parent block",
+			prev: &NextEpochApprovals{Signatures: []EncodedSignature{sigs[0]}},
+			next: &NextEpochApprovals{
+				Signatures: []EncodedSignature{sigs[0]},
+				Approvers:  []EncodedNodeID{sigs[0].NodeID},
+			},
+			err: errDuplicateApprover,
+		},
+		{
+			name: "signer already approved before the parent block",
+			prev: &NextEpochApprovals{Approvers: []EncodedNodeID{sigs[0].NodeID}},
+			next: &NextEpochApprovals{
+				Signatures: []EncodedSignature{sigs[0]},
+				Approvers:  []EncodedNodeID{sigs[0].NodeID},
+			},
+			err: errDuplicateApprover,
+		},
+		{
+			name: "new approval from a node outside the validator set",
+			next: &NextEpochApprovals{Signatures: []EncodedSignature{unknownSigner}},
+			err:  errApproverNotInValidatorSet,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			prevMD := StateMachineMetadata{SimplexEpochInfo: SimplexEpochInfo{
+				NextPChainReferenceHeight: 100,
+				NextEpochApprovals:        tt.prev,
+			}}
+			nextMD := StateMachineMetadata{SimplexEpochInfo: SimplexEpochInfo{NextEpochApprovals: tt.next}}
+			err := sm.verifyNextEpochApprovals(prevMD, nextMD, validators, common.Digest{})
+			require.ErrorIs(t, err, tt.err)
+		})
+	}
+}
+
+// TestCollectingApprovalsBlockRejectsTamperedApprovers asserts that a proposer cannot add, drop,
+// or reorder the approvers carried over from the parent block.
+func TestCollectingApprovalsBlockRejectsTamperedApprovers(t *testing.T) {
+	sm, tc := newStateMachine(t)
+	sm.AuxiliaryInfoApp = &noopTestAuxInfoApp{}
+	sm.GetPChainHeightForVerifying = func() (uint64, error) { return 200, nil }
+
+	// Five validators, so that a quorum of 4 isn't reached by the 3 legitimate approvers.
+	node1, node2, node3, node4 := NewEncodedNodeID(ShortID(101)), NewEncodedNodeID(ShortID(102)), NewEncodedNodeID(ShortID(103)), NewEncodedNodeID(ShortID(104))
+	tc.validatorSetRetriever.result = NodePKMappings{
+		{NodeID: NewEncodedNodeID(sm.MyNodeID), PubKey: []byte{1}, Weight: 1},
+		{NodeID: node1, PubKey: []byte{2}, Weight: 1},
+		{NodeID: node2, PubKey: []byte{3}, Weight: 1},
+		{NodeID: node3, PubKey: []byte{4}, Weight: 1},
+		{NodeID: node4, PubKey: []byte{5}, Weight: 1},
+	}
+
+	parentSeq := uint64(10)
+	parent := StateMachineBlock{
+		InnerBlock: &testutil.InnerBlock{TS: time.Now(), BlockHeight: 1, Content: []byte{0xAA}},
+		Metadata: StateMachineMetadata{
+			PChainHeight:            200,
+			SimplexProtocolMetadata: common.ProtocolMetadata{Seq: parentSeq, Round: 5, Epoch: 1},
+			SimplexEpochInfo: SimplexEpochInfo{
+				PChainReferenceHeight:     100,
+				NextPChainReferenceHeight: 200,
+				PrevVMBlockSeq:            parentSeq - 1,
+				NextEpochApprovals:        &NextEpochApprovals{Approvers: []EncodedNodeID{node1, node2}},
+			},
+		},
+	}
+	tc.blockStore[parentSeq] = &outerBlock{block: parent}
+	// The epoch number is the sequence of the previous sealing block, which is retrieved upon sealing.
+	tc.blockStore[1] = &outerBlock{finalization: &common.Finalization{}}
+
+	tc.blockBuilder.Block = &testutil.InnerBlock{TS: time.Now(), BlockHeight: 2, Content: []byte{1}, ParentDigest: parent.InnerBlock.Digest()}
+	md := common.ProtocolMetadata{Seq: parentSeq + 1, Round: 6, Epoch: 1, Prev: parent.Digest()}
+	block, err := sm.BuildBlock(context.Background(), md, emptyBlacklist)
+	require.NoError(t, err)
+	require.NoError(t, sm.VerifyBlock(context.Background(), block))
+
+	for _, tt := range []struct {
+		name      string
+		approvers []EncodedNodeID
+	}{
+		{name: "dropped all approvers"},
+		{name: "dropped an approver", approvers: []EncodedNodeID{node1}},
+		{name: "added an approver", approvers: []EncodedNodeID{node1, node2, node3}},
+		{name: "duplicated an approver", approvers: []EncodedNodeID{node1, node2, node2}},
+		{name: "reordered approvers", approvers: []EncodedNodeID{node2, node1}},
+		{name: "added enough approvers to seal", approvers: []EncodedNodeID{node1, node2, node3, node4}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tampered := *block
+			tampered.Metadata.SimplexEpochInfo.NextEpochApprovals = block.Metadata.SimplexEpochInfo.NextEpochApprovals.Clone()
+			tampered.Metadata.SimplexEpochInfo.NextEpochApprovals.Approvers = tt.approvers
+			require.ErrorIs(t, sm.VerifyBlock(context.Background(), &tampered), errNextEpochApproversMismatch)
 		})
 	}
 }
