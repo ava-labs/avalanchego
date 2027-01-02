@@ -34,6 +34,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/params"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/plugin/evm/vmerrors"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/txallowlist"
+	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/txblocklist"
 	"github.com/ava-labs/libevm/common"
 	cmath "github.com/ava-labs/libevm/common/math"
 	ethcore "github.com/ava-labs/libevm/core"
@@ -255,6 +256,13 @@ func (st *StateTransition) preCheck() error {
 			txAllowListRole := txallowlist.GetTxAllowListStatus(st.state, msg.From)
 			if !txAllowListRole.IsEnabled() {
 				return fmt.Errorf("%w: %s", vmerrors.ErrSenderAddressNotAllowListed, msg.From)
+			}
+		}
+
+		// Check that the sender is not on the tx block list if enabled
+		if params.GetExtra(st.evm.ChainConfig()).IsPrecompileEnabled(txblocklist.ContractAddress, st.evm.Context.Time) {
+			if txblocklist.IsBlocked(st.state, msg.From) {
+				return fmt.Errorf("%w: %s", vmerrors.ErrSenderAddressBlocked, msg.From)
 			}
 		}
 	}

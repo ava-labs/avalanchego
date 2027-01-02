@@ -142,7 +142,7 @@ func (*hooks) VerifyBlockSyntax(*types.Block) error {
 }
 
 func (*hooks) CanExecuteTransaction(common.Address, *common.Address, libevm.StateReader) error {
-	// TODO: Enforce the transaction allowlist precompile.
+	// TODO: Enforce the transaction allowlist and block list precompiles.
 	return nil
 }
 
