@@ -5,6 +5,7 @@ package peer
 
 import (
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/bloom"
 	"github.com/ava-labs/avalanchego/utils/ips"
 	"github.com/ava-labs/avalanchego/utils/set"
@@ -31,7 +32,7 @@ type Network interface {
 	Disconnected(peerID ids.NodeID)
 
 	// KnownPeers returns the bloom filter of the known peers.
-	KnownPeers() (bloomFilter []byte, salt []byte)
+	KnownPeers() (bloomFilter []byte, salt [wire.SaltLen]byte)
 
 	// Peers returns peers that are not known.
 	Peers(
@@ -39,6 +40,6 @@ type Network interface {
 		trackedSubnets set.Set[ids.ID],
 		requestAllPeers bool,
 		knownPeers *bloom.ReadFilter,
-		peerSalt []byte,
+		peerSalt [wire.SaltLen]byte,
 	) []*ips.ClaimedIPPort
 }

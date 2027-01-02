@@ -20,6 +20,7 @@ import (
 	"github.com/ava-labs/avalanchego/network/dialer"
 	"github.com/ava-labs/avalanchego/network/peer"
 	"github.com/ava-labs/avalanchego/network/throttling"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/snow/engine/common"
 	"github.com/ava-labs/avalanchego/snow/networking/router"
 	"github.com/ava-labs/avalanchego/snow/networking/tracker"
@@ -920,7 +921,7 @@ func TestGetAllPeers(t *testing.T) {
 
 	{
 		// The non-validator peer should be able to get all the peers in the network
-		peersListFromNonVdr := networks[0].Peers(nonVdrNodeIDs[0], nil, true, bloom.EmptyFilter, []byte{})
+		peersListFromNonVdr := networks[0].Peers(nonVdrNodeIDs[0], nil, true, bloom.EmptyFilter, [wire.SaltLen]byte{})
 		require.Len(peersListFromNonVdr, len(nodeIDs)-1)
 		peerNodes := set.NewSet[ids.NodeID](len(peersListFromNonVdr))
 		for _, peer := range peersListFromNonVdr {
@@ -933,7 +934,7 @@ func TestGetAllPeers(t *testing.T) {
 
 	{
 		// A validator peer should be able to get all the peers in the network
-		peersListFromVdr := networks[0].Peers(nodeIDs[1], nil, true, bloom.EmptyFilter, []byte{})
+		peersListFromVdr := networks[0].Peers(nodeIDs[1], nil, true, bloom.EmptyFilter, [wire.SaltLen]byte{})
 		require.Len(peersListFromVdr, len(nodeIDs)-2) // GetPeerList doesn't return the peer that requested it
 		peerNodes := set.NewSet[ids.NodeID](len(peersListFromVdr))
 		for _, peer := range peersListFromVdr {

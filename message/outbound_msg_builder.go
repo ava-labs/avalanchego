@@ -4,7 +4,6 @@
 package message
 
 import (
-	"fmt"
 	"net/netip"
 	"time"
 
@@ -39,13 +38,13 @@ type OutboundMsgBuilder interface {
 		supportedACPs []uint32,
 		objectedACPs []uint32,
 		knownPeersFilter []byte,
-		knownPeersSalt []byte,
+		knownPeersSalt [wire.SaltLen]byte,
 		requestAllSubnetIPs bool,
 	) (*OutboundMessage, error)
 
 	GetPeerList(
 		knownPeersFilter []byte,
-		knownPeersSalt []byte,
+		knownPeersSalt [wire.SaltLen]byte,
 		requestAllSubnetIPs bool,
 	) (*OutboundMessage, error)
 
@@ -247,14 +246,9 @@ func (b *outMsgBuilder) Handshake(
 	supportedACPs []uint32,
 	objectedACPs []uint32,
 	knownPeersFilter []byte,
-	knownPeersSalt []byte,
+	knownPeersSalt [wire.SaltLen]byte,
 	requestAllSubnetIPs bool,
 ) (*OutboundMessage, error) {
-	knownPeers, err := bloomFilter(knownPeersFilter, knownPeersSalt)
-	if err != nil {
-		return nil, err
-	}
-
 	return b.builder.createOutbound(
 		&wire.Message{
 			Handshake: &wire.Handshake{
@@ -274,9 +268,12 @@ func (b *outMsgBuilder) Handshake(
 				},
 				SupportedACPs: supportedACPs,
 				ObjectedACPs:  objectedACPs,
-				KnownPeers:    knownPeers,
-				IPBLSSig:      ipBLSSig,
-				AllSubnets:    requestAllSubnetIPs,
+				KnownPeers: wire.BloomFilter{
+					Filter: knownPeersFilter,
+					Salt:   knownPeersSalt,
+				},
+				IPBLSSig:   ipBLSSig,
+				AllSubnets: requestAllSubnetIPs,
 			},
 		},
 		compression.TypeNone,
@@ -286,37 +283,22 @@ func (b *outMsgBuilder) Handshake(
 
 func (b *outMsgBuilder) GetPeerList(
 	knownPeersFilter []byte,
-	knownPeersSalt []byte,
+	knownPeersSalt [wire.SaltLen]byte,
 	requestAllSubnetIPs bool,
 ) (*OutboundMessage, error) {
-	knownPeers, err := bloomFilter(knownPeersFilter, knownPeersSalt)
-	if err != nil {
-		return nil, err
-	}
-
 	return b.builder.createOutbound(
 		&wire.Message{
 			GetPeerList: &wire.GetPeerList{
-				KnownPeers: knownPeers,
+				KnownPeers: wire.BloomFilter{
+					Filter: knownPeersFilter,
+					Salt:   knownPeersSalt,
+				},
 				AllSubnets: requestAllSubnetIPs,
 			},
 		},
 		b.compressionType,
 		false,
 	)
-}
-
-// bloomFilter returns filter and salt as a [wire.BloomFilter]. The salt must
-// have [wire.SaltLen] bytes.
-func bloomFilter(filter, salt []byte) (wire.BloomFilter, error) {
-	if len(salt) != wire.SaltLen {
-		return wire.BloomFilter{}, fmt.Errorf("%w: bloom salt is %d bytes, not %d", errInvalidMessage, len(salt), wire.SaltLen)
-	}
-
-	return wire.BloomFilter{
-		Filter: filter,
-		Salt:   [wire.SaltLen]byte(salt),
-	}, nil
 }
 
 func (b *outMsgBuilder) PeerList(peers []*ips.ClaimedIPPort, bypassThrottling bool) (*OutboundMessage, error) {

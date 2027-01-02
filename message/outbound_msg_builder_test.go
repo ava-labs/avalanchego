@@ -4,7 +4,6 @@
 package message
 
 import (
-	"net/netip"
 	"testing"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/compression"
-	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/timer/mockable"
 
 	simplexwire "github.com/ava-labs/avalanchego/graft/simplex/wire"
@@ -68,50 +66,4 @@ func TestSimplexMessageNil(t *testing.T) {
 		Message:    &simplexwire.Simplex{},
 		Expiration: mockable.MaxTime,
 	}, inMsg)
-}
-
-// TODO remove these tests once we use fixed-length arrays in the apis that accept salts.
-var saltLenTests = []struct {
-	name    string
-	salt    []byte
-	wantErr error
-}{
-	{
-		name: "valid",
-		salt: make([]byte, wire.SaltLen),
-	},
-	{
-		name:    "short",
-		salt:    make([]byte, wire.SaltLen-1),
-		wantErr: errInvalidMessage,
-	},
-	{
-		name:    "long",
-		salt:    make([]byte, wire.SaltLen+1),
-		wantErr: errInvalidMessage,
-	},
-}
-
-func TestHandshake(t *testing.T) {
-	mc, err := NewCreator(prometheus.NewRegistry(), compression.TypeNone, 10*time.Second)
-	require.NoError(t, err)
-
-	for _, tt := range saltLenTests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := mc.Handshake(1, 0, netip.AddrPortFrom(netip.IPv6Loopback(), 1), "client", 1, 2, 3, 0, 0, nil, [bls.SignatureLen]byte{}, nil, nil, nil, nil, tt.salt, false)
-			require.ErrorIs(t, err, tt.wantErr)
-		})
-	}
-}
-
-func TestGetPeerList(t *testing.T) {
-	mc, err := NewCreator(prometheus.NewRegistry(), compression.TypeNone, 10*time.Second)
-	require.NoError(t, err)
-
-	for _, tt := range saltLenTests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := mc.GetPeerList(nil, tt.salt, false)
-			require.ErrorIs(t, err, tt.wantErr)
-		})
-	}
 }

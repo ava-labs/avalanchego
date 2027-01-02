@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/network/wire"
 	"github.com/ava-labs/avalanchego/utils/bloom"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/ips"
@@ -2193,8 +2194,8 @@ func TestIPTracker_BloomResetsDynamically(t *testing.T) {
 	readFilter, err := bloom.Parse(bloomBytes)
 	require.NoError(err)
 
-	require.False(bloom.Contains(readFilter, ip.GossipID[:], salt))
-	require.True(bloom.Contains(readFilter, otherIP.GossipID[:], salt))
+	require.False(bloom.Contains(readFilter, ip.GossipID[:], salt[:]))
+	require.True(bloom.Contains(readFilter, otherIP.GossipID[:], salt[:]))
 }
 
 func TestIPTracker_PreventBloomFilterAddition(t *testing.T) {
@@ -2234,7 +2235,7 @@ func TestIPTracker_GetGossipableIPs(t *testing.T) {
 		allowed   set.Set[ids.ID]
 		nodeID    ids.NodeID
 		filter    *bloom.ReadFilter
-		salt      []byte
+		salt      [wire.SaltLen]byte
 		expected  []*ips.ClaimedIPPort
 	}{
 		{
@@ -2243,7 +2244,6 @@ func TestIPTracker_GetGossipableIPs(t *testing.T) {
 			allowed:   set.Of(constants.PrimaryNetworkID, subnetIDA),
 			nodeID:    ids.EmptyNodeID,
 			filter:    bloom.EmptyFilter,
-			salt:      nil,
 			expected:  []*ips.ClaimedIPPort{ip, otherIP},
 		},
 		{
@@ -2252,7 +2252,6 @@ func TestIPTracker_GetGossipableIPs(t *testing.T) {
 			allowed:   set.Of(constants.PrimaryNetworkID, subnetIDA),
 			nodeID:    ip.NodeID,
 			filter:    bloom.EmptyFilter,
-			salt:      nil,
 			expected:  []*ips.ClaimedIPPort{otherIP},
 		},
 		{
@@ -2261,7 +2260,6 @@ func TestIPTracker_GetGossipableIPs(t *testing.T) {
 			allowed:   set.Of(subnetIDA, subnetIDB),
 			nodeID:    ids.EmptyNodeID,
 			filter:    bloom.EmptyFilter,
-			salt:      nil,
 			expected:  []*ips.ClaimedIPPort{otherIP},
 		},
 		{
@@ -2272,13 +2270,13 @@ func TestIPTracker_GetGossipableIPs(t *testing.T) {
 			filter: func() *bloom.ReadFilter {
 				filter, err := bloom.New(8, 1024)
 				require.NoError(t, err)
-				bloom.Add(filter, ip.GossipID[:], nil)
+				bloom.Add(filter, ip.GossipID[:], make([]byte, wire.SaltLen))
 
 				readFilter, err := bloom.Parse(filter.Marshal())
 				require.NoError(t, err)
 				return readFilter
 			}(),
-			salt:     nil,
+			salt:     [wire.SaltLen]byte{},
 			expected: []*ips.ClaimedIPPort{otherIP},
 		},
 		{
@@ -2296,7 +2294,6 @@ func TestIPTracker_GetGossipableIPs(t *testing.T) {
 			allowed:   set.Of(constants.PrimaryNetworkID),
 			nodeID:    ids.EmptyNodeID,
 			filter:    bloom.EmptyFilter,
-			salt:      nil,
 			expected:  []*ips.ClaimedIPPort{ip},
 		},
 		{
@@ -2305,7 +2302,6 @@ func TestIPTracker_GetGossipableIPs(t *testing.T) {
 			allowed:   set.Of(subnetIDA),
 			nodeID:    ids.EmptyNodeID,
 			filter:    bloom.EmptyFilter,
-			salt:      nil,
 			expected:  []*ips.ClaimedIPPort{otherIP},
 		},
 		{
@@ -2314,7 +2310,6 @@ func TestIPTracker_GetGossipableIPs(t *testing.T) {
 			allowed:   set.Of(constants.PrimaryNetworkID),
 			nodeID:    ids.EmptyNodeID,
 			filter:    bloom.EmptyFilter,
-			salt:      nil,
 			expected:  []*ips.ClaimedIPPort{ip},
 		},
 		{
@@ -2323,7 +2318,6 @@ func TestIPTracker_GetGossipableIPs(t *testing.T) {
 			allowed:   set.Of(unknownSubnetID),
 			nodeID:    ids.EmptyNodeID,
 			filter:    bloom.EmptyFilter,
-			salt:      nil,
 			expected:  nil,
 		},
 	}
