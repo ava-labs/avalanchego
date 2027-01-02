@@ -169,7 +169,9 @@ jobs:
           {"name": "load-subnet-evm", "task": "bazel-test-load-subnet-evm", "network_owner": "subnet-evm-small-load"},
           {"name": "warp-subnet-evm", "task": "bazel-test-warp-subnet-evm", "network_owner": "subnet-evm-warp-e2e"},
           {"name": "load", "task": "bazel-test-load-ci"},
-          {"name": "upgrade", "task": "bazel-test-upgrade", "network_owner": "avalanchego-upgrade"}
+          {"name": "upgrade", "task": "bazel-test-upgrade", "network_owner": "avalanchego-upgrade"},
+          {"name": "merkle-sync-hash", "task": "tests:merkle-sync:e2e-ci", "network_owner": "avalanchego-msync-e2e"},
+          {"name": "merkle-sync-firewood", "task": "tests:merkle-sync:e2e-ci-firewood", "network_owner": "avalanchego-msync-e2e"}
         ]}
       runner: ${{ inputs.runner }}
       e2e_runner: ${{ inputs.e2e_runner }}
