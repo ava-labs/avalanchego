@@ -6,6 +6,7 @@ package upgrade
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
@@ -242,8 +243,21 @@ func (c *Config) IsIglooActivated(t time.Time) bool {
 	return !t.Before(c.IglooTime)
 }
 
+// LatestTime returns the activation time of the latest upgrade, even if it is
+// unscheduled.
 func (c *Config) LatestTime() time.Time {
 	return c.IglooTime
+}
+
+// LatestScheduledTime returns the activation time of the latest scheduled
+// upgrade, which may be in the past.
+func (c *Config) LatestScheduledTime() time.Time {
+	for _, t := range slices.Backward(c.times()) {
+		if t.Before(UnscheduledActivationTime) {
+			return t
+		}
+	}
+	return UnscheduledActivationTime
 }
 
 func GetConfig(networkID uint32) Config {
