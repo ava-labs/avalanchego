@@ -19,6 +19,9 @@ type ValidatorInfo struct {
 	// PublicKey is the public key of the validator.
 	// It should be in the compressed public key format.
 	PublicKey []byte `json:"publicKey" yaml:"publicKey"`
+
+	// Weight is the validator's consensus weight.
+	Weight uint64 `json:"weight" yaml:"weight"`
 }
 
 type Parameters struct {
