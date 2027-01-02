@@ -31,6 +31,10 @@ var (
 type pendingAppRequest struct {
 	handlerID string
 	callback  AppResponseCallback
+	// sendFailed is true if SendAppRequest returned an error. The caller was
+	// already told that the request failed, so a late response or failure is
+	// dropped.
+	sendFailed bool
 }
 
 type metrics struct {
@@ -153,7 +157,9 @@ func (r *router) AppRequestFailed(ctx context.Context, nodeID ids.NodeID, reques
 		return ErrUnrequestedResponse
 	}
 
-	pending.callback(ctx, nodeID, nil, appErr)
+	if !pending.sendFailed {
+		pending.callback(ctx, nodeID, nil, appErr)
+	}
 
 	return r.metrics.observe(
 		prometheus.Labels{
@@ -177,7 +183,9 @@ func (r *router) AppResponse(ctx context.Context, nodeID ids.NodeID, requestID u
 		return ErrUnrequestedResponse
 	}
 
-	pending.callback(ctx, nodeID, response, nil)
+	if !pending.sendFailed {
+		pending.callback(ctx, nodeID, response, nil)
+	}
 
 	return r.metrics.observe(
 		prometheus.Labels{
